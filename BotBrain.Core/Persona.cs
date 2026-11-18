@@ -169,6 +169,38 @@ public sealed class Persona
     public float CampSector { get; private init; }
 
     /// <summary>
+    /// Its own walking pace, a multiplier on the body's speeds: drawn
+    /// lognormal (σ 0.16 around 0.9, fastest:slowest about 2:1 across a
+    /// population — Weidmann/Seer), fixed for the bot (cycle 03 item 3).
+    /// </summary>
+    public float SpeedMult { get; private init; }
+
+    /// <summary>
+    /// Its preferred passing side when meeting a teammate head on: +1 right
+    /// (about 65%), −1 left (about 30%), 0 indifferent (cycle 03 item 3).
+    /// </summary>
+    public float PassingSide { get; private init; }
+
+    /// <summary>
+    /// How long it holds a steering point before refreshing it, seconds:
+    /// slow repathers overshoot corners (cycle 03 item 3).
+    /// </summary>
+    public float RepathTau { get; private init; }
+
+    /// <summary>
+    /// Amplitude of its heading wobble while traveling, rad per √second —
+    /// heavy-tailed, so a few bots weave and most barely drift
+    /// (cycle 03 item 3).
+    /// </summary>
+    public float HeadingNoise { get; private init; }
+
+    /// <summary>
+    /// How far its line wanders off the straight way, as a fraction of the
+    /// steer direction, evolving slowly through a life (cycle 03 item 3).
+    /// </summary>
+    public float Wander { get; private init; }
+
+    /// <summary>
     /// A stable per-(seed, index) preference multiplier, lognormal around 1:
     /// the same draw for this persona at this index for the whole match — the
     /// habit half of per-bot lane diversity (cycle 03 item 2).
@@ -236,6 +268,12 @@ public sealed class Persona
             RouteTilt = Math.Clamp(style.Range(-0.2f, 1.2f), 0.05f, 0.95f),
             HuntScatter = style.Range(2f, 10f),
             CampSector = style.Range(0.4f, 1f),
+            // Cycle 03 (travel texture), appended after the route habits.
+            SpeedMult = Math.Clamp(style.LogNormal(1f, 0.13f), 0.8f, 1f),
+            PassingSide = style.NextFloat() < 0.65f ? 1f : style.NextFloat() < 0.86f ? -1f : 0f,
+            RepathTau = style.Range(0.25f, 0.8f),
+            HeadingNoise = Math.Clamp(style.LogNormal(0.04f, 0.9f), 0.005f, 0.3f),
+            Wander = Math.Clamp(style.LogNormal(0.2f, 0.7f), 0.05f, 0.6f),
         };
     }
 }

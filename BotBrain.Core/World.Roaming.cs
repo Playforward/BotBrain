@@ -582,8 +582,8 @@ public sealed partial class World
         // heavy-tailed draw, not a uniform wait. The beat holds back only
         // self-chosen wandering (Decide): a fight, a chase, a hunt, an
         // objective or a camp is not kept waiting.
-        a.SpawnReadyUntil = a.LifeRng.NextFloat() < 0.78f
-            ? _now + a.LifeRng.Range(0.2f, 2.5f)
+        a.SpawnReadyUntil = a.LifeRng.NextFloat() < 0.85f
+            ? _now + a.LifeRng.Range(0.03f, 0.25f)
             : _now + Math.Clamp(a.LifeRng.LogNormal(8f, 0.35f), 4f, 16f);
         // This life's execution noise on roam choices: a strong lean, so two
         // lives of the same bot take different lanes.

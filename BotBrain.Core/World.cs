@@ -66,6 +66,7 @@ public sealed partial class World
     private readonly float _maxTurn, _maxPitch, _deadzone, _inverseExponent;
 
     private double _now;
+    private float _tickDt = 1f / 30f;
     private uint _tick;
     private bool _started;
     private int _pathBudget;
@@ -182,6 +183,7 @@ public sealed partial class World
         float dt = _started ? (float)Math.Clamp(now - _now, 0.001, 0.25) : 1f / _tickHz;
         _started = true;
         _now = now;
+        _tickDt = dt;
         _tick = frame.Tick;
         _pathBudget = _options.MaxPathRequestsPerTick;
         long raysBefore = _map.RaysCast + (_map.Mesh?.RaysCast ?? 0);

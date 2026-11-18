@@ -214,6 +214,14 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double HuntArsUntil, ArsNextAt;
     public Vector2 ArsPoint;
 
+    // Travel texture (cycle 03 item 3, World.Skills.cs): per-life wandering
+    // line, distance travelled since the last pause, and the soft spacing
+    // offset worked out once per decision (never per tick).
+    public Vector2 WanderVec;
+    public double WanderNextAt;
+    public float PauseTravelled;
+    public Vector2 SpacingBias;
+
     // Being shot at (World.Suppression.cs).
     /// <summary>How rattled it is by fire, 0 to 10; drains with time.</summary>
     public float Suppression;
@@ -268,5 +276,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         ThreatLookUntil = 0;
         HasCover = false;
         PostKillUntil = 0;
+        WanderVec = default;
+        WanderNextAt = 0;
+        PauseTravelled = 0;
+        SpacingBias = default;
     }
 }

@@ -203,6 +203,53 @@ public sealed partial class World
     }
 
     /// <summary>
+    /// Soft teammate spacing while co-traveling (cycle 03 item 3): the nearest
+    /// same-team player within 12 m becomes a lateral push on the steering —
+    /// straight away from them, or on the bot's preferred passing side when
+    /// they are meeting head on. Worked out here, once per decision cycle
+    /// (an O(n) scan per agent, never per tick), and Travel applies it only
+    /// for Roam and Hunt, so it has no combat effect.
+    /// </summary>
+    private void SpacingBias(Agent a, Vector2 position)
+    {
+        a.SpacingBias = default;
+        float best = 12f * 12f;
+        int mate = -1;
+        bool mateMoving = false;
+        for (int i = 0; i < _agents.Count; i++)
+        {
+            Agent other = _agents[i];
+            if (other == a || !other.Alive || other.EntityIndex < 0 || other.Team != a.Team)
+                continue;
+            ref EntityRecord oe = ref _entities[other.EntityIndex];
+            float dx = oe.X - position.X, dy = oe.Y - position.Y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < best)
+            {
+                best = d2;
+                mate = other.EntityIndex;
+                mateMoving = oe.Vx * oe.Vx + oe.Vy * oe.Vy > 1f;
+            }
+        }
+        // Only spread out from a teammate who is also on the move: someone
+        // standing to fight or camp is routed around, not shoved.
+        if (mate < 0 || !mateMoving)
+            return;
+        ref EntityRecord them = ref _entities[mate];
+        Vector2 to = new(them.X - position.X, them.Y - position.Y);
+        float distance = MathF.Max(0.5f, MathF.Sqrt(best));
+        Vector2 away = to / distance;
+        // Head on (their velocity opposes mine while the gap closes): pass on
+        // this bot's preferred side; otherwise just spread out.
+        ref EntityRecord me = ref _entities[a.EntityIndex];
+        Vector2 myVel = new(me.Vx, me.Vy), theirVel = new(them.Vx, them.Vy);
+        bool headOn = Vector2.Dot(myVel, theirVel) < -0.5f && Vector2.Dot(away, myVel) > 0.5f;
+        Vector2 side = new Vector2(away.Y, -away.X) * a.P.PassingSide;
+        Vector2 push = headOn ? away * 0.3f + side : away;
+        a.SpacingBias = push * (1f - distance / 12f);
+    }
+
+    /// <summary>
     /// Picks what the agent is trying to do: fight what it sees, chase what it
     /// remembers, or play the objective. Scored, with the current goal
     /// favoured so it does not flip on small changes.
@@ -343,6 +390,7 @@ public sealed partial class World
         {
             if (a.Goal != Goal.Hunt)
                 a.HasSteer = false;
+            SpacingBias(a, position);
             a.Goal = Goal.Hunt;
             return;
         }
@@ -370,6 +418,7 @@ public sealed partial class World
                 a.Goal = Goal.None;
                 return;
             }
+            SpacingBias(a, position);
             if (a.RoamTarget < 0 || a.Goal != Goal.Roam)
                 PickRoamTarget(a, position, own: false);
             a.Goal = Goal.Roam;

@@ -270,7 +270,10 @@ public sealed partial class World
                 }
             }
             a.HasSteer = true;
-            a.SteerRefreshAt = _now + 0.25;
+            // How long a steering point is held before the next look: the
+            // persona's repath delay (0.25–1.1 s). Slow repathers overshoot
+            // corners (cycle 03 item 3).
+            a.SteerRefreshAt = _now + a.P.RepathTau;
         }
 
         Vector2 to = a.Steer - position;
@@ -278,6 +281,27 @@ public sealed partial class World
         if (length < 0.05f)
             return;
         Vector2 direction = to / length;
+        // Travel texture (cycle 03 item 3), Roam and Hunt only so nothing
+        // here touches a fight: the bot's own pace, a heading wobble sized by
+        // persona, a slowly wandering line, and soft spacing to a teammate
+        // alongside (worked out once per decision, never per tick).
+        bool textured = a.Goal is Goal.Roam or Goal.Hunt;
+        if (textured)
+        {
+            float dt = _tickDt;
+            Vector2 raw = direction;
+            direction = Vector2.Normalize(direction + Wandering(a));
+            if (a.SpacingBias.LengthSquared() > 0.001f)
+                direction = Vector2.Normalize(direction + a.SpacingBias * 0.5f);
+            float wobble = a.LifeRng.Gaussian() * a.P.HeadingNoise * MathF.Sqrt(dt);
+            float ca = MathF.Cos(wobble), sa = MathF.Sin(wobble);
+            direction = new Vector2(direction.X * ca - direction.Y * sa, direction.X * sa + direction.Y * ca);
+            // Texture never steers into a wall: if the blended direction has
+            // no floor a step ahead, walk the plain way and let the wobble
+            // live on open ground only.
+            if (!_map.OnFloor(new Vector3(position + direction * 2f, me.Z)))
+                direction = raw;
+        }
         // Sprint is a choice, not the default (cycle 02): near a believed
         // enemy, near where the team lately met one, while rattled, or walking
         // in to a camp spot, a player is careful — jog. Also a short pause now
@@ -292,12 +316,19 @@ public sealed partial class World
         else
             CheckStuck(a, position, ref direction);
         a.Intent.Move = pausing ? default : direction;
-        a.Intent.Speed = pausing ? 0 : 1;
+        // The bot's own pace (cycle 03 item 3) on its own wandering legs —
+        // Roam, Hunt, GoZone, Investigate — where a population spans about
+        // 2:1 from slowest to fastest. Objective and camp approaches keep
+        // the body's full speed: nobody dawdles on the way to work. Below
+        // 0.8 the body's sprint check (a near-full stick) never fires: those
+        // players jog everywhere they wander.
+        bool ownLegs = a.Goal is Goal.Roam or Goal.Hunt or Goal.Investigate or Goal.GoZone;
+        a.Intent.Speed = pausing ? 0 : ownLegs ? a.P.SpeedMult : 1f;
         bool careful = a.Suppression > 0
             || BelievedEnemyNear(a, position, 45f, a.P.MemorySeconds)
             || ContactNear(a.Team, position, 30f)
             || a.Goal == Goal.Camp;
-        a.Intent.Sprint = !careful && !pausing
+        a.Intent.Sprint = !careful && !pausing && (!ownLegs || a.P.SpeedMult >= 0.8f)
             && (closingOn is not { } end || Vector2.DistanceSquared(position, end) > 30f * 30f);
 
         // Eyes: mostly where the feet are going, with the odd glance to the side.
@@ -306,9 +337,21 @@ public sealed partial class World
             a.GlanceOffset = a.Rng.Gaussian() * 0.6f * a.P.ScanHabit * (a.Intent.Sprint ? 0.3f : 1f);
             a.GlanceUntil = _now + a.Rng.Range(0.4f, 1.0f);
             a.NextGlanceAt = a.GlanceUntil + a.Rng.Range(1.5f, 5f) / (0.5f + a.P.ScanHabit);
-            if (a.Goal == Goal.Roam && a.Rng.NextFloat() < 0.1f + 0.15f * a.P.ScanHabit)
-                a.RoamPauseUntil = _now + a.Rng.Range(0.5f, 1.6f);
+            if (a.Goal == Goal.Roam)
+            {
+                // A pause on a quiet way, and longer the further the bot has
+                // walked since the last one ("wait longer after a long move",
+                // Chen 2008's ON/OFF rhythm). Same single draw as before; the
+                // pressure saturates so late-life bots are not parked.
+                if (a.Rng.NextFloat() < (0.05f + 0.1f * a.P.ScanHabit)
+                    * (0.3f + MathF.Min(a.PauseTravelled, 100f) / 50f))
+                {
+                    a.RoamPauseUntil = _now + Math.Clamp(a.Rng.LogNormal(1.1f, 0.55f), 0.4f, 5f);
+                    a.PauseTravelled = 0;
+                }
+            }
         }
+        a.PauseTravelled += MathF.Sqrt(me.Vx * me.Vx + me.Vy * me.Vy) * _tickDt;
         a.Intent.HasLook = true;
         if (closingOn is { } spot && Vector2.DistanceSquared(position, spot) < 20f * 20f)
         {
@@ -319,6 +362,24 @@ public sealed partial class World
             float heading = MathF.Atan2(direction.Y, direction.X) + (_now < a.GlanceUntil ? a.GlanceOffset : 0);
             a.Intent.LookPoint = new Vector3(position + new Vector2(MathF.Cos(heading), MathF.Sin(heading)) * 20f, me.Z + EyeHeight - 0.1f);
         }
+    }
+
+    /// <summary>
+    /// The wandering line (cycle 03 item 3): a slowly evolving offset on the
+    /// steer direction, capped at the persona's <c>Wander</c>. Per-life
+    /// execution noise — the same bot walks a different curve each life.
+    /// </summary>
+    private Vector2 Wandering(Agent a)
+    {
+        if (_now >= a.WanderNextAt)
+        {
+            a.WanderNextAt = _now + a.LifeRng.Range(1.5f, 4f);
+            a.WanderVec += new Vector2(a.LifeRng.Gaussian(), a.LifeRng.Gaussian()) * a.P.Wander * 0.5f;
+            float cap = a.P.Wander, len = a.WanderVec.Length();
+            if (len > cap)
+                a.WanderVec *= cap / len;
+        }
+        return a.WanderVec;
     }
 
     /// <summary>
