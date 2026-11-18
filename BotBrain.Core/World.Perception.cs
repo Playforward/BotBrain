@@ -170,6 +170,13 @@ public sealed partial class World
     public void OnEvents(EventBatch batch)
     {
         RecordEvents(batch);
+        // A bullet that hit is the hit, not also a near miss (World.Suppression.cs).
+        _hitThisBatch.Clear();
+        for (int i = 0; i < batch.Count; i++)
+        {
+            if (batch.Events[i].Kind == EventKind.Damage && batch.Events[i].B != 0)
+                _hitThisBatch.Add(HitKey(batch.Events[i].A, batch.Events[i].B));
+        }
         for (int i = 0; i < batch.Count; i++)
         {
             ref EventRecord e = ref batch.Events[i];
@@ -180,6 +187,9 @@ public sealed partial class World
                     break;
                 case EventKind.Shot:
                     OnShot(ref e);
+                    break;
+                case EventKind.Death:
+                    OnKill(ref e);
                     break;
                 case EventKind.Objective:
                     OnObjective((int)e.A, (int)e.B, e.Value, (ObjectiveFlags)e.C);
@@ -206,11 +216,37 @@ public sealed partial class World
             EndCamp(a, burned: true);
         Vector2 position = PositionOf(victim);
         float distance = 25f;
-        if (_entityIndex.TryGetValue(e.B, out int attacker))
+        bool known = _entityIndex.TryGetValue(e.B, out int attacker);
+        if (known)
             distance = Vector2.Distance(position, PositionOf(attacker));
         distance = Math.Clamp(distance * a.Rng.Range(0.6f, 1.4f), 5f, 80f);
         float bearing = MathF.Atan2(e.Y, e.X) + a.Rng.Gaussian() * 0.25f;
-        Alert(a, e.B, position + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * distance);
+        Vector2 guess = position + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * distance;
+        Alert(a, e.B, guess);
+        // The red marker: turn to it, and it rattles like the closest of near misses.
+        Vector3 from = known
+            ? new Vector3(PositionOf(attacker), _entities[attacker].Z + EyeHeight)
+            : new Vector3(guess, _entities[victim].Z + EyeHeight);
+        bool sees = FindTrack(a, e.B) is int t && t >= 0 && a.Tracks[t].State == TrackState.Visible;
+        if (!sees)
+            LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
+        AddSuppression(a, SuppressionPerShot, from, sees);
+    }
+
+    /// <summary>
+    /// The kill feed: the killer saw the kill land, so it takes a short,
+    /// persona-scaled beat before moving on — reload if the magazine is low,
+    /// glance round, then go (RunSkill). Calmer players stand longer.
+    /// </summary>
+    private void OnKill(ref EventRecord e)
+    {
+        if (e.B == 0 || !_entityIndex.TryGetValue(e.B, out int killer) || _agentOfEntity[killer] < 0
+            || !_entityIndex.TryGetValue(e.A, out int victim))
+            return;
+        Agent a = _agents[_agentOfEntity[killer]];
+        if (!a.Alive || !_hostile[a.Team * 256 + _entities[victim].Team])
+            return;
+        a.PostKillUntil = _now + a.Rng.Range(0.7f, 1.1f) + (1f - a.P.Aggression) * a.Rng.Range(0.6f, 1.4f);
     }
 
     /// <summary>Gunfire nearby is heard, with a poor idea of where it was.</summary>
@@ -219,6 +255,7 @@ public sealed partial class World
         if (!_entityIndex.TryGetValue(e.A, out int shooter))
             return;
         _shotAt[shooter] = _now;
+        CheckNearMisses(ref e, shooter);
         byte team = _entities[shooter].Team;
         Vector2 source = new(e.X, e.Y);
         HearFarGunfire(team, source, e.Z - EyeHeight);

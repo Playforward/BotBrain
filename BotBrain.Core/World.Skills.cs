@@ -33,13 +33,58 @@ public sealed partial class World
             case Goal.Objective:
                 PlaySite(a, ref me, position);
                 break;
+            case Goal.Cover:
+                TakeCover(a, ref me, position);
+                break;
             default:
                 LookAround(a, ref me, position);
                 break;
         }
-        // Topping up the magazine when nothing is happening.
-        if (a.Goal != Goal.Engage && !a.Intent.Interact && a.Ammo < 18 && a.Reserve > 0)
+        TurnToFire(a);
+        // Just killed someone: a short beat — hands busy, eyes still moving, no
+        // feet — before it moves on. A fresh fight or being pinned ends it at once.
+        if (_now < a.PostKillUntil && a.Goal is not (Goal.Engage or Goal.Cover))
+        {
+            a.Intent.Move = default;
+            a.Intent.Speed = 0;
+            a.Intent.Sprint = false;
+            // Standing still on purpose is not being stuck.
+            a.StuckReference = position;
+            a.StuckCheckAt = _now + 1;
+        }
+        // Topping up the magazine when nothing is happening. The moment is
+        // personal (the bolder keep a fuller magazine) and situational: under
+        // recent fire or with a believed enemy close, only a really low mag is
+        // worth stopping for.
+        if (a.Goal != Goal.Engage && !a.Intent.Interact && a.Reserve > 0 && a.Ammo < TopUpRounds(a))
             a.Intent.Reload = true;
+        // Nobody reloads at a full sprint: the mag work happens at a jog or standing.
+        if (a.Intent.Reload)
+            a.Intent.Sprint = false;
+    }
+
+    /// <summary>
+    /// The round count below which a bot not in a fight wants a top-up: by
+    /// persona (bolder players top up sooner, expecting the next fight) and
+    /// situation (under recent fire, or with a believed enemy close, wait
+    /// until the magazine is really low) — not a fixed trigger.
+    /// </summary>
+    private float TopUpRounds(Agent a)
+    {
+        bool uneasy = _now - a.LastAttackedAt < 3 || a.Suppression > 2 || BelievedEnemyNear(a, 50f);
+        return uneasy ? 8f : 10f + 16f * a.P.Aggression;
+    }
+
+    /// <summary>Whether an enemy is believed (seen now, or remembered) within reach, metres.</summary>
+    private static bool BelievedEnemyNear(Agent a, float reach)
+    {
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            ref Track track = ref a.Tracks[t];
+            if (track.State is TrackState.Visible or TrackState.Lost && track.Distance < reach)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Beyond this, metres, bursts are a few rounds with time to re-aim between.</summary>

@@ -26,6 +26,8 @@ internal enum Goal : byte
     Camp,
     /// <summary>Playing an objective it stands at or works (see World.Objectives.cs): attacking, defending, guarding a teammate at work.</summary>
     Objective,
+    /// <summary>Pinned down by fire it cannot answer: out of the shooter's line of sight until it settles (see World.Suppression.cs).</summary>
+    Cover,
 }
 
 /// <summary>What a player is in the match for (see World.Objectives.cs).</summary>
@@ -186,6 +188,21 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public float GlanceOffset;
     public double GlanceUntil, NextGlanceAt;
 
+    /// <summary>Just killed someone: stands a short, persona-scaled beat before moving on (World.Skills.cs).</summary>
+    public double PostKillUntil;
+
+    // Being shot at (World.Suppression.cs).
+    /// <summary>How rattled it is by fire, 0 to 10; drains with time.</summary>
+    public float Suppression;
+    public double SuppressionAt;
+    /// <summary>Where it believes the fire came from, and when it turns to look there.</summary>
+    public Vector3 ThreatPoint;
+    public double ThreatLookFrom, ThreatLookUntil;
+    /// <summary>Taking cover: the spot out of the shooter's sight, and how long it stays.</summary>
+    public bool HasCover;
+    public Vector3 CoverPoint;
+    public double CoverMinUntil, CoverUntil, CoverSearchAt;
+
     public Intent Intent;
 
     // Motor state.
@@ -223,5 +240,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         LastAttacker = 0;
         Interacting = false;
         HasPost = false;
+        Suppression = 0;
+        ThreatLookUntil = 0;
+        HasCover = false;
+        PostKillUntil = 0;
     }
 }
