@@ -131,6 +131,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public bool AtCamp, CampStaySet;
     public double CampUntil, CampLookUntil, CampCooldownUntil, CampAvoidUntil;
     public float CampWatch, CampLook;
+    /// <summary>When the camp last saw an enemy, for the camp's patience; and whether its one re-look was spent.</summary>
+    public double CampSawAt;
+    public bool CampReLooked;
 
     // Objectives (see World.Objectives.cs).
     public Role Role;

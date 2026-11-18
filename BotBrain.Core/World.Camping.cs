@@ -242,6 +242,33 @@ public sealed partial class World
         a.CampSpot >= 0 && a.AtCamp && Vector2.DistanceSquared(position, _campPoints![a.CampSpot].Position) < 9f;
 
     /// <summary>
+    /// The direction from <paramref name="from"/> to where the team last
+    /// knows an enemy to be (its freshest contact), if it knows one. Camp
+    /// watch directions prefer this over the spot's default: a player
+    /// watches a lane something might come down, not a compass bearing.
+    /// </summary>
+    private bool ContactBearing(byte team, Vector2 from, out float yaw)
+    {
+        double freshest = 0;
+        Vector2 at = default;
+        bool found = false;
+        foreach (Contact c in _contacts)
+        {
+            if (c.Team != team || c.At <= freshest)
+                continue;
+            freshest = c.At;
+            at = c.Position;
+            found = true;
+        }
+        yaw = 0;
+        if (!found)
+            return false;
+        Vector2 to = at - from;
+        yaw = to.LengthSquared() > 1f ? MathF.Atan2(to.Y, to.X) : 0;
+        return true;
+    }
+
+    /// <summary>
     /// The camp skill: get to the spot, then stand there facing the watch
     /// direction, looking about within it and now and then over a shoulder.
     /// </summary>
@@ -274,11 +301,63 @@ public sealed partial class World
                     a.CampUntil = _now + a.Rng.Range(40f, 120f) * (0.5f + a.P.Camper);
                 }
                 a.CampLookUntil = 0;
+                a.CampSawAt = _now;
+                a.CampReLooked = false;
+                // Watch a lane, not a compass bearing: aim at where the team
+                // last knows an enemy to be, falling back to the spot's default.
+                if (ContactBearing(a.Team, spot, out float yaw))
+                    a.CampWatch = WrapAngle(yaw + a.Rng.Gaussian() * 0.2f);
             }
             else
             {
                 Travel(a, ref me, position);
                 return;
+            }
+        }
+        // Camp patience: how long a player sits somewhere that shows nothing
+        // is personality (restless players give up sooner). One re-look
+        // toward where the team last met the enemy; still nothing after
+        // that, the spot is given up and the player moves on.
+        if (a.AtCamp)
+        {
+            bool sawSomething = false;
+            for (int t = 0; t < MaxTracks; t++)
+            {
+                if (a.Tracks[t].State == TrackState.Visible)
+                {
+                    sawSomething = true;
+                    break;
+                }
+            }
+            if (sawSomething)
+            {
+                a.CampSawAt = _now;
+                a.CampReLooked = false;
+            }
+            else
+            {
+                // Restless players (low Camper) sit something out in about
+                // half a minute; the patient ones hang on for a couple of
+                // minutes before the spot is given up.
+                float patience = 20f + 45f * a.P.Camper;
+                if (_now - a.CampSawAt >= patience)
+                {
+                    if (!a.CampReLooked)
+                    {
+                        a.CampReLooked = true;
+                        a.CampSawAt = _now;
+                        if (ContactBearing(a.Team, position, out float yaw))
+                            a.CampWatch = WrapAngle(yaw + a.Rng.Gaussian() * 0.2f);
+                        else
+                            a.CampWatch = WrapAngle(a.CampWatch + a.Rng.Range(-1f, 1f));
+                        a.CampLookUntil = 0;
+                    }
+                    else
+                    {
+                        EndCamp(a);
+                        return;
+                    }
+                }
             }
         }
         if (_now >= a.CampLookUntil)
