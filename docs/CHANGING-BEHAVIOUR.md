@@ -101,9 +101,12 @@ A bot is sent the truth about everyone and this file withholds most of it.
 | Forgetting | `Perceive` | After `MemorySeconds` out of sight. At once if they die. |
 | Being shot | `OnDamage` | Knows the direction within about 15°, and guesses the distance to within ±40%. |
 | Hearing a shot | `OnShot` | One bot in four within range reacts, with an 8 m error in where it was. Bots already fighting ignore it. |
+| Being shot at (the HUD's white, yellow and red markers) | `World.Suppression.cs` (`CheckNearMisses`, `FiredAt`, `AddSuppression`), spec 14.9 | Each shot is followed along the shooter's aim; a bot it passes within 1.5 m of (near miss, yellow) or 4 m (miss, white) [guess], with no wall first, and that it did not hit, reacts: unless it already sees the shooter or is working an objective, it looks toward the fire after a reaction time for 0.8 to 1.8 s (95% of near misses, 60% of misses) and gets an alert there (bearing within about 9° or 17°). A hit (red) does the same through `OnDamage`. Every one adds to a suppression level (CAEn: 4 a shot, less the wider the miss, times 1.5 − `Nerve`; top 10, drains 2 a second); from 4 up the chance of being pinned is the level / 10. Pinned, it runs to the nearest spot within 6.5 m out of the shooter's sight (goal `Cover`) and stays 1 to 2.5 s and until the level is down to 1 (at most 6 s; an enemy within 10 m ends it). Against a shooter it cannot see, 26 to 68% of pinned bots take cover (the timid more); against one it can, `(1 − Aggression)` × 0.25, or × 0.8 when below half health. While fighting, each shot past knocks its aim belief off by up to one `AimBias`. A camper near-missed by someone it cannot see leaves its spot. |
 | Hearing distant gunfire | `HearFarGunfire` in `World.Roaming.cs`, `FarHearRange` | Out to 160 m, each bot at most every 2 s, if it is not fighting, investigating or hunting. Error 3 m + 8% of the distance. Goes to it with chance `Rush` / 2. |
 | What the team knows | `AddContact` in `World.Roaming.cs` | Every enemy a bot sees, every alert (hit or heard) and every teammate's killer becomes a contact for the bot's team: a place, fading over 25 s, forgotten after 60 s, at most 48. Contacts within 15 m merge. Shared by the whole team, standing in for callouts and the kill feed. |
 | How often it looks | `World.Tick` | Every 3rd tick at full effort, every 6th otherwise. |
+
+Note for every body: a shot event is read with the shooter's aim from the frame before (events come in before the frame), about 33 ms old.
 
 ### 2.3 What a bot decides to do: `World.Decision.cs`
 
@@ -112,7 +115,13 @@ something changes. It picks one goal:
 
 1. **Fight** if any enemy is visible. The nearest one, except that the
    current target counts as 40% closer than it is, so the bot does not
-   switch on small differences.
+   switch on small differences. Since 2026-11-18 (cycle 02) a fight, once
+   begun, holds for 2 + 2.5 × `Aggression` s of commitment: the same
+   target blinking out of sight for a moment does not end the fight, and
+   during the hold the bot keeps its feet moving rather than freezing —
+   ping-ponging Engage↔Investigate every second read as a state
+   machine, not a player (median Engage episode 0.8 → 1.7 s, flips
+   218 → 31 in the baseline match).
 2. Otherwise compare **chasing** a remembered enemy, **hunting**, and
    **the objective**:
    - chase = (0.35 + 0.5 × `Aggression`) × how fresh the memory is;
@@ -213,7 +222,7 @@ the squad's point; each bot picks its own when it arrives
 | | Sidestepping | A new choice every 0.4 to 1.4 s: left, right, or stand, by `StrafeHabit`. |
 | | Range | Closes in when beyond `PreferredRange`; backs off inside 6 m. |
 | | Lost sight | Keeps aiming where they were until the next decision. |
-| `Travel` | Speed | Always sprints, except within 30 m of a spot it is investigating. |
+| `Travel` | Speed | Sprint is a choice, not the default (cycle 02): a bot jogs when it has a believed enemy within ~45 m, a team contact within ~30 m, any suppression level on it, or is on a camp approach; and it pauses 0.5–1.6 s now and then at roam points to look. Always sprinting (the old rule) left the match 60% full-sprint with no middle band of rest. |
 | | Eyes | Looks where it is going, with a glance aside (about ±35° × `ScanHabit`) lasting 0.4 to 1.0 s every few seconds. Smaller while sprinting. |
 | | Route | Steering point refreshed every 0.25 s. |
 | | Following a route search (investigate, hunt) | Skips ahead to the furthest of the next three waypoints it can walk straight to. If the next waypoint is out of sight (it cut the corner it just rounded), it goes back to that corner; if that is out of sight too, it searches again from where it stands. |
@@ -223,7 +232,8 @@ the squad's point; each bot picks its own when it arrives
 | | Guarding a worker | A post 3 to 10 m out (`GuardInner`, `GuardOuter`). |
 | | Defending | A post 6 m to 10 + 12 × `Aggression` m out, facing where the team last met the enemy within 90 m, else the enemy's spawns (`ThreatYaw`); a new post every 6 to 18 s; one in a straight, clear walk from the objective. Further off than the post + 10 m: travel back. |
 | `LookAround` | Scanning | Turns to a new direction every 1 to 3 s (faster with `ScanHabit`). |
-| `RunSkill` | Reloading | Tops up below 18 rounds when not fighting; reloads when empty in a fight. |
+| `RunSkill` | Reloading | Tops up below a persona- and situation-varying threshold (a calm bot waits for a nearly empty mag; an uneasy one, near believed enemies, tops up early) — cycle 02. Never at a full sprint: a bot jogs or stops to reload (reloading while sprinting was a visible impossibility, 16 of 115 reloads). Reloads when empty in a fight. |
+| | After a kill | A persona-scaled beat (cycle 02): a moment with the body — reload if low, look around, then move. Killers used to sprint off at the next target instantly; now the killer's next 3 s read 42% still (was 18%) and 12% sprinting. |
 
 ### 2.5 The hands: `RunMotor` in `World.Skills.cs`
 
