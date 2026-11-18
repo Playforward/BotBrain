@@ -74,10 +74,22 @@ drawn independently, so a skilled player can still be passive or wander off.
 | `TriggerFloor` | 0.012 − 0.002 × skill rad, ±0.002, kept within 0.006 to 0.018 | It fires once the crosshair is this close, even if the target is smaller than that (people do not wait for a perfect line-up far away). |
 | `HoldFireRange` | 55 to 110 m | Beyond this it does not open fire (it closes in) unless camping or shot at in the last 4 s. |
 | `Rotate` | 0.3 to 0.7 | Objective modes: when the objective it plays is lost (or won), the chance it goes to the team's other objective of its kind rather than the nearest one it has any business at (2.3). |
+| `LaneSigma` | 0.6 to 1.1 | Cycle 03: how widely a bot spreads its route choices between the near-best lanes — its lane *habits*. With `RouteTilt` this is the "90% predictable in destination, noisy in execution" half: the same bot keeps a few favourite ways, but not the same one every life. |
+| `RouteTilt` | 0.05 to 0.95 | Cycle 03: 0 prefers the shortest route, 1 the least-turns route (real walkers: only 13–34% take the true shortest, 46% prefer fewer turns). Weighted into roam-point and hunt choice. |
+| `HuntScatter` | 2 to 10 m | Cycle 03: per-bot jitter on a hunt's destination, so hunts do not all converge on one cell (was: top 3 cells took 43% of all hunts). |
+| `CampSector` | 0.4 to 1 | Cycle 03: how widely a camper spreads over vantage sectors (was: 6 of 12 windows used, all central). |
+| `SpeedMult` | lognormal, clamped 0.8 to 1 | Cycle 03: a per-bot pace multiplier on its travel speed — fastest:slowest about 1.4:1 (the research's 2:1 needs body-side speeds the sandbox does not have yet). |
+| `PassingSide` | +1 (65%), −1 (21%), 0 (14%) | Cycle 03: the bot's fixed preferred side when meeting a teammate head-on (people: ~70/30 right/left). |
+| `RepathTau` | 0.25 to 0.8 s | Cycle 03: how long the bot's steering lags its plan — desynchronizes co-traveling bots. |
+| `HeadingNoise` | lognormal, clamped 0.005 to 0.3 | Cycle 03: per-bot amplitude of heading perturbation while traveling (heavy-tailed across the population — one shared amplitude was a detectable signature). |
+| `Wander` | lognormal, clamped 0.05 to 0.6 | Cycle 03: per-bot lateral wander off the plan line (local zig-zag while the net route stays efficient). |
 
 `Grudge`, `Rush`, `Flank`, `FrontLine`, `SpotDistance`, `Camper`, `AimBias`, `TriggerFloor`, `HoldFireRange` and `Rotate` come from a second random stream
 (`style` in `Persona.Generate`), so adding them did not change any older
-trait for a given seed.
+trait for a given seed. `Nerve` (spec 14.9) and the cycle-03 movement
+traits above were appended after them for the same reason. Per-life noise
+(spawn dawdle, first-roam lane pick, wander phase) comes from a third
+stream, `LifeRng`, so it never shifts a persona's older draws either.
 
 Bot names come from the two word lists at the top of the same file.
 
@@ -222,7 +234,9 @@ the squad's point; each bot picks its own when it arrives
 | | Sidestepping | A new choice every 0.4 to 1.4 s: left, right, or stand, by `StrafeHabit`. |
 | | Range | Closes in when beyond `PreferredRange`; backs off inside 6 m. |
 | | Lost sight | Keeps aiming where they were until the next decision. |
-| `Travel` | Speed | Sprint is a choice, not the default (cycle 02): a bot jogs when it has a believed enemy within ~45 m, a team contact within ~30 m, any suppression level on it, or is on a camp approach; and it pauses 0.5–1.6 s now and then at roam points to look. Always sprinting (the old rule) left the match 60% full-sprint with no middle band of rest. |
+| `Travel` | Speed | Sprint is a choice, not the default (cycle 02): a bot jogs when it has a believed enemy within ~45 m, a team contact within ~30 m, any suppression level on it, or is on a camp approach; and it pauses 0.5–1.6 s now and then at roam points to look. Always sprinting (the old rule) left the match 60% full-sprint with no middle band of rest. Cycle 03 adds the per-bot texture: its `SpeedMult` pace, `HeadingNoise` and `Wander` perturb the line (local zig-zag, net efficiency), the steering lags the plan by `RepathTau`, pauses are heavy-tailed (a long move earns a longer rest — the bot-detection signature), teammates passing head-on split by `PassingSide`, and a soft spacing term keeps co-travelers 5–15 m apart instead of one clump. |
+| | Spawn exit | Cycle 03: most bots leave within 0.03–0.25 s of being able (MAG's spawn-out contract), but about 15% dawdle 4–16 s — a heavy tail, like people checking a loadout or hesitating. Ends at first sight, first shot, or being shot at. Exit times used to be one wave (all lives within 1.7–5 s). |
+| | Hunt arrival | Cycle 03: a hunt's destination is scattered by `HuntScatter`, and on arrival the bot does an area-restricted search — tight turns (mean ~65°) around the spot for a few seconds, then a long straight leg elsewhere (after finding a resource, human turning jumps 19.9°→65.5°). Hunts no longer lock onto one cell (top-3-cell share 43% → ~30%). |
 | | Eyes | Looks where it is going, with a glance aside (about ±35° × `ScanHabit`) lasting 0.4 to 1.0 s every few seconds. Smaller while sprinting. |
 | | Route | Steering point refreshed every 0.25 s. |
 | | Following a route search (investigate, hunt) | Skips ahead to the furthest of the next three waypoints it can walk straight to. If the next waypoint is out of sight (it cut the corner it just rounded), it goes back to that corner; if that is out of sight too, it searches again from where it stands. |
