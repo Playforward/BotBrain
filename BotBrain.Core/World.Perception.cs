@@ -54,6 +54,8 @@ public sealed partial class World
                 float offCentre = MathF.Acos(Math.Clamp(cos, -1f, 1f));
                 float delay = a.Rng.LogNormal(a.P.Reaction, 0.3f) * NoticeDifficulty(a, index, distance, offCentre);
                 a.Tracks[slot] = new Track { State = TrackState.Noticing, Entity = other.Id, NoticeAt = _now + delay };
+                // Spotted something: the getting-ready beat is over (cycle 03 item 1).
+                a.SpawnReadyUntil = 0;
             }
             ref Track track = ref a.Tracks[slot];
             track.Touched = true;

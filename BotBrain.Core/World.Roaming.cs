@@ -173,11 +173,26 @@ public sealed partial class World
     }
 
     /// <summary>
+    /// A per-life execution-noise multiplier for one roam point: the same
+    /// draw every time within the life, different across lives and points,
+    /// so two lives of the same bot leave the spawn on different bearings
+    /// (cycle 03 item 1).
+    /// </summary>
+    private static float LifeLaneNoise(ulong seed, int point, float sigma)
+    {
+        Rng r = new(seed ^ (ulong)(point + 1) * 0x9E3779B97F4A7C15UL);
+        return MathF.Exp(sigma * r.Gaussian());
+    }
+
+    /// <summary>
     /// A roam point drawn by weight: on the way between the two sides, near the
     /// chosen front line, and above all near where the team last met the enemy.
     /// Points it cannot walk to, is standing at, or has just left are skipped.
+    /// A per-life noise seed scales each point's weight (a life leans to its
+    /// own lanes); 0 seed means no noise (the squad's own draws).
     /// </summary>
-    private int ChooseRoamPoint(byte team, float frontLine, ref Rng rng, Vector3? from, int exclude)
+    private int ChooseRoamPoint(byte team, float frontLine, ref Rng rng, Vector3? from, int exclude,
+        ulong noiseSeed = 0, float noiseSigma = 0)
     {
         int n = _roamPoints.Length;
         Span<float> weight = n <= 128 ? stackalloc float[n] : new float[n];
@@ -194,6 +209,8 @@ public sealed partial class World
                     continue;
             }
             weight[i] = RoamScore(team, i, frontLine);
+            if (noiseSigma > 0)
+                weight[i] *= LifeLaneNoise(noiseSeed, i, noiseSigma);
             total += weight[i];
         }
         if (total <= 0)
@@ -225,7 +242,14 @@ public sealed partial class World
                 pick = squad.RoamTarget;
         }
         if (pick < 0)
-            pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.Rng, feet, previous);
+        {
+            // The first own pick of a life carries the life's execution noise,
+            // so the exit bearing fans out (cycle 03 item 1).
+            bool lifeNoise = a.FirstRoamOfLife;
+            pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.Rng, feet, previous,
+                lifeNoise ? a.LifeNoiseSeed : 0, lifeNoise ? a.LifeNoiseSigma : 0f);
+        }
+        a.FirstRoamOfLife = false;
         if (pick < 0)
             pick = a.Rng.NextInt(_roamPoints.Length);
         a.RoamTarget = pick;
@@ -468,6 +492,19 @@ public sealed partial class World
 
     private void OnAgentSpawned(Agent a)
     {
+        // Getting ready (cycle 03 item 1): most players move out almost at
+        // once; a few dawdle — check the loadout, look about — on a
+        // heavy-tailed draw, not a uniform wait. The beat holds back only
+        // self-chosen wandering (Decide): a fight, a chase, a hunt, an
+        // objective or a camp is not kept waiting.
+        a.SpawnReadyUntil = a.LifeRng.NextFloat() < 0.78f
+            ? _now + a.LifeRng.Range(0.2f, 2.5f)
+            : _now + Math.Clamp(a.LifeRng.LogNormal(8f, 0.35f), 4f, 16f);
+        // This life's execution noise on the first roam choice: a strong
+        // lean, so two lives of the same bot leave on different bearings.
+        a.LifeNoiseSeed = a.LifeRng.NextU64();
+        a.LifeNoiseSigma = a.LifeRng.Range(0.9f, 1.8f);
+        a.FirstRoamOfLife = true;
         if (!a.RevengePending)
         {
             ConsiderCamping(a, PositionOf(a.EntityIndex));

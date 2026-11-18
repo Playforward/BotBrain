@@ -11,6 +11,10 @@ public sealed partial class World
         ref EntityRecord me = ref _entities[a.EntityIndex];
         Vector2 position = new(me.X, me.Y);
         a.Intent = default;
+        // The getting-ready beat ends at once at fire: nobody keeps fiddling
+        // with the loadout while shot at (cycle 03 item 1).
+        if (_now < a.SpawnReadyUntil && a.ThreatLookUntil > _now)
+            a.SpawnReadyUntil = 0;
         if (a.Goal != Goal.Objective)
             a.Interacting = false;
         switch (a.Goal)

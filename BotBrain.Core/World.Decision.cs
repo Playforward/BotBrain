@@ -244,6 +244,7 @@ public sealed partial class World
         if (visible >= 0)
         {
             AddContact(a.Team, a.Tracks[visible].Position);
+            a.SpawnReadyUntil = 0; // nobody keeps fiddling with the loadout in a fight
             a.Goal = Goal.Engage;
             a.TargetTrack = visible;
             a.TargetEntity = a.Tracks[visible].Entity;
@@ -360,6 +361,15 @@ public sealed partial class World
 
         if (roam)
         {
+            // Getting ready after a spawn (cycle 03 item 1): a dawdling
+            // player stands before wandering off. Somewhere to be — a fight
+            // (above), a chase, a hunt, a camp or an objective — is not kept
+            // waiting by the beat.
+            if (_now < a.SpawnReadyUntil)
+            {
+                a.Goal = Goal.None;
+                return;
+            }
             if (a.RoamTarget < 0 || a.Goal != Goal.Roam)
                 PickRoamTarget(a, position, own: false);
             a.Goal = Goal.Roam;

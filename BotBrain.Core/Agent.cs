@@ -96,6 +96,12 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public readonly byte Team = team;
     public readonly Persona P = persona;
     public Rng Rng = new(persona.Seed ^ 0xA5A5A5A5UL);
+    /// <summary>
+    /// A second stream for per-life draws added later (the spawn beat, life
+    /// noise), so the ones on <see cref="Rng"/> keep their values for a seed —
+    /// the same rule Persona.Generate's style stream follows.
+    /// </summary>
+    public readonly Rng LifeRng = new(persona.Seed ^ 0x5EED1A7EUL);
     public int Squad;
 
     // Body state, from OBSERVE.
@@ -192,6 +198,16 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double PostKillUntil;
     /// <summary>A short pause on a quiet way to look over a corner or vantage (Travel, Roam only).</summary>
     public double RoamPauseUntil;
+
+    // Getting ready after a spawn (cycle 03 item 1, World.Roaming.cs): a
+    // persona-scaled dawdle beat before moving off, and this life's
+    // execution noise for the first roam choice. The beat ends the moment
+    // anything needs the player: something spotted (Perceive), fire (the
+    // ThreatLook check in RunSkill), a fight (Decide).
+    public double SpawnReadyUntil;
+    public ulong LifeNoiseSeed;
+    public float LifeNoiseSigma;
+    public bool FirstRoamOfLife;
 
     // Being shot at (World.Suppression.cs).
     /// <summary>How rattled it is by fire, 0 to 10; drains with time.</summary>
