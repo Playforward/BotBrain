@@ -71,7 +71,8 @@ public sealed partial class World
     /// </summary>
     private float TopUpRounds(Agent a)
     {
-        bool uneasy = _now - a.LastAttackedAt < 3 || a.Suppression > 2 || BelievedEnemyNear(a, 50f, fresh: 2f);
+        bool uneasy = _now - a.LastAttackedAt < 3 || a.Suppression > 2
+            || BelievedEnemyNear(a, PositionOf(a.EntityIndex), 50f, 2f);
         return uneasy ? 8f : 10f + 16f * a.P.Aggression;
     }
 
@@ -80,13 +81,17 @@ public sealed partial class World
     /// remembered from no longer ago than <paramref name="fresh"/> seconds
     /// (a memory from ten seconds back does not stop a player topping up).
     /// </summary>
-    private bool BelievedEnemyNear(Agent a, float reach, float fresh)
+    private bool BelievedEnemyNear(Agent a, Vector2 position, float reach, float fresh)
     {
         for (int t = 0; t < MaxTracks; t++)
         {
             ref Track track = ref a.Tracks[t];
-            if (track.State is TrackState.Visible or TrackState.Lost && track.Distance < reach
-                && (track.State == TrackState.Visible || _now - track.SeenAt < fresh))
+            if (track.State is not (TrackState.Visible or TrackState.Lost))
+                continue;
+            if (track.State == TrackState.Lost && _now - track.SeenAt >= fresh)
+                continue;
+            // Distances from where they are believed to be, not the stale last-sight range.
+            if (Vector2.DistanceSquared(track.Position, position) < reach * reach)
                 return true;
         }
         return false;
@@ -269,10 +274,27 @@ public sealed partial class World
         if (length < 0.05f)
             return;
         Vector2 direction = to / length;
-        CheckStuck(a, position, ref direction);
-        a.Intent.Move = direction;
-        a.Intent.Speed = 1;
-        a.Intent.Sprint = closingOn is not { } end || Vector2.DistanceSquared(position, end) > 30f * 30f;
+        // Sprint is a choice, not the default (cycle 02): near a believed
+        // enemy, near where the team lately met one, while rattled, or walking
+        // in to a camp spot, a player is careful — jog. Also a short pause now
+        // and then on a quiet way, to look a corner or vantage over.
+        bool pausing = a.Goal == Goal.Roam && _now < a.RoamPauseUntil;
+        if (pausing)
+        {
+            // Standing to look is not being stuck.
+            a.StuckReference = position;
+            a.StuckCheckAt = _now + 1;
+        }
+        else
+            CheckStuck(a, position, ref direction);
+        a.Intent.Move = pausing ? default : direction;
+        a.Intent.Speed = pausing ? 0 : 1;
+        bool careful = a.Suppression > 0
+            || BelievedEnemyNear(a, position, 45f, a.P.MemorySeconds)
+            || ContactNear(a.Team, position, 30f)
+            || a.Goal == Goal.Camp;
+        a.Intent.Sprint = !careful && !pausing
+            && (closingOn is not { } end || Vector2.DistanceSquared(position, end) > 30f * 30f);
 
         // Eyes: mostly where the feet are going, with the odd glance to the side.
         if (_now >= a.NextGlanceAt)
@@ -280,6 +302,8 @@ public sealed partial class World
             a.GlanceOffset = a.Rng.Gaussian() * 0.6f * a.P.ScanHabit * (a.Intent.Sprint ? 0.3f : 1f);
             a.GlanceUntil = _now + a.Rng.Range(0.4f, 1.0f);
             a.NextGlanceAt = a.GlanceUntil + a.Rng.Range(1.5f, 5f) / (0.5f + a.P.ScanHabit);
+            if (a.Goal == Goal.Roam && a.Rng.NextFloat() < 0.1f + 0.15f * a.P.ScanHabit)
+                a.RoamPauseUntil = _now + a.Rng.Range(0.5f, 1.6f);
         }
         a.Intent.HasLook = true;
         if (closingOn is { } spot && Vector2.DistanceSquared(position, spot) < 20f * 20f)

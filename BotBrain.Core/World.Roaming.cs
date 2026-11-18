@@ -147,6 +147,23 @@ public sealed partial class World
         return MathF.Min(heat, 2f);
     }
 
+    /// <summary>
+    /// Whether the team believes an enemy has lately been near a place:
+    /// a fresh contact within reach, metres. Players are careful where the
+    /// fight has lately been (World.Skills.cs Travel jogs there, not sprints).
+    /// </summary>
+    private bool ContactNear(byte team, Vector2 position, float reach)
+    {
+        foreach (Contact c in _contacts)
+        {
+            if (c.Team != team || _now - c.At > ContactFade)
+                continue;
+            if (Vector2.DistanceSquared(c.Position, position) < reach * reach)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>How much a team member who likes the given front line wants to roam to a point.</summary>
     private float RoamScore(byte team, int point, float frontLine)
     {

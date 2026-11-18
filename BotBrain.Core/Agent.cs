@@ -190,6 +190,8 @@ internal sealed class Agent(int slot, byte team, Persona persona)
 
     /// <summary>Just killed someone: stands a short, persona-scaled beat before moving on (World.Skills.cs).</summary>
     public double PostKillUntil;
+    /// <summary>A short pause on a quiet way to look over a corner or vantage (Travel, Roam only).</summary>
+    public double RoamPauseUntil;
 
     // Being shot at (World.Suppression.cs).
     /// <summary>How rattled it is by fire, 0 to 10; drains with time.</summary>
