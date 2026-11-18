@@ -135,6 +135,50 @@ public sealed class Persona
     /// </summary>
     public float Rotate { get; private init; }
 
+    /// <summary>
+    /// How well it keeps its head under fire, 0 to 1: near misses rattle a
+    /// low-nerve player up to about twice as much as a high-nerve one
+    /// (World.Suppression.cs). Bolder players tend to have more [guess].
+    /// </summary>
+    public float Nerve { get; private init; }
+
+    /// <summary>
+    /// How strongly its roam choices lean to this bot's own lanes, the sigma
+    /// of a lognormal multiplier per roam point, stable for the bot's whole
+    /// life in the match (cycle 03 item 2).
+    /// </summary>
+    public float LaneSigma { get; private init; }
+
+    /// <summary>
+    /// 0 picks the shortest way when roam points compete, 1 the way with the
+    /// fewest turns (46% of real walkers prefer fewer turns; cycle 03 item 2).
+    /// </summary>
+    public float RouteTilt { get; private init; }
+
+    /// <summary>
+    /// How far off, metres (one sigma, each way), its hunt destinations
+    /// scatter from the guessed place — not everyone to the same cell
+    /// (cycle 03 item 2).
+    /// </summary>
+    public float HuntScatter { get; private init; }
+
+    /// <summary>
+    /// How strongly its camp spot choice leans to this bot's own windows, the
+    /// sigma of a lognormal multiplier per vantage point (cycle 03 item 2).
+    /// </summary>
+    public float CampSector { get; private init; }
+
+    /// <summary>
+    /// A stable per-(seed, index) preference multiplier, lognormal around 1:
+    /// the same draw for this persona at this index for the whole match — the
+    /// habit half of per-bot lane diversity (cycle 03 item 2).
+    /// </summary>
+    public static float Affinity(ulong seed, int index, float sigma)
+    {
+        Rng r = new(seed ^ ((ulong)index + 1) * 0x9E3779B97F4A7C15UL ^ 0x2545F4914F6CDD1DUL);
+        return MathF.Exp(sigma * r.Gaussian());
+    }
+
     public static Persona Generate(ulong seed)
     {
         Rng rng = new(seed);
@@ -185,6 +229,13 @@ public sealed class Persona
             TriggerFloor = Math.Clamp(0.012f - 0.002f * skill + style.Range(-0.002f, 0.002f), 0.006f, 0.018f),
             HoldFireRange = style.Range(55f, 110f),
             Rotate = style.Range(0.3f, 0.7f),
+            // Drawn last so every trait above keeps its value for the same seed.
+            Nerve = Math.Clamp(0.25f + 0.5f * aggression + style.Range(-0.2f, 0.2f), 0.05f, 0.95f),
+            // Cycle 03 (route habits), appended after Nerve for the same reason.
+            LaneSigma = style.Range(0.6f, 1.1f),
+            RouteTilt = Math.Clamp(style.Range(-0.2f, 1.2f), 0.05f, 0.95f),
+            HuntScatter = style.Range(2f, 10f),
+            CampSector = style.Range(0.4f, 1f),
         };
     }
 }

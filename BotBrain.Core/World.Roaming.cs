@@ -188,11 +188,14 @@ public sealed partial class World
     /// A roam point drawn by weight: on the way between the two sides, near the
     /// chosen front line, and above all near where the team last met the enemy.
     /// Points it cannot walk to, is standing at, or has just left are skipped.
-    /// A per-life noise seed scales each point's weight (a life leans to its
-    /// own lanes); 0 seed means no noise (the squad's own draws).
+    /// A bot's own draw adds (a) a persistent per-point lane bias (the habit
+    /// half of lane diversity), (b) a per-life noise multiplier (the execution
+    /// half), and (c) a shortest-vs-least-turns tilt when it picks for itself.
+    /// Zero seed/sigma means none of that (the squad's own draws).
     /// </summary>
     private int ChooseRoamPoint(byte team, float frontLine, ref Rng rng, Vector3? from, int exclude,
-        ulong noiseSeed = 0, float noiseSigma = 0)
+        ulong noiseSeed = 0, float noiseSigma = 0, ulong personaSeed = 0, float laneSigma = 0,
+        Vector2? heading = null, float tilt = 0)
     {
         int n = _roamPoints.Length;
         Span<float> weight = n <= 128 ? stackalloc float[n] : new float[n];
@@ -202,15 +205,36 @@ public sealed partial class World
             weight[i] = 0;
             if (i == exclude)
                 continue;
+            float flowDistance = float.PositiveInfinity;
             if (from is { } position)
             {
-                float distance = _roamFlow![i].DistanceFrom(position);
-                if (float.IsInfinity(distance) || distance <= 12f)
+                flowDistance = _roamFlow![i].DistanceFrom(position);
+                if (float.IsInfinity(flowDistance) || flowDistance <= 12f)
                     continue;
             }
             weight[i] = RoamScore(team, i, frontLine);
-            if (noiseSigma > 0)
-                weight[i] *= LifeLaneNoise(noiseSeed, i, noiseSigma);
+            // Lane habits apply only to points that are genuinely on a way
+            // between the sides: the empty rim stays empty (the owner's rule)
+            // however much a bot fancies it.
+            if ((laneSigma > 0 || noiseSigma > 0) && LayoutFor(team).Route[i] >= 0.1f)
+            {
+                if (laneSigma > 0)
+                    weight[i] *= Persona.Affinity(personaSeed, i, laneSigma);
+                if (noiseSigma > 0)
+                    weight[i] *= LifeLaneNoise(noiseSeed, i, noiseSigma);
+            }
+            if (heading is { } hd)
+            {
+                // Shortest-tilt bots prefer what is near; least-turns bots
+                // prefer what lies ahead of where they already face.
+                Vector2 fromFlat = new(from!.Value.X, from!.Value.Y);
+                Vector2 to = _roamPoints[i].Position - fromFlat;
+                float forward = to.LengthSquared() > 1f
+                    ? Vector2.Dot(to / to.Length(), hd) : 0f;
+                float byDistance = MathF.Exp(-flowDistance / 70f);
+                float byTurns = 0.3f + 0.7f * MathF.Max(0f, forward);
+                weight[i] *= (1f - tilt) * byDistance + tilt * byTurns;
+            }
             total += weight[i];
         }
         if (total <= 0)
@@ -243,13 +267,15 @@ public sealed partial class World
         }
         if (pick < 0)
         {
-            // The first own pick of a life carries the life's execution noise,
-            // so the exit bearing fans out (cycle 03 item 1).
-            bool lifeNoise = a.FirstRoamOfLife;
+            // This bot's own habits: persistent lane weights, this life's
+            // execution noise, and its shortest-vs-least-turns tilt
+            // (cycle 03 item 2).
+            Vector2 heading = a.EntityIndex >= 0
+                ? new Vector2(MathF.Cos(_entities[a.EntityIndex].Yaw), MathF.Sin(_entities[a.EntityIndex].Yaw))
+                : Vector2.UnitX;
             pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.Rng, feet, previous,
-                lifeNoise ? a.LifeNoiseSeed : 0, lifeNoise ? a.LifeNoiseSigma : 0f);
+                a.LifeNoiseSeed, a.LifeNoiseSigma, a.P.Seed, a.P.LaneSigma, heading, a.P.RouteTilt);
         }
-        a.FirstRoamOfLife = false;
         if (pick < 0)
             pick = a.Rng.NextInt(_roamPoints.Length);
         a.RoamTarget = pick;
@@ -309,6 +335,9 @@ public sealed partial class World
         if (a.EntityIndex < 0 || !EnsureRoamFields())
             return;
         Vector2 position = PositionOf(a.EntityIndex);
+        // Per-bot destination scatter (cycle 03 item 2): two players going to
+        // the same sound do not arrive at the same metre.
+        target += new Vector2(a.LifeRng.Gaussian(), a.LifeRng.Gaussian()) * a.P.HuntScatter;
         if (!_map.SnapToFloor(new Vector3(target, targetZ), out Vector3 floor))
             return;
         target = Flat(floor);
@@ -318,6 +347,7 @@ public sealed partial class World
         a.HuntStarted = _now;
         a.HuntUntil = _now + seconds;
         a.HuntFlow = null;
+        a.HuntArsUntil = 0;
         a.Path.Clear();
         a.HasSteer = false;
         a.StuckRun = 0;
@@ -380,17 +410,46 @@ public sealed partial class World
     /// <summary>
     /// The next point to walk at on a hunt. Far legs follow the route field of
     /// the roam point nearest the leg's end; the last stretch is a route
-    /// search. Returns false when the hunt is over (arrived, or no way there).
+    /// search. On arrival (cycle 03 item 2) an area-restricted search runs
+    /// first: a few seconds of tight turns round the place (mean turn about
+    /// 65°, Brown 2013) before the hunt lets go. Returns false when the hunt
+    /// is over.
     /// </summary>
     private bool HuntSteer(Agent a, Vector2 position)
     {
+        // The search is done: the hunt is over, roaming picks the next long leg.
+        if (a.HuntArsUntil > 0 && _now >= a.HuntArsUntil)
+        {
+            a.Hunt = HuntReason.None;
+            return false;
+        }
+        // In the search: steer to the current tight-turn waypoint.
+        if (a.HuntArsUntil > _now)
+        {
+            if (Vector2.DistanceSquared(position, a.ArsPoint) < 9f || _now >= a.ArsNextAt)
+            {
+                DrawArsPoint(a, position);
+                a.HasSteer = false;
+            }
+            a.Steer = a.ArsPoint;
+            return true;
+        }
         Vector2 leg = a.HasHuntVia ? a.HuntVia : a.HuntPoint;
         float legZ = a.HasHuntVia ? a.HuntViaZ : a.HuntZ;
         if (Vector2.DistanceSquared(position, leg) < 9f)
         {
             if (!a.HasHuntVia)
             {
-                // Got there and nobody is here. Let it go.
+                // Got there and nobody is here: look round the place first
+                // (a player searches the area, it does not stand on the spot).
+                if (_now < a.HuntUntil - 3 && a.LifeRng.NextFloat() < 0.85f
+                    && DrawArsPoint(a, position))
+                {
+                    a.HuntArsUntil = _now + a.LifeRng.Range(1.5f, 3.5f);
+                    a.HasSteer = false;
+                    return true;
+                }
+                // Let it go.
                 a.Hunt = HuntReason.None;
                 return false;
             }
@@ -404,6 +463,32 @@ public sealed partial class World
         if (RouteTo(a, position, leg, legZ))
             return true;
         a.Hunt = HuntReason.None;
+        return false;
+    }
+
+    /// <summary>
+    /// One tight-turn waypoint of the area-restricted search: 8 to 18 m out at
+    /// 30° to 100° off the way it was heading, on standable ground. Returns
+    /// false when four tries found nothing walkable.
+    /// </summary>
+    private bool DrawArsPoint(Agent a, Vector2 position)
+    {
+        Vector2 ahead = a.Steer - position;
+        float heading = ahead.LengthSquared() > 1f
+            ? MathF.Atan2(ahead.Y, ahead.X)
+            : _entities[a.EntityIndex].Yaw;
+        float z = _entities[a.EntityIndex].Z;
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            float turn = a.LifeRng.Range(0.5f, 1.7f) * (a.LifeRng.NextFloat() < 0.5f ? -1f : 1f);
+            float angle = heading + turn;
+            Vector2 candidate = position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * a.LifeRng.Range(8f, 18f);
+            if (!_map.Standable(new Vector3(candidate, z)))
+                continue;
+            a.ArsPoint = candidate;
+            a.ArsNextAt = _now + a.LifeRng.Range(0.7f, 1.4f);
+            return true;
+        }
         return false;
     }
 
@@ -500,11 +585,10 @@ public sealed partial class World
         a.SpawnReadyUntil = a.LifeRng.NextFloat() < 0.78f
             ? _now + a.LifeRng.Range(0.2f, 2.5f)
             : _now + Math.Clamp(a.LifeRng.LogNormal(8f, 0.35f), 4f, 16f);
-        // This life's execution noise on the first roam choice: a strong
-        // lean, so two lives of the same bot leave on different bearings.
+        // This life's execution noise on roam choices: a strong lean, so two
+        // lives of the same bot take different lanes.
         a.LifeNoiseSeed = a.LifeRng.NextU64();
-        a.LifeNoiseSigma = a.LifeRng.Range(0.9f, 1.8f);
-        a.FirstRoamOfLife = true;
+        a.LifeNoiseSigma = a.LifeRng.Range(0.8f, 1.5f);
         if (!a.RevengePending)
         {
             ConsiderCamping(a, PositionOf(a.EntityIndex));

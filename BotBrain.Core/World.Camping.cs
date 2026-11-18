@@ -153,6 +153,10 @@ public sealed partial class World
             float f = (front - (a.P.FrontLine - 0.15f)) / 0.25f;
             float distance = Vector2.Distance(position, at);
             weight[i] = MathF.Exp(-f * f) / (1f + distance / 80f);
+            // This bot's own windows: a stable per-spot bias, so the map's
+            // vantage points all see use instead of one third of them
+            // (cycle 03 item 2).
+            weight[i] *= Persona.Affinity(a.P.Seed, i, a.P.CampSector);
             // Interest points were not chosen for their view: at least keep to the ones on the way between the sides.
             if (_campOnInterest)
                 weight[i] *= LayoutFor(a.Team).Route[i];

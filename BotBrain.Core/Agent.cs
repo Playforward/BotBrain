@@ -201,13 +201,18 @@ internal sealed class Agent(int slot, byte team, Persona persona)
 
     // Getting ready after a spawn (cycle 03 item 1, World.Roaming.cs): a
     // persona-scaled dawdle beat before moving off, and this life's
-    // execution noise for the first roam choice. The beat ends the moment
+    // execution noise on roam choices. The beat ends the moment
     // anything needs the player: something spotted (Perceive), fire (the
     // ThreatLook check in RunSkill), a fight (Decide).
     public double SpawnReadyUntil;
     public ulong LifeNoiseSeed;
     public float LifeNoiseSigma;
-    public bool FirstRoamOfLife;
+
+    // Hunting (cycle 03 item 2, World.Roaming.cs): the area-restricted search
+    // after arriving at the place — a few seconds of tight turns before the
+    // hunt lets go.
+    public double HuntArsUntil, ArsNextAt;
+    public Vector2 ArsPoint;
 
     // Being shot at (World.Suppression.cs).
     /// <summary>How rattled it is by fire, 0 to 10; drains with time.</summary>
@@ -253,6 +258,7 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         Sent = default;
         StuckCheckAt = 0;
         Hunt = HuntReason.None;
+        HuntArsUntil = 0;
         HasHuntVia = false;
         HuntFlow = null;
         LastAttacker = 0;
