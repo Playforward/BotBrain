@@ -141,11 +141,18 @@ behind its `FrontLine` and toward nearer ones (with objectives: near the
 zone it was sent to; not before it has been sent to one). It walks there,
 then stands still, facing the direction from the spot that sees the most
 open ground 10 to 50 m out and leans toward the enemy's side (worked out
-once per team at match setup, 24 directions). It looks about within ±50°
-of that every 1.2 to 3.5 s and over its shoulder one look in twenty. It
-stays 40 to 120 s × (0.5 + `Camper`). It leaves early if it is shot by
-someone it cannot see, or killed there (that spot is then avoided for 90
-s), or stuck three times on the way. Then no new camp for 15 to 40 s.
+once per team at match setup, 24 directions) — since 2026-11-17 (cycle 01),
+though, if the team knows where an enemy was lately, the watch direction
+at arrival points at the freshest contact instead of the default bearing
+(a player watches a lane something might come down). It looks about within
+±50° of that every 1.2 to 3.5 s and over its shoulder one look in twenty.
+It stays 40 to 120 s × (0.5 + `Camper`). Camp patience (cycle 01): a bot
+whose camp has *seen* nothing for 20 + 45 × `Camper` s gets one re-look —
+the watch direction swings to the team's freshest contact, or a nudge if
+there is none — and if that also shows nothing the spot is given up and it
+moves on. It leaves early if it is shot by someone it cannot see, or
+killed there (that spot is then avoided for 90 s), or stuck three times on
+the way. Then no new camp for 15 to 40 s.
 Score in `Decide`: 0.55 + 0.35 × `Camper`, so a camper mostly stays put
 rather than chasing what it heard. Fighting from the spot it does not
 close in and sidesteps a third as often. A map with no vantage points
@@ -201,7 +208,7 @@ the squad's point; each bot picks its own when it arrives
 | Skill | Behaviour | Today |
 |---|---|---|
 | `Engage` | Where it aims | At the chest plus its held error (`AimBias` × distance). While the trigger is held the error shrinks by e every 1.5 s (`AimWalkInSeconds`); a new target, or 2 s away from this one, draws a new error. |
-| | When to fire | Crosshair within 0.45 m sideways and 0.7 m up or down of where it aims, times `TriggerSlop`, or within `TriggerFloor` if that is wider. Not beyond `HoldFireRange` unless camping or shot at in the last 4 s. |
+| | When to fire | Crosshair within 0.45 m sideways and 0.7 m up or down of where it aims, times `TriggerSlop`, or within `TriggerFloor` if that is wider. Not beyond `HoldFireRange` unless camping or shot at in the last 4 s. Since 2026-11-17 (cycle 01) also not until the target has been continuously Visible for the hands to arrive: `Reaction` × 1.5 if the bot is moving, × 1 standing, × 0.5 pre-aimed at a camp (`Track.VisibleSince`); a mid-fight re-acquisition keeps whatever sight it already banked. |
 | | Bursts | Held for 1.5 s inside 15 m. 15 to 40 m (`LongRange`): 0.8 s − 0.5 × `BurstDiscipline`, then a 0.12 to 0.35 s pause. Beyond 40 m: 0.12 to 0.37 s (2 to 4 rounds), then 0.3 to 0.7 s to re-aim. |
 | | Sidestepping | A new choice every 0.4 to 1.4 s: left, right, or stand, by `StrafeHabit`. |
 | | Range | Closes in when beyond `PreferredRange`; backs off inside 6 m. |
@@ -235,12 +242,22 @@ This is where "does it look like a thumb on a stick" is decided.
 - The trigger goes down 0.05 to 0.12 s after the bot wants to fire, and
   comes up 0.03 to 0.1 s after it wants to stop.
 
-**Known problem (2026-11-16).** A bot that spots an enemy to one side goes
-to the game's top turn rate and stays pinned there until it arrives. A
-person eases in and usually overshoots. The cause is in the first bullet:
-any error larger than top rate × `AimTimeConstant` (about 44° at 220°/s and
-0.2 s) asks for more than the top rate, so the stick sits on its stop. This
-is the first thing to tune and nothing has been changed yet.
+**Fixed 2026-11-17 (cycle 01).** A bot that spots an enemy to one side
+used to go to the game's top turn rate and stay pinned there until it
+arrived — the cause was in the first bullet: any error larger than top
+rate × `AimTimeConstant` (about 44° at 220°/s and 0.2 s) asks for more
+than the top rate, so the stick sat on its stop. Now, when the plan asks
+for the top of the range (demand above 0.95), the thumb rises over a
+couple of ticks to a persona peak (0.88 + 0.12 × `Rotate`), holds for
+0.1 + 0.1 × `Rotate` s, then eases off to a carry (0.78 + 0.05 ×
+`Rotate`) below the stop until the demand drops — nobody holds the stick
+on its stop. Ordinary pushes below the top of the range go straight where
+the plan wants them, unchanged. The pinned-at-ceiling snaps are gone
+(86 → 0 in the baseline match, per-bot max now 186–215 by `Rotate`
+instead of 222 for everyone); the *mid-band* share of time above 45°/s
+(~18%) is untouched — two attempts to slow ordinary steering broke three
+brain tests, so that half needs its own look later
+(`iteration/cycles/cycle-01/code-log.md`).
 
 ### 2.6 How much effort a bot gets: `UpdateFidelity` in `World.cs`
 
