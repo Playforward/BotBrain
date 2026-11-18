@@ -393,7 +393,36 @@ public sealed partial class World
         {
             a.LookTarget = default;
         }
-        Spring(ref a.LookStick, ref a.LookVelocity, a.LookTarget, p.ThumbSpeed, dt);
+        // Ordinary pushes go straight where the plan wants them. When the
+        // plan asks for the top of the range — the whip turn at a spotted
+        // enemy or a route bend, which is where the stick used to pin — the
+        // thumb rises to a persona peak for a moment and then carries the
+        // turn further out on the stick, easing off. Nobody holds the stick
+        // on its stop; how hard they whip and how far out they carry the
+        // long way round is personality.
+        float demand = a.LookTarget.Length();
+        const float top = 0.95f;
+        float peak = 0.88f + 0.12f * p.Rotate;
+        float carry = 0.78f + 0.05f * p.Rotate;
+        if (demand > top)
+        {
+            if (a.PushHoldUntil == 0)
+            {
+                // Whip up: a couple of ticks to the persona's peak, then carry.
+                a.PushCap = MathF.Min(peak, a.PushCap + dt / 0.06f);
+                if (a.PushCap >= peak - 0.01f)
+                    a.PushHoldUntil = _now + 0.1 + 0.1 * p.Rotate;
+            }
+            else if (_now >= a.PushHoldUntil)
+                a.PushCap = MathF.Max(carry, a.PushCap - dt / 0.1f);
+        }
+        else
+        {
+            a.PushCap = demand;
+            a.PushHoldUntil = 0;
+        }
+        Vector2 eased = a.PushCap < demand ? a.LookTarget * (a.PushCap / demand) : a.LookTarget;
+        Spring(ref a.LookStick, ref a.LookVelocity, eased, p.ThumbSpeed, dt);
         float unsteady = p.Tremor * (0.3f + a.LookStick.Length());
         Vector2 look = a.LookStick + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * unsteady;
 

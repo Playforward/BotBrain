@@ -190,6 +190,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
 
     // Motor state.
     public Vector2 LookStick, LookVelocity, LookTarget, MoveStick;
+    /// <summary>How far the thumb is currently allowed to push, for the whip-and-carry top of the range.</summary>
+    public float PushCap;
+    public double PushHoldUntil;
     public double NextPlanAt;
     public bool FireWanted, FireHeld;
     public double FireChangeAt;
@@ -207,6 +210,8 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         HasSteer = false;
         HasHoldPoint = false;
         LookStick = LookVelocity = LookTarget = MoveStick = default;
+        PushCap = 0;
+        PushHoldUntil = 0;
         FireWanted = FireHeld = false;
         BurstEnd = PauseUntil = 0;
         SentNeutral = false;
