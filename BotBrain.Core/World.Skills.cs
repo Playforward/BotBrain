@@ -66,22 +66,27 @@ public sealed partial class World
     /// <summary>
     /// The round count below which a bot not in a fight wants a top-up: by
     /// persona (bolder players top up sooner, expecting the next fight) and
-    /// situation (under recent fire, or with a believed enemy close, wait
-    /// until the magazine is really low) — not a fixed trigger.
+    /// situation (under recent fire, or with a believed enemy right there,
+    /// wait until the magazine is really low) — not a fixed trigger.
     /// </summary>
     private float TopUpRounds(Agent a)
     {
-        bool uneasy = _now - a.LastAttackedAt < 3 || a.Suppression > 2 || BelievedEnemyNear(a, 50f);
+        bool uneasy = _now - a.LastAttackedAt < 3 || a.Suppression > 2 || BelievedEnemyNear(a, 50f, fresh: 2f);
         return uneasy ? 8f : 10f + 16f * a.P.Aggression;
     }
 
-    /// <summary>Whether an enemy is believed (seen now, or remembered) within reach, metres.</summary>
-    private static bool BelievedEnemyNear(Agent a, float reach)
+    /// <summary>
+    /// Whether an enemy is believed within reach, metres: seen now, or
+    /// remembered from no longer ago than <paramref name="fresh"/> seconds
+    /// (a memory from ten seconds back does not stop a player topping up).
+    /// </summary>
+    private bool BelievedEnemyNear(Agent a, float reach, float fresh)
     {
         for (int t = 0; t < MaxTracks; t++)
         {
             ref Track track = ref a.Tracks[t];
-            if (track.State is TrackState.Visible or TrackState.Lost && track.Distance < reach)
+            if (track.State is TrackState.Visible or TrackState.Lost && track.Distance < reach
+                && (track.State == TrackState.Visible || _now - track.SeenAt < fresh))
                 return true;
         }
         return false;
@@ -102,10 +107,27 @@ public sealed partial class World
         ref Track track = ref a.Tracks[a.TargetTrack];
         if (track.State != TrackState.Visible)
         {
-            // Lost sight: keep the crosshair where they were until a new decision lands.
+            // Lost sight mid-fight: the fight holds through a blink (Decide
+            // commits) — the crosshair stays where they were last known and
+            // the feet keep fighting, but nobody shoots at a guess.
+            a.NeedsDecision = true;
             a.Intent.HasLook = true;
             a.Intent.LookPoint = new Vector3(track.Position, track.Height + ChestHeight);
-            a.NeedsDecision = true;
+            Vector2 toLast = track.Position - position;
+            float lastRange = MathF.Max(0.5f, toLast.Length());
+            Vector2 lastRight = new(toLast.Y / lastRange, -toLast.X / lastRange);
+            if (_now >= a.StrafeUntil)
+            {
+                a.StrafeDirection = a.Rng.NextFloat() > a.P.StrafeHabit ? 0 : a.Rng.NextFloat() < 0.5f ? -1 : 1;
+                a.StrafeUntil = _now + a.Rng.Range(0.4f, 1.4f);
+            }
+            if (a.StrafeDirection != 0 && !_map.OnFloor(new Vector3(position + lastRight * a.StrafeDirection * 1.2f, me.Z)))
+                a.StrafeDirection = -a.StrafeDirection;
+            if (a.StrafeDirection != 0)
+            {
+                a.Intent.Move = lastRight * a.StrafeDirection;
+                a.Intent.Speed = 1;
+            }
             return;
         }
 

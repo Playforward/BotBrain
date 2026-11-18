@@ -46,6 +46,11 @@ public sealed partial class World
         }
         _zones = [.. zones];
         SetSites(message);
+        // Which ways each side's enemies come at each objective (guards face them): long route searches,
+        // so done now, not on the first guard's tick mid-match (a 120-400 ms stall on Syr Darya).
+        foreach (byte team in _map.PointsOf(MapPointKind.Spawn).Select(p => p.Team).Distinct())
+            for (int site = 0; site < _sites.Length; site++)
+                Approaches(team, site);
         _zoneFlow = new FlowField[_zones.Length];
         for (int i = 0; i < _zones.Length; i++)
             _zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height));
@@ -209,6 +214,18 @@ public sealed partial class World
             return;
         Vector2 position = PositionOf(a.EntityIndex);
 
+        // Pinned down: nothing else until it settles, unless someone is right on top of it.
+        if (a.HasCover && StayInCover(a))
+        {
+            if (a.Goal != Goal.Cover)
+            {
+                a.HasSteer = false;
+                EndCamp(a);
+            }
+            a.Goal = Goal.Cover;
+            return;
+        }
+
         // Fight: the nearest visible enemy, sticking with the current one unless another is much closer.
         int visible = -1;
         float nearest = float.MaxValue;
@@ -231,6 +248,22 @@ public sealed partial class World
             a.TargetTrack = visible;
             a.TargetEntity = a.Tracks[visible].Entity;
             return;
+        }
+
+        // Fight commitment (cycle 02): a fight already on is not dropped at a
+        // blink. The current target flickering out of sight does not end it —
+        // the bot keeps the fight, aims where they were, and re-acquires them
+        // through the normal noticing path — for a persona-scaled window; past
+        // it they are really gone and the usual choice applies.
+        if (a.Goal == Goal.Engage && a.TargetEntity != 0)
+        {
+            int held = FindTrack(a, a.TargetEntity);
+            if (held >= 0 && a.Tracks[held].State is TrackState.Lost or TrackState.Noticing
+                && _now - a.Tracks[held].SeenAt < 2f + 2.5f * a.P.Aggression)
+            {
+                a.TargetTrack = held;
+                return;
+            }
         }
 
         int remembered = -1;
