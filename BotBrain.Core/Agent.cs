@@ -70,6 +70,8 @@ internal struct Track
     /// <summary>Height of the ground they stand on.</summary>
     public float Height;
     public double SeenAt, NoticeAt;
+    /// <summary>When the current unbroken stretch of being Visible began; firing waits on this.</summary>
+    public double VisibleSince;
     public float Distance;
     public bool Touched;
 }

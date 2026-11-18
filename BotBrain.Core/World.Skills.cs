@@ -97,9 +97,15 @@ public sealed partial class World
             && MathF.Abs(pitchError) < MathF.Max(MathF.Atan2(0.7f, distance) * a.P.TriggerSlop, a.P.TriggerFloor);
         // A camper fights from its spot: no closing in, and only the odd sidestep.
         bool camping = Camping(a, position);
+        // The hands cannot have got there yet: a person needs their reaction
+        // time of continuous sight before the first shot, longer if they were
+        // caught moving and have to settle, quicker already pre-aimed on a spot.
+        bool moving = me.Vx * me.Vx + me.Vy * me.Vy > 1f;
+        float dwell = a.P.Reaction * (camping ? 0.5f : moving ? 1.5f : 1f);
+        bool settled = _now - track.VisibleSince >= dwell;
         // Too far to bother: close in first, unless dug in or already under fire.
         bool hold = distance > a.P.HoldFireRange && !camping && _now - a.LastAttackedAt > 4;
-        bool fire = onTarget && a.Ammo > 0 && !hold;
+        bool fire = onTarget && a.Ammo > 0 && !hold && settled;
         if (fire)
         {
             // Held trigger up close, bursts further out, a few rounds at a time far away.

@@ -67,6 +67,7 @@ public sealed partial class World
             if (track.State == TrackState.Noticing && _now >= track.NoticeAt)
             {
                 track.State = TrackState.Visible;
+                track.VisibleSince = _now;
                 a.NeedsDecision = true;
                 Stats.Noticed++;
             }
