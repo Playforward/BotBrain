@@ -571,6 +571,20 @@ public class BrainTests
             World world = Run(sim, 120 * Simulation.TickHz, new BrainOptions { ForceFullFidelity = true, Seed = seed });
 
             int Count(int team, Role role) => world.Agents.Count(a => a.Team == team && a.Role == role);
+            // The owner's rule (2026-11-22): once A and B lock, every seeker
+            // joins the fight for C, so the opening seats are judged only in
+            // matches where C never opened in the 120 s.
+            if (sim.Interacts!.FinalOpenedAt >= 0)
+            {
+                Assert.Equal(0, Count(0, Role.Seeker) + Count(1, Role.Seeker));
+                claims += sim.Interacts.Claims;
+                interacts += (int)world.Stats.Interacts;
+                objectiveShare += world.Stats.GoalTicks[(int)Goal.Objective] / (float)world.Stats.GoalTicks.Sum();
+                seeds++;
+                Assert.Equal(0, world.Stats.Faults);
+                Assert.True(world.Stats.StuckEvents < 60, $"seed {seed}: {world.Stats.StuckEvents} stuck recoveries");
+                continue;
+            }
             Assert.InRange(Count(0, Role.Seeker) + Count(1, Role.Seeker), 1, 6);
             Assert.True(Count(1, Role.Defender) > Count(1, Role.Attacker), $"team 1 (owns everything): {Count(1, Role.Defender)} defenders, {Count(1, Role.Attacker)} attackers");
             Assert.True(Count(0, Role.Attacker) > Count(0, Role.Defender), $"team 0 (owns nothing): {Count(0, Role.Attacker)} attackers, {Count(0, Role.Defender)} defenders");
@@ -3653,10 +3667,12 @@ public class BrainTests
     /// B, attackers AND defenders ignore it — except when the last of A and
     /// B is almost captured (the attackers already hold the claim and it is
     /// most of the way to settling), when a few defenders may rotate back to
-    /// defend C early. Attackers never touch C before it opens.
+    /// defend C early (kept 2026-11-22: thinking ahead). Attackers never
+    /// touch C before it opens. And (2026-11-22) once A and B lock, every
+    /// player of both sides plays C, seekers included, and nobody plays A or B.
     /// </summary>
     [Fact]
-    public void Defenders_pre_defend_C_only_when_the_last_uplink_is_almost_captured()
+    public void Defenders_pre_defend_C_only_when_the_last_uplink_is_almost_captured_and_everyone_plays_it_after_the_lock()
     {
         string file = Path.Combine(Path.Combine(Path.GetTempPath(), "bb-preempt-c"), $"{Environment.ProcessId}.json");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -3719,6 +3735,46 @@ public class BrainTests
                 Assert.True(attackersAtC == 0, $"attackers were assigned locked C {attackersAtC} times (B owner {bOwner}, progress {bProgress})");
                 Assert.True(expectAtC ? seedsWithDefenderAtC >= seeds / 2 : seedsWithDefenderAtC == 0,
                     $"defenders at locked C in {seedsWithDefenderAtC} of {seeds} seeds (B owner {bOwner}, progress {bProgress})");
+            }
+
+            // After the lock: A and B taken and locked, C open. Within a few
+            // seconds every bot of both sides plays C (seekers included), and
+            // none is left on A or B. Only the clock runs (sim.Tick), not the
+            // sandbox: its own A and B were never really taken, and their
+            // events would undo the injected lock.
+            foreach (ulong seed in Enumerable.Range(41, 5).Select(i => (ulong)i))
+            {
+                Simulation sim = new(RoamingField(), seed) { Interacts = new InteractObjectives(file) };
+                for (int i = 0; i < 32; i++)
+                    sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2));
+                World world = NewMoodWorld(sim, seed);
+                ObserveFrame observe = new(); ActFrame act = new(); EventBatch events = new(); EventBatch injected = new();
+                for (int t = 0; t < 2 * Simulation.TickHz; t++)
+                {
+                    sim.Tick++;
+                    Step(sim, world, observe, act, events);
+                }
+                int seekersBefore = world.Agents.Count(a => a.Role == Role.Seeker);
+                foreach (uint id in new uint[] { 0, 1 })
+                    injected.Add(new EventRecord { Kind = EventKind.Objective, A = id, B = 0, C = (uint)ObjectiveFlags.Locked, Value = 1f });
+                world.OnEvents(injected);
+                injected.Count = 0;
+                for (int t = 0; t < 4 * Simulation.TickHz; t++)
+                {
+                    sim.Tick++;
+                    Step(sim, world, observe, act, events);
+                }
+                Assert.True(seekersBefore > 0, $"seed {seed}: no seekers to begin with");
+                foreach (Agent a in world.Agents)
+                {
+                    Assert.True(a.Role != Role.Seeker, $"seed {seed}: slot {a.Slot} still a seeker after the lock");
+                    // A bot in a fight reviews its objective when the fight
+                    // ends (Decide), and with the bodies frozen here it never
+                    // does (14 of 32 on seed 41): only the rest are held to
+                    // it. The bench measures the whole match (cycle 08).
+                    if (a.Goal != Goal.Engage)
+                        Assert.True(a.Site == 2, $"seed {seed}: slot {a.Slot} (team {a.Team}, {a.Role}, {a.Goal}) plays site {a.Site} after the lock");
+                }
             }
         }
         finally { File.Delete(file); }

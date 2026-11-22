@@ -950,6 +950,10 @@ rest the team's natural side (defending, for the team that starts with
 more objectives) gets 51 to 57%. Roles are given one bot at a time
 against whole-number targets, so the natural side always has the
 majority, and a bot that joins later takes whatever the team is short of.
+Once the objectives a chain end requires are all locked (Sabotage: A and
+B, when C opens), the seekers join in for the rest of the match (the
+owner's rule, 2026-11-22). Before that only a couple of defenders fall
+back to the chain end, as the last requirement's claim runs down.
 
 **Which objective.** What each objective is to a team (its *stance*):
 take (the other side's, settled, workable), stop (the other side's claim

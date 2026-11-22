@@ -292,17 +292,26 @@ hunts took 13–18% of the objective players' time, the defence drifted
 after the gate, avenge hunts 441 → 14, and C was claimed and undone
 mid-match again (t12-syr). Also 2026-11-19: a Calm site is nobody's
 business at all (was a 0.25 watch for the owner's side) — nobody waits
-at a chain end (C) before its requirements fall, the owner's rule —
-with one exception, the owner's (same day): when the LAST requirement's
-claim is almost captured (the attackers hold it at ≥ 0.6 [guess at the
-threshold], settling at 1.0), the chain end reads as Hold for its
-defenders, so a couple may rotate back to defend it early, like a team
-falling back as the last uplink's hack runs; attackers still never touch
-a locked chain end. The claim crossing that threshold is itself news and
-wakes the site reviews (the deepening is the moment to fall back), and
-the rotation rides the same Hold weight through the match's churn (site
-refusals, role changes) — tune the weight up after playing if the
-fallback should be harder.
+at a chain end (C) before its requirements fall, the owner's rule.
+With one exception, the owner's (same day, and kept on
+2026-11-22 as the kind of thinking ahead other modes will need): when the
+LAST requirement's claim is almost captured (the attackers hold it at
+≥ 0.6 [guess at the threshold], settling at 1.0), the chain end reads as
+Hold for its defenders, so a couple may rotate back to defend it early,
+like a team falling back as the last uplink's hack runs; attackers still
+never touch a locked chain end. The claim crossing that threshold is
+itself news and wakes the site reviews (the deepening is the moment to
+fall back), and the rotation rides the same Hold weight through the
+match's churn (site refusals, role changes) — tune the weight up after
+playing if the fallback should be harder. **2026-11-22, the owner's
+rule:** "Once A and B is locked all defenders only focus and defend C ...
+no defenders should defend A and B after the lock. The same for
+attackers on the opposite end." Once a chain end's requirements are all
+locked, every seeker on every side takes a role for good
+(`CallEveryoneToTheEnd`: the chain end's owner defends, the rest attack)
+and no new bot is made a seeker (`EndInPlay`); the locked requirements
+are `Done` for everyone, as before. Test:
+`Defenders_pre_defend_C_only_when_the_last_uplink_is_almost_captured_and_everyone_plays_it_after_the_lock`.
 Party membership is on the agent (`Agent.Party`, never the persona;
 `ResetForSpawn` clears neither it nor wolfhood), shared by the squad when
 squad assignment can fit the whole party in one eight, and in the
@@ -368,7 +377,7 @@ objectives. Each team draws a plan once a match:
 
 | Value | Today | What it does |
 |---|---|---|
-| `SeekerShareLow`, `High` | 6 to 14% of the team | Seekers: play for kills, ignore objectives (they roam and hunt as in a match with none). [guess] The owner's "a small number". Phase 1b: a slayer is preferred for the role whenever the team can still take one (they play for kills), and an overwatch, anchor or objective bot never takes it while an objective seat is open — the count of seekers is unchanged. |
+| `SeekerShareLow`, `High` | 6 to 14% of the team | Seekers: play for kills, ignore objectives (they roam and hunt as in a match with none). Until a chain end's requirements lock: then every seeker joins the play for it (the owner's rule, 2026-11-22; see the objectives part of 2.3, `CallEveryoneToTheEnd`). [guess] The owner's "a small number". Phase 1b: a slayer is preferred for the role whenever the team can still take one (they play for kills), and an overwatch, anchor or objective bot never takes it while an objective seat is open — the count of seekers is unchanged. |
 | `MajorShareLow`, `High` | 51 to 57% of the rest | The team's natural side (defending for the team that starts with more objectives). Whole-number targets keep it a majority, never level. The owner's numbers. |
 | `RoleWeight` | stop 3, guard 1.6, hold 1 (defenders), take 1 (attackers), calm 0.25 (defenders) | How much a role wants an objective in each stance. |
 | `FallbackWeight` | defenders take 1; attackers hold 1, calm 0.25 | With nothing of its own kind anywhere, the other kind's business. |

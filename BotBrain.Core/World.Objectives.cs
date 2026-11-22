@@ -210,12 +210,12 @@ public sealed partial class World
                 continue;
             bool locked = (flags & ObjectiveFlags.Locked) != 0;
             int was = s.Owner;
-            // The owner's pre-empt rule (2026-11-19): the claim on a chain
-            // requirement deepening past PreemptProgress is itself news —
-            // it is the moment a couple of defenders fall back to the chain
-            // end (NearlyOpening turns true) — so it wakes the reviews like
-            // any other change. Without this the window between a claim
-            // starting and settling passes silently.
+            // The owner's pre-empt rule (2026-11-19, kept 2026-11-22): the
+            // claim on a chain requirement deepening past PreemptProgress is
+            // itself news — it is the moment a couple of defenders fall back
+            // to the chain end (NearlyOpening turns true) — so it wakes the
+            // reviews like any other change. Without this the window between
+            // a claim starting and settling passes silently.
             bool changed = s.Owner != owner || (s.Progress >= Settled) != (progress >= Settled) || s.Locked != locked
                 || (progress >= PreemptProgress) != (s.Progress >= PreemptProgress);
             s.Owner = owner;
@@ -223,6 +223,8 @@ public sealed partial class World
             s.Locked = locked;
             if (changed)
                 SiteChanged(i);
+            if (locked)
+                CallEveryoneToTheEnd();
             // Relationship web (phase 5, World.Relations.cs): a team took the
             // objective — the bots that were playing it won together.
             if (owner != was && owner != 255)
@@ -293,7 +295,7 @@ public sealed partial class World
         // Whole-number targets for the team with this agent in it: the natural
         // side always more than half of those playing objectives, never level.
         int n = seekers + major + minor + 1;
-        int wantSeekers = (int)MathF.Round(n * plan.Seekers);
+        int wantSeekers = EndInPlay(out _) ? 0 : (int)MathF.Round(n * plan.Seekers);
         int playing = n - wantSeekers;
         int wantMajor = Math.Min(playing, Math.Max(playing / 2 + 1, (int)MathF.Round(playing * plan.Major)));
         int wantMinor = playing - wantMajor;
@@ -447,6 +449,54 @@ public sealed partial class World
                 return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// The owner's rule (2026-11-22): once a chain end's requirements have
+    /// all locked, everyone plays it. In Sabotage: after A and B lock, every
+    /// player of both sides, seekers included, plays C, and nobody plays A
+    /// or B; before the lock nobody plays C, but for the pre-empt above (a
+    /// couple of defenders falling back as the last uplink's claim runs
+    /// down), which the owner keeps as thinking ahead.
+    /// </summary>
+    private bool EndInPlay(out int end)
+    {
+        for (end = 0; end < _sites.Length; end++)
+        {
+            int[] req = _sites[end].Requires;
+            if (req.Length == 0 || _sites[end].Locked)
+                continue;
+            bool all = true;
+            foreach (int r in req)
+                all &= _sites[r].Locked;
+            if (all)
+                return true;
+        }
+        end = -1;
+        return false;
+    }
+
+    /// <summary>Once a chain end's requirements have locked, the seekers on
+    /// every side join the objective play for good: the chain end's owner
+    /// defends it, everyone else attacks it (locks never undo in a match).</summary>
+    private void CallEveryoneToTheEnd()
+    {
+        if (!EndInPlay(out int end))
+            return;
+        int owner = _sites[end].Owner;
+        foreach (Agent a in _agents)
+        {
+            if (a.Role != Role.Seeker)
+                continue;
+            Stats.Roles[(int)a.Role]--;
+            a.Role = a.Team == owner ? Role.Defender : Role.Attacker;
+            Stats.Roles[(int)a.Role]++;
+            a.Site = -1;
+            a.HasPost = false;
+            a.SiteReviewAt = _now + a.Rng.Range(0.4f, 2.5f); // as SiteChanged's HUD beat
+            a.NeedsDecision = true;
+            RecordRole(a);
+        }
     }
 
     /// <summary>
