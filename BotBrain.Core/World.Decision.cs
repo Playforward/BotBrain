@@ -80,13 +80,16 @@ public sealed partial class World
 
     private void AssignSquad(Agent agent)
     {
-        Squad? squad = null;
-        foreach (Squad s in _squads)
+        Squad? squad = PartySquadFor(agent);
+        if (squad is null)
         {
-            if (s.Team == agent.Team && s.Members.Count < 8)
+            foreach (Squad s in _squads)
             {
-                squad = s;
-                break;
+                if (s.Team == agent.Team && s.Members.Count < 8)
+                {
+                    squad = s;
+                    break;
+                }
             }
         }
         if (squad is null)
@@ -98,6 +101,54 @@ public sealed partial class World
         squad.Members.Add(agent);
     }
 
+    /// <summary>
+    /// The squad a partied seat should join (phase 4a, World.Parties.cs):
+    /// the one its party already shares when that has room; failing that, a
+    /// squad with room for the whole party, taking the members already
+    /// seated with it — so a party rides in one eight whenever the team's
+    /// squads have the space, and splits only when they do not. Null for a
+    /// solo, or when nothing fits and the default fill applies.
+    /// </summary>
+    private Squad? PartySquadFor(Agent agent)
+    {
+        if (agent.Party < 0)
+            return null;
+        Party? party = _parties.Find(p => p.Id == agent.Party);
+        if (party is null)
+            return null;
+        Squad? full = null;
+        foreach (Agent m in party.Members)
+        {
+            if (m == agent || (uint)m.Squad >= (uint)_squads.Count)
+                continue;
+            Squad s = _squads[m.Squad];
+            if (s.Team != agent.Team)
+                continue;
+            if (s.Members.Count < 8)
+                return s;
+            full ??= s;
+        }
+        if (full is null)
+            return null;
+        // A squad with room for the party as it stands: an existing one, or
+        // a fresh one (squads are created on demand, so the next eight may
+        // not exist yet).
+        Squad? into = _squads.FirstOrDefault(s => s.Team == agent.Team && s.Members.Count + party.Members.Count <= 8);
+        if (into is null)
+        {
+            into = new Squad(agent.Team, _squads.Count(s => s.Team == agent.Team));
+            _squads.Add(into);
+        }
+        foreach (Agent m in party.Members)
+        {
+            if (m == agent || (uint)m.Squad >= (uint)_squads.Count)
+                continue;
+            _squads[m.Squad].Members.Remove(m);
+            into.Members.Add(m);
+            m.Squad = _squads.IndexOf(into);
+        }
+        return into;
+    }
     /// <summary>
     /// Once a second: spread each team's squads over the zones, twice as many
     /// on zones the team does not hold as on ones it does.
@@ -119,9 +170,10 @@ public sealed partial class World
                 s.RoamSince = _now;
                 s.RoamUntil = _now + _squadRng.Range(40f, 90f);
                 // The squad is moving on: those who follow orders drop what they were heading for.
+                // A lone wolf takes no orders (phase 4b, World.Parties.cs).
                 foreach (Agent a in s.Members)
                 {
-                    if (a.Goal == Goal.Roam && a.Rng.NextFloat() < a.P.Obedience)
+                    if (a.Goal == Goal.Roam && a.Rng.NextFloat() < ObeyOrder(a))
                     {
                         a.RoamTarget = -1;
                         a.NeedsDecision = true;
@@ -175,7 +227,11 @@ public sealed partial class World
         foreach (Agent a in squad.Members)
         {
             // An order is a bias, not a command: some players go where they like.
-            a.Zone = a.Rng.NextFloat() < (1f - a.P.Obedience) * 0.5f ? OwnChoiceOfZone(a, zone) : zone;
+            // A lone wolf ignores it outright (phase 4b, World.Parties.cs) —
+            // for the zone order only; its objective behaviour is unchanged.
+            // The draw is consumed either way, so the stream is untouched.
+            a.Zone = a.Rng.NextFloat() < (a.LoneWolf ? 1f : (1f - a.P.Obedience) * 0.5f)
+                ? OwnChoiceOfZone(a, zone) : zone;
             if (a.Goal is Goal.GoZone or Goal.Hold)
                 a.NeedsDecision = true;
         }
@@ -213,7 +269,14 @@ public sealed partial class World
     private void SpacingBias(Agent a, Vector2 position)
     {
         a.SpacingBias = default;
-        float best = 12f * 12f;
+        // SpaceKeep (phase 1a): how much room this bot keeps from a
+        // co-traveler. It scales the 12 m band (co-travelers 5–15 m apart)
+        // and nothing else; the hard 1.5 m give-way rule in World.Space.cs
+        // is untouched. A lone wolf (phase 4b, World.Parties.cs) keeps
+        // markedly more: company within about 10 m is crowded for it, so
+        // its band widens by LoneWolfSpace [guess].
+        float band = 12f * a.P.SpaceKeep * (a.LoneWolf ? LoneWolfSpace : 1f);
+        float best = band * band;
         int mate = -1;
         bool mateMoving = false;
         for (int i = 0; i < _agents.Count; i++)
@@ -232,8 +295,11 @@ public sealed partial class World
             }
         }
         // Only spread out from a teammate who is also on the move: someone
-        // standing to fight or camp is routed around, not shoved.
-        if (mate < 0 || !mateMoving)
+        // standing to fight or camp is routed around, not shoved. A lone
+        // wolf (phase 4b, World.Parties.cs) is the exception — company is
+        // company whether it moves or not, so it keeps its wider band from
+        // standing teammates too (its goal: fewer people near it).
+        if (mate < 0 || (!mateMoving && !a.LoneWolf))
             return;
         ref EntityRecord them = ref _entities[mate];
         Vector2 to = new(them.X - position.X, them.Y - position.Y);
@@ -246,7 +312,15 @@ public sealed partial class World
         bool headOn = Vector2.Dot(myVel, theirVel) < -0.5f && Vector2.Dot(away, myVel) > 0.5f;
         Vector2 side = new Vector2(away.Y, -away.X) * a.P.PassingSide;
         Vector2 push = headOn ? away * 0.3f + side : away;
-        a.SpacingBias = push * (1f - distance / 12f);
+        a.SpacingBias = push * (1f - distance / band);
+    }
+
+    private static bool SeesAnyone(Agent a)
+    {
+        for (int t = 0; t < MaxTracks; t++)
+            if (a.Tracks[t].State == TrackState.Visible)
+                return true;
+        return false;
     }
 
     /// <summary>
@@ -259,16 +333,25 @@ public sealed partial class World
         a.NeedsDecision = false;
         if (a.EntityIndex < 0)
             return;
+        MoodExpire(a); // moods (World.Moods.cs): an expiry only ends what an event began
+        RelateDecay(a); // relationship web (phase 5, World.Relations.cs): edges fade with time apart, on this cadence, never per tick
         Vector2 position = PositionOf(a.EntityIndex);
+        // moods: the quiet clock is checked whatever a bot is doing, so long
+        // quiet holds and campers get bored too; the SPEND still needs the
+        // next roam pick (World.Roaming.cs)
+        MoodBoredom(a, position);
 
-        // Pinned down: nothing else until it settles, unless someone is right on top of it.
-        if (a.HasCover && StayInCover(a))
+        // Pinned down: nothing else until it settles, unless someone is right on
+        // top of it. Out on a peek (cycle 05), a shooter it can see is fought:
+        // the fight below runs, and cover is kept for the duck back.
+        if (a.HasCover && StayInCover(a) && !(a.CoverPeeking && SeesAnyone(a)))
         {
             if (a.Goal != Goal.Cover)
             {
                 a.HasSteer = false;
                 EndCamp(a);
             }
+            a.CompanyDrift = default; // ambient company (phase 4c): pinned is not company time
             a.Goal = Goal.Cover;
             return;
         }
@@ -291,7 +374,8 @@ public sealed partial class World
         if (visible >= 0)
         {
             AddContact(a.Team, a.Tracks[visible].Position);
-            a.SpawnReadyUntil = 0; // nobody keeps fiddling with the loadout in a fight
+            a.SpawnReadyUntil = a.SpawnBeatUntil = 0; // nobody keeps fiddling with the loadout in a fight
+            a.CompanyDrift = default; // ambient company (phase 4c): a fight owns the feet, no lean rides in from the last leg
             a.Goal = Goal.Engage;
             a.TargetTrack = visible;
             a.TargetEntity = a.Tracks[visible].Entity;
@@ -307,7 +391,7 @@ public sealed partial class World
         {
             int held = FindTrack(a, a.TargetEntity);
             if (held >= 0 && a.Tracks[held].State is TrackState.Lost or TrackState.Noticing
-                && _now - a.Tracks[held].SeenAt < 2f + 2.5f * a.P.Aggression)
+                && _now - a.Tracks[held].SeenAt < (2f + 2.5f * a.P.Aggression) * MoodHoldMult(a))
             {
                 a.TargetTrack = held;
                 return;
@@ -320,17 +404,35 @@ public sealed partial class World
             if (a.Tracks[t].State == TrackState.Lost && (remembered < 0 || a.Tracks[t].SeenAt > a.Tracks[remembered].SeenAt))
                 remembered = t;
         }
+        // map_gazer (cycle 07 repair): while it stares, only what it can see
+        // (the branch above) or fire on it pulls it out — a remembered
+        // position is not a stimulus, and the stare died to a chase within a
+        // tick of starting (measured: the stare's second tick was already
+        // Investigate, which is why the review saw stops that "did not turn
+        // after").
+        bool staring = a.GazerPause && a.Goal == Goal.Roam && _now < a.GazerUntil;
         float chase = 0;
         if (remembered >= 0)
         {
             float freshness = 1f - (float)((_now - a.Tracks[remembered].SeenAt) / a.P.MemorySeconds);
-            chase = (0.35f + 0.5f * a.P.Aggression) * MathF.Max(0, freshness);
+            chase = (0.35f + 0.5f * a.P.Aggression) * MathF.Max(0, freshness) * MoodChaseMult(a);
             if (a.Goal == Goal.Investigate)
                 chase *= 1.15f;
         }
         if (_sites.Length > 0)
         {
             EnsureRole(a);
+            // One style-for-seat balancing pass, once every agent has a role
+            // (cycle 07 repair D): the seats are filled in arrival order with
+            // no choice, so the mix only becomes fixable after the fact.
+            if (!_rolesBalanced)
+            {
+                bool all = true;
+                foreach (Agent o in _agents)
+                    all &= o.Role != Role.None;
+                if (all)
+                    BalanceRoles();
+            }
             if (_now >= a.SiteReviewAt || _now >= a.SiteRecheckAt)
                 ReviewSite(a, position);
         }
@@ -347,7 +449,7 @@ public sealed partial class World
             hunt *= 0.35f;
         float camp = CampScore(a);
 
-        if (chase > objective && chase > hunt && chase > camp && chase > 0)
+        if (chase > objective && chase > hunt && chase > camp && chase > 0 && !staring)
         {
             ref Track track = ref a.Tracks[remembered];
             bool retarget = a.Goal != Goal.Investigate || a.TargetEntity != track.Entity
@@ -372,6 +474,7 @@ public sealed partial class World
                 a.PathGoal = track.Position;
                 a.HasSteer = false;
             }
+            a.CompanyDrift = default; // ambient company (phase 4c): chasing is not company time
             a.Goal = Goal.Investigate;
             a.TargetTrack = remembered;
             a.TargetEntity = track.Entity;
@@ -382,11 +485,12 @@ public sealed partial class World
         {
             if (a.Goal != Goal.Camp)
                 a.HasSteer = false;
+            a.CompanyDrift = default; // ambient company (phase 4c): a camper is exempt
             a.Goal = Goal.Camp;
             return;
         }
 
-        if (hunt > objective && hunt > 0)
+        if (hunt > objective && hunt > 0 && !staring)
         {
             if (a.Goal != Goal.Hunt)
                 a.HasSteer = false;
@@ -403,6 +507,8 @@ public sealed partial class World
                 a.HasPost = false;
             }
             a.Flow = _sites[a.Site].Flow;
+            // On the way there too, a side spreads out (cycle 04 item 1).
+            SpacingBias(a, position);
             a.Goal = Goal.Objective;
             return;
         }

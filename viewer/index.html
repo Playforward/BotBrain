@@ -126,6 +126,7 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
     <button id="tNames" title="Show names next to players">Names</button>
     <button id="tTrail" class="on" title="Where the selected player has been in the last 15 seconds">Trail</button>
     <button id="tPoints" class="on" title="Spawns, the points bots roam between (grey diamonds), the spots campers wait at (blue triangles), and the places each team last met the enemy (small crosses in the team's colour, fading with age)">Map points</button>
+    <button id="tRel" title="The relationship web as it stands right now: each bot's friendship (green), anger (red) and respect (muted gold) drawn as a directed line to the other player, thicker and brighter the stronger. Scrub the timeline to watch edges rise and fade">Rel</button>
     <button id="tFloors" title="Maps with more than one floor: show all floors (two-floor places tinted violet, players on a lower floor ringed dark), only the upper floors, or only the lower ones (players on the other floor faded)" hidden>Floors: all</button>
     <button id="fit" title="Show the whole map">Whole map</button>
   </div>
@@ -134,10 +135,11 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
 'use strict';
 const $ = id => document.getElementById(id);
 const TEAM = ['#4da3ff', '#ff8a4d', '#7ddc6f', '#e06bd6', '#e5d15a', '#5fd6c8'];
-const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf' };
-const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective' };
+const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15' };
+const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire' };
 const ROLE_TEXT = { Seeker: 'plays for kills', Defender: 'defender', Attacker: 'attacker' };
 const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard' };
+const MOOD_COLOUR = { WarmUp: '#fbbf24', Confident: '#4ade80', Reckless: '#f87171', Sulky: '#a78bfa', Bored: '#8b95a3', Steady: '#6cb6ff' };
 const ALIVE = 1, HUMAN = 2, FIRING = 64;
 const EV_DAMAGE = 1, EV_DEATH = 2, EV_SHOT = 3;
 const WINDOW = 6;
@@ -147,7 +149,7 @@ let cur = 0;             // playback time, seconds from the first frame
 let playing = false, dirty = true, lastStamp = 0;
 let sel = null, cmp = null;
 let cam = { x: 0, y: 0, zoom: 2 };
-let opts = { follow: true, cones: true, names: false, trail: true, points: true, floor: 'all' };
+let opts = { follow: true, cones: true, names: false, trail: true, points: true, rel: false, floor: 'all' };
 let half = 0.1;
 let detailFrame = -1, detail = new Map();
 
@@ -173,7 +175,7 @@ function parse(bytes, cut, name) {
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   let o = 12 + hl;
   const raster = bytes.subarray(o, o + m.width * m.height); o += m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, events = [], contacts = [], hunts = [], camps = [], roles = []; let objectives = [], lower = null;
+  const frameAt = [], ticks = [], times = [], agents = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = []; let objectives = [], lower = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -183,6 +185,8 @@ function parse(bytes, cut, name) {
     else if (kind === 6) hunts.push(JSON.parse(text(p, len)));
     else if (kind === 7) camps.push(JSON.parse(text(p, len)));
     else if (kind === 8) roles.push(JSON.parse(text(p, len)));
+    else if (kind === 10) moods.push(JSON.parse(text(p, len)));
+    else if (kind === 11) edges.push(JSON.parse(text(p, len)));
     else if (kind === 9) lower = bytes.subarray(p, p + len);
     else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
     else if (kind === 4) {
@@ -225,17 +229,31 @@ function parse(bytes, cut, name) {
     e.name = a ? a.name : e.human ? 'Player ' + e.id : 'Entity ' + e.id;
     e.bot = !!a;
   }
+  // Edges (kind 11) are keyed by entity id (World.Relations.cs), but the writing side
+  // is a bot's seat: this maps that slot back to the entity, for the overlay's lines.
+  const botBySlot = new Map(); for (const e of ents) if (e.bot) botBySlot.set(e.agent.slot, e);
   const frameOfTick = tick => { let lo = 0, hi = F - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (ticks[mid] < tick) lo = mid + 1; else hi = mid; } return lo; };
   for (const ev of events) { ev.f = frameOfTick(ev.tick); ev.t = t[ev.f]; }
   for (const c of contacts) c.t = t[frameOfTick(c.tick)];
   for (const h of hunts) h.t = t[frameOfTick(h.tick)];
   for (const c of camps) c.t = t[frameOfTick(c.tick)];
   for (const r of roles) r.t = t[frameOfTick(r.tick)];
+  // Moods (kind 10) and relationship edges (kind 11), both JSON: same .t as the other
+  // blocks. Older recordings have neither; the lists stay empty and everything that
+  // reads them degrades silently.
+  for (const b of moods) b.t = t[frameOfTick(b.tick)];
+  for (const b of edges) b.t = t[frameOfTick(b.tick)];
+  moods.sort((p, q) => p.t - q.t);
+  edges.sort((p, q) => p.t - q.t);
+  const moodsBySlot = new Map(); for (const b of moods) { let l = moodsBySlot.get(b.slot); if (!l) moodsBySlot.set(b.slot, l = []); l.push(b); }
+  // Per bot, per (about entity, kind): the pair's change history, so a value at any
+  // moment is one binary search away (edgeAt below).
+  const edgesBySlot = new Map(); for (const b of edges) { let per = edgesBySlot.get(b.slot); if (!per) edgesBySlot.set(b.slot, per = new Map()); const k = b.about + ':' + b.kind; let l = per.get(k); if (!l) per.set(k, l = []); l.push(b); }
   // Each objective's owner and progress over time, from its objective events (kind 5).
   for (const ob of objectives) { ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }]; }
   for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
   events.sort((a, b) => a.t - b.t);
-  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, contacts, hunts, camps, roles, ents, byId, cut,
+  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, contacts, hunts, camps, roles, moods, edges, moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
@@ -350,9 +368,11 @@ function showSelected() {
   if (sel.bot) {
     html += `<div class="kv"><div style="grid-column:1 / -1"><span>Doing</span><b id="vGoal">–</b></div><div><span>Target</span><b id="vTarget">–</b></div><div><span>Effort</span><b id="vTier">–</b></div><div style="grid-column:1 / -1" title="Objective modes: what this bot is in the match for, and the objective it plays"><span>Role</span><b id="vRole">–</b></div></div>`;
     html += `<div class="pad"><canvas id="pMove" title="Move stick"></canvas><canvas id="pLook" title="Look stick"></canvas><div><div class="chips" id="vHeld"></div><div class="legend" style="margin:6px 0 0">move stick · look stick · <span id="vAmmo"></span></div></div></div>`;
-    if (p) html += `<div class="kv" title="This bot's persona: fixed for the match"><div><span>Skill</span><b>${p.skill.toFixed(1)}</b></div><div><span>Reaction</span><b>${Math.round(p.reaction * 1000)} ms</b></div><div><span>Aim time</span><b>${Math.round(p.aim_time_constant * 1000)} ms</b></div><div><span>Aim error</span><b>${Math.round(p.aim_noise * 100)}%</b></div><div><span>Aggression</span><b>${p.aggression.toFixed(2)}</b></div><div><span>Strafing</span><b>${p.strafe_habit.toFixed(2)}</b></div><div><span>Memory</span><b>${p.memory_seconds.toFixed(0)} s</b></div><div><span>Likes range</span><b>${p.preferred_range.toFixed(0)} m</b></div></div>`;
+    if (p) html += `<div class="kv" title="This bot's persona: fixed for the match"><div style="grid-column:1 / -1"><span>Style</span><b>${typeof p.style === 'string' ? p.style : '—'}</b></div><div><span>Boldness</span><b>${typeof p.boldness === 'number' ? p.boldness.toFixed(2) : '—'}</b></div><div><span>Patience</span><b>${typeof p.patience === 'number' ? p.patience.toFixed(2) : '—'}</b></div><div><span>Discipline</span><b>${typeof p.discipline === 'number' ? p.discipline.toFixed(2) : '—'}</b></div><div><span>Curiosity</span><b>${typeof p.curiosity === 'number' ? p.curiosity.toFixed(2) : '—'}</b></div><div><span>Composure</span><b>${typeof p.composure === 'number' ? p.composure.toFixed(2) : '—'}</b></div><div><span>Skill</span><b>${p.skill.toFixed(1)}</b></div><div><span>Reaction</span><b>${Math.round(p.reaction * 1000)} ms</b></div><div><span>Aim time</span><b>${Math.round(p.aim_time_constant * 1000)} ms</b></div><div><span>Aim error</span><b>${Math.round(p.aim_noise * 100)}%</b></div><div><span>Aggression</span><b>${p.aggression.toFixed(2)}</b></div><div><span>Strafing</span><b>${p.strafe_habit.toFixed(2)}</b></div><div><span>Memory</span><b>${p.memory_seconds.toFixed(0)} s</b></div><div><span>Likes range</span><b>${p.preferred_range.toFixed(0)} m</b></div></div>`;
     const total = Object.values(s.goals).reduce((a, b) => a + b, 0);
     if (total > 0) html += `<div class="legend" style="margin-top:8px">Whole match: ${Object.entries(s.goals).sort((a, b) => b[1] - a[1]).map(([g, v]) => `<i style="background:${GOAL[g] || '#888'};height:8px"></i>${GOAL_TEXT[g] || g} ${Math.round(100 * v / total)}%`).join('')}</div>`;
+    // Mood (kind 10) and edges (kind 11), filled in per frame by drawPanel; absent on older recordings.
+    if (R.moods.length || R.edges.length) html += `<div style="margin-top:10px">${R.moods.length ? '<span class="tag" id="vMood" style="margin-left:0;vertical-align:middle" title="">–</span>' : ''}${R.edges.length ? '<div id="vEdges" class="legend" style="margin:6px 0 0"></div>' : ''}</div>`;
   }
   box.innerHTML = html;
   $('stickBox').hidden = $('lgCmd').hidden = !sel.bot;
@@ -441,6 +461,29 @@ function lastFor(list, e, time) {
 }
 function huntOf(e, time) { return lastFor(R.hunts, e, time); }
 
+/** A bot's mood at a moment: its last mood block (kind 10) at or before it, cause and all. */
+function moodAt(slot, time) { return latestBefore(R.moodsBySlot.get(slot) || [], time); }
+
+/** A pair's edge value at a moment: the last recorded change (kind 11) for that
+ * (slot, about, kind) at or before it — so scrubbing the timeline shows the web's
+ * ebb and flow. Before a pair's first change the value is 0. */
+function edgeAt(slot, about, kind, time) {
+  const per = R.edgesBySlot.get(slot); if (!per) return 0;
+  const b = latestBefore(per.get(about + ':' + kind) || [], time);
+  return b ? b.value : 0;
+}
+
+/** A bot's live edges at a moment, strongest first: [{about, kind, value}]. */
+function edgesOf(slot, time) {
+  const per = R.edgesBySlot.get(slot), out = [];
+  if (!per) return out;
+  for (const [k, list] of per) {
+    const b = latestBefore(list, time);
+    if (b && b.value > 0.01) { const cut = k.indexOf(':'); out.push({ about: +k.slice(0, cut), kind: k.slice(cut + 1), value: b.value }); }
+  }
+  return out.sort((p, q) => q.value - p.value);
+}
+
 /** Everything the brain said about each bot in one frame. */
 function details(f) {
   if (f === detailFrame) return detail;
@@ -493,6 +536,46 @@ function drawMap() {
       vx.beginPath(); vx.arc(SX(ob.x), SY(ob.y), Math.max(7, (ob.radius || 5) * z), 0, 7); vx.stroke(); vx.setLineDash([]); vx.lineWidth = 1;
       if (ob.primitive === 'interact') { vx.fillStyle = vx.strokeStyle; vx.font = '11px system-ui'; vx.fillText(String(ob.id) + (now.progress < 0.999 ? ` ${Math.round(now.progress * 100)}%` : ''), SX(ob.x) + 9, SY(ob.y) - 9); }
     }
+  }
+
+  // Relationships overlay: each bot's recorded friend/anger/respect edges as they
+  // stand at this moment (the last kind-11 change at or before cur, per pair), drawn
+  // to the other side's position now — scrubbing the timeline shows them rise and
+  // fade. Cap: the strongest 40 edges on screen at once, so a full lobby's web
+  // doesn't smear the map; several bots into one target share that cap.
+  if (opts.rel && R.edgesBySlot.size) {
+    const web = [];
+    for (const [slot, per] of R.edgesBySlot) {
+      const src = R.botBySlot.get(slot), sp = src && src.seen[f] && (src.flags[f] & ALIVE) ? at(src, f, a) : null;
+      if (!sp) continue;                       // the bot is gone from the map: no line
+      for (const [k, list] of per) {
+        const b = latestBefore(list, cur); if (!b || b.value < 0.02) continue;
+        const cut = k.indexOf(':'), about = +k.slice(0, cut), to = R.byId.get(about);
+        if (!to || to === src || !to.seen[f]) continue;   // the other side not on the map at cur
+        const tp = at(to, f, a); if (!tp) continue;
+        web.push({ x1: sp.x, y1: sp.y, x2: tp.x, y2: tp.y, kind: k.slice(cut + 1), v: b.value });
+      }
+    }
+    web.sort((p, q) => q.v - p.v);
+    for (const e of web.slice(0, 40)) {
+      const col = e.kind === 'friend' ? '#4ade80' : e.kind === 'anger' ? '#f87171' : '#c9a648';
+      const x1 = SX(e.x1), y1 = SY(e.y1), x2 = SX(e.x2), y2 = SY(e.y2);
+      vx.strokeStyle = col; vx.lineWidth = 0.8 + 2 * e.v; vx.globalAlpha = 0.2 + 0.6 * e.v;
+      vx.beginPath(); vx.moveTo(x1, y1); vx.lineTo(x2, y2); vx.stroke();
+      // the direction: a small arrowhead at the target end
+      const ang = Math.atan2(y1 - y2, x1 - x2), s = 5 + 3 * e.v;
+      vx.beginPath(); vx.moveTo(x2, y2); vx.lineTo(x2 + Math.cos(ang - 0.45) * s, y2 + Math.sin(ang - 0.45) * s);
+      vx.moveTo(x2, y2); vx.lineTo(x2 + Math.cos(ang + 0.45) * s, y2 + Math.sin(ang + 0.45) * s); vx.stroke();
+    }
+    vx.globalAlpha = 1; vx.lineWidth = 1;
+    // the legend, while the overlay is on
+    vx.font = '11px system-ui, sans-serif'; vx.textAlign = 'right'; vx.textBaseline = 'middle'; vx.globalAlpha = 0.9;
+    let lx = vw - 12;
+    for (const [name, col] of [['respect', '#c9a648'], ['anger', '#f87171'], ['friend', '#4ade80']]) {
+      vx.fillStyle = '#8b95a3'; vx.fillText(name, lx, 14); lx -= vx.measureText(name).width + 8;
+      vx.strokeStyle = col; vx.lineWidth = 2; vx.beginPath(); vx.moveTo(lx - 12, 14); vx.lineTo(lx, 14); vx.stroke(); lx -= 26;
+    }
+    vx.textAlign = 'left'; vx.globalAlpha = 1; vx.lineWidth = 1;
   }
 
   const det = details(f), size = Math.max(3.5, Math.min(9, 0.45 * z));
@@ -661,6 +744,20 @@ function drawPanel() {
     $('vTier').textContent = d ? R.header.tiers[d.tier].toLowerCase() : '–';
     const role = lastFor(R.roles, sel, cur);
     $('vRole').textContent = role ? (ROLE_TEXT[role.role] || role.role) + (role.site >= 0 ? `, objective ${role.site}` : '') : '–';
+    if ($('vMood')) {
+      const mb = moodAt(sel.agent.slot, cur);
+      $('vMood').textContent = mb ? 'mood: ' + mb.mood : 'no mood yet';
+      $('vMood').title = mb ? mb.cause : '';
+      $('vMood').style.color = mb ? (MOOD_COLOUR[mb.mood] || '') : '';
+    }
+    if ($('vEdges')) {
+      const now = edgesOf(sel.agent.slot, cur).slice(0, 8);
+      $('vEdges').innerHTML = now.length ? now.map(e => {
+        const other = R.byId.get(e.about);
+        const col = e.kind === 'friend' ? '#4ade80' : e.kind === 'anger' ? '#f87171' : '#c9a648';
+        return `<span style="color:${col}">${e.kind} ${esc(other ? other.name : 'entity ' + e.about)} ${e.value.toFixed(2)}</span>`;
+      }).join(' · ') : '<span style="color:var(--dim)">no edges yet</span>';
+    }
     $('vAmmo').textContent = d ? d.ammo + ' rounds' : '';
     stick($('pMove'), sel.mx[f] / 32767, sel.my[f] / 32767, '#4ade80');
     stick($('pLook'), sel.lx[f] / 32767, sel.ly[f] / 32767, '#6cb6ff');
@@ -731,7 +828,7 @@ function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, tim
 function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
-  for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points']]) $(id).classList.toggle('on', opts[key]);
+  for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel']]) $(id).classList.toggle('on', opts[key]);
   $('tFloors').hidden = !(R && R.lower); $('tFloors').textContent = 'Floors: ' + opts.floor; $('tFloors').classList.toggle('on', opts.floor !== 'all');
 }
 function toggle(key) { opts[key] = !opts[key]; syncButtons(); dirty = true; }
@@ -741,7 +838,7 @@ $('file').onchange = e => { const f = e.target.files[0]; if (f) openBlob(f, f.na
 $('play').onclick = () => { if (!R) return; if (cur >= R.duration) cur = 0; playing = !playing; syncButtons(); };
 $('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
 $('tFloors').onclick = () => { if (!R || !R.lower) return; opts.floor = { all: 'upper', upper: 'lower', lower: 'all' }[opts.floor]; mapImage = buildMapImage(); syncButtons(); dirty = true; };
-$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points');
+$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel');
 $('fit').onclick = fit;
 $('smooth').onchange = e => { half = +e.target.value; dirty = true; };
 $('compare').onchange = e => { const v = e.target.value; cmp = v === '' ? null : v === 'people' || v === 'bots' ? v : R.byId.get(+v); $('lgCmp').textContent = e.target.selectedOptions[0].text; dirty = true; };

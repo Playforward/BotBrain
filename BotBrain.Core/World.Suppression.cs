@@ -1,0 +1,409 @@
+using System.Numerics;
+using BotBrain.Protocol;
+
+namespace BotBrain.Core;
+
+/// <summary>
+/// Being shot at. Shooters put up a HUD marker pointing at the fire: a hit,
+/// a near miss, or a miss further off. People turn to it, and enough of it
+/// pins them down. This file is that for the bots.
+///
+/// <para>Where the bullet went: the brain is told who fired and from where
+/// (the shot event) and sees the shooter's aim (yaw and pitch in the frame).
+/// The bullet is taken to fly straight along the aim. The body's scatter
+/// is not known here, so a sprayed shot can land a little off this line.
+/// A bullet that a wall stops before it reaches a bot is not a miss to that
+/// bot. One that hit it (a damage event from the same shooter in the same
+/// batch) is the hit, not also a near miss.</para>
+///
+/// <para>The model. It follows the suppression model of the Close Action
+/// Environment wargame, as described by Millikan, Wong and Grieger,
+/// "Suppression of Dismounted Soldiers", MODSIM 2013 (DSTO). Each enemy shot
+/// landing near adds 4 to a level that tops out at 10 and drains 2 a second.
+/// Once over a threshold, the chance of being pinned down is the level's
+/// share of the top. Someone pinned down drops flat, or moves to the nearest
+/// spot out of the enemy's line of sight. They recover when the level falls
+/// to a tenth of the top. From US Army field trials (DTIC AD0519874):
+/// suppression falls off linearly as the miss gets wider, and rises with
+/// the volume of fire. Here the 4 is scaled by the miss distance and by the
+/// bot's Nerve. A soldier's threshold is not a game player's, who respawns
+/// and fights back more. So only the less aggressive take cover from a
+/// shooter they can see, and the threshold is [guess].</para>
+///
+/// <para>Bodies that cannot crouch or go prone (MAG's today) only have the
+/// move to cover; when none is in reach the bot stays and fights on.</para>
+/// </summary>
+public sealed partial class World
+{
+    /// <summary>
+    /// Miss distances from the body, metres: within the first is a near miss
+    /// (the yellow marker), within the second a miss (the white one) [guess:
+    /// the game's own distances are not known]. Suppression from a shot falls
+    /// to nothing at MissReach.
+    /// </summary>
+    private const float NearMiss = 1.5f, Miss = 4f, MissReach = 5f;
+    /// <summary>How far a bullet is followed, metres, and the body it can pass: its radius, from shin to head.</summary>
+    private const float BulletRange = 150f, BodyRadius = 0.3f, BodyLow = 0.3f, BodyHigh = 1.7f;
+    /// <summary>The CAEn tank: per shot, drained per second, the top, pinned down from, and recovered at.</summary>
+    internal const float SuppressionPerShot = 4f, SuppressionDrain = 2f, SuppressionMax = 10f, SuppressionPinned = 4f, SuppressionRecovered = 1f;
+    /// <summary>The longest a bot stays in cover, seconds, however rattled it is.</summary>
+    private const float CoverMaxSeconds = 6f;
+    /// <summary>Once settled, how long the peeks may take at most, seconds (cycle 05).</summary>
+    private const float CoverPeekMaxSeconds = 10f;
+    /// <summary>The shooter silent this long, seconds, and the bot leaves cover (cycle 05).</summary>
+    private const float CoverQuietSeconds = 3f;
+    /// <summary>Cover further than this from where it was pinned, metres, is run to facing the run (cycle 05).</summary>
+    private const float CoverTurnRun = 3f;
+    /// <summary>A visible enemy closer than this, metres, gets fought, cover or not.</summary>
+    private const float CoverBreakRange = 10f;
+
+    private readonly HashSet<ulong> _hitThisBatch = [];
+
+    private static ulong HitKey(uint victim, uint attacker) => ((ulong)victim << 32) | attacker;
+
+    /// <summary>Which of the shooter's enemies this shot passed close to, and how close.</summary>
+    private void CheckNearMisses(ref EventRecord e, int shooter)
+    {
+        ref EntityRecord s = ref _entities[shooter];
+        float flat = MathF.Cos(s.Pitch);
+        Vector3 direction = new(MathF.Cos(s.Yaw) * flat, MathF.Sin(s.Yaw) * flat, MathF.Sin(s.Pitch));
+        Vector3 muzzle = new(e.X, e.Y, e.Z);
+        byte team = s.Team;
+        uint shooterId = e.A;
+        int count = QueryNear(new Vector2(muzzle.X, muzzle.Y), BulletRange);
+        for (int i = 0; i < count; i++)
+        {
+            int index = _near[i];
+            int agentIndex = _agentOfEntity[index];
+            if (agentIndex < 0)
+                continue;
+            Agent a = _agents[agentIndex];
+            if (!a.Alive || !_hostile[a.Team * 256 + team])
+                continue;
+            ref EntityRecord body = ref _entities[index];
+            Vector3 chest = new(body.X, body.Y, body.Z + ChestHeight);
+            float along = Vector3.Dot(chest - muzzle, direction);
+            if (along < 1f || along > BulletRange)
+                continue; // behind the gun, or past where it is followed
+            // The bullet's closest point to the body, and the body's closest point to that.
+            Vector3 pass = muzzle + direction * along;
+            Vector3 nearest = new(body.X, body.Y, Math.Clamp(pass.Z, body.Z + BodyLow, body.Z + BodyHigh));
+            float miss = MathF.Max(0, Vector3.Distance(pass, nearest) - BodyRadius);
+            if (miss > Miss || _hitThisBatch.Contains(HitKey(body.Id, shooterId)))
+                continue;
+            if (!_map.LineOfSight(muzzle, pass))
+                continue; // a wall took it first
+            FiredAt(a, shooterId, muzzle, miss);
+        }
+    }
+
+    /// <summary>A bullet went past: the marker shows which way, and it rattles.</summary>
+    private void FiredAt(Agent a, uint shooter, Vector3 from, float miss)
+    {
+        bool near = miss <= NearMiss;
+        if (near)
+            Stats.NearMisses++;
+        else
+            Stats.Misses++;
+        int seen = FindTrack(a, shooter);
+        bool sees = seen >= 0 && a.Tracks[seen].State == TrackState.Visible;
+        // Someone working an objective keeps their head down on it: a near miss does not take them off it
+        // (a hit still does, as before).
+        if (!sees && !a.Interacting)
+        {
+            // Most people look at a marker that close; a wider one is missed or ignored more often [guess].
+            if (a.Rng.NextFloat() < (near ? 0.95f : 0.6f))
+            {
+                Vector2 me = PositionOf(a.EntityIndex);
+                Vector2 to = new Vector2(from.X, from.Y) - me;
+                float distance = Math.Clamp(to.Length() * a.Rng.Range(0.6f, 1.4f), 5f, 80f);
+                float bearing = MathF.Atan2(to.Y, to.X) + a.Rng.Gaussian() * (near ? 0.15f : 0.3f);
+                Vector2 guess = me + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * distance;
+                Alert(a, shooter, guess);
+                LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
+            }
+            // A camper shot at from somewhere it cannot see has been found, as when hit.
+            if (near && a.AtCamp)
+                EndCamp(a, burned: true);
+        }
+        AddSuppression(a, SuppressionPerShot * (1 - miss / MissReach), from, sees, shooter);
+    }
+
+    /// <summary>Turn to a point after a reaction time, for a moment (skills apply it in <see cref="TurnToFire"/>).</summary>
+    private void LookToward(Agent a, Vector3 point)
+    {
+        // Already reacting to fire: a new marker updates where to look, and keeps the eyes there a
+        // little longer, but does not start the reaction over (steady fire would hold the turn off).
+        if (_now < a.ThreatLookUntil)
+        {
+            a.ThreatPoint = point;
+            a.ThreatLookUntil = Math.Max(a.ThreatLookUntil, Math.Max(a.ThreatLookFrom, _now) + 0.8);
+            return;
+        }
+        a.ThreatPoint = point;
+        a.ThreatLookFrom = _now + a.Rng.LogNormal(a.P.Reaction, 0.3f);
+        a.ThreatLookUntil = a.ThreatLookFrom + a.Rng.Range(0.8f, 1.8f);
+    }
+
+    /// <summary>
+    /// Eyes to where the fire came from, whatever the feet are doing: not
+    /// while fighting someone in view (the aim stays on them) or working an
+    /// objective (head down on the job).
+    /// </summary>
+    private void TurnToFire(Agent a)
+    {
+        if (_now < a.ThreatLookFrom || _now >= a.ThreatLookUntil || a.Goal == Goal.Engage || a.Intent.Interact)
+            return;
+        a.Intent.HasLook = true;
+        a.Intent.LookPoint = a.ThreatPoint;
+        a.Intent.Sprint = false; // nobody sprints while looking over their shoulder
+    }
+
+    private void DrainSuppression(Agent a)
+    {
+        a.Suppression = MathF.Max(0, a.Suppression - SuppressionDrain * (float)(_now - a.SuppressionAt));
+        a.SuppressionAt = _now;
+    }
+
+    /// <summary>
+    /// Adds to how rattled the bot is (scaled by its nerve), knocks its aim
+    /// if it is fighting, and may pin it down: then it heads for the nearest
+    /// spot the shooter cannot see.
+    /// </summary>
+    private void AddSuppression(Agent a, float amount, Vector3 from, bool sees, uint shooter)
+    {
+        if (amount <= 0)
+            return;
+        DrainSuppression(a);
+        a.ShotAtAt = _now;
+        amount *= 1.5f - a.P.Nerve;
+        a.Suppression = MathF.Min(SuppressionMax, a.Suppression + amount);
+        // A flinch: where it believes its target's middle is gets knocked off a little.
+        if (a.Goal == Goal.Engage)
+            a.AimBias += new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * (a.P.AimBias * amount / SuppressionPerShot);
+        // Memory (World.Memory.cs): heavily suppressed while crossing open
+        // ground is the same mistake as dying there — the place is remembered
+        // with the shorter, open note.
+        if (a.Suppression >= OpenMistakeSuppression && !a.HasCover)
+            RememberOpenMistake(a);
+        if (a.HasCover || a.Interacting)
+            return;
+        // The duck threshold (cycle 07 repair B) scales with the bot's stable
+        // propensity — except when it is already hurt: a bot losing the duel
+        // ducks at the ordinary threshold whatever its temperament (the
+        // temperament keeps showing in how often it goes and how soon it
+        // leaves). Bold composed bots otherwise need more rattling before
+        // they move; timid nervy ones duck at the first serious rattle. The
+        // factor crosses 1.0 at CoverDrive 0.5, so the population mean stays
+        // put; with Nerve's own hold on how much fire rattles (above) the
+        // per-bot take-cover rate spans well over 3× p10 to p90, measured in
+        // the repair sim.
+        byte health = _entities[a.EntityIndex].Health;
+        bool hurt = health < 255 && health < 254 * 0.5f; // 255 is "not known"
+        // Mood (World.Moods.cs): the threshold scales with tilt at
+        // consumption — a reckless bot needs more rattling before it moves,
+        // a sulky one goes down sooner. CoverDrive itself is never written.
+        if (a.Suppression < SuppressionPinned * (hurt ? 1f : 1.35f - 0.75f * a.CoverDrive) * MoodDuckMult(a))
+            return;
+        if (a.Rng.NextFloat() > a.Suppression / SuppressionMax)
+            return;
+        // Pinned. A game player respawns, so is less careful than the soldiers
+        // the model was made for: against a shooter it cannot see, about half
+        // get out of the line of fire (the timid more); in a duel with one it
+        // can, it mostly keeps shooting and ducks out when losing it (hurt)
+        // [guess, both; with them bots spend 2-5% of a Suppression match in
+        // cover and about 9% of a Sabotage one, 2026-11-18]. The leave chance
+        // below scales with the same propensity (cycle 07 repair B): bold
+        // composed bots go less often once rattled; timid nervy ones duck at
+        // the first serious rattle. The factor crosses 1.0 at CoverDrive 0.5.
+        float leaveScale = 0.45f + 1.1f * a.CoverDrive;
+        float leave;
+        if (!sees)
+            leave = (0.8f - 0.6f * a.P.Aggression) * leaveScale;
+        else
+            leave = (1f - a.P.Aggression) * (hurt ? 0.8f : 0.25f * leaveScale);
+        leave *= MoodLeaveMult(a); // moods (World.Moods.cs): reckless ducks less, sulky hides more
+        if (a.Rng.NextFloat() >= leave || _now < a.CoverSearchAt)
+            return;
+        if (!FindCover(a, from, out Vector3 cover))
+        {
+            // Nothing to hide behind here: it fights on, and does not look again for a moment.
+            a.CoverSearchAt = _now + 1.5;
+            Stats.CoverNone++;
+            return;
+        }
+        a.HasCover = true;
+        a.CoverPoint = cover;
+        a.CoverMinUntil = _now + a.Rng.Range(1f, 2.5f);
+        a.CoverUntil = _now + CoverMaxSeconds;
+        // Fighting from it (cycle 05 item 3): who, where it stood, how many peeks.
+        Vector3 pinnedAt = Feet(a);
+        a.CoverShooter = shooter;
+        a.CoverPeekPoint = pinnedAt;
+        a.CoverPeeksLeft = 2 + a.LifeRng.NextInt(3);
+        a.CoverPeeking = false;
+        a.CoverPhaseUntil = 0;
+        a.CoverRunFacing = Vector2.Distance(new Vector2(cover.X, cover.Y), new Vector2(pinnedAt.X, pinnedAt.Y)) > CoverTurnRun;
+        if (a.ThreatLookUntil < _now)
+            a.ThreatPoint = new Vector3(from.X, from.Y, from.Z - EyeHeight + ChestHeight);
+        a.NeedsDecision = true;
+        Stats.CoverTaken++;
+    }
+
+    /// <summary>
+    /// The nearest spot within a few steps, on its own floor, that it can walk
+    /// straight to and the shooter cannot see its chest from, not toward the
+    /// shooter.
+    /// </summary>
+    private bool FindCover(Agent a, Vector3 from, out Vector3 cover)
+    {
+        cover = default;
+        Vector3 feet = Feet(a);
+        Vector2 me = new(feet.X, feet.Y);
+        Vector2 away = me - new Vector2(from.X, from.Y);
+        away = away.LengthSquared() > 0.01f ? Vector2.Normalize(away) : Vector2.UnitX;
+        ReadOnlySpan<float> rings = [1.5f, 3f, 4.5f, 6.5f];
+        float turn = a.Rng.Range(0f, MathF.PI / 6);
+        foreach (float ring in rings)
+        {
+            for (int k = 0; k < 12; k++)
+            {
+                float angle = turn + k * MathF.PI / 6;
+                Vector2 step = new(MathF.Cos(angle), MathF.Sin(angle));
+                if (Vector2.Dot(step, away) < -0.3f)
+                    continue;
+                Vector2 at = me + step * ring;
+                // A spot a teammate holds or is running to is theirs (cycle 04 item 1).
+                if (CoverTaken(a, at))
+                    continue;
+                Vector3 spot = new(at, _map.FloorHeight(at, feet.Z));
+                if (MathF.Abs(spot.Z - feet.Z) > 1.5f || !_map.OnFloor(spot))
+                    continue;
+                if (_map.LineOfSight(from, spot + new Vector3(0, 0, ChestHeight)) || !_map.ClearPath(feet, spot))
+                    continue;
+                cover = spot;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a bot in cover stays there. Until it has settled it hides.
+    /// Then (cycle 05 item 3), instead of just leaving, it fights from it:
+    /// 2 to 4 peeks, each a step back out to where it was pinned, and a duck
+    /// back. It leaves once the peeks are spent, when the shooter has been
+    /// quiet for <see cref="CoverQuietSeconds"/>, when someone is right on it,
+    /// or at the cap: <see cref="CoverMaxSeconds"/> to settle, then
+    /// <see cref="CoverPeekMaxSeconds"/> for the peeks.
+    /// </summary>
+    private bool StayInCover(Agent a)
+    {
+        DrainSuppression(a);
+        bool settled = _now >= a.CoverMinUntil && a.Suppression <= SuppressionRecovered;
+        bool closeEnemy = false;
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            if (a.Tracks[t].State == TrackState.Visible && a.Tracks[t].Distance < CoverBreakRange)
+                closeEnemy = true;
+        }
+        if (closeEnemy || _now >= a.CoverUntil)
+            return LeaveCover(a);
+        // A spot that is not working (the fire still arrives well after the
+        // bot got down) is no place to cower: it fights back from it.
+        bool failing = _now >= a.CoverMinUntil + 1.5 && _now - a.ShotAtAt < 1;
+        if (!settled && !failing && !a.CoverPeeking && a.CoverPhaseUntil == 0)
+            return true; // still hiding
+        if (_now < a.CoverPhaseUntil)
+            return true; // out on a peek, or ducked back between peeks
+        if (a.CoverPeeking)
+        {
+            // Someone in sight it has not had time to shoot at yet: a moment longer, once.
+            if (!a.CoverPeekExtended && SeesAnyone(a))
+            {
+                a.CoverPeekExtended = true;
+                a.CoverPhaseUntil = _now + 1;
+                return true;
+            }
+            // The peek is over: back down behind it.
+            a.CoverPeeking = false;
+            a.CoverPhaseUntil = _now + a.LifeRng.Range(0.8f, 2f);
+            a.NeedsDecision = true;
+            return true;
+        }
+        if (a.CoverPeeksLeft <= 0 || ShooterQuiet(a))
+            return LeaveCover(a);
+        // Hammered again while ducked: it stays down until that eases, unless
+        // the fire is still reaching it there (then hiding is not working).
+        if (a.CoverPhaseUntil != 0 && a.Suppression > SuppressionPinned && !failing)
+            return true;
+        // Out for a look.
+        if (a.CoverPhaseUntil == 0)
+            a.CoverUntil = _now + CoverPeekMaxSeconds;
+        a.CoverPeeksLeft--;
+        a.CoverPeeking = true;
+        a.CoverPeekExtended = false;
+        a.CoverPhaseUntil = _now + a.LifeRng.Range(1.5f, 2.5f);
+        a.NeedsDecision = true;
+        return true;
+    }
+
+    private static bool LeaveCover(Agent a)
+    {
+        a.HasCover = false;
+        a.CoverPeeking = false;
+        return false;
+    }
+
+    /// <summary>The one who pinned it has not fired, nor hit it, for a few seconds.</summary>
+    private bool ShooterQuiet(Agent a)
+    {
+        double fired = a.CoverShooter != 0 && _entityIndex.TryGetValue(a.CoverShooter, out int index)
+            ? _shotAt[index] : double.NegativeInfinity;
+        return _now - fired > CoverQuietSeconds && _now - a.LastAttackedAt > CoverQuietSeconds;
+    }
+
+    /// <summary>
+    /// To the spot, then down behind it, eyes back toward the fire; then the
+    /// peeks (cycle 05 item 3): a step back out to where it was pinned, eyes
+    /// on the fire (a shooter it sees there is fought, Decide), and back.
+    /// A long run there is made facing the run: it turns first, taking only
+    /// a short step while turning. A step or two is made facing the fire.
+    /// </summary>
+    private void TakeCover(Agent a, ref EntityRecord me, Vector2 position)
+    {
+        if (!a.HasCover || !StayInCover(a))
+        {
+            a.NeedsDecision = true;
+            return;
+        }
+        Vector3 spot = a.CoverPeeking ? a.CoverPeekPoint : a.CoverPoint;
+        Vector2 to = new Vector2(spot.X, spot.Y) - position;
+        float distance = to.Length();
+        a.Intent.HasLook = true;
+        a.Intent.LookPoint = a.ThreatPoint;
+        if (distance <= 0.5f)
+            return;
+        Vector2 direction = to / distance;
+        CheckStuck(a, position, ref direction);
+        if (a.StuckRun >= 2)
+        {
+            LeaveCover(a); // cannot get there: forget it
+            a.NeedsDecision = true;
+        }
+        a.Intent.Move = direction;
+        bool firstRun = !a.CoverPeeking && a.CoverPhaseUntil == 0;
+        if (firstRun && a.CoverRunFacing && distance > 1.5f)
+        {
+            // Turn, then run: until it faces within about 60° of the way, only a short step.
+            float facing = MathF.Abs(WrapAngle(MathF.Atan2(direction.Y, direction.X) - me.Yaw));
+            a.Intent.Speed = facing < 1.05f ? 1f : 0.3f;
+            a.Intent.Sprint = facing < 1.05f && distance > 2.5f;
+            a.Intent.LookPoint = new Vector3(position + direction * 10f, me.Z + EyeHeight - 0.1f);
+            return;
+        }
+        // A step or two, out to peek or back to duck: facing the fire, not at a run.
+        a.Intent.Speed = a.CoverPeeking ? 0.6f : 0.45f;
+        a.Intent.Sprint = false;
+    }
+}

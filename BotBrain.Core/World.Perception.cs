@@ -52,10 +52,11 @@ public sealed partial class World
                 if (slot < 0)
                     continue; // attention is full of nearer things
                 float offCentre = MathF.Acos(Math.Clamp(cos, -1f, 1f));
-                float delay = a.Rng.LogNormal(a.P.Reaction, 0.3f) * NoticeDifficulty(a, index, distance, offCentre);
+                float delay = a.Rng.LogNormal(a.P.Reaction, 0.3f) * NoticeDifficulty(a, index, distance, offCentre)
+                    * MoodNoticeMult(a);
                 a.Tracks[slot] = new Track { State = TrackState.Noticing, Entity = other.Id, NoticeAt = _now + delay };
                 // Spotted something: the getting-ready beat is over (cycle 03 item 1).
-                a.SpawnReadyUntil = 0;
+                a.SpawnReadyUntil = a.SpawnBeatUntil = 0;
             }
             ref Track track = ref a.Tracks[slot];
             track.Touched = true;
@@ -71,6 +72,7 @@ public sealed partial class World
                 track.State = TrackState.Visible;
                 track.VisibleSince = _now;
                 a.NeedsDecision = true;
+                a.QuietSince = _now; // moods (World.Moods.cs): first contact, the quiet is over
                 Stats.Noticed++;
             }
             if (track.State == TrackState.Visible)
@@ -211,6 +213,11 @@ public sealed partial class World
         // Remembered even on the killing blow, so its death knows who did it.
         a.LastAttacker = e.B;
         a.LastAttackedAt = _now;
+        // Relationship web (phase 5, World.Relations.cs): the last few
+        // seconds of damage name the helpers of a kill (the assist), kept
+        // even on the killing blow.
+        a.RecentDamage[a.RecentDamageIndex++ % World.RecentDamageSlots] = (e.B, _now);
+        RememberReloadMistake(a); // memory (World.Memory.cs): hit while reloading in the open tops up earlier for a while
         if (!a.Alive)
             return;
         // Shot at its spot by someone it cannot see: the spot is found out; move.
@@ -219,6 +226,9 @@ public sealed partial class World
         Vector2 position = PositionOf(victim);
         float distance = 25f;
         bool known = _entityIndex.TryGetValue(e.B, out int attacker);
+        // A teammate's bullet stings the friendship (phase 5, World.Relations.cs).
+        if (known && _entities[attacker].Team == _entities[victim].Team)
+            RelateFriendlyFire(a, attacker);
         if (known)
             distance = Vector2.Distance(position, PositionOf(attacker));
         distance = Math.Clamp(distance * a.Rng.Range(0.6f, 1.4f), 5f, 80f);
@@ -232,7 +242,7 @@ public sealed partial class World
         bool sees = FindTrack(a, e.B) is int t && t >= 0 && a.Tracks[t].State == TrackState.Visible;
         if (!sees)
             LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
-        AddSuppression(a, SuppressionPerShot, from, sees);
+        AddSuppression(a, SuppressionPerShot, from, sees, e.B);
     }
 
     /// <summary>
@@ -249,6 +259,12 @@ public sealed partial class World
         if (!a.Alive || !_hostile[a.Team * 256 + _entities[victim].Team])
             return;
         a.PostKillUntil = _now + a.Rng.Range(0.7f, 1.1f) + (1f - a.P.Aggression) * a.Rng.Range(0.6f, 1.4f);
+        MoodKill(a); // moods (World.Moods.cs): a kill breaks a tilt, two quick ones make the bot push
+        RememberGoodKill(a); // memory (World.Memory.cs): the spot it won at becomes a good place
+        // Relationship web (phase 5, World.Relations.cs): killing them back
+        // settles the anger; a helper made the play together; so did a
+        // teammate fighting an enemy of the same side right alongside.
+        RelateKill(a, victim, a.Team, _entities[victim].Team);
     }
 
     /// <summary>Gunfire nearby is heard, with a poor idea of where it was.</summary>
@@ -270,6 +286,7 @@ public sealed partial class World
             Agent a = _agents[agentIndex];
             if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage || a.Rng.NextFloat() > 0.25f)
                 continue;
+            a.QuietSince = _now; // moods (World.Moods.cs): shots heard, the quiet is over
             Alert(a, e.A, source + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * 8f);
         }
     }
@@ -296,7 +313,72 @@ public sealed partial class World
             Distance = Vector2.Distance(guess, PositionOf(a.EntityIndex)),
         };
         a.NeedsDecision = true;
+        a.QuietSince = _now; // moods (World.Moods.cs): something is believed, the quiet is over
         AddContact(a.Team, guess);
         Stats.Alerts++;
+    }
+
+    /// <summary>How far a sprinting enemy is heard, metres (cycle 06) [guess: no number from MAG].</summary>
+    private const float FootstepRange = 15f;
+    /// <summary>Share of that reach through a wall [guess].</summary>
+    private const float FootstepThroughWall = 0.6f;
+
+    /// <summary>
+    /// Footsteps (cycle 06 item 3): an enemy sprinting close by is heard, as
+    /// people with headsets hear them, and the bot turns to them after its
+    /// reaction time, with an alert there. A sprint is the body's flag, or a
+    /// speed past halfway between the game's walk and sprint (a body may flag
+    /// only its own bots: MAG does). Persona-paced: 40–90% of a second's
+    /// steps are noticed, by <c>ScanHabit</c>. Not while fighting, working an
+    /// objective, or with them already in view.
+    /// </summary>
+    private void HearFootsteps(Agent a, float seconds)
+    {
+        if (a.Goal == Goal.Engage || a.Interacting || _now < a.NextFootstepAt)
+            return;
+        ref EntityRecord me = ref _entities[a.EntityIndex];
+        Vector2 position = new(me.X, me.Y);
+        Vector3 ear = new(position, me.Z + EyeHeight);
+        Vector2 facing = new(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw));
+        // Chance to notice in this stretch, from a per-second chance of 0.4 to 0.9.
+        float perSecond = 0.4f + 0.5f * (a.P.ScanHabit - 0.3f) / 0.7f;
+        float chance = 1f - MathF.Pow(1f - Math.Clamp(perSecond, 0.05f, 0.95f), seconds);
+        int count = QueryNear(position, FootstepRange);
+        for (int i = 0; i < count; i++)
+        {
+            int index = _near[i];
+            if (index == a.EntityIndex)
+                continue;
+            ref EntityRecord other = ref _entities[index];
+            if (!_hostile[a.Team * 256 + other.Team] || MathF.Abs(other.Z - me.Z) > 4f)
+                continue;
+            bool sprinting = (other.Flags & EntityFlags.Sprinting) != 0
+                || other.Vx * other.Vx + other.Vy * other.Vy > _sprintHeard * _sprintHeard;
+            if (!sprinting)
+                continue;
+            Vector2 to = new(other.X - position.X, other.Y - position.Y);
+            float distance = to.Length();
+            // In view already: the eyes have it.
+            if (distance > 0.1f && Vector2.Dot(to / distance, facing) > MathF.Cos(a.P.FovHalfAngle))
+                continue;
+            int seen = FindTrack(a, other.Id);
+            // Seen already. (Still being noticed is not seen: someone right behind is
+            // "in view" within 3 m but takes ages to notice, and the steps give them away.)
+            if (seen >= 0 && a.Tracks[seen].State == TrackState.Visible)
+                continue;
+            if (distance > FootstepRange * FootstepThroughWall
+                && !_map.LineOfSight(ear, new Vector3(other.X, other.Y, other.Z + EyeHeight)))
+                continue;
+            if (a.LifeRng.NextFloat() >= chance)
+                continue;
+            // Heard: roughly where, and the head turns there.
+            Vector2 guess = new Vector2(other.X, other.Y) + new Vector2(a.LifeRng.Gaussian(), a.LifeRng.Gaussian()) * 1.5f;
+            Alert(a, other.Id, guess);
+            LookToward(a, new Vector3(guess, other.Z + ChestHeight));
+            // Long enough to turn right round (the near-miss glance is shorter).
+            a.ThreatLookUntil = Math.Max(a.ThreatLookUntil, a.ThreatLookFrom + 2.0);
+            a.NextFootstepAt = _now + 2;
+            return;
+        }
     }
 }

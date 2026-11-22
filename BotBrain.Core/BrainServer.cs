@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -14,6 +15,14 @@ public sealed class BrainServer(IMapStore maps, BrainOptions options) : IDisposa
 {
     private TcpListener? _listener;
     private int _nextWorld;
+    /// <summary>
+    /// The worlds this server itself serves, by id, while their link is open.
+    /// Registered in <see cref="Open"/>, removed in <see cref="RunLink"/>'s
+    /// finally. It is what the body's in-process queries read
+    /// (<see cref="PartiesFor"/>); an external brain's worlds are another
+    /// process's, so they are never here and the queries answer null.
+    /// </summary>
+    private readonly ConcurrentDictionary<int, World> _worlds = new();
 
     /// <summary>Raised on the link's thread when its body goes away.</summary>
     public event Action<World>? WorldClosed;
@@ -74,7 +83,7 @@ public sealed class BrainServer(IMapStore maps, BrainOptions options) : IDisposa
                                 continue;
                             // No population director yet: every seat on offer is taken at once.
                             Persona persona = world.AddAgent(seat.Slot, seat.Team);
-                            frames.WriteJson(MessageType.SeatTake, new SeatTake { Slot = seat.Slot, Name = persona.Name, AccountId = $"bot-{persona.Seed:x}" });
+                            frames.WriteJson(MessageType.SeatTake, new SeatTake { Slot = seat.Slot, Name = persona.Name, AccountId = BotIds.BotAccountId(persona.Seed) });
                         }
                         break;
                     case MessageType.SeatLeave:
@@ -134,6 +143,9 @@ public sealed class BrainServer(IMapStore maps, BrainOptions options) : IDisposa
             client.Dispose();
             if (world is not null)
             {
+                // Off the registry first, so no in-process query
+                // (PartiesFor) reaches a closing world.
+                _worlds.TryRemove(world.Id, out _);
                 world.Close();
                 if (world.RecordingError is { } error)
                     Log?.Invoke($"world {world.Id}: recording stopped: {error}");
@@ -164,13 +176,29 @@ public sealed class BrainServer(IMapStore maps, BrainOptions options) : IDisposa
         else if (!manifest.ControlModes.ContainsKey("foot_shooter"))
             Log?.Invoke($"{manifest.Title}: no control mode this build can drive");
         else
+        {
             world = new World(welcome.WorldId, manifest, map, options);
+            _worlds[world.Id] = world; // served here from now until the link's finally takes it off
+        }
         frames.WriteJson(MessageType.Welcome, welcome);
         if (world is not null)
             Log?.Invoke($"world {world.Id}: {manifest.Title} {manifest.Build} on {manifest.Map.Id}"
                 + (world.RecordingPath is { } path ? $", recording to {path}" : world.RecordingError is { } error ? $", not recording: {error}" : ""));
         return world;
     }
+
+    /// <summary>
+    /// Who parties with whom in one of this server's own worlds: slot →
+    /// party id (−1 for a solo) and slot → lone wolf, as seated
+    /// (<see cref="World.PartySnapshot"/>). The body asks this in process,
+    /// over no wire, to put a party in one squad and to respawn near its
+    /// living mates. Null when the world is not this server's: with an
+    /// external BrainHost the world lives in another process, nothing is
+    /// registered here, and the body keeps today's behaviour — no squad
+    /// grouping, no party-aware spawn.
+    /// </summary>
+    public WorldParties? PartiesFor(int worldId) =>
+        _worlds.TryGetValue(worldId, out World? world) ? world.PartySnapshot() : null;
 
     public void Dispose() => _listener?.Stop();
 }

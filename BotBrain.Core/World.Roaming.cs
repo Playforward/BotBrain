@@ -164,7 +164,7 @@ public sealed partial class World
         return false;
     }
 
-    /// <summary>How much a team member who likes the given front line wants to roam to a point.</summary>
+    /// <summary>How far a team member who likes the given front line wants to roam to a point.</summary>
     private float RoamScore(byte team, int point, float frontLine)
     {
         RoamLayout layout = LayoutFor(team);
@@ -193,9 +193,10 @@ public sealed partial class World
     /// half), and (c) a shortest-vs-least-turns tilt when it picks for itself.
     /// Zero seed/sigma means none of that (the squad's own draws).
     /// </summary>
-    private int ChooseRoamPoint(byte team, float frontLine, ref Rng rng, Vector3? from, int exclude,
+    internal int ChooseRoamPoint(byte team, float frontLine, ref Rng rng, Vector3? from, int exclude,
         ulong noiseSeed = 0, float noiseSigma = 0, ulong personaSeed = 0, float laneSigma = 0,
-        Vector2? heading = null, float tilt = 0)
+        Vector2? heading = null, float tilt = 0, int favourite = -1, bool[]? highGround = null,
+        float oddRoutes = 0, bool boredPush = false, Agent? memory = null, bool antiCompany = false)
     {
         int n = _roamPoints.Length;
         Span<float> weight = n <= 128 ? stackalloc float[n] : new float[n];
@@ -213,6 +214,40 @@ public sealed partial class World
                     continue;
             }
             weight[i] = RoamScore(team, i, frontLine);
+            // Wanderer signature (cycle 07 item E, 2026-11-18): odd routes —
+            // the heat pull mostly off (it goes where the fight is not) and
+            // a mild bonus for points out of the way of the direct line
+            // between the sides. Weights only; no new draws. Phase 4a: the
+            // factor scales with the weight now (wanderer 1.0 — unchanged;
+            // a lone wolf's 0.5 takes half of both), so the mild wolf keeps
+            // the mild version.
+            if (oddRoutes > 0)
+            {
+                float heat = HeatAt(team, _roamPoints[i].Position);
+                weight[i] *= (1f + 0.5f * heat * oddRoutes) / (1f + 4f * heat)
+                    * (1f + oddRoutes * 1.2f * (1f - LayoutFor(team).Route[i]));
+            }
+            // Boredom (World.Moods.cs): the one riskier pick is a restricted
+            // choice, not a nudge — toward the last place the team knew
+            // action (within reach of it), or, the memory gone stale, an odd
+            // far leg. Everything else is off the table for this pick.
+            if (boredPush)
+            {
+                double since = _now - _lastFightAt[team];
+                if (since is > 0 and < 180)
+                {
+                    if (Vector2.DistanceSquared(_roamPoints[i].Position, _lastFight[team]) > BoredPushReach * BoredPushReach)
+                    {
+                        weight[i] = 0;
+                        continue;
+                    }
+                }
+                else if (flowDistance < BoredFarLeg)
+                {
+                    weight[i] = 0;
+                    continue;
+                }
+            }
             // Lane habits apply only to points that are genuinely on a way
             // between the sides: the empty rim stays empty (the owner's rule)
             // however much a bot fancies it.
@@ -235,6 +270,50 @@ public sealed partial class World
                 float byTurns = 0.3f + 0.7f * MathF.Max(0f, forward);
                 weight[i] *= (1f - tilt) * byDistance + tilt * byTurns;
             }
+            // Signature quirks (phase 1c), straight into the weighting — no
+            // new draws, so the bot's stream is untouched:
+            // favourite_spot: the one point it fixed is where it goes
+            // whatever its front-line habit says — its weight is worked out
+            // with the front term satisfied (the fight heat inside still
+            // applies), times the quirk's pull. A plain multiplier lost to
+            // the front term's own ×6.7 spread in the sandbox.
+            if (i == favourite)
+                weight[i] = RoamScore(team, i, LayoutFor(team).Front[i]) * FavouriteWeight;
+            // high_ground: points that stand well above their surroundings.
+            if (highGround is not null && highGround[i])
+                weight[i] *= HighGroundWeight;
+            // Memory within the match (phase 3b, World.Memory.cs): the bot's
+            // own death spots and earned good places tilt the same weights —
+            // a timid bot detours where it died, a bold one contests it, and
+            // a place that went well pulls. The squad's own picks carry no
+            // memory: this is one player's history.
+            // The relationship web (phase 5, World.Relations.cs) rides the
+            // same parameter: a timid bot's picks also detour the nemesis's
+            // last-known position (the factor is 1 for everyone else).
+            if (memory is not null)
+            {
+                if (memory.DeathNoteCount > 0 || memory.GoodNoteCount > 0)
+                    weight[i] *= MemoryFactor(memory, _roamPoints[i].Position);
+                weight[i] *= NemesisFactor(memory, _roamPoints[i].Position);
+            }
+            // Lone wolves (phase 4b, World.Parties.cs) avoid groups: a point
+            // that would put the wolf within AntiCompanyReach of a living
+            // teammate weighs AntiCompanyWeight. Weights only; no new draws.
+            // (memory is the picking agent on the wolf's own picks.)
+            if (antiCompany)
+            {
+                foreach (Agent other in _agents)
+                {
+                    if (other == memory || !other.Alive || other.EntityIndex < 0 || other.Team != team)
+                        continue;
+                    if (Vector2.DistanceSquared(_roamPoints[i].Position, PositionOf(other.EntityIndex))
+                        < AntiCompanyReach * AntiCompanyReach)
+                    {
+                        weight[i] *= AntiCompanyWeight;
+                        break;
+                    }
+                }
+            }
             total += weight[i];
         }
         if (total <= 0)
@@ -252,14 +331,150 @@ public sealed partial class World
     /// <summary>
     /// Chooses where a roaming agent heads next: its squad's point, unless it
     /// is going its own way or has just been there, and never somewhere it
-    /// cannot walk to or is already standing.
+    /// cannot walk to or is already standing. Two quirks land here
+    /// (phase 1c): favourite_spot records the point it picked on its first
+    /// eligible life and pulls later lives back to it; follows_mate puts most
+    /// of its own picks 8–15 m off the nearest living teammate.
     /// </summary>
-    private void PickRoamTarget(Agent a, Vector2 position, bool own)
+    private void PickRoamTarget(Agent a, Vector2 position, bool own, Vector2? heading = null)
     {
         Squad squad = _squads[a.Squad];
         int previous = a.RoamTarget, pick = -1;
         Vector3 feet = new(position, _entities[a.EntityIndex].Z);
-        if (!own && squad.RoamTarget >= 0 && squad.RoamTarget != previous && a.Rng.NextFloat() < a.P.Obedience)
+        // Regroup after death (phase 4c, World.Parties.cs): the opening roam
+        // pick of a member that respawned with living mates heads to the
+        // party's standing anchor (when one is live and walkable) or the
+        // living centroid. An opening pick only — own:false, Decide's —
+        // never an arrival or a gazer pick; an objective order or a believed
+        // enemy never reaches here (they win in Decide first). A pick that
+        // finds nothing walkable leaves the offer standing until the window
+        // runs out.
+        if (!own && a.Party >= 0 && !a.LoneWolf && _now < a.RegroupUntil)
+        {
+            Party? mine = _parties.Find(p => p.Id == a.Party);
+            Vector2? target = mine is not null && mine.RoamTarget >= 0
+                && (uint)mine.RoamTarget < (uint)_roamPoints.Length
+                && !float.IsInfinity(_roamFlow![mine.RoamTarget].DistanceFrom(feet))
+                ? _roamPoints[mine.RoamTarget].Position : PartyCentroid(a);
+            int regroup = target is { } at ? NearestRoamPoint(at, feet, previous) : -1;
+            if (regroup >= 0)
+            {
+                pick = regroup;
+                a.RegroupUntil = 0; // spent on this one pick, like the boredom spend
+            }
+        }
+        // favourite_spot (phase 1c, repaired 2026-11-18): the fixed point
+        // wins outright when the bot picks for itself, and half the time even
+        // against the squad's roam point on a no-zone map — "the guy who
+        // drifts back to his spot". It never overrides a zone order: a bot
+        // sent to a zone goes there (this quirk shows on the wandering maps;
+        // overriding those detoured an ordered bot in the corner fixture).
+        // The weighted pull (×6; ×4 and ×8 lost too) could not beat the lane
+        // habits' spread in the wild (carriers revisited their busiest cell
+        // no more than anyone else), and the squad's roam orders — which on
+        // a no-zone map keep coming every 40–90 s — swallowed what was left;
+        // the no-zone pull is 0.7 (measured: 0.5 left the carriers' revisits
+        // inside the controls' range, ~8 vs ~8, because the lane habits
+        // already concentrate the controls on their own cells).
+        // The per-life draw is QuirkRng's, never the main stream's.
+        // The regroup above stands in front of it: the party is who the bot
+        // came back for.
+        if (pick < 0 && a.P.Has("favourite_spot") && a.FavouriteRoam >= 0 && a.FavouriteRoam != previous
+            && (own || _zones.Length == 0)
+            && a.QuirkRng.NextFloat() < (own ? 0.85f : 0.7f))
+        {
+            float d = _roamFlow![a.FavouriteRoam].DistanceFrom(feet);
+            if (!float.IsInfinity(d) && d > 12f)
+                pick = a.FavouriteRoam;
+        }
+        // Parties (phase 4a, World.Parties.cs), in front of the squad order:
+        // a mate in a fight is a callout — it wins its pick a little more
+        // often than a squad order does (Obedience + PartyCalloutExtra) —
+        // and otherwise the member keeps loose company with the party on
+        // PartyFollowChance of its picks, heading for where its nearest
+        // living party mate is headed (its roam target), or to where it is,
+        // the way a squad order picks the squad's point for its members —
+        // an outright pick, the shape that measurably bunches a squad. The
+        // rolls cap both, so a member still fights its own fight and takes
+        // its own quirks: favourite_spot above wins outright first, and a
+        // roll the bot loses leaves the squad order and its own habits
+        // standing. Arrivals at one point still spread — the SpaceKeep band
+        // and personal space stand (company means near, not on top). The
+        // draws are this bot's own PartyRng, never a stream an older skill
+        // reads.
+        Agent? partyMate = a.Party >= 0 ? NearestPartyMate(a, position) : null;
+        if (pick < 0 && partyMate is not null && partyMate.Goal == Goal.Engage
+            && Vector2.DistanceSquared(position, PositionOf(partyMate.EntityIndex)) < PartyCalloutReach * PartyCalloutReach
+            && a.PartyRng.NextFloat() < Math.Clamp(a.P.Obedience + PartyCalloutExtra, 0f, 0.9f))
+        { pick = NearestRoamPoint(PositionOf(partyMate.EntityIndex), feet, previous); }
+        else if (pick < 0 && a.Party >= 0 && a.PartyRng.NextFloat() < PartyFollowChance)
+        {
+            // The party's own roam point, drawn the way a squad's is (world
+            // stream, no origin): the shared anchor the members keep loose
+            // company on. It is replaced every 40–90 s, when the whole
+            // party has gathered at it and lingered — or the moment a mate
+            // is fighting far from it: the anchor rides to the fight.
+            // A member still takes its own quirks on the picks the roll
+            // refuses, and the squad order below stands for the rest.
+            // (Phase 4c tried re-hopping the anchor to the living centroid
+            // whenever the company drifted more than PartyGatheredReach off
+            // it; measured on the paired 32-bot fixture, it pulled members
+            // out of the squad company around them — nearest-teammate
+            // median and close share both flipped against the dissolved
+            // control — so it was dropped: the members' own drift and the
+            // regroup do the gathering.)
+            Party? party = _parties.Find(p => p.Id == a.Party);
+            if (party is not null && (party.RoamTarget < 0
+                || (uint)party.RoamTarget < (uint)_roamPoints.Length
+                && !float.IsInfinity(_roamFlow![party.RoamTarget].DistanceFrom(feet))
+                && (PartyGathered(party, party.RoamTarget)
+                    // The party wanders as one: the anchor stands until the
+                    // whole living party has gathered at it and lingered —
+                    // not on a timer, which expired mid-travel and had the
+                    // members chasing a moving point (measured: the pairwise
+                    // probe never converged). The age cap bounds the wait
+                    // when a member is dead or stuck elsewhere.
+                    || _now - party.RoamSince > PartyAnchorAge)))
+            {
+                // The whole party has gathered at its anchor and lingered,
+                // or a mate is fighting far from it: the anchor is drawn
+                // anew — to the fight, when there is one — and everyone
+                // heads there together (a party wanders as one, loosely).
+                bool fight = partyMate is { } mate && mate.Goal == Goal.Engage;
+                // The next anchor is a short hop from the last one (the tilt
+                // term weights points by walking distance from it), so the
+                // party drifts as a group instead of strung out across a
+                // whole new leg; a fight pulls it there outright.
+                Vector2 hop = (uint)party.RoamTarget < (uint)_roamPoints.Length
+                    ? _roamPoints[party.RoamTarget].Position : position;
+                int pick2 = fight
+                    ? NearestRoamPoint(PositionOf(partyMate!.EntityIndex), feet, party.RoamTarget)
+                    : ChooseRoamPoint(a.Team, 0.5f, ref _partyRng, new Vector3(hop, _entities[a.EntityIndex].Z),
+                        party.RoamTarget, heading: Vector2.UnitX, tilt: 1f);
+                party.RoamTarget = pick2 >= 0 ? pick2 : _partyRng.NextInt(_roamPoints.Length);
+                party.RoamSince = _now;
+                party.GatheredAt = 0;
+            }
+            if (party is null || party.RoamTarget < 0
+                || float.IsInfinity(_roamFlow![party.RoamTarget].DistanceFrom(feet)))
+            {
+                // No anchor to take (nobody left to hold it, or it cannot be
+                // walked to): hang near the nearest mate.
+                pick = NearestRoamPoint(partyMate is null ? position : PositionOf(partyMate.EntityIndex), feet, previous);
+            }
+            else
+            {
+                // The anchor itself, even when the member already stands on
+                // it: the party has met up there, and it stays until the
+                // party moves on (the gathered dwell, or the timer). Without
+                // this, a member at the anchor was handed the second-nearest
+                // point and wandered off, and the mates kept missing each
+                // other (measured in the pairwise probe: 20–60 m apart).
+                pick = party.RoamTarget;
+            }
+        }
+        if (pick < 0 && !own && squad.RoamTarget >= 0 && squad.RoamTarget != previous && a.Rng.NextFloat() < ObeyOrder(a)
+            && a.Mood != Mood.Bored) // bored (World.Moods.cs): the one push is the bot's own; the squad's stale order sits this pick out
         {
             float distance = _roamFlow![squad.RoamTarget].DistanceFrom(feet);
             if (!float.IsInfinity(distance) && distance > 12f)
@@ -270,17 +485,96 @@ public sealed partial class World
             // This bot's own habits: persistent lane weights, this life's
             // execution noise, and its shortest-vs-least-turns tilt
             // (cycle 03 item 2).
-            Vector2 heading = a.EntityIndex >= 0
+            Vector2 face = heading ?? (a.EntityIndex >= 0
                 ? new Vector2(MathF.Cos(_entities[a.EntityIndex].Yaw), MathF.Sin(_entities[a.EntityIndex].Yaw))
-                : Vector2.UnitX;
-            pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.Rng, feet, previous,
-                a.LifeNoiseSeed, a.LifeNoiseSigma, a.P.Seed, a.P.LaneSigma, heading, a.P.RouteTilt);
+                : Vector2.UnitX);
+            // follows_mate (phase 1c): with no objective order (objective
+            // roles are exempt — a defender still defends) and no fight, most
+            // of its roam picks land 8–15 m off the nearest living teammate
+            // instead of the usual weighted pick; personal space is untouched
+            // (never closer than the offset puts it). Per-life draws from
+            // LifeRng, never Rng.
+            if (a.P.Has("follows_mate") && a.Role is Role.None or Role.Seeker
+                && a.LifeRng.NextFloat() < 0.6f)
+            {
+                int mate = NearestLivingMate(a, position);
+                if (mate >= 0)
+                {
+                    float angle = a.LifeRng.Range(0f, 2 * MathF.PI);
+                    float distance = a.LifeRng.Range(8f, 15f);
+                    Vector2 spot = PositionOf(mate)
+                        + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * distance;
+                    int nearest = -1;
+                    float best = float.MaxValue;
+                    for (int i = 0; i < _roamPoints.Length; i++)
+                    {
+                        if (i == previous)
+                            continue;
+                        float d = _roamFlow![i].DistanceFrom(feet);
+                        if (float.IsInfinity(d) || d <= 12f)
+                            continue;
+                        float off = Vector2.DistanceSquared(_roamPoints[i].Position, spot);
+                        if (off < best)
+                        {
+                            best = off;
+                            nearest = i;
+                        }
+                    }
+                    if (nearest >= 0)
+                        pick = nearest;
+                }
+            }
+            if (pick < 0)
+            {
+                pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.Rng, feet, previous,
+                    a.LifeNoiseSeed, a.LifeNoiseSigma, a.P.Seed, a.P.LaneSigma, face, a.P.RouteTilt,
+                    a.P.Has("favourite_spot") ? a.FavouriteRoam : -1,
+                    a.P.Has("high_ground") ? RoamPerched() : null,
+                    // Lone wolves take odd routes too (phase 4b): a mild
+                    // curiosity-style odd-point weight, under the wanderer
+                    // style's full one.
+                    MathF.Max(a.LoneWolf ? 0.5f : 0f, a.P.Style == "wanderer" ? 1f : 0f),
+                    boredPush: a.Mood == Mood.Bored,
+                    memory: a,
+                    antiCompany: a.LoneWolf);
+            }
+            // favourite_spot (phase 1c): on the first life with a pick of its
+            // own, that point is the bot's favourite for the rest of the
+            // match — every own pick afterwards (this life and later ones)
+            // leans back to it.
+            if (pick >= 0 && a.P.Has("favourite_spot") && a.FavouriteRoam < 0)
+                a.FavouriteRoam = pick;
         }
         if (pick < 0)
             pick = a.Rng.NextInt(_roamPoints.Length);
         a.RoamTarget = pick;
+        // Boredom spends itself in this one pick (World.Moods.cs): the pull
+        // above was the spend, whether or not it won against the squad's
+        // order or the bot's other habits.
+        if (a.Mood == Mood.Bored && pick >= 0)
+            SetMood(a, Mood.Steady, "spent it on one push");
         a.Flow = _roamFlow![pick];
         a.HasSteer = false;
+    }
+
+    /// <summary>The nearest living teammate of one team (follows_mate), or -1.</summary>
+    private int NearestLivingMate(Agent a, Vector2 position)
+    {
+        int best = -1;
+        float bestDistance = float.MaxValue;
+        for (int i = 0; i < _agents.Count; i++)
+        {
+            Agent other = _agents[i];
+            if (other == a || !other.Alive || other.EntityIndex < 0 || other.Team != a.Team)
+                continue;
+            float d = Vector2.DistanceSquared(PositionOf(other.EntityIndex), position);
+            if (d < bestDistance)
+            {
+                bestDistance = d;
+                best = other.EntityIndex;
+            }
+        }
+        return best;
     }
 
     /// <summary>Whether the squad's point has gone cold while the team is fighting somewhere else.</summary>
@@ -316,6 +610,7 @@ public sealed partial class World
         else
             _contacts[oldest] = added;
         _contactsChanged = true;
+        MoodContact(team, position); // moods (World.Moods.cs): where the team last knew action
     }
 
     /// <summary>Once a second: forget cold contacts and record what each team knows.</summary>
@@ -338,6 +633,12 @@ public sealed partial class World
         // Per-bot destination scatter (cycle 03 item 2): two players going to
         // the same sound do not arrive at the same metre.
         target += new Vector2(a.LifeRng.Gaussian(), a.LifeRng.Gaussian()) * a.P.HuntScatter;
+        // Parties (phase 4a, World.Parties.cs): a heard fight leans a
+        // little toward where the party is — the bot still goes to the
+        // sound, it goes there the way a friend would. Revenge and
+        // vengeance are personal: their targets are not bent.
+        if (a.Party >= 0 && reason == HuntReason.Gunfire && PartyCentroid(a) is { } centroid)
+            target = Vector2.Lerp(target, centroid, PartyHuntBias);
         if (!_map.SnapToFloor(new Vector3(target, targetZ), out Vector3 floor))
             return;
         target = Flat(floor);
@@ -403,7 +704,19 @@ public sealed partial class World
             return 0;
         }
         float left = (float)((a.HuntUntil - _now) / Math.Max(1, a.HuntUntil - a.HuntStarted));
-        float want = a.Hunt == HuntReason.Revenge ? 0.6f + 0.4f * a.P.Grudge : 0.5f + 0.4f * a.P.Rush;
+        // Avenging (phase 4a, World.Parties.cs) wants a little more than the
+        // plain revenge does [guess]: the friend is gone and the killer is
+        // owed. Phase 5 (World.Relations.cs): both wants now read the web —
+        // the revenge hunt is the nemesis's anger edge (it fired because the
+        // edge was strong, and it cools as the edge fades), and the avenge
+        // hunt's want scales with the friendship for the fallen (a party
+        // mate opens at its seeded friendship).
+        float want = a.Hunt switch
+        {
+            HuntReason.Revenge => 0.4f + 0.6f * EdgeOf(a, a.RevengeEntity, RelationKind.Anger),
+            HuntReason.Avenge => 0.7f + 0.3f * a.P.Grudge + 0.2f * EdgeOf(a, a.VengeanceEntity, RelationKind.Friend),
+            _ => 0.5f + 0.4f * a.P.Rush,
+        } * MoodHuntMult(a);
         return want * (0.5f + 0.5f * left) * (a.Goal == Goal.Hunt ? 1.15f : 1f);
     }
 
@@ -559,6 +872,8 @@ public sealed partial class World
     /// </summary>
     private void OnAgentDied(Agent a)
     {
+        MoodDeath(a); // moods (World.Moods.cs): confidence ends here, quick deaths tilt
+        RememberDeath(a); // memory (World.Memory.cs): the place joins the death list
         a.RevengePending = false;
         // Killed at its spot: the enemy knows it now.
         EndCamp(a, burned: a.AtCamp);
@@ -568,7 +883,17 @@ public sealed partial class World
             return;
         Vector2 at = PositionOf(killer);
         AddContact(a.Team, at);
-        if (a.Rng.NextFloat() >= a.P.Grudge)
+        // Avenging (phase 4a, World.Parties.cs): the death is a callout to
+        // the party, and to the strong friends the web knows about. The web
+        // (phase 5, World.Relations.cs) also takes the grudge from here: the
+        // anger edge to the killer jumps — repeat killers stack, Grudge
+        // scales the gain — and the plain grudge roll of the old revenge
+        // flow is replaced by it. A bold bot whose edge is strong marks the
+        // nemesis and hunts its last-known position after respawning; a
+        // timid one avoids the area instead (NemesisFactor).
+        CallTheParty(a, killer, at);
+        RelateDeath(a, killer, at);
+        if (!a.RevengePending)
             return;
         a.RevengePending = true;
         a.RevengePoint = at + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * 4f;
@@ -582,20 +907,78 @@ public sealed partial class World
         // heavy-tailed draw, not a uniform wait. The beat holds back only
         // self-chosen wandering (Decide): a fight, a chase, a hunt, an
         // objective or a camp is not kept waiting.
-        a.SpawnReadyUntil = a.LifeRng.NextFloat() < 0.85f
+        double ready = a.LifeRng.NextFloat() < 0.85f
             ? _now + a.LifeRng.Range(0.03f, 0.25f)
             : _now + Math.Clamp(a.LifeRng.LogNormal(8f, 0.35f), 4f, 16f);
         // This life's execution noise on roam choices: a strong lean, so two
         // lives of the same bot take different lanes.
         a.LifeNoiseSeed = a.LifeRng.NextU64();
         a.LifeNoiseSigma = a.LifeRng.Range(0.8f, 1.5f);
-        if (!a.RevengePending)
+        // A moment at spawn (cycle 04 item 3): every life, whatever it is
+        // headed for, starts with a beat of getting oriented — feet still,
+        // eyes about, then a turn to the way out. The bolder are off sooner.
+        // Drawn after the cycle-03 draws so they keep their values for a seed;
+        // the dawdlers' longer wait still wins where it is drawn.
+        a.SpawnBeat = Math.Clamp(a.LifeRng.LogNormal(0.6f + 0.8f * (1f - a.P.Aggression), 0.5f), 0.4f, 2.5f);
+        a.SpawnBeatUntil = _now + a.SpawnBeat;
+        a.SpawnReadyUntil = Math.Max(ready, a.SpawnBeatUntil);
+        ref EntityRecord body = ref _entities[a.EntityIndex];
+        a.SpawnLastZ = body.Z;
+        a.FallingUpdates = 0;
+        // The first look behind comes after a while on the move, not at once (cycle 05 item 2).
+        a.NextLookBackAt = _now + a.LifeRng.Range(8f, 20f) / (0.5f + a.P.ScanHabit);
+        // Signature quirks (phase 1c): another whole life lived, and the two
+        // quiet-time cadences start — checks_behind's look round, and
+        // map_gazer's first stop-and-stare some way into the life.
+        a.Lives++;
+        MoodSpawned(a); // moods (World.Moods.cs): the quiet clock, the warm-up beat, a mood keeps running
+        RelatePartySeed(a); // relationship web (phase 5, World.Relations.cs): the party's friendship is seeded once both mates have entity ids
+        // Regroup after death (phase 4c, World.Parties.cs): a member that
+        // respawns with living mates opens its next roam toward the party —
+        // the standing anchor when one is live, else the living centroid —
+        // instead of wherever its habits would send it. The brain half of
+        // "spawn together"; the body's same-spawn-point hint is the other
+        // half. Set whatever this life starts on: a vengeance hunt runs
+        // first (it is already the party's business), an objective order or
+        // a believed enemy wins in Decide, and the window just bounds the
+        // offer so it cannot fire a stray pick half a match later.
+        if (a.Party >= 0 && !a.LoneWolf && PartyCentroid(a) is not null)
+            a.RegroupUntil = _now + PartyRegroupWindow;
+        a.NextQuirkLookBackAt = _now + Persona.Constant(a.P.Seed, 1, 3f, 7f);
+        a.NextGazerAt = _now + Persona.Constant(a.P.Seed, 4, 30f, 70f);
+        a.SprintSince = 0;
+        a.SprintRestUntil = 0;
+        a.CornerAhead = false;
+        // The first looks start from where the body faces.
+        // Its own timer and stream, so the bot's main random stream is drawn
+        // exactly as before (a change there reshuffles every later draw).
+        a.SpawnYaw = a.SpawnLookYaw = body.Yaw;
+        a.SpawnLookPitch = a.P.EyeLine;
+        a.SpawnLookUntil = _now + a.LifeRng.Range(0.3f, 0.8f);
+        if (!a.RevengePending && !a.VengeancePending)
         {
             ConsiderCamping(a, PositionOf(a.EntityIndex));
             return;
         }
-        a.RevengePending = false;
-        StartHunt(a, HuntReason.Revenge, a.RevengePoint, a.RevengeZ, a.Rng.Range(60f, 100f));
+        if (a.RevengePending)
+        {
+            a.RevengePending = false;
+            // The nemesis hunt (phase 5, World.Relations.cs) is for a living
+            // enemy: if the killer died before this bot respawned, the
+            // grudge rides on in the edges (it hunts them another life) and
+            // this life starts like any other.
+            if (_entityIndex.TryGetValue(a.RevengeEntity, out int nemesis)
+                && (_entities[nemesis].Flags & EntityFlags.Alive) != 0)
+            {
+                StartHunt(a, HuntReason.Revenge, a.RevengePoint, a.RevengeZ, a.Rng.Range(60f, 100f));
+                return;
+            }
+        }
+        // Avenging (phase 4a, World.Parties.cs): a party mate died to a
+        // known killer while this bot was dead — it goes back for them
+        // instead of camping, like its own revenge would.
+        a.VengeancePending = false;
+        StartHunt(a, HuntReason.Avenge, a.VengeancePoint, a.VengeanceZ, a.PartyRng.Range(45f, 80f));
     }
 
     /// <summary>
@@ -615,6 +998,9 @@ public sealed partial class World
             if (!a.Alive || !_hostile[a.Team * 256 + shooterTeam] || _now < a.NextHearAt)
                 continue;
             a.NextHearAt = _now + 2;
+            // moods (World.Moods.cs): fire HEARD (this near) is company, the
+            // quiet is over — far gunfire only makes a team contact, and a
+            // fight two streets over does not keep a bored bot interested
             if (a.Goal is Goal.Engage or Goal.Investigate || a.Hunt != HuntReason.None)
                 continue;
             Vector2 position = PositionOf(a.EntityIndex);

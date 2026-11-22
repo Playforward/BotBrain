@@ -19,6 +19,8 @@ namespace BotBrain.Sandbox;
 ///   --map-file PATH  play on a map package built from a real level, not a generated town
 ///   --record DIR     record the match for the replay viewer (brain in this process only)
 ///   --humans-sit     stand-in humans stay where they spawn (someone in the match not playing)
+///   --human-team T   every stand-in human on team T (0 or 1); bots then even the teams up.
+///                    Without it humans alternate 0, 1, 0... (the baseline)
 ///   --objectives F   objectives worked by hand (InteractObjectives.cs), e.g. a Sabotage level's
 /// </summary>
 internal static class Program
@@ -28,6 +30,7 @@ internal static class Program
         int agents = 255, humans = 1, seconds = 60, mapSize = 512;
         ulong seed = 1;
         bool allFull = false, realtime = false, humansSit = false;
+        int humanTeam = -1;
         string? brain = null, exportMap = null, mapFile = null, record = null, objectives = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -46,6 +49,7 @@ internal static class Program
                 case "--record": record = args[++i]; break;
                 case "--objectives": objectives = args[++i]; break;
                 case "--humans-sit": humansSit = true; break;
+                case "--human-team": humanTeam = int.Parse(args[++i]); break;
                 default:
                     Console.Error.WriteLine($"unknown option {args[i]}");
                     return 2;
@@ -59,10 +63,24 @@ internal static class Program
             sim.Interacts = new InteractObjectives(objectives);
             sim.Waves = sim.Interacts.Waves;
         }
+        if (humanTeam is not (-1 or 0 or 1))
+        {
+            Console.Error.WriteLine("--human-team takes 0 or 1");
+            return 2;
+        }
+        int[] onTeam = new int[2];
         for (int i = 0; i < humans; i++)
-            sim.AddPlayer(PlayerKind.Human, (byte)(i % 2));
+        {
+            byte team = (byte)(humanTeam >= 0 ? humanTeam : i % 2);
+            onTeam[team]++;
+            sim.AddPlayer(PlayerKind.Human, team);
+        }
         for (int i = 0; i < agents; i++)
-            sim.AddPlayer(PlayerKind.Bot, (byte)((i + humans) % 2));
+        {
+            byte team = humanTeam >= 0 ? (byte)(onTeam[0] <= onTeam[1] ? 0 : 1) : (byte)((i + humans) % 2);
+            onTeam[team]++;
+            sim.AddPlayer(PlayerKind.Bot, team);
+        }
         if (exportMap is not null)
             Console.WriteLine($"map package written to {new DirectoryMapStore(exportMap).Save(map)}");
 

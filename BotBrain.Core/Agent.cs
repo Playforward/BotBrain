@@ -51,6 +51,8 @@ internal enum HuntReason : byte
     Revenge,
     /// <summary>Toward gunfire heard in the distance.</summary>
     Gunfire,
+    /// <summary>After the killer of a party mate (phase 4a, World.Parties.cs).</summary>
+    Avenge,
 }
 
 internal enum TrackState : byte
@@ -100,9 +102,53 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     /// A second stream for per-life draws added later (the spawn beat, life
     /// noise), so the ones on <see cref="Rng"/> keep their values for a seed —
     /// the same rule Persona.Generate's style stream follows.
+    /// Not readonly: <see cref="Rng"/> is a struct, and a readonly field hands
+    /// every call a fresh copy, so the stream never advanced (cycle 03 to 04:
+    /// every life of a bot drew the same dawdle, the same wobble, the same
+    /// scatter). Fixed in cycle 04.
     /// </summary>
-    public readonly Rng LifeRng = new(persona.Seed ^ 0x5EED1A7EUL);
+    public Rng LifeRng = new(persona.Seed ^ 0x5EED1A7EUL);
+    /// <summary>
+    /// A third stream for the signature quirks (cycle 07 repair, 2026-11-18):
+    /// per-life quirk draws must not shift the LifeRng sequence the other
+    /// skills read — with the quirks firing every few seconds, that drift
+    /// changed fights and tests. Seeded from the persona, like Rng and
+    /// LifeRng; cleared nowhere (its sequence runs on through respawns,
+    /// which is per-life noise enough for a look's 0.3 rad of slack).
+    /// </summary>
+    public Rng QuirkRng = new(persona.Seed ^ 0x0DD1A5C05UL);
     public int Squad;
+
+    // Parties and lone wolves (phase 4a, World.Parties.cs). Who the bot is
+    // for the match, drawn once at seating: <see cref="ResetForSpawn"/>
+    // clears neither. <see cref="Party"/> is the world's small party id, -1
+    // for a solo; it is the hook the later relationship web (recording
+    // block kind 11) and the fingerprint's nearest-party-member measure
+    // read. VengeancePending is one-shot, spent at the next spawn like
+    // RevengePending.
+    public int Party = -1;
+    public bool LoneWolf;
+    /// <summary>
+    /// Ambient company (phase 4c, World.Parties.cs): the gentle drift toward
+    /// a distant living party mate, read off the members' positions on the
+    /// steering-refresh cadence (Travel, never per tick) and applied as a few
+    /// degrees of lean on the steer direction. Zero when the nearest living
+    /// mate is inside the drift band, out of reach, or this bot is not just
+    /// traveling.
+    /// </summary>
+    public Vector2 CompanyDrift;
+    /// <summary>
+    /// Until when this life's opening roam pick regroups to the party
+    /// (phase 4c): set at every spawn that leaves living mates behind,
+    /// spent on the first Decide-initiated roam pick, and expired by the
+    /// clock otherwise (an objective order or a hunt in between says
+    /// otherwise).
+    /// </summary>
+    public double RegroupUntil;
+    /// <summary>A party mate died to a known killer while this bot was dead: it goes back for them when it respawns.</summary>
+    public bool VengeancePending;
+    public Vector2 VengeancePoint;
+    public float VengeanceZ;
 
     // Body state, from OBSERVE.
     public uint EntityId;
@@ -191,13 +237,147 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public Vector2 AimBias;
     public uint AimBiasEntity;
     public double AimBiasAt;
+    /// <summary>
+    /// Thumb-like aim (cycle 05 item 1): a flick onto a new target goes past
+    /// it by this angle (radians, signed) until the crosshair crosses it,
+    /// then comes back; and the target's sideways sweep as the bot reads it,
+    /// a beat late.
+    /// </summary>
+    public float Overshoot, LagYawRate;
+    /// <summary>
+    /// Corners and long runs (cycle 05 item 2, World.Skills.cs Travel): a
+    /// blind bend ahead and the far leg past it; a look behind now and then;
+    /// sprinting in bursts with a breather between.
+    /// </summary>
+    public bool CornerAhead;
+    public Vector2 CornerAt, CornerFar;
+    public double NextLookBackAt, LookBackUntil, SprintSince, SprintRestUntil;
+    public float LookBackYaw, SprintBurst;
+    public double OvershootCrossedAt, LagAt;
     public float GlanceOffset;
     public double GlanceUntil, NextGlanceAt;
+    /// <summary>
+    /// Eyes that use height (cycle 04 item 2, World.Gaze.cs): the travelling
+    /// gaze's pitch and when it is next refreshed; a glance's own pitch, or
+    /// the high place it goes to; the pitch of the current resting look.
+    /// </summary>
+    public float GazePitch, GlancePitch, ScanPitch;
+    /// <summary>
+    /// Restless eyes when still (cycle 06 item 1, World.Watch.cs): the open
+    /// lanes round where it stopped (a bit per 30°), the way it came, and the
+    /// small drift of eyes at rest.
+    /// </summary>
+    public Vector2? LanesAt;
+    public int OpenLanes;
+    public float CameFromYaw;
+    public bool CameFromSet;
+    public Vector2 Drift;
+    public double DriftNextAt;
+    /// <summary>Footsteps (cycle 06 item 3): not heard again before this.</summary>
+    public double NextFootstepAt;
+    public double GazeAt;
+    public bool GlanceHigh;
+    public Vector3 GlancePoint;
 
     /// <summary>Just killed someone: stands a short, persona-scaled beat before moving on (World.Skills.cs).</summary>
     public double PostKillUntil;
     /// <summary>A short pause on a quiet way to look over a corner or vantage (Travel, Roam only).</summary>
     public double RoamPauseUntil;
+
+    // Signature quirks (phase 1c). FavouriteRoam and Lives survive a respawn
+    // (like CampAvoid); the rest are per-life and cleared in ResetForSpawn.
+    /// <summary>Whole lives lived since the match began (1 on the first); favourite_spot's "later lives" read it.</summary>
+    public int Lives;
+    /// <summary>The roam point this bot fixed as its favourite on its first eligible life (favourite_spot); -1 for none.</summary>
+    public int FavouriteRoam = -1;
+    /// <summary>checks_behind: when the next quiet-moment look round is due on a roam leg or a held post, and until when the current one lasts.</summary>
+    public double NextQuirkLookBackAt, QuirkLookBackUntil;
+    /// <summary>wall_hugger / zigzag_open: the side sample taken on the steering-refresh cadence — which side has the nearer wall (+1 right, −1 left, 0 neither), and whether the ground is open at least 8 m both ways.</summary>
+    public float WallSide;
+    public bool ZigOpen;
+    /// <summary>wall_hugger / zigzag_open: when the next side sample is due (the steering-refresh cadence).</summary>
+    public double WanderSampleAt;
+    /// <summary>zigzag_open: where the deliberate sway stands in its cycle, radians.</summary>
+    public float ZigPhase;
+    /// <summary>prefire_corners: when the next pre-corner burst is allowed, and until when the current one fires.</summary>
+    public double NextPrefireAt, PrefireUntil;
+    /// <summary>map_gazer: the stop-and-stare pause (its flag, until when, the yaw it holds), and the sharp turn it makes when it moves on.</summary>
+    public bool GazerPause;
+    public double GazerUntil, GazerTurnUntil;
+    public float GazerYaw, GazerTurnYaw;
+    /// <summary>map_gazer: when the next stop-and-stare is due.</summary>
+    public double NextGazerAt;
+
+    // Moods over a match (phase 3a, World.Moods.cs). These survive a respawn
+    // on purpose — they are the player's state over the match, not one
+    // life's — and are cleared only where an event truly resets one (a kill
+    // breaks a tilt, a death ends a confidence); ResetForSpawn touches
+    // nothing here. Warm-up follows the life count, which also survives.
+    /// <summary>
+    /// A fourth stream for the moods' own draws (durations, the boredom
+    /// entry roll), in the pattern of QuirkRng: per-life mood draws must not
+    /// shift the sequences the other skills read. Fired only on mood
+    /// events — a few draws a match.
+    /// </summary>
+    public Rng MoodRng = new(persona.Seed ^ 0x4D00DA5E5UL);
+    /// <summary>
+    /// A fifth stream for the party layer's per-agent draws (phase 4a,
+    /// World.Parties.cs): the callout roll on a roam pick and the vengeance
+    /// roll on a party mate's death, in the pattern of MoodRng and QuirkRng
+    /// — the party draws must not shift the sequences the older skills
+    /// read. A few draws a match.
+    /// </summary>
+    public Rng PartyRng = new(persona.Seed ^ 0x0AA7E5E5UL);
+    /// <summary>
+    /// A sixth stream for the relationship web's own draws (phase 5,
+    /// World.Relations.cs), in the MoodRng/PartyRng pattern: today only the
+    /// non-party friend's avenge roll and its hunt scatter draw on it, so
+    /// the party and mood streams keep their sequences.
+    /// </summary>
+    public Rng RelateRng = new(persona.Seed ^ 0x2E1A71E5UL);
+    /// <summary>Who the pending revenge hunt is about (the nemesis's entity id, phase 5) — the hunt fires only while they still live.</summary>
+    public uint RevengeEntity;
+    /// <summary>Who the pending vengeance hunt is about (the fallen friend's entity id) — the hunt's want scales with the friendship.</summary>
+    public uint VengeanceEntity;
+
+    // The relationship web (phase 5, World.Relations.cs). A sparse edge list
+    // about entity ids — bots' seats and humans alike — that survives
+    // ResetForSpawn on purpose: it is the match's memory of who played with
+    // whom, faded on the decision cadence, never cleared. RecordedAs is the
+    // rate-limit bookkeeping for block kind 11.
+    public readonly World.RelationEdge[] Edges = new World.RelationEdge[World.MaxEdges];
+    public int EdgeCount;
+    public readonly double[] EdgeRecordedAt = new double[World.RecordSlots];
+    public int EdgeRecordIndex;
+    /// <summary>The victim's last few seconds of damage, for the assist friendship (the ring is only kept on bots: a human victim has no agent to keep it).</summary>
+    public readonly (uint Entity, double At)[] RecentDamage = new (uint, double)[World.RecentDamageSlots];
+    public int RecentDamageIndex;
+
+    public Mood Mood;
+    public double MoodStarted, MoodUntil;
+    /// <summary>Tilt's size, already scaled by Composure (×(1 − 0.5×Composure), clamped).</summary>
+    public float MoodStrength = 1f;
+    /// <summary>When this life began (tilt's quick-death test), and since when the bot has heard and believed nothing (boredom's clock).</summary>
+    public double SpawnedAt, QuietSince;
+    /// <summary>The last two kills and the last two deaths of the match so far, for the streak windows.</summary>
+    public double LastKillAt, MoodDeath1At, MoodDeath2At, MoodDeath3At;
+    public int KillStreak, FastDeaths;
+    /// <summary>How many 30 s steps of continued quiet have already had their boredom entry roll.</summary>
+    public int BoredRollStep;
+
+    // Memory within the match (phase 3b, World.Memory.cs). These survive a
+    // respawn on purpose, like the moods: they are the player's memory of the
+    // match so far, and the point of them is that later lives differ from the
+    // first. Ages are timestamps, so everything here fades and expires on its
+    // own; ResetForSpawn touches none of it.
+    /// <summary>The last few places it died — and, flagged, places it was caught crossing open ground (death, or heavily suppressed while moving through the open).</summary>
+    public readonly World.PlaceNote[] DeathNotes = new World.PlaceNote[World.MaxDeathNotes];
+    public int DeathNoteCount;
+    /// <summary>Places that went well this match — a kill earned at a point it chose, a camp that survived a fight — with a strength that rises on success.</summary>
+    public readonly World.PlaceNote[] GoodNotes = new World.PlaceNote[World.MaxGoodNotes];
+    public int GoodNoteCount;
+    /// <summary>When a reload intent last began (the brain's own tell that it was reloading when hit), and until when a hit during one makes it top up earlier.</summary>
+    public double ReloadIntentAt, ReloadWaryUntil;
 
     // Getting ready after a spawn (cycle 03 item 1, World.Roaming.cs): a
     // persona-scaled dawdle beat before moving off, and this life's
@@ -205,6 +385,16 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     // anything needs the player: something spotted (Perceive), fire (the
     // ThreatLook check in RunSkill), a fight (Decide).
     public double SpawnReadyUntil;
+    /// <summary>
+    /// Cycle 04 item 3: this life's own beat, seconds, and the body's height
+    /// last tick — a body still falling (dropped in from the air) starts the
+    /// beat when it lands, not when it appears.
+    /// </summary>
+    public float SpawnBeat, SpawnLastZ, SpawnYaw, SpawnLookYaw, SpawnLookPitch;
+    public int FallingUpdates;
+    public double SpawnLookUntil;
+    /// <summary>Until when the feet wait out the beat, whatever the goal (the dawdle above holds back only roaming).</summary>
+    public double SpawnBeatUntil;
     public ulong LifeNoiseSeed;
     public float LifeNoiseSigma;
 
@@ -221,10 +411,23 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double WanderNextAt;
     public float PauseTravelled;
     public Vector2 SpacingBias;
+    /// <summary>Personal space (cycle 04 item 1, World.Space.cs): the give-way push from anyone within 1.5 m, worked out on the perception beat.</summary>
+    public Vector2 Space;
+    /// <summary>A teammate is just ahead, going the same way, within 4 m: the bot does not sprint up their back.</summary>
+    public bool Tailgating;
 
     // Being shot at (World.Suppression.cs).
     /// <summary>How rattled it is by fire, 0 to 10; drains with time.</summary>
     public float Suppression;
+    /// <summary>
+    /// Cycle 07 repair (B): how readily it gives ground under fire, 0 to 1 —
+    /// a stable per-bot propensity, drawn once at seating in the
+    /// <see cref="Persona.Constant"/> pattern and crossed with Nerve and
+    /// Boldness, so the take-cover rate carries identity across lives. Nervy,
+    /// timid bots duck early and often; bold composed ones stand and fight
+    /// from the open. Population mean about 0.5.
+    /// </summary>
+    public float CoverDrive;
     public double SuppressionAt;
     /// <summary>Where it believes the fire came from, and when it turns to look there.</summary>
     public Vector3 ThreatPoint;
@@ -233,6 +436,19 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public bool HasCover;
     public Vector3 CoverPoint;
     public double CoverMinUntil, CoverUntil, CoverSearchAt;
+    /// <summary>
+    /// Fighting from cover (cycle 05 item 3): who pinned it; where it was
+    /// pinned (where it steps back out to see them); peeks left; whether it
+    /// is out on a peek and until when the peek or the duck lasts; and
+    /// whether the run there is long enough to turn and run facing it.
+    /// </summary>
+    public uint CoverShooter;
+    public Vector3 CoverPeekPoint;
+    public int CoverPeeksLeft;
+    public bool CoverPeeking, CoverPeekExtended, CoverRunFacing;
+    public double CoverPhaseUntil;
+    /// <summary>When a bullet last came past or into it (cycle 06: a cover spot the fire still reaches is fought from).</summary>
+    public double ShotAtAt;
 
     public Intent Intent;
 
@@ -275,10 +491,32 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         Suppression = 0;
         ThreatLookUntil = 0;
         HasCover = false;
+        CoverPeeking = false;
+        CoverPhaseUntil = 0;
         PostKillUntil = 0;
         WanderVec = default;
         WanderNextAt = 0;
         PauseTravelled = 0;
         SpacingBias = default;
+        CompanyDrift = default;
+        RegroupUntil = 0;
+        Space = default;
+        LanesAt = null;
+        CameFromSet = false;
+        // Signature quirks (phase 1c): per-life quirk state; FavouriteRoam
+        // and Lives survive the respawn. So do the moods (phase 3a,
+        // World.Moods.cs) — a mood is the player's, not one life's — and
+        // are cleared only on their own events; nothing here touches them.
+        // Party membership and LoneWolf (phase 4a) survive too: they are
+        // who the bot is for the match, not one life's state.
+        NextQuirkLookBackAt = QuirkLookBackUntil = 0;
+        WallSide = ZigPhase = 0;
+        ZigOpen = false;
+        WanderSampleAt = 0;
+        NextPrefireAt = PrefireUntil = 0;
+        GazerPause = false;
+        GazerUntil = GazerTurnUntil = 0;
+        GazerYaw = GazerTurnYaw = 0;
+        NextGazerAt = 0;
     }
 }

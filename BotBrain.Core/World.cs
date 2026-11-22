@@ -63,7 +63,7 @@ public sealed partial class World
     private readonly bool[] _hostile = new bool[256 * 256];
 
     private readonly uint _bitFire, _bitSprint, _bitReload, _bitInteract;
-    private readonly float _maxTurn, _maxPitch, _deadzone, _inverseExponent;
+    private readonly float _maxTurn, _maxPitch, _deadzone, _inverseExponent, _sprintHeard;
 
     private double _now;
     private float _tickDt = 1f / 30f;
@@ -91,6 +91,9 @@ public sealed partial class World
         foreach (int team in manifest.Teams.Ids)
             _teamIds.Add((byte)team);
         _maxTurn = mode.Look.MaxTurnDegS * MathF.PI / 180f;
+        // Faster than halfway between the game's walk and sprint is a sprint,
+        // heard as footsteps (cycle 06): for bodies that flag only some sprinters.
+        _sprintHeard = (mode.Move.WalkMS + mode.Move.SprintMS) / 2f;
         _maxPitch = mode.Look.MaxPitchDegS * MathF.PI / 180f;
         _deadzone = mode.Look.Deadzone;
         _inverseExponent = 1f / MathF.Max(0.1f, mode.Look.CurveExponent);
@@ -104,6 +107,10 @@ public sealed partial class World
         _bucketsX = Math.Max(1, (int)MathF.Ceiling(map.WorldWidth / BucketSize));
         _bucketsY = Math.Max(1, (int)MathF.Ceiling(map.WorldHeight / BucketSize));
         _bucketStart = new int[_bucketsX * _bucketsY + 1];
+        // Parties (phase 4a, World.Parties.cs): their own seeded stream, in
+        // the _roleRng pattern (World.Objectives.cs) — a seed seats the
+        // same parties however the match plays out.
+        _partyRng = new Rng(_options.Seed * 0x9E3779B97F4A7C15UL + 0x0AA7E5UL);
         StartRecording(manifest);
     }
 
@@ -123,6 +130,18 @@ public sealed partial class World
     {
         Persona persona = Persona.Generate(_options.Seed * 1000003UL + (ulong)slot * 7919UL + 17);
         Agent agent = new(slot, (byte)team, persona);
+        // Stable per-bot constant (cycle 07 repair, 2026-11-18), in the
+        // Persona.Constant pattern so the draw does not reshuffle the
+        // persona's own stream: how readily it gives ground under fire
+        // (suppression, World.Suppression.cs). Mean about 0.5, and strongly
+        // tied to temperament — nervous and timid bots low (they duck early
+        // and often), bold composed ones high (they stand and fight from
+        // the open).
+        agent.CoverDrive = Math.Clamp(0.25f + 0.5f * Persona.Constant(persona.Seed, 10, 0f, 1f)
+            + 0.9f * (0.5f - persona.Nerve) - 0.3f * persona.Boldness, 0.05f, 0.95f);
+        // Parties and lone wolves (phase 4a, World.Parties.cs): drawn before
+        // the squad is assigned, so party members can share one.
+        DrawParty(agent);
         if (slot >= _agentBySlot.Length)
             Array.Resize(ref _agentBySlot, Math.Max(slot + 1, _agentBySlot.Length * 2));
         _agentBySlot[slot] = agent;
@@ -165,6 +184,24 @@ public sealed partial class World
         _agents.Remove(agent);
         foreach (Squad squad in _squads)
             squad.Members.Remove(agent);
+        // Parties (phase 4a): the seat leaves its party, and a party that
+        // has fallen below two members stops being one — its last member
+        // goes back to being a solo.
+        if (agent.Party >= 0)
+        {
+            Party? party = _parties.Find(p => p.Id == agent.Party);
+            if (party is not null)
+            {
+                party.Members.Remove(agent);
+                if (party.Members.Count < 2)
+                {
+                    party.Closed = true;
+                    foreach (Agent m in party.Members)
+                        m.Party = -1;
+                }
+            }
+            agent.Party = -1;
+        }
         // Agents are found from entities by their place in the list, which has just shifted.
         Array.Fill(_agentOfEntity, -1, 0, _entityCount);
         for (int i = 0; i < _agents.Count; i++)
@@ -204,7 +241,11 @@ public sealed partial class World
                 continue;
             uint period = a.Tier == Tier.Full ? 3u : 6u;
             if ((_tick + (uint)a.Slot) % period == 0)
+            {
                 Perceive(a);
+                UpdateBodySpace(a);
+                HearFootsteps(a, period * dt);
+            }
         }
         long t2 = Stopwatch.GetTimestamp();
 

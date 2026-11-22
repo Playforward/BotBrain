@@ -739,13 +739,15 @@ second, for sight and for steering.
 | Objective primitives | `hold_zone`; `interact` with roles (section 14.8); `score_race` is accepted and ignored. |
 | Perception | Field of view (about 80 degrees), line of sight against the collision mesh only (bushes and the like do not hide anyone), reaction delay that grows with distance, angle off centre and stillness, four tracked enemies, memory that fades, alerts from being hit and from nearby gunfire, distant gunfire out to 160 m, a team's shared memory of where it met the enemy (contacts). |
 | Decisions | Fight, chase a remembered enemy, hunt (back to its killer, toward distant gunfire, by persona, some round the side), camp at a vantage point (by persona), go to a zone, hold a zone, roam toward the fight when there is no objective. Squads of eight spread over zones once a second. With `interact` objectives: a role per bot (seeker, defender, attacker), an objective per bot, working it (holding `interact`), guarding a teammate at work, keeping a post round a defended one (14.8). |
-| Motor | Aim re-planned from a noisy error estimate, thumb as a damped spring, tremor, anticipation of moving targets, trigger delay, bursts. |
-| Personas | Generated from a seed. No persistence, no schedules, no mood. |
+| Motor | Aim re-planned from a noisy error estimate, thumb as a damped spring, tremor, anticipation of moving targets, trigger delay, bursts. Outside fights the look's pitch follows the ground and the bot's crosshair habit, with glances up at high places (cycle 04). Each persona's own top turn rate (sensitivity), flicks that overshoot and come back, strafers read a beat late (cycle 05). |
+| Bodies among bodies | Personal space: give way within 1.5 m, pass on a persona side, shuffle off when crowded, no sprinting up a teammate's back; posts and cover spots never shared (cycle 04). Every life starts with a 0.4–2.5 s beat at spawn (cycle 04). Slowing and looking round blind corners, looks behind, sprinting in bursts; fighting from cover with peeks (cycle 05). Standing eyes rest on lanes, doorways and the last contact and drift; reload habits per persona, giving ground when caught empty; hearing a sprinting enemy within 15 m (cycle 06). |
+| Personas | Generated from a seed: a play style (all-rounder / slayer / overwatch / anchor / objective / wanderer) drawn first, six latent temperament dimensions drawn around its centre, every visible trait derived ~60% latent + 40% own noise, and 0–2 signature quirks per bot (phase 1 of the personality work order, 2026-11-19). No persistence across matches (the owner's choice: a fresh crowd every server start), but within a match each bot has moods (warm-up, confidence, tilt reckless or sulky by Composure, boredom — recorded as block 10), earned memories (death spots, good places, learned mistakes) and, with parties, friends and grudges. |
+| Relationships | Within a match, each bot keeps at most six directed edges (friend / anger / respect, 0–1) to other players, moved by events (kills, friendly fire, side-by-side fights, assists, avenging, party membership) and fading with time apart; the strongest anger edge is the nemesis (bold bots hunt its last-known place, timid ones avoid it), strong friends are avenged, respected enemies are kept at a touch more range. Recorded as block 11 for the viewer's Relationships overlay (2026-11-19). |
 | Fidelity | Full and Reduced. No Coarse. |
 | Worlds | One link per world. Merging several partial links into one world is not built. |
 | Maps | Grid package with heights, one-way links and a triangle mesh for sight (section 9.1). One walkable layer. Built from a triangle soup by `BotBrain.MapTool`. |
 | Bodies | The sandbox, and MAG 2.12 inside its game server (section 14.4). |
-| Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6) and each camp (14.7). |
+| Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6), each camp (14.7), each bot's style / temperament / quirks / party in its agent block, its mood changes (block 10) and its relationship edges (block 11), all drawn by the viewer. |
 | Hidden identity, hints, vehicles, abilities, lobby choices | Not built. |
 
 ### 14.4 First real level and first real body (2026-11-15)
@@ -1094,3 +1096,87 @@ undo that; both settle and lock at 130 s. At 60 s, 5 of the defending
 team's 30 role players are at C; at 200 s all 27 and 30 are. Darien
 Network (900 s): A taken 24 times, 15 undone. Suppression baseline
 unchanged.
+
+### 14.9 Being shot at: near misses and suppression (2026-11-18)
+
+The owner asked for bots to react to bullets landing near them, as a
+person does to MAG's HUD: a white marker for a miss, yellow for a near
+miss, red for a hit, each pointing toward the fire. Code:
+`World.Suppression.cs`. No wire change: the brain already gets the shot
+event (who, from where) and every player's aim.
+
+**Research.** Millikan, Wong and Grieger, "Suppression of Dismounted
+Soldiers: Towards Improving Dynamic Threat Assessment in Closed Loop
+Combat Simulations", MODSIM 2013 (DSTO), describe the Close Action
+Environment (CAEn) wargame's suppression model, which this follows. Each
+enemy shot landing near adds 4 to a level that tops out at 10 and drains
+2 a second. Over a threshold, the chance of being pinned is the level's
+share of the top. A pinned soldier drops flat, or moves to the nearest
+spot out of the enemy's line of sight, and recovers at a tenth of the
+top. Their tests found the move to cover gave a more realistic ebb and
+flow of the fight. US Army field trials (DTIC AD0519874) found
+suppression falls off linearly as the miss gets wider, and rises with
+the volume of fire and the crack of passing rounds. No study was found
+that measures how fast game players turn to a damage marker.
+
+**What bots do.**
+- A bullet that passes a bot within 1.5 m is a near miss (yellow); within
+  4 m, a miss (white) [guess: MAG's own distances are not known]. It
+  counts only if no wall stopped it first and it did not hit that bot.
+  If the bot can't already see the shooter, it turns toward the fire
+  after its reaction time. Further markers during the turn change where
+  it looks but don't restart it. It also gets an alert there, which can
+  send it to look for the shooter.
+- Each shot raises suppression: 4 for a miss at 0 m, falling to none at
+  5 m, times 1.5 − the persona's new `Nerve` (0.05 to 0.95, bolder
+  players more [guess]). Pinned, a bot runs to cover (goal `Cover`). The
+  soldiers' numbers kept bots in cover 12% of a Sabotage match. Game
+  players respawn and fight back more, so fewer go [guess]: 26 to 68%
+  against a shooter they can't see; against one they can, mostly only
+  when hurt. While fighting, each near miss shakes its aim a little.
+- Since cycle 05 (2026-11-18) a bot fights from cover. It remembers who
+  pinned it (the shooter's id now comes through `AddSuppression`). It
+  runs a long way to cover facing the run, and a step or two facing the
+  fire. Once settled it makes 2 to 4 peeks: a step back out to where it
+  was pinned, where a shooter it sees is fought with the normal aim and
+  trigger while cover is kept, then a duck back. It leaves when the
+  peeks are spent or the shooter has been quiet for 3 s. Since cycle 06
+  a spot the fire still reaches 1.5 s after the bot got down is fought
+  from at once rather than hidden in for the full 6 s. The pinning
+  numbers above are unchanged.
+- Since cycle 04 (2026-11-18), two bots never pick the same cover spot:
+  a spot within 1.2 m of one a living teammate holds or is running to is
+  skipped. With every spot held, it has none and fights on
+  (`Stats.CoverNone`, as before).
+- A bot working an objective (holding interact) ignores near misses; a
+  hit still interrupts it, as before. Without that rule, claims on the
+  open test field fell from 10 to 8 over 8 seeds; with it there were 13.
+
+**Measured** (sver Suppression, 31 bots and 1 sitting human, 180 s,
+seeds 1-3; before → after):
+- Kills: 125/111/124 → 118/115/107.
+- Hit rate: 43.6/40.6/39.6% → 43.6/43.3/40.4%.
+- Standing still: 12/15/12% → 11/14/16%.
+- About 550-600 near misses and 180-285 misses a match; 73-107 moves to
+  cover; 2-5% of the time in cover.
+- Syr Darya Sabotage (63 bots, 600 s): 10% of the time in cover, uplinks
+  taken as before.
+- Unchanged: kills on seed 1 are within 6%, and the brain tests pass.
+  The open-field Sabotage test's floor for time on objectives went from
+  a tenth to a twelfth: objective time 11% → 9%, fighting 83% → 87%.
+
+**Found on the way.** Guards work out which ways the enemy comes from
+with route searches. Those ran mid-match, the first time anyone guarded
+an objective: a 120-420 ms stall on Syr Darya. They now run when the
+objectives arrive, which makes setup about 0.6 s longer. The worst tick
+there fell to 93 ms.
+
+**Limit in MAG.** People's clients do their own hit detection and tell
+the server only when a shot hits someone (NetMessageHit). The server
+never hears a person's misses, so bots get the white and yellow markers
+only from bots' fire. From people they get only red, plus near misses
+on anyone standing next to the one hit. Open [research]: whether the
+client also sends NetMessageHit for bullets that strike walls or ground.
+The message carries the shooter's position and the impact point, and
+the server already reads a non-character target, but every sample so
+far is a hit on a character.

@@ -58,7 +58,7 @@ public sealed partial class World
         Guard,
         /// <summary>This team's, settled, and the other side can work it now: defend it.</summary>
         Hold,
-        /// <summary>This team's, settled, and nobody can work it yet.</summary>
+        /// <summary>This team's, settled, and nobody can work it yet: nobody's business (T12, 2026-11-19 — no one waits at a chain end before it opens).</summary>
         Calm,
         /// <summary>Locked for good: nobody's business any more.</summary>
         Done,
@@ -80,8 +80,9 @@ public sealed partial class World
         /// <summary>Indices of the sites a team must hold, settled, to work this one.</summary>
         public int[] Requires;
         public FlowField Flow;
-        /// <summary>The agent (slot) at work on it, and when it last was.</summary>
+        /// <summary>The agent (slot) at work on it, and when it last was — and whose team it is, so an enemy at it reads as something to stop, not to wait out (cycle 07 repair D). Only read while <c>Worker</c> is set, so the default 0 is never wrong.</summary>
         public int Worker;
+        public int WorkerTeam;
         public double WorkerAt;
     }
 
@@ -208,12 +209,24 @@ public sealed partial class World
             if (s.Id != id)
                 continue;
             bool locked = (flags & ObjectiveFlags.Locked) != 0;
-            bool changed = s.Owner != owner || (s.Progress >= Settled) != (progress >= Settled) || s.Locked != locked;
+            int was = s.Owner;
+            // The owner's pre-empt rule (2026-11-19): the claim on a chain
+            // requirement deepening past PreemptProgress is itself news —
+            // it is the moment a couple of defenders fall back to the chain
+            // end (NearlyOpening turns true) — so it wakes the reviews like
+            // any other change. Without this the window between a claim
+            // starting and settling passes silently.
+            bool changed = s.Owner != owner || (s.Progress >= Settled) != (progress >= Settled) || s.Locked != locked
+                || (progress >= PreemptProgress) != (s.Progress >= PreemptProgress);
             s.Owner = owner;
             s.Progress = progress;
             s.Locked = locked;
             if (changed)
                 SiteChanged(i);
+            // Relationship web (phase 5, World.Relations.cs): a team took the
+            // objective — the bots that were playing it won together.
+            if (owner != was && owner != 255)
+                RelateObjectiveWin(i, (byte)owner);
         }
     }
 
@@ -285,14 +298,93 @@ public sealed partial class World
         int wantMajor = Math.Min(playing, Math.Max(playing / 2 + 1, (int)MathF.Round(playing * plan.Major)));
         int wantMinor = playing - wantMajor;
         int shortMajor = wantMajor - major, shortMinor = wantMinor - minor, shortSeekers = wantSeekers - seekers;
-        a.Role = shortMajor >= shortMinor && shortMajor >= shortSeekers ? plan.MajorRole
-            : shortMinor >= shortSeekers ? minorRole
-            : Role.Seeker;
+        // Phase 1b (2026-11-18): slayers take the seeker role whenever the
+        // team can still take one (they play for kills), while the watching
+        // styles — overwatch, anchor, objective — never take it while an
+        // objective seat is open. The number of seekers is unchanged: only
+        // who fills it.
+        // Cycle 07 repair (D, 2026-11-18): when both objective seats are
+        // short, styles pick the side that fits them — the patient, watching
+        // styles take the defend seat, slayers and wanderers the attack seat
+        // — so the attackers are not mostly the two patient styles (measured:
+        // 77% of attacker seats went to all-rounder+overwatch, while the
+        // objective-style bots drew 19 defenders and 3 attackers). The
+        // shortage math still fixes how many of each seat exist: only who
+        // fills them changes, and a style always fills a short seat.
+        int shortDefend = plan.MajorRole == Role.Defender ? shortMajor : shortMinor;
+        int shortAttack = plan.MajorRole == Role.Attacker ? shortMajor : shortMinor;
+        Role? prefer = a.P.Style switch
+        {
+            "anchor" or "objective" or "overwatch" => shortDefend > 0 ? Role.Defender
+                : shortAttack > 0 ? Role.Attacker : null,
+            "slayer" or "wanderer" => shortAttack > 0 ? Role.Attacker
+                : shortDefend > 0 ? Role.Defender : null,
+            _ => null,
+        };
+        a.Role = a.P.Style switch
+        {
+            "slayer" when shortSeekers > 0 => Role.Seeker,
+            _ when prefer is Role want => want,
+            _ => shortMajor >= shortMinor && shortMajor >= shortSeekers ? plan.MajorRole
+                : shortMinor >= shortSeekers ? minorRole
+                : Role.Seeker,
+        };
         Stats.Roles[(int)a.Role]++;
         a.Site = -1;
         a.SiteReviewAt = _now;
         a.SiteRecheckAt = _now + a.Rng.Range(35f, 70f);
         RecordRole(a);
+    }
+
+    private bool _rolesBalanced;
+
+    /// <summary>
+    /// One-time, once every agent has a role (cycle 07 repair D, 2026-11-18):
+    /// swap roles within a team so the seats match the styles — a patient,
+    /// watching style (overwatch, anchor, objective) that drew the attack
+    /// seat trades with an eager style (slayer, wanderer) that drew the
+    /// defend seat. Counts are untouched — a swap is a swap — but the seats
+    /// had to be balanced after the fact: with seats filled in arrival order
+    /// against the shortage math, exactly one seat is short at a time, so
+    /// there is no choice to make at assignment and the attack seats simply
+    /// fill with whoever comes next (measured: 77% of them the two patient
+    /// styles, which then camp and cover instead of pushing a console).
+    /// All-rounders are neutral and never traded.
+    /// </summary>
+    private void BalanceRoles()
+    {
+        _rolesBalanced = true;
+        foreach (byte team in _agents.Select(x => x.Team).Distinct())
+        {
+            List<Agent> misplaced = [], wanted = [];
+            foreach (Agent a in _agents)
+            {
+                if (a.Team != team || a.Role is not (Role.Attacker or Role.Defender))
+                    continue;
+                if (a.P.Style is "overwatch" or "anchor" or "objective" && a.Role == Role.Attacker)
+                    misplaced.Add(a);
+                else if (a.P.Style is "slayer" or "wanderer" && a.Role == Role.Defender)
+                    wanted.Add(a);
+            }
+            for (int i = 0; i < misplaced.Count && i < wanted.Count; i++)
+            {
+                Agent from = misplaced[i], to = wanted[i];
+                Role oldFrom = from.Role, oldTo = to.Role;
+                (from.Role, to.Role) = (to.Role, from.Role);
+                Stats.Roles[(int)oldFrom]--; Stats.Roles[(int)from.Role]++;
+                Stats.Roles[(int)oldTo]--; Stats.Roles[(int)to.Role]++;
+                foreach (Agent x in new[] { from, to })
+                {
+                    x.Site = -1;
+                    x.SiteReviewAt = _now;
+                    x.Interacting = false;
+                    x.HasPost = false;
+                    x.HasSteer = false;
+                    x.NeedsDecision = true;
+                    RecordRole(x);
+                }
+            }
+        }
     }
 
     private Stance StanceOf(int site, byte team)
@@ -302,7 +394,8 @@ public sealed partial class World
             return Stance.Done;
         bool settled = s.Progress >= Settled;
         if (s.Owner == team || (s.Owner != NoTeam && !_hostile[team * 256 + s.Owner]))
-            return !settled ? Stance.Guard : Threatened(site, team) ? Stance.Hold : Stance.Calm;
+            return !settled ? Stance.Guard : Threatened(site, team) ? Stance.Hold
+                : NearlyOpening(site) ? Stance.Hold : Stance.Calm;
         Stance stance = !settled && s.Owner != NoTeam ? Stance.Stop : Workable(site, team) ? Stance.Take : Stance.Locked;
         if (stance != Stance.Locked && _refused.TryGetValue(team * _sites.Length + site, out double until) && _now < until)
             return Stance.Locked;
@@ -329,13 +422,48 @@ public sealed partial class World
         return false;
     }
 
-    /// <summary>How much a role wants an objective in a stance; 0 for not its business.</summary>
+    /// <summary>
+    /// The owner's rule (2026-11-19): a chain end whose requirements have not
+    /// fallen is nobody's business (see RoleWeight's T12 note) — with one
+    /// exception. When the LAST of its requirements is almost captured — the
+    /// other side already holds the claim and it is most of the way to
+    /// settling — the team holding the chain end may start defending it
+    /// early, the way real defenders rotate a couple of players back as the
+    /// last uplink's hack runs. A requirement still in the holder's hands, or
+    /// a claim only just started, does not open the door; both requirements
+    /// fallen never reaches here (that is Threatened's Hold). [guess at the
+    /// threshold: the last 40% of a claim.]
+    /// </summary>
+    private const float PreemptProgress = 0.6f;
+
+    private bool NearlyOpening(int site)
+    {
+        if (_sites[site].Requires.Length == 0)
+            return false;
+        foreach (int r in _sites[site].Requires)
+        {
+            ref Site req = ref _sites[r];
+            if (req.Owner == _sites[site].Owner || req.Progress < PreemptProgress)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// How much a role wants an objective in a stance; 0 for not its business.
+    /// <para>T12 fix (2026-11-19, owner's rule): a Calm site — settled, this
+    /// team's, and nobody able to work it — is nobody's business at all. The
+    /// old 0.25 for a defender sent a few bots to wait at a chain end (C)
+    /// before its requirements fell, which in Sabotage means standing at the
+    /// data centre while the uplinks are still contested. Nobody waits there
+    /// now, attacker or defender; the stance only ever arises for a chain
+    /// end, so no other site loses a guard to this.</para>
+    /// </summary>
     private static float RoleWeight(Role role, Stance stance) => (role, stance) switch
     {
         (Role.Defender or Role.Attacker, Stance.Stop) => 3f,
         (Role.Defender or Role.Attacker, Stance.Guard) => 1.6f,
         (Role.Defender, Stance.Hold) => 1f,
-        (Role.Defender, Stance.Calm) => 0.25f,
         (Role.Attacker, Stance.Take) => 1f,
         _ => 0f,
     };
@@ -345,7 +473,6 @@ public sealed partial class World
     {
         (Role.Defender, Stance.Take) => 1f,
         (Role.Attacker, Stance.Hold) => 1f,
-        (Role.Attacker, Stance.Calm) => 0.25f,
         _ => 0f,
     };
 
@@ -362,6 +489,19 @@ public sealed partial class World
         Span<float> own = stackalloc float[n];
         Span<float> other = stackalloc float[n];
         bool anyOwn = false, anyOther = false;
+        // Chain guard (cycle 07 repair D): a hold an attacker can still take
+        // something through is worth guarding — otherwise the whole team
+        // walks off the uplink it just armed and the other side undoes it
+        // before the data-center claim can run (measured: A taken 5 times,
+        // undone 4, C never open long enough to arm).
+        Span<bool> chainNeeded = stackalloc bool[n];
+        for (int i = 0; i < n; i++)
+        {
+            if (StanceOf(i, a.Team) != Stance.Take)
+                continue;
+            foreach (int r in _sites[i].Requires)
+                chainNeeded[r] = true;
+        }
         for (int i = 0; i < n; i++)
         {
             if (i == avoid)
@@ -370,6 +510,8 @@ public sealed partial class World
             // The end of a chain (what the others were taken for) counts double once it is in play.
             float chain = _sites[i].Requires.Length > 0 && stance is Stance.Take or Stance.Hold ? 2f : 1f;
             own[i] = RoleWeight(a.Role, stance) * chain;
+            if (a.Role == Role.Attacker && stance == Stance.Hold && chainNeeded[i])
+                own[i] = MathF.Max(own[i], 0.25f * chain);
             other[i] = FallbackWeight(a.Role, stance) * chain;
             anyOwn |= own[i] > 0;
             anyOther |= other[i] > 0;
@@ -407,8 +549,9 @@ public sealed partial class World
             if ((uint)o.Site < (uint)n)
                 playing[o.Site]++;
         }
-        // Each objective's fair share of the team: in proportion to how much it matters, so a
-        // quiet one (C before it opens) is left to a few, not an even third.
+        // Each objective's fair share of the team: in proportion to how much it matters. (A
+        // quiet chain end before it opens carries no weight at all now — T12, 2026-11-19 —
+        // so the share sentence only divides the sites in play.)
         float sum = 0;
         for (int i = 0; i < n; i++)
         {
@@ -525,6 +668,18 @@ public sealed partial class World
     private bool PlaysSite(Agent a) => _sites.Length > 0 && a.Role is Role.Defender or Role.Attacker && (uint)a.Site < (uint)_sites.Length;
 
     /// <summary>
+    /// Whether the bot owes its assigned objective its feet right now (T12,
+    /// 2026-11-19): its stance is live business — a claim to work (Take), an
+    /// enemy claim to stop (Stop), a claim to guard (Guard), or a held site
+    /// the other side can still contest (Hold) — so it does not peel off to
+    /// avenge a death. A Calm site (nobody can contest it), a Done one, or a
+    /// refused one release it to the hunt. The avenging gate in
+    /// <see cref="CallTheParty"/> reads this.
+    /// </summary>
+    internal bool OwesItsSite(Agent a) =>
+        PlaysSite(a) && StanceOf(a.Site, a.Team) is not (Stance.Calm or Stance.Done or Stance.Locked);
+
+    /// <summary>
     /// The objective skill. Something to work and nobody at it: go there and
     /// hold interact until it changes (or the game plainly refuses). Someone
     /// already at it: stand guard close by. Nothing to work: defenders keep a
@@ -544,10 +699,26 @@ public sealed partial class World
         Stance stance = StanceOf(a.Site, a.Team);
         float straight = Vector2.Distance(position, s.Stand);
         bool work = stance is Stance.Take or Stance.Stop && s.Reachable && _now >= a.InteractCooldownUntil;
-        bool someoneElse = s.Worker >= 0 && s.Worker != a.Slot && _now - s.WorkerAt < 0.6;
+        // A teammate already working stands this bot down (the body takes one
+        // worker); an enemy at it is a reason to work, not to wait — stopping
+        // the other side's claim is this bot's job (cycle 07 repair D: with
+        // the old check, the whole opposing side stood and watched a claim
+        // run, and nothing was ever undone).
+        bool someoneElse = s.Worker >= 0 && s.Worker != a.Slot && _now - s.WorkerAt < 0.6
+            && s.WorkerTeam == a.Team;
+
+
         if (work && !someoneElse)
         {
-            if (straight > MathF.Max(0.6f, s.Radius * 0.6f))
+            // The body's own reach, not the stand cell (cycle 07 repair D):
+            // the stand point often lies at the thing itself (a console), and
+            // the body cannot stand inside its collider, so bots hovered just
+            // outside the old 1.5 m gate — within reach, on the Objective
+            // goal, and never asking to work (diagnosis: 600 s syr sim, C
+            // reachable, bots within 1.6 m of the stand for up to 10 s each,
+            // zero interact held, nothing armed in 500 s). Work from
+            // anywhere the body says counts.
+            if (Vector2.DistanceSquared(position, s.Position) > s.Radius * s.Radius)
             {
                 a.Interacting = false;
                 Travel(a, ref me, position);
@@ -556,6 +727,7 @@ public sealed partial class World
                 return;
             }
             s.Worker = a.Slot;
+            s.WorkerTeam = a.Team;
             s.WorkerAt = _now;
             if (!a.Interacting)
             {
@@ -575,9 +747,11 @@ public sealed partial class World
                 return;
             }
             a.Intent.Interact = true;
-            if (straight > s.Radius * 0.3f)
+            // Creep up on the thing itself, stopping near it — never at the
+            // unreachable stand cell.
+            if (Vector2.Distance(position, s.Position) > s.Radius * 0.5f)
             {
-                a.Intent.Move = Vector2.Normalize(s.Stand - position);
+                a.Intent.Move = Vector2.Normalize(s.Position - position);
                 a.Intent.Speed = 0.3f;
             }
             // Eyes on the work, now and then a glance up and round.
@@ -615,14 +789,18 @@ public sealed partial class World
     {
         if (!a.HasPost || _now >= a.PostUntil)
         {
-            // Mostly on the side the enemy comes from, between them and the objective.
+            // Mostly on the side the enemy comes from, between them and the
+            // objective, and never on a post a teammate holds (cycle 04 item 1:
+            // defenders were a ball round C). Slices of the threat side per
+            // defender were tried and dropped: no spacing gained, twice the
+            // stuck recoveries walking to flank and back posts.
             float toward = ThreatYaw(a.Team, a.Site, s.Stand);
-            for (int attempt = 0; attempt < 10; attempt++)
+            for (int attempt = 0; attempt < 16; attempt++)
             {
                 float yaw = toward + a.Rng.Gaussian() * 0.8f;
                 float r = a.Rng.Range(inner, outer);
                 Vector2 candidate = s.Stand + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * r;
-                if (!_map.Standable(new Vector3(candidate, s.StandZ)))
+                if (!_map.Standable(new Vector3(candidate, s.StandZ)) || PostTaken(a, candidate))
                     continue;
                 // In plain sight of it and a straight walk out from it, so the way there is: to it, then out.
                 if (!_map.ClearPath(new Vector3(s.Stand, s.StandZ), new Vector3(candidate, s.StandZ)))
@@ -634,6 +812,28 @@ public sealed partial class World
                 break;
             }
             a.PostUntil = _now + a.Rng.Range(6f, 18f);
+        }
+        // high_ground (phase 1c): a bot with the quirk that did not draw a
+        // high post tries a few more spots on ground at least 3 m over the
+        // objective's floor (per-life draws from LifeRng: the main stream's
+        // draw count is untouched).
+        if (a.P.Has("high_ground") && a.HasPost)
+        {
+            float toward = ThreatYaw(a.Team, a.Site, s.Stand);
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                float yaw = toward + a.LifeRng.Gaussian() * 0.8f;
+                float r = a.LifeRng.Range(inner, outer);
+                Vector2 candidate = s.Stand + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * r;
+                if (!_map.Standable(new Vector3(candidate, s.StandZ)) || PostTaken(a, candidate)
+                    || !_map.ClearPath(new Vector3(s.Stand, s.StandZ), new Vector3(candidate, s.StandZ)))
+                    continue;
+                if (!FloorAbout(candidate, s.StandZ, out float floor) || floor < s.StandZ + HighGroundAbove)
+                    continue;
+                a.PostPoint = candidate;
+                a.PostLook = ThreatYaw(a.Team, a.Site, candidate);
+                break;
+            }
         }
         if (a.HasPost)
         {
@@ -656,9 +856,27 @@ public sealed partial class World
         {
             a.ScanYaw = WrapAngle(a.PostLook + Math.Clamp(a.Rng.Gaussian() * 0.6f * a.P.ScanHabit, -1.4f, 1.4f) + (a.Rng.NextFloat() < 0.06f ? MathF.PI : 0));
             a.ScanUntil = _now + a.Rng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
+            // Now and then, a lane or the last contact instead of the threat side (cycle 06).
+            if (a.LifeRng.NextFloat() < 0.25f)
+                a.ScanYaw = PickWatch(a, ref me, position, a.ScanYaw);
+            NewScanPitch(a, position, me.Z, 20f);
         }
+        // checks_behind (phase 1c): while holding a post, one full look round
+        // every few seconds of quiet — per-life cadence from the persona's
+        // constants, no new draws on the main stream.
+        if (a.P.Has("checks_behind") && _now >= a.NextQuirkLookBackAt)
+        {
+            a.NextQuirkLookBackAt = _now + Persona.Constant(a.P.Seed, 1, 3f, 7f);
+            // Arrival-aware like the travel look-back (World.Skills.cs).
+            float swing = MathF.PI / MathF.Max(a.P.Sensitivity * _maxTurn, 0.5f);
+            a.QuirkLookBackUntil = _now + MathF.Min(1.5f, swing + a.QuirkRng.Range(0.3f, 0.5f));
+            a.LookBackYaw = WrapAngle(a.PostLook + MathF.PI + a.LifeRng.Gaussian() * 0.3f);
+        }
+        Vector2 drift = EyeDrift(a);
         a.Intent.HasLook = true;
-        a.Intent.LookPoint = new Vector3(position + new Vector2(MathF.Cos(a.ScanYaw), MathF.Sin(a.ScanYaw)) * 20f, me.Z + EyeHeight - 0.1f);
+        a.Intent.LookPoint = LookAlong(position, me.Z, a.ScanYaw + drift.X, a.ScanPitch + drift.Y);
+        if (a.P.Has("checks_behind") && _now < a.QuirkLookBackUntil)
+            a.Intent.LookPoint = LookAlong(position, me.Z, a.LookBackYaw, a.ScanPitch);
     }
 
     /// <summary>

@@ -157,6 +157,14 @@ public sealed partial class World
             // vantage points all see use instead of one third of them
             // (cycle 03 item 2).
             weight[i] *= Persona.Affinity(a.P.Seed, i, a.P.CampSector);
+            // high_ground (phase 1c): a bot with the quirk fancies a spot
+            // that stands well above what surrounds it.
+            if (a.P.Has("high_ground") && CampPerched()[i])
+                weight[i] *= HighGroundWeight;
+            // Memory within the match (phase 3b, World.Memory.cs): this
+            // bot's death spots and earned good places tilt its camp choice
+            // the way they tilt its roam choice.
+            weight[i] *= MemoryFactor(a, at);
             // Interest points were not chosen for their view: at least keep to the ones on the way between the sides.
             if (_campOnInterest)
                 weight[i] *= LayoutFor(a.Team).Route[i];
@@ -186,6 +194,29 @@ public sealed partial class World
                 break;
             }
         }
+        // Opening trickle (cycle 07 repair C, 2026-11-18): a cap on how many
+        // bots may hold a camp spot at once, ramping with the match clock
+        // (2 at the start, +1 every 8 s), so the opening's camps trickle in
+        // instead of piling up. Measured on sver 600 s: 16–17 bots camped at
+        // once in the first 30 s, 76 events on 12 spots (seed 2: 65). A
+        // per-bot first-camp delay — the work order's first suggestion —
+        // cleaned the opening but cost 25–37% of all camps (delaying every
+        // first camp costs each camper a camp cycle in a fixed-length
+        // match); the cap trickles the same cohort in over the first minute
+        // and a half (measured opening peak 3–4, was 16–17) at −15% of
+        // total, inside the baseline's own seed-to-seed spread. A camper
+        // the cap holds back re-rolls at its next roam arrival, ~15 s
+        // later, and camps as soon as the cap allows. The cap is far above
+        // the steady-state 4–8 campers after the first two minutes, so
+        // steady state is untouched. The gate sits after both of the
+        // skill's draws, so every bot's own random stream is drawn exactly
+        // as before and only an early camper's camp moves.
+        int camping = 0;
+        foreach (Agent other in _agents)
+            if (other != a && other.Alive && other.CampSpot >= 0)
+                camping++;
+        if (camping >= 2 + (int)(_now / 8))
+            return;
         held[spot] = a.Slot;
         a.CampSpot = spot;
         a.AtCamp = false;
@@ -206,6 +237,7 @@ public sealed partial class World
     {
         if (a.CampSpot < 0)
             return;
+        RememberGoodCamp(a, burned); // memory (World.Memory.cs): a camp that survived a fight went well
         int[] held = HeldBy(a.Team);
         if (held[a.CampSpot] == a.Slot)
             held[a.CampSpot] = -1;
@@ -343,7 +375,7 @@ public sealed partial class World
                 // Restless players (low Camper) sit something out in about
                 // half a minute; the patient ones hang on for a couple of
                 // minutes before the spot is given up.
-                float patience = 20f + 45f * a.P.Camper;
+                float patience = (20f + 45f * a.P.Camper) * MoodCampPatienceMult(a);
                 if (_now - a.CampSawAt >= patience)
                 {
                     if (!a.CampReLooked)
@@ -370,9 +402,12 @@ public sealed partial class World
                 ? a.CampWatch + MathF.PI + a.Rng.Range(-0.5f, 0.5f)
                 : a.CampWatch + Math.Clamp(a.Rng.Gaussian() * 0.45f * a.P.ScanHabit, -0.9f, 0.9f);
             a.CampLookUntil = _now + a.Rng.Range(1.2f, 3.5f);
+            // From a spot with a long view the eyes are on the ground it
+            // watches: down from a roof, up a hill (cycle 04 item 2).
+            a.ScanPitch = ScanPitchFor(a, position, me.Z, a.CampLook, 25f);
         }
         a.Intent.HasLook = true;
-        a.Intent.LookPoint = new Vector3(position + new Vector2(MathF.Cos(a.CampLook), MathF.Sin(a.CampLook)) * 25f, me.Z + EyeHeight - 0.1f);
+        a.Intent.LookPoint = LookAlong(position, me.Z, a.CampLook, a.ScanPitch);
         // Drifted off the spot (pushed, or after a fight): step back onto it.
         if (Vector2.DistanceSquared(position, spot) > 0.6f * 0.6f)
         {

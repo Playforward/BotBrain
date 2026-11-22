@@ -3,3 +3,4 @@ __pycache__/
 bin/
 obj/
 iteration/cycles/**/recordings/
+iteration/sims/

@@ -20,7 +20,7 @@ namespace BotBrain.Core;
 /// u32 length, header as JSON
 /// width * height bytes: the map from above, 0 = not walkable, 1..255 = ground height
 /// blocks until the end, each: u8 kind, u32 length, payload
-///   1 agent       JSON: slot, team, name, persona
+///   1 agent       JSON: slot, team, name, squad, party, lone_wolf, persona
 ///   2 objectives  JSON: the OBJECTIVES message as received
 ///   3 frame       u32 tick, u32 time ms,
 ///                 u16 n, n entities of 29 bytes:
@@ -41,13 +41,22 @@ namespace BotBrain.Core;
 ///   9 floors      width * height bytes, once after the header, on a map with a navigation mesh:
 ///                 the lowest floor under each cell where it lies 2 m or more below the top floor
 ///                 the map from above shows (same height scale; 0 = no second floor)
+///  10 mood        JSON: tick, slot, mood (WarmUp, Confident, Reckless, Sulky, Bored, Steady), cause:
+///                 a bot's mood changed (World.Moods.cs); written only when it changes, a handful
+///                 of blocks per bot per match
+///  11 edge        JSON: tick, slot, about (entity id), kind ("friend", "anger" or "respect"), value:
+///                 one directed edge of one bot's relationship web (World.Relations.cs) moved by
+///                 at least 0.05 since the value last written — slot's edge about the entity the id
+///                 names (a person has no slot, so edges are keyed by entity id). Written only on
+///                 changes, at most 4 a minute per bot; the viewer rebuilds the web's ebb and flow
+///                 from the changes, no snapshot is sent
 /// Readers skip block kinds they do not know, so these leave version 1 readable.
 /// </code>
 /// </summary>
 public sealed partial class World
 {
     private const uint RecordingMagic = 0x43524242; // "BBRC"
-    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockFloors = 9;
+    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockFloors = 9, BlockMood = 10, BlockEdge = 11;
 
     private Stream? _recording;
     private FileStream? _recordingFile;
@@ -259,8 +268,17 @@ public sealed partial class World
         RecordJson(BlockRole, new { tick = _tick, slot = a.Slot, role = a.Role.ToString(), site = has ? _sites[a.Site].Id : -1, x = at.X, y = at.Y });
     }
 
+    /// <summary>
+    /// The agent block (kind 1) carries the party membership too (phase 4a):
+    /// <c>party</c> is the world's small party id, −1 for a solo, and
+    /// <c>lone_wolf</c> marks the wolves. Old viewers ignore unknown JSON
+    /// members; the fingerprint tool's nearest-party-member measure
+    /// (a TODO in <c>iteration/tools/persona-fingerprint.py</c>) reads
+    /// <c>party</c> from here later, and the relationship web (kind 11)
+    /// will hang off the same id.
+    /// </summary>
     private void RecordAgent(Agent agent) =>
-        RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, squad = agent.Squad, persona = agent.P });
+        RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, squad = agent.Squad, party = agent.Party, lone_wolf = agent.LoneWolf, persona = agent.P });
 
     private void RecordEvents(EventBatch batch)
     {
@@ -394,6 +412,8 @@ public sealed partial class World
                 return a.HuntPoint;
             case Goal.Camp when a.CampSpot >= 0:
                 return _campPoints![a.CampSpot].Position;
+            case Goal.Cover when a.HasCover:
+                return new Vector2(a.CoverPoint.X, a.CoverPoint.Y);
             case Goal.Objective when (uint)a.Site < (uint)_sites.Length:
                 return a.HasPost && !a.Interacting ? a.PostPoint : _sites[a.Site].Stand;
             default:

@@ -14,7 +14,22 @@ public sealed partial class World
         // The getting-ready beat ends at once at fire: nobody keeps fiddling
         // with the loadout while shot at (cycle 03 item 1).
         if (_now < a.SpawnReadyUntil && a.ThreatLookUntil > _now)
-            a.SpawnReadyUntil = 0;
+            a.SpawnReadyUntil = a.SpawnBeatUntil = 0;
+        // Still coming down (a body dropped in from the air falls faster than
+        // anyone walks downhill while standing): the beat starts on the ground.
+        // A single drop is a body set onto the floor after spawning (MAG
+        // places a bot a little above it), not a fall: it must last.
+        if (_now < a.SpawnBeatUntil && (a.SpawnLastZ - me.Z) / MathF.Max(dt, 1e-3f) > 2f)
+        {
+            if (++a.FallingUpdates >= 3)
+            {
+                a.SpawnBeatUntil = Math.Max(a.SpawnBeatUntil, _now + a.SpawnBeat);
+                a.SpawnReadyUntil = Math.Max(a.SpawnReadyUntil, a.SpawnBeatUntil);
+            }
+        }
+        else
+            a.FallingUpdates = 0;
+        a.SpawnLastZ = me.Z;
         if (a.Goal != Goal.Objective)
             a.Interacting = false;
         switch (a.Goal)
@@ -44,6 +59,51 @@ public sealed partial class World
                 LookAround(a, ref me, position);
                 break;
         }
+        // checks_behind (phase 1c, repaired 2026-11-18): a hard per-bot
+        // cadence (3–7 s, the persona's own constant) that fires whenever the
+        // bot is not fighting, whatever it is doing — roam legs, holds,
+        // posts, camp approaches — not one more lottery entry inside Travel's
+        // Roam branch (measured in the wild: carriers looked round every
+        // 49–157 s, statistically the same as everyone else, because the hook
+        // rode the Roam goal alone). The look's direction keeps its per-life
+        // draw; the cadence itself does not drift.
+        if (a.P.Has("checks_behind") && a.Goal is not (Goal.Engage or Goal.Cover)
+            && !a.Interacting && !a.GazerPause && _now >= a.NextQuirkLookBackAt)
+        {
+            a.NextQuirkLookBackAt = _now + Persona.Constant(a.P.Seed, 1, 3f, 7f);
+            // The look lasts until the eyes have arrived at the back and
+            // rested a beat — a slow-look bot swings for longer, as a
+            // person's hand would. (2026-11-18: was a fixed 0.7 s, which a
+            // mid-sensitivity bot never completed — the swing to 180°
+            // takes about pi / (Sensitivity x top rate) seconds.)
+            float swing = MathF.PI / MathF.Max(a.P.Sensitivity * _maxTurn, 0.5f);
+            a.QuirkLookBackUntil = _now + MathF.Min(1.5f, swing + a.QuirkRng.Range(0.3f, 0.5f));
+            Vector2 heading = a.Intent.Move.LengthSquared() > 0.01f
+                ? a.Intent.Move : new(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw));
+            a.LookBackYaw = MathF.Atan2(heading.Y, heading.X) + MathF.PI + a.QuirkRng.Gaussian() * 0.3f;
+        }
+        if (a.P.Has("checks_behind") && _now < a.QuirkLookBackUntil
+            && a.Goal is not (Goal.Engage or Goal.Cover) && !a.Interacting)
+        {
+            a.Intent.HasLook = true;
+            a.Intent.LookPoint = LookAlong(position, me.Z, a.LookBackYaw, a.P.EyeLine);
+            a.Intent.Sprint = false; // a look round is taken at a jog
+        }
+        // A moment at spawn (cycle 04 item 3): whatever the bot is headed for,
+        // the feet wait out the beat while the eyes look about; the last
+        // moment turns them to the way out (the skill's own look). A fight or
+        // being pinned is never held back; sight or fire ends the beat early.
+        if (_now < a.SpawnBeatUntil && a.Goal is not (Goal.Engage or Goal.Cover))
+        {
+            a.Intent.Move = default;
+            a.Intent.Speed = 0;
+            a.Intent.Sprint = false;
+            a.Intent.Interact = false;
+            if (_now < a.SpawnBeatUntil - 0.35)
+                SpawnLook(a, ref me, position);
+            a.StuckReference = position;
+            a.StuckCheckAt = _now + 1;
+        }
         TurnToFire(a);
         // Just killed someone: a short beat — hands busy, eyes still moving, no
         // feet — before it moves on. A fresh fight or being pinned ends it at once.
@@ -55,6 +115,11 @@ public sealed partial class World
             // Standing still on purpose is not being stuck.
             a.StuckReference = position;
             a.StuckCheckAt = _now + 1;
+            // reload_after_kill (phase 1c): tops the magazine up after every
+            // kill, whatever was left — the body ignores it when the mag is
+            // full — unless someone is visible and the fight goes on.
+            if (a.P.Has("reload_after_kill") && a.Reserve > 0 && !SeesAnyone(a))
+                a.Intent.Reload = true;
         }
         // Topping up the magazine when nothing is happening. The moment is
         // personal (the bolder keep a fuller magazine) and situational: under
@@ -64,21 +129,43 @@ public sealed partial class World
             a.Intent.Reload = true;
         // Nobody reloads at a full sprint: the mag work happens at a jog or standing.
         if (a.Intent.Reload)
+        {
             a.Intent.Sprint = false;
+            // Memory (World.Memory.cs): when a reload began, as far as the
+            // brain's own intent goes — a hit landing within a couple of
+            // seconds of this, outside cover, is the caught-reloading
+            // mistake. In cover (a duck behind a spot) it is not a mistake:
+            // that is what cover is for.
+            if (!a.HasCover)
+                a.ReloadIntentAt = _now;
+        }
+        // Personal space last, over whatever the feet were told (cycle 04 item 1).
+        ApplyBodySpace(a, ref me, position);
     }
 
     /// <summary>
     /// The round count below which a bot not in a fight wants a top-up: by
-    /// persona (bolder players top up sooner, expecting the next fight) and
-    /// situation (under recent fire, or with a believed enemy right there,
-    /// wait until the magazine is really low) — not a fixed trigger.
+    /// its own habit (cycle 06: `ReloadHabit`, from running dry at about 4
+    /// rounds to topping up at 26) and the situation (under recent fire, or
+    /// with a believed enemy right there, only a really low magazine is worth
+    /// stopping for) — not a fixed trigger.
     /// </summary>
     private float TopUpRounds(Agent a)
     {
         bool uneasy = _now - a.LastAttackedAt < 3 || a.Suppression > 2
             || BelievedEnemyNear(a, PositionOf(a.EntityIndex), 50f, 2f);
-        return uneasy ? 8f : 10f + 16f * a.P.Aggression;
+        float calm = CalmTopUp(a.P);
+        // Memory (World.Memory.cs): caught reloading in the open and hit
+        // during it, the bot tops up a little earlier for a while — the
+        // threshold rises by a couple of rounds, more the more disciplined
+        // the player (they keep the lesson) [guess].
+        float wary = _now < a.ReloadWaryUntil
+            ? ReloadWaryBonus + ReloadWaryBonus * Math.Clamp(a.P.Discipline, 0f, 2f) / 2f : 0f;
+        return (uneasy ? MathF.Min(8f, calm) : calm) + wary;
     }
+
+    /// <summary>The top-up point of a calm bot, by its reload habit (cycle 06).</summary>
+    internal static float CalmTopUp(Persona p) => 4f + 22f * p.ReloadHabit;
 
     /// <summary>
     /// Whether an enemy is believed within reach, metres: seen now, or
@@ -103,6 +190,14 @@ public sealed partial class World
 
     /// <summary>Beyond this, metres, bursts are a few rounds with time to re-aim between.</summary>
     private const float LongRange = 40f;
+    /// <summary>A turn onto a new target bigger than this (radians, about 10°) is a flick, and overshoots (cycle 05).</summary>
+    private const float FlickAngle = 0.17f;
+    /// <summary>Most a flick overshoots, radians (about 10°).</summary>
+    private const float MaxOvershoot = 0.17f;
+    /// <summary>Least turn rate of a flick until it crosses the target, as a share of the bot's own top.</summary>
+    private const float FlickFloor = 0.25f;
+    /// <summary>How quickly the overshoot is taken back once the crosshair has crossed, seconds.</summary>
+    private const float OvershootSettle = 0.12f;
     /// <summary>How quickly a held aiming error is walked in while firing, seconds (to about a third).</summary>
     private const float AimWalkInSeconds = 1.5f;
 
@@ -151,19 +246,57 @@ public sealed partial class World
         // stays put (an angle, so it matters on a small, far figure) and is
         // walked in while the shots go out. Drawn anew for a new target, or
         // after a while away from this one.
+        float rawError = WrapAngle(MathF.Atan2(to.Y, to.X) - me.Yaw);
         if (a.AimBiasEntity != a.TargetEntity || _now - a.AimBiasAt > 2)
         {
             a.AimBiasEntity = a.TargetEntity;
             a.AimBias = new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * a.P.AimBias;
+            // A flick onto someone well off to the side goes past them and
+            // comes back (cycle 05 item 1): further the less skilled the hand.
+            a.Overshoot = 0;
+            a.OvershootCrossedAt = 0;
+            if (MathF.Abs(rawError) > FlickAngle)
+            {
+                float share = Math.Clamp(0.09f - 0.03f * a.P.Skill, 0.03f, 0.16f) * a.LifeRng.Range(0.6f, 1.4f);
+                a.Overshoot = MathF.Sign(rawError) * MathF.Min(MathF.Abs(rawError) * share, MaxOvershoot);
+            }
+            // Their sideways motion is not known yet: it is read in over the next moments.
+            a.LagYawRate = 0;
+            a.LagAt = _now;
         }
         else if (a.FireHeld)
             a.AimBias *= MathF.Exp(-(float)(_now - a.AimBiasAt) / AimWalkInSeconds);
         a.AimBiasAt = _now;
         Vector2 aimAt = target + right * (a.AimBias.X * distance);
         float aimHeight = track.Height + ChestHeight + a.AimBias.Y * distance;
+        // The overshoot holds until the crosshair crosses them, then eases out.
+        float overshoot = 0;
+        if (a.Overshoot != 0)
+        {
+            if (a.OvershootCrossedAt == 0 && MathF.Sign(rawError) != MathF.Sign(a.Overshoot))
+                a.OvershootCrossedAt = _now;
+            float since = a.OvershootCrossedAt == 0 ? 0 : (float)(_now - a.OvershootCrossedAt);
+            overshoot = a.Overshoot * MathF.Exp(-since / OvershootSettle);
+            if (since > 4 * OvershootSettle)
+                a.Overshoot = 0;
+        }
+        Vector2 lookAt = aimAt;
+        if (overshoot != 0)
+        {
+            Vector2 off = aimAt - position;
+            float c = MathF.Cos(overshoot), s = MathF.Sin(overshoot);
+            lookAt = position + new Vector2(off.X * c - off.Y * s, off.X * s + off.Y * c);
+        }
         a.Intent.HasLook = true;
-        a.Intent.LookPoint = new Vector3(aimAt, aimHeight);
-        a.Intent.LookYawRate = (to.X * relative.Y - to.Y * relative.X) / (distance * distance);
+        a.Intent.LookPoint = new Vector3(lookAt, aimHeight);
+        // How fast they sweep across the view, read a beat late (cycle 05 item 1):
+        // a strafer who turns back is overshot, then caught up with.
+        float sweep = (to.X * relative.Y - to.Y * relative.X) / (distance * distance);
+        float lag = Math.Clamp(0.16f - 0.04f * a.P.Skill, 0.06f, 0.26f);
+        float elapsed = (float)Math.Min(0.25, _now - a.LagAt);
+        a.LagYawRate += (sweep - a.LagYawRate) * (1f - MathF.Exp(-elapsed / lag));
+        a.LagAt = _now;
+        a.Intent.LookYawRate = a.LagYawRate;
 
         // On target is judged against that belief, and far away "close enough" is an angle, not the body.
         Vector2 toAim = aimAt - position;
@@ -184,9 +317,16 @@ public sealed partial class World
         bool fire = onTarget && a.Ammo > 0 && !hold && settled;
         if (fire)
         {
-            // Held trigger up close, bursts further out, a few rounds at a time far away.
+            // Held trigger up close, bursts further out, a few rounds at a
+            // time far away. Phase 1 (2026-11-18, texture work order): the
+            // close-range hold takes BurstDiscipline too — a 0-discipline
+            // sprayer holds the trigger about 1.9 s, a 1.0 tapper about
+            // 1.1 s — so fire% and ammo separate by bot at every range
+            // (the mid band keeps its term; the far band already had one).
+            // The population mean hold stays about 1.5 s: a tapper's shorter
+            // hold balances a sprayer's longer one.
             if (a.BurstEnd == 0)
-                a.BurstEnd = _now + (distance < 15f ? 1.5f
+                a.BurstEnd = _now + (distance < 15f ? 1.5f * (1.25f - 0.5f * a.P.BurstDiscipline)
                     : distance < LongRange ? 0.8f - 0.5f * a.P.BurstDiscipline
                     : 0.12f + 0.25f * (1 - a.P.BurstDiscipline));
             else if (_now >= a.BurstEnd)
@@ -209,9 +349,40 @@ public sealed partial class World
             a.StrafeDirection = -a.StrafeDirection;
         Vector2 move = right * a.StrafeDirection * 0.9f;
         if (distance > a.P.PreferredRange && !camping)
-            move += forward * 0.8f;
+            // Relationship web (phase 5, World.Relations.cs): against a
+            // respected enemy the bot closes a little less, so it holds its
+            // preferred range a touch further out.
+            move += forward * 0.8f * MoodPushMult(a) * RespectCautionMult(a, track.Entity);
         else if (distance < 6f)
             move -= forward * 0.6f;
+        // Pushing an objective (cycle 07 repair D): a player whose fight is
+        // at the thing it was sent to take fights its way in — a nudge
+        // toward the objective while the target stands near it. Without it
+        // the attacker holds its preferred range 20–40 m out for the whole
+        // fight, dies there, respawns, and the last 20 m to the console
+        // never happens (measured on Syr Darya, cycle 07 review and repair:
+        // team-0 attackers reached 24–44 m of C and not one of them the
+        // console in 500 s, while the cycle-06 tree got 92 s within 9 m and
+        // armed C at 350 s).
+        if (PlaysSite(a) && StanceOf(a.Site, a.Team) == Stance.Take
+            && Vector2.DistanceSquared(track.Position, _sites[a.Site].Position) < 25f * 25f)
+            move += forward * 0.5f;
+        // Caught with an empty magazine (cycle 06 item 2): the gun is down, so
+        // it gives ground and sidesteps while it reloads, not stand there.
+        if (a.Ammo == 0 && a.Reserve > 0)
+        {
+            float side = a.StrafeDirection != 0 ? a.StrafeDirection : (a.Slot & 1) == 0 ? 1f : -1f;
+            move = -forward * 0.8f + right * side * 0.6f;
+            if (!_map.OnFloor(new Vector3(position - forward * 1.2f, me.Z)))
+                move = right * side;
+        }
+        // Out on a peek from cover (cycle 05 item 3): it holds the edge it
+        // stepped out to, no strafing or closing in; then ducks back.
+        if (a.HasCover && a.CoverPeeking)
+        {
+            Vector2 edge = new Vector2(a.CoverPeekPoint.X, a.CoverPeekPoint.Y) - position;
+            move = edge.LengthSquared() > 0.5f ? Vector2.Normalize(edge) * 0.6f : default;
+        }
         if (move.LengthSquared() > 0.01f)
         {
             a.Intent.Move = Vector2.Normalize(move);
@@ -270,10 +441,26 @@ public sealed partial class World
                 }
             }
             a.HasSteer = true;
+            // Ambient company (phase 4c, World.Parties.cs): the drift toward a
+            // distant living mate is read here, on the steering-refresh
+            // cadence, never per tick. Chasing is excluded outright
+            // (Investigate), and a hunt keeps its own last stretch — inside
+            // HuntSearchRange of the believed position the hunt's destination
+            // wins, the drift rides the leg only (measured in the wild:
+            // bending the final approach too cost company and population
+            // both). Everything else that reaches Travel is just travel:
+            // Roam, GoZone, the Objective's walk (PlaySite stands to work
+            // without Travel, so a worker is exempt), and fighting (Engage)
+            // and cover never come here.
+            a.CompanyDrift = a.Goal == Goal.Investigate
+                || a.Goal == Goal.Hunt
+                    && Vector2.DistanceSquared(position, a.HuntPoint) <= HuntSearchRange * HuntSearchRange
+                ? default : PartyDrift(a, position);
             // How long a steering point is held before the next look: the
             // persona's repath delay (0.25–1.1 s). Slow repathers overshoot
             // corners (cycle 03 item 3).
             a.SteerRefreshAt = _now + a.P.RepathTau;
+            LookForCorner(a, ref me, position, closingOn is not null);
         }
 
         Vector2 to = a.Steer - position;
@@ -286,11 +473,51 @@ public sealed partial class World
         // persona, a slowly wandering line, and soft spacing to a teammate
         // alongside (worked out once per decision, never per tick).
         bool textured = a.Goal is Goal.Roam or Goal.Hunt;
+        // On the way to an objective only the soft spacing applies, not the
+        // wandering texture: nobody dawdles on the way to work (cycle 04 item 1).
+        if (a.Goal == Goal.Objective && a.SpacingBias.LengthSquared() > 0.001f)
+        {
+            Vector2 spaced = Vector2.Normalize(direction + a.SpacingBias * 0.5f);
+            if (_map.OnFloor(new Vector3(position + spaced * 2f, me.Z)))
+                direction = spaced;
+        }
         if (textured)
         {
             float dt = _tickDt;
             Vector2 raw = direction;
-            direction = Vector2.Normalize(direction + Wandering(a));
+            Vector2 wander = Wandering(a);
+            Vector2 right = new(direction.Y, -direction.X);
+            // Quirks that lean on the wander itself, sampled on the
+            // steering-refresh cadence (phase 1c), never per tick:
+            // wall_hugger biases the wander toward the nearer wall, so the
+            // bot skims wall lines and building edges; zigzag_open sways
+            // deliberately on open ground (period and reach per bot, from
+            // the persona seed) and walks normally in corridors.
+            if ((a.P.Has("wall_hugger") || a.P.Has("zigzag_open")) && _now >= a.WanderSampleAt)
+            {
+                a.WanderSampleAt = _now + a.P.RepathTau;
+                SampleSides(a, position, me.Z, direction);
+            }
+            if (a.P.Has("wall_hugger") && a.WallSide != 0)
+                wander += right * a.WallSide * MathF.Min(0.5f, 2.5f * a.P.Wander);
+            if (a.P.Has("zigzag_open") && a.ZigOpen)
+            {
+                // The reach is drawn as metres of line either side of the
+                // straight way; as a share of the steer direction that is
+                // about reach / 12 [guess at the mapping]. Raised twice
+                // (2026-11-18, cycle 07 repair): at 4–8 m the sway sat
+                // inside the wander noise in the wild (carriers' sd 1.6–3.1
+                // m, controls 2.2–3.6 m); the drawn 9–16 m reach over a
+                // 2–3.5 s period measures the carriers' sway ~1.5× the
+                // others' on open ground while the blind-corner machinery
+                // still reads through it. Corridors are unchanged (the
+                // ZigOpen test above, and the wall check below).
+                float period = Persona.Constant(a.P.Seed, 2, 2f, 3.5f);
+                float reach = Persona.Constant(a.P.Seed, 3, 9f, 16f);
+                a.ZigPhase = (a.ZigPhase + 2 * MathF.PI * dt / period) % (2 * MathF.PI);
+                wander += right * MathF.Sin(a.ZigPhase) * reach / 12f;
+            }
+            direction = Vector2.Normalize(direction + wander);
             if (a.SpacingBias.LengthSquared() > 0.001f)
                 direction = Vector2.Normalize(direction + a.SpacingBias * 0.5f);
             float wobble = a.LifeRng.Gaussian() * a.P.HeadingNoise * MathF.Sqrt(dt);
@@ -302,10 +529,31 @@ public sealed partial class World
             if (!_map.OnFloor(new Vector3(position + direction * 2f, me.Z)))
                 direction = raw;
         }
+        // Ambient company drift (phase 4c, World.Parties.cs): a gentle lean
+        // toward a distant living mate, blended after the wander so the road
+        // still goes to the goal — a bend of at most PartyDriftLean of the
+        // direction, never a retarget. Roam and Hunt get it inside the
+        // texture above; GoZone and the Objective's walk get it here. Like
+        // every texture term it never steers off the floor.
+        if (a.CompanyDrift.LengthSquared() > 0.0001f)
+        {
+            Vector2 leaned = Vector2.Normalize(direction + a.CompanyDrift);
+            if (_map.OnFloor(new Vector3(position + leaned * 2f, me.Z)))
+                direction = leaned;
+        }
         // Sprint is a choice, not the default (cycle 02): near a believed
         // enemy, near where the team lately met one, while rattled, or walking
         // in to a camp spot, a player is careful — jog. Also a short pause now
         // and then on a quiet way, to look a corner or vantage over.
+        // map_gazer (phase 1c): its stop is over — one sharp turn to a fresh
+        // heading, and the next roam pick is biased that way.
+        if (a.GazerPause && a.Goal == Goal.Roam && _now >= a.GazerUntil)
+        {
+            a.GazerPause = false;
+            a.GazerTurnUntil = _now + 0.8;
+            a.HasSteer = false;
+            PickRoamTarget(a, position, own: true, new Vector2(MathF.Cos(a.GazerTurnYaw), MathF.Sin(a.GazerTurnYaw)));
+        }
         bool pausing = a.Goal == Goal.Roam && _now < a.RoamPauseUntil;
         if (pausing)
         {
@@ -330,6 +578,64 @@ public sealed partial class World
             || a.Goal == Goal.Camp;
         a.Intent.Sprint = !careful && !pausing && (!ownLegs || a.P.SpeedMult >= 0.8f)
             && (closingOn is not { } end || Vector2.DistanceSquared(position, end) > 30f * 30f);
+        // A blind corner close ahead (cycle 05 item 2): off the sprint and
+        // slower, the more careful the player, to look round it first.
+        bool corner = a.CornerAhead && !pausing && Vector2.DistanceSquared(position, a.CornerAt) < CornerReach * CornerReach;
+        if (corner)
+        {
+            a.Intent.Sprint = false;
+            a.Intent.Speed = MathF.Min(a.Intent.Speed, 0.6f + 0.3f * a.P.Aggression);
+        }
+        // prefire_corners (phase 1c): a short burst just before a blind
+        // corner whose far leg the team lately met an enemy behind — no
+        // history there, no burst; and not below six rounds in the magazine.
+        bool prefiring = false;
+        if (corner && a.P.Has("prefire_corners") && a.Ammo >= 6
+            && RecentContactNear(a.Team, a.CornerFar, PrefireContactReach, PrefireContactWindow))
+        {
+            if (_now >= a.NextPrefireAt)
+            {
+                a.NextPrefireAt = _now + a.LifeRng.Range(2.5f, 4f);
+                a.PrefireUntil = _now + a.LifeRng.Range(0.2f, 0.45f); // a 2–4 round burst at the sandbox rifle's pace
+            }
+            prefiring = _now < a.PrefireUntil;
+        }
+        if (prefiring)
+            a.Intent.Fire = true;
+        // A look behind on a long quiet run, at a jog (cycle 05 item 2).
+        bool lookingBack = false;
+        if (closingOn is null && !corner && !pausing && a.Goal is not Goal.Camp)
+        {
+            if (_now >= a.NextLookBackAt)
+            {
+                a.LookBackUntil = _now + a.LifeRng.Range(0.4f, 0.8f);
+                a.LookBackYaw = MathF.Atan2(direction.Y, direction.X) + MathF.PI + a.LifeRng.Gaussian() * 0.4f;
+                a.NextLookBackAt = a.LookBackUntil + a.LifeRng.Range(8f, 20f) / (0.5f + a.P.ScanHabit);
+            }
+            lookingBack = _now < a.LookBackUntil;
+            if (lookingBack)
+                a.Intent.Sprint = false;
+        }
+        // Sprinting in bursts (cycle 05 item 2): people let go of the stick now
+        // and then; a sprint lasts a few seconds, then a short jog.
+        if (a.Intent.Sprint)
+        {
+            if (_now < a.SprintRestUntil)
+                a.Intent.Sprint = false;
+            else if (a.SprintSince == 0)
+            {
+                a.SprintSince = _now;
+                a.SprintBurst = a.LifeRng.Range(3f, 7f) * (0.8f + 0.4f * a.P.Aggression);
+            }
+            else if (_now - a.SprintSince > a.SprintBurst)
+            {
+                a.SprintRestUntil = _now + a.LifeRng.Range(0.5f, 1.5f);
+                a.SprintSince = 0;
+                a.Intent.Sprint = false;
+            }
+        }
+        else if (_now >= a.SprintRestUntil)
+            a.SprintSince = 0;
 
         // Eyes: mostly where the feet are going, with the odd glance to the side.
         if (_now >= a.NextGlanceAt)
@@ -337,30 +643,166 @@ public sealed partial class World
             a.GlanceOffset = a.Rng.Gaussian() * 0.6f * a.P.ScanHabit * (a.Intent.Sprint ? 0.3f : 1f);
             a.GlanceUntil = _now + a.Rng.Range(0.4f, 1.0f);
             a.NextGlanceAt = a.GlanceUntil + a.Rng.Range(1.5f, 5f) / (0.5f + a.P.ScanHabit);
-            if (a.Goal == Goal.Roam)
+            // Eyes that use height (cycle 04 item 2): a glance is not level
+            // either, and some go up to a place ahead that can see the bot.
+            float ahead = MathF.Atan2(direction.Y, direction.X);
+            a.GlancePitch = a.LifeRng.Gaussian() * 0.04f;
+            a.GlanceHigh = a.LifeRng.NextFloat() < 0.35f * a.P.ScanHabit
+                && HighGlance(a, position, me.Z, ahead, 1.2f, out a.GlancePoint);
+            if (a.Goal == Goal.Roam && !a.GazerPause)
             {
                 // A pause on a quiet way, and longer the further the bot has
                 // walked since the last one ("wait longer after a long move",
                 // Chen 2008's ON/OFF rhythm). Same single draw as before; the
-                // pressure saturates so late-life bots are not parked.
-                if (a.Rng.NextFloat() < (0.05f + 0.1f * a.P.ScanHabit)
-                    * (0.3f + MathF.Min(a.PauseTravelled, 100f) / 50f))
+                // pressure saturates so late-life bots are not parked. Not
+                // while a map_gazer stare is on: the lottery used to
+                // overwrite the stare's own pause mid-stop, cutting it to an
+                // ordinary 1–2 s and taking the sharp turn with it (the
+                // review's "one that did not turn after").
+                // RestLength (phase 1a): how long the bot's pauses at roam
+                // points run — bold bots rest too little, patient ones too
+                // long. Per-life noise from LifeRng, never Rng. Wanderers
+                // (cycle 07 item E) loiter longer: part of the "plays for
+                // fun, takes the scenic route" signature.
+                // Phase 1 texture (2026-11-18): the chance itself is the
+                // bot's own too — RestRate (0.6–1.6, drawn at seating)
+                // scales it, so a patient bot stops at most arrivals and a
+                // bold one pushes on for minutes. The multiplier sits on
+                // the chance, not the length, and keeps its mean at 1, so
+                // the population's stops/min median holds while the spread
+                // across bots widens (the shared lottery alone had stops
+                // uniform across bots).
+                float loiter = a.P.Style == "wanderer" ? 1.5f : 1f;
+                if (a.Rng.NextFloat() < a.P.RestRate * (0.05f + 0.1f * a.P.ScanHabit)
+                    * (0.3f + MathF.Min(a.PauseTravelled, 100f) / 50f) * MoodPauseMult(a))
                 {
-                    a.RoamPauseUntil = _now + Math.Clamp(a.Rng.LogNormal(1.1f, 0.55f), 0.4f, 5f);
+                    a.RoamPauseUntil = _now + Math.Clamp(a.LifeRng.LogNormal(a.P.RestLength * MoodRestMult(a), 0.55f) * loiter, 0.4f, 8f);
                     a.PauseTravelled = 0;
                 }
             }
         }
+        // map_gazer (phase 1c, repaired 2026-11-18): its own schedule, about
+        // one stop a minute, drawn per life (QuirkRng) and checked on the
+        // travel cadence — not a prize inside the glance refresh and the
+        // roam-pause lottery (measured in the wild: 0–1 stops in ~9 alive
+        // minutes, because the once-a-minute intent sat behind a roll that
+        // rarely paid). Quiet means nobody believed to be right there — a
+        // fresh believed enemy within 20 m suppresses the stare; the team
+        // contact term that used to sit beside it never opened on a 63-bot
+        // map (measured: 3 fires in 300 s across 4 carriers even after it
+        // was loosened to 12 m). The stop itself is unchanged: 2–4 s dead
+        // still, eyes slightly down, then one sharp 60–120° turn to a fresh
+        // heading.
+        if (a.P.Has("map_gazer") && a.Goal == Goal.Roam && !a.GazerPause
+            && _now >= a.NextGazerAt && !BelievedEnemyNear(a, position, 15f, 2f))
+        {
+            a.NextGazerAt = _now + MathF.Max(15f, -60f * MathF.Log(1f - a.QuirkRng.NextFloat()));
+            a.GazerPause = true;
+            a.GazerYaw = MathF.Atan2(direction.Y, direction.X);
+            a.GazerTurnYaw = WrapAngle(a.GazerYaw
+                + (a.QuirkRng.NextFloat() < 0.5f ? -1f : 1f) * a.QuirkRng.Range(1.05f, 2.1f));
+            a.GazerUntil = _now + a.QuirkRng.Range(2f, 4f);
+            a.RoamPauseUntil = a.GazerUntil;
+            a.PauseTravelled = 0;
+        }
         a.PauseTravelled += MathF.Sqrt(me.Vx * me.Vx + me.Vy * me.Vy) * _tickDt;
+        // The way it came, for a look back once it stops (cycle 06).
+        if (me.Vx * me.Vx + me.Vy * me.Vy > 1f)
+        {
+            a.CameFromYaw = MathF.Atan2(-me.Vy, -me.Vx);
+            a.CameFromSet = true;
+        }
         a.Intent.HasLook = true;
         if (closingOn is { } spot && Vector2.DistanceSquared(position, spot) < 20f * 20f)
         {
-            a.Intent.LookPoint = new Vector3(spot, me.Z + ChestHeight);
+            // Eyes on where they are believed to be, at that floor's height (upstairs is up).
+            float floor = investigating && a.TargetTrack >= 0 ? a.Tracks[a.TargetTrack].Height
+                : a.Goal == Goal.Hunt ? a.HuntZ : me.Z;
+            a.Intent.LookPoint = new Vector3(spot, floor + ChestHeight);
+        }
+        else if (a.GazerPause && _now < a.GazerUntil)
+        {
+            // map_gazer (phase 1c): for the length of the stare the eyes sit
+            // slightly down and still, whatever the glance machinery drew.
+            a.Intent.LookPoint = LookAlong(position, me.Z, a.GazerYaw,
+                Math.Clamp(a.P.EyeLine - 0.12f, -MaxGazePitch, MaxGazePitch));
+        }
+        else if (_now < a.GazerTurnUntil)
+        {
+            // map_gazer (phase 1c): the one sharp turn it makes moving on.
+            a.Intent.LookPoint = LookAlong(position, me.Z, a.GazerTurnYaw, a.GazePitch);
+        }
+        else if (lookingBack)
+        {
+            a.Intent.LookPoint = LookAlong(position, me.Z, a.LookBackYaw, a.P.EyeLine);
+        }
+        else if (corner)
+        {
+            // Eyes round the corner before the feet: 10 m down the far leg.
+            Vector2 leg = a.CornerFar - a.CornerAt;
+            Vector2 down = leg.LengthSquared() > 0.01f ? a.CornerFar + Vector2.Normalize(leg) * 10f : a.CornerFar;
+            Vector2 round = down - position;
+            a.Intent.LookPoint = LookAlong(position, me.Z, MathF.Atan2(round.Y, round.X), a.GazePitch);
+        }
+        else if (_now < a.GlanceUntil && a.GlanceHigh)
+        {
+            a.Intent.LookPoint = a.GlancePoint;
         }
         else
         {
-            float heading = MathF.Atan2(direction.Y, direction.X) + (_now < a.GlanceUntil ? a.GlanceOffset : 0);
-            a.Intent.LookPoint = new Vector3(position + new Vector2(MathF.Cos(heading), MathF.Sin(heading)) * 20f, me.Z + EyeHeight - 0.1f);
+            bool glancing = _now < a.GlanceUntil;
+            float heading = MathF.Atan2(direction.Y, direction.X);
+            float pitch = TravelPitch(a, ref me, position, heading) + (glancing ? a.GlancePitch : 0);
+            a.Intent.LookPoint = LookAlong(position, me.Z, heading + (glancing ? a.GlanceOffset : 0), pitch);
+        }
+    }
+
+    /// <summary>A blind bend this close ahead, metres, is slowed for and looked round (cycle 05).</summary>
+    private const float CornerReach = 8f;
+
+    /// <summary>
+    /// Whether the route bends sharply just ahead round something the bot
+    /// cannot see past (cycle 05 item 2): the steering point is within
+    /// <see cref="CornerReach"/>, the next leg turns by more than about 40°,
+    /// and the far leg is out of sight from here. Then the corner is taken a
+    /// step wide where the floor allows. Worked out when the steering point is
+    /// refreshed, not every tick.
+    /// </summary>
+    private void LookForCorner(Agent a, ref EntityRecord me, Vector2 position, bool closing)
+    {
+        a.CornerAhead = false;
+        if (closing)
+            return;
+        Vector2 legIn = a.Steer - position;
+        float inLength = legIn.Length();
+        if (inLength < 1f || inLength > CornerReach)
+            return;
+        Vector2 far;
+        if (a.Path.Count > 0 && a.PathIndex + 1 < a.Path.Count && a.Goal is Goal.Investigate or Goal.Hunt or Goal.Camp)
+            far = Flat(a.Path[a.PathIndex + 1]);
+        else if ((a.Goal == Goal.Hunt ? a.HuntFlow : a.Flow) is { } flow)
+            far = flow.SteerPoint(new Vector3(a.Steer, me.Z));
+        else
+            return;
+        Vector2 legOut = far - a.Steer;
+        float outLength = legOut.Length();
+        if (outLength < 2f)
+            return;
+        Vector2 inDir = legIn / inLength, outDir = legOut / outLength;
+        if (Vector2.Dot(inDir, outDir) > 0.77f) // under about 40°
+            return;
+        if (_map.LineOfSight(new Vector3(position, me.Z + EyeHeight), new Vector3(far, me.Z + EyeHeight)))
+            return;
+        a.CornerAhead = true;
+        a.CornerAt = a.Steer;
+        a.CornerFar = far;
+        // A step wide of the inside of the bend, if that is open floor.
+        Vector2 outward = inDir - outDir;
+        if (outward.LengthSquared() > 1e-4f)
+        {
+            Vector2 wide = a.Steer + Vector2.Normalize(outward) * 0.8f;
+            if (_map.ClearPath(new Vector3(position, me.Z), new Vector3(wide, me.Z)))
+                a.Steer = wide;
         }
     }
 
@@ -506,11 +948,54 @@ public sealed partial class World
     {
         if (_now >= a.ScanUntil)
         {
-            a.ScanYaw = WrapAngle(a.ScanYaw + a.Rng.Gaussian() * 1.0f);
-            a.ScanUntil = _now + a.Rng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
+            // Cycle 06: rest on a lane, the last contact, or the way it came,
+            // 0.6–2.5 s (shorter with ScanHabit); the two main-stream draws
+            // are kept so the bot's other draws do not shift.
+            float random = WrapAngle(a.ScanYaw + a.Rng.Gaussian() * 1.0f);
+            float dwell = a.Rng.Range(1f, 3f);
+            a.ScanYaw = PickWatch(a, ref me, position, random);
+            a.ScanUntil = _now + (0.6f + (dwell - 1f) * 0.95f) * (1.3f - 0.6f * a.P.ScanHabit);
+            NewScanPitch(a, position, me.Z, 15f);
+        }
+        Vector2 drift = EyeDrift(a);
+        a.Intent.HasLook = true;
+        a.Intent.LookPoint = LookAlong(position, me.Z, a.ScanYaw + drift.X, a.ScanPitch + drift.Y);
+    }
+
+    /// <summary>
+    /// Getting oriented after a spawn (cycle 04 item 3): looks a little either
+    /// side of the way the body came in facing, not the wide sweep of a bored
+    /// player, then (in the beat's last moment) the skill's own look turns the
+    /// eyes to the way out.
+    /// </summary>
+    private void SpawnLook(Agent a, ref EntityRecord me, Vector2 position)
+    {
+        if (_now >= a.SpawnLookUntil)
+        {
+            a.SpawnLookYaw = WrapAngle(a.SpawnYaw + a.LifeRng.Gaussian() * 0.5f);
+            a.SpawnLookUntil = _now + a.LifeRng.Range(0.5f, 1.2f);
+            a.SpawnLookPitch = ScanPitchFor(a, position, me.Z, a.SpawnLookYaw, 15f);
         }
         a.Intent.HasLook = true;
-        a.Intent.LookPoint = new Vector3(position + new Vector2(MathF.Cos(a.ScanYaw), MathF.Sin(a.ScanYaw)) * 20f, me.Z + EyeHeight - 0.1f);
+        a.Intent.LookPoint = LookAlong(position, me.Z, a.SpawnLookYaw, a.SpawnLookPitch);
+    }
+
+    /// <summary>
+    /// The pitch of a new resting look along <c>ScanYaw</c> (cycle 04 item 2):
+    /// the ground that way at the bot's own crosshair height — or, now and
+    /// then, a high place nearby that can see it, which also turns the look.
+    /// </summary>
+    private void NewScanPitch(Agent a, Vector2 position, float z, float range)
+    {
+        if (a.LifeRng.NextFloat() < 0.2f * a.P.ScanHabit
+            && HighGlance(a, position, z, a.ScanYaw, 1.6f, out Vector3 high))
+        {
+            Vector2 to = new(high.X - position.X, high.Y - position.Y);
+            a.ScanYaw = MathF.Atan2(to.Y, to.X);
+            a.ScanPitch = Math.Clamp(MathF.Atan2(high.Z - (z + EyeHeight), MathF.Max(1f, to.Length())), -MaxGazePitch, MaxGazePitch);
+            return;
+        }
+        a.ScanPitch = ScanPitchFor(a, position, z, a.ScanYaw, range);
     }
 
     /// <summary>
@@ -538,6 +1023,14 @@ public sealed partial class World
                 pitchError = pitchError * (1 + p.AimNoise * a.Rng.Gaussian()) + p.AimJitter * a.Rng.Gaussian();
                 float yawRate = yawError / p.AimTimeConstant + intent.LookYawRate * p.Pursuit;
                 float pitchRate = pitchError / p.AimTimeConstant;
+                // A flick is a throw, not a glide in (cycle 05): until the crosshair
+                // has crossed a new target it keeps a good part of its speed, so it
+                // goes past them and comes back.
+                if (a.Overshoot != 0 && a.OvershootCrossedAt == 0 && MathF.Abs(yawRate) > 1e-3f)
+                    yawRate = MathF.Sign(yawRate) * MathF.Max(MathF.Abs(yawRate), FlickFloor * p.Sensitivity * _maxTurn);
+                // The player's own sensitivity (cycle 05): never faster than their top.
+                yawRate = Math.Clamp(yawRate, -p.Sensitivity * _maxTurn, p.Sensitivity * _maxTurn);
+                pitchRate = Math.Clamp(pitchRate, -p.Sensitivity * _maxPitch, p.Sensitivity * _maxPitch);
                 // Stick right turns right, which is decreasing yaw.
                 Vector2 target = new(-StickFor(yawRate, _maxTurn), StickFor(pitchRate, _maxPitch));
                 float length = target.Length();
@@ -557,9 +1050,11 @@ public sealed partial class World
         // on its stop; how hard they whip and how far out they carry the
         // long way round is personality.
         float demand = a.LookTarget.Length();
-        const float top = 0.95f;
-        float peak = 0.88f + 0.12f * p.Rotate;
-        float carry = 0.78f + 0.05f * p.Rotate;
+        // The whip and carry happen at the top of the player's own range (cycle 05: sensitivity).
+        float own = StickFor(p.Sensitivity * _maxTurn, _maxTurn);
+        float top = 0.95f * own;
+        float peak = (0.88f + 0.12f * p.Rotate) * own;
+        float carry = (0.78f + 0.05f * p.Rotate) * own;
         if (demand > top)
         {
             if (a.PushHoldUntil == 0)
