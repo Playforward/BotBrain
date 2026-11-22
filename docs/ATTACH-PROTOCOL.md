@@ -1097,6 +1097,27 @@ team's 30 role players are at C; at 200 s all 27 and 30 are. Darien
 Network (900 s): A taken 24 times, 15 undone. Suppression baseline
 unchanged.
 
+**Forward spawns in the sandbox (2026-11-22, WO-v2-sim S2).** The same
+`ObjectiveControl` call that locks A and B completes four spawn
+objectives, which open the attackers' LALO drop zones (points 1, 4, 7, 10
+on all three levels). The objectives files now carry them
+(`forward_spawns`), and the sandbox drops 75% of attacker respawns there
+once C opens, by parachute, as the MAG body does since 2026-11-18. Syr
+Darya: C armed on seed 3 (it wasn't before), not on seed 1; attackers
+still die a median 38–45 m short of C, as without them, because the drop
+zones are 170 m out. Details: `iteration/setup-2026-11-22.md`.
+
+**Defence in depth (2026-11-22, WO-v2-sim cycle 08, sandbox only).** Once
+A and B lock, the whole defending team plays C, and every defender's post
+was 6–22 m from it: a median 18 of 31 inside 25 m, attackers mown down in
+columns 40 m short, C armed on 1 of 4 bench runs. Now the ring round an
+objective holds about 8 [guess] close posts; the rest (by a stable
+per-player lean, patient ones close, bold ones out) take deep posts beside
+the enemy's routes in, 25–70 m along them [guess], facing out, walked to by
+a searched path. Nothing in the protocol changed. Bench numbers:
+`iteration/cycles/cycle-08/code-log.md`. Open: whether real MAG defenders
+held C or its approaches after the lock (an owner question).
+
 ### 14.9 Being shot at: near misses and suppression (2026-11-18)
 
 The owner asked for bots to react to bullets landing near them, as a

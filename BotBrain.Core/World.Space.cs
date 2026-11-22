@@ -80,7 +80,7 @@ public sealed partial class World
         if (a.Tailgating && a.Goal != Goal.Engage && a.Intent.Speed > 0)
         {
             a.Intent.Sprint = false;
-            a.Intent.Speed = MathF.Min(a.Intent.Speed, 0.85f);
+            a.Intent.Speed = MathF.Min(a.Intent.Speed, Math.Clamp(0.85f + a.PaceDrift, 0.5f, 1f));
         }
         float push = a.Space.Length();
         if (push < 0.05f || a.Intent.Interact || a.Interacting)

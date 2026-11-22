@@ -38,6 +38,10 @@ internal sealed class SimPlayer
     public float Spread;
     /// <summary>On a map with a navigation mesh, the polygon of the floor it stands on (0: look it up).</summary>
     public long Polygon;
+    /// <summary>Coming down from a drop zone under a canopy, to this floor (the MAG body's parachute).</summary>
+    public bool Parachuting;
+    public float LandZ;
+    public long LandPolygon;
 
     // Controls, as last received.
     public float MoveX, MoveY, LookX, LookY;
@@ -221,8 +225,13 @@ internal sealed class Simulation
             else if (p.Kind == PlayerKind.Dummy)
                 p.MoveX = p.MoveY = p.LookX = p.LookY = 0;
             Turn(p);
-            Walk(p);
-            Weapon(p);
+            if (p.Parachuting)
+                Descend(p); // no walking, shooting or working under a canopy
+            else
+            {
+                Walk(p);
+                Weapon(p);
+            }
             p.SinceDamage += Dt;
             if (p.SinceDamage > 5f && p.Health < 100f)
                 p.Health = MathF.Min(100f, p.Health + 20f * Dt);
@@ -234,8 +243,50 @@ internal sealed class Simulation
         Interacts?.Step(Players, Events, Tick / (float)TickHz);
     }
 
+    /// <summary>How fast a parachute comes down, m/s: the MAG body's ParachuteSpeed, itself a [guess].</summary>
+    public const float ParachuteSpeed = 5.5f;
+
+    /// <summary>Under the canopy: straight down at <see cref="ParachuteSpeed"/>, then on its feet (as the MAG body's Descend).</summary>
+    private static void Descend(SimPlayer p)
+    {
+        p.Velocity = default;
+        p.Sprinting = false;
+        p.Z -= ParachuteSpeed * Dt;
+        if (p.Z > p.LandZ)
+            return;
+        p.Z = p.LandZ;
+        p.Polygon = p.LandPolygon;
+        p.FallSpeed = 0;
+        p.Parachuting = false;
+    }
+
+    /// <summary>The floor straight under a point in the air: the level's collision, then the mesh's floor there (or the grid's ground). The MAG body's LandingUnder.</summary>
+    private bool LandingUnder(Vector3 at, out float height, out long polygon)
+    {
+        polygon = 0;
+        height = 0;
+        if (Map.Mesh is { } mesh)
+        {
+            float down = mesh.Raycast(at, -Vector3.UnitZ, 400f);
+            if (down >= 400f)
+                return false;
+            Vector3 hit = at - new Vector3(0, 0, down);
+            height = hit.Z;
+            if (Map.Nav is { } nav && nav.Floor(hit, out long p, out Vector3 floor, across: 1.5f, below: 1.5f, above: 1f))
+            {
+                polygon = p;
+                height = floor.Z;
+            }
+            return true;
+        }
+        height = Map.GroundAt(new Vector2(at.X, at.Y));
+        return true;
+    }
+
     private void Spawn(SimPlayer p)
     {
+        ForwardSpawnSpec? forward = null;
+        p.Parachuting = false;
         if (p.FixedSpawn is { } fixedPosition)
         {
             p.Position = fixedPosition;
@@ -244,7 +295,8 @@ internal sealed class Simulation
         else
         {
             List<MapPoint> spawns = _spawns[Math.Min((int)p.Team, 1)];
-            Vector2 at = spawns[_rng.NextInt(spawns.Count)].Position;
+            forward = Interacts?.PickForwardSpawn(p.Team, ref _rng);
+            Vector2 at = forward is not null ? new Vector2(forward.X, forward.Y) : spawns[_rng.NextInt(spawns.Count)].Position;
             for (int attempt = 0; attempt < 8; attempt++)
             {
                 Vector2 candidate = at + new Vector2(_rng.Range(-2f, 2f), _rng.Range(-2f, 2f));
@@ -264,6 +316,18 @@ internal sealed class Simulation
         {
             p.Position = new Vector2(floor.X, floor.Y);
             p.Z = floor.Z;
+        }
+        if (forward is not null && Interacts is not null)
+        {
+            Interacts.ForwardSpawned++;
+            // A drop zone in the air: it comes down from the point's height, as the MAG body's bots do.
+            if (LandingUnder(new Vector3(p.Position, forward.Z), out float land, out long landPolygon) && forward.Z > land + 2f)
+            {
+                p.Z = forward.Z;
+                p.Parachuting = true;
+                p.LandZ = land;
+                p.LandPolygon = landPolygon;
+            }
         }
         p.FallSpeed = 0;
         p.Pitch = 0;
@@ -348,6 +412,17 @@ internal sealed class Simulation
             return;
         }
         Vector2 next = Map.Move(p.Position, wantedPosition);
+        // Off a ledge with no way back (cycle 08): the grid's steps are one-way
+        // where a floor is a little lower (sver's 1 m strip under a platform,
+        // 5 m above the street), and a body that stepped down onto one could
+        // never leave; in the game a player walks off the edge and drops
+        // [guess: no harm from 5 m]. Only from a spot with no route to either
+        // side's spawns, only down, only onto free floor.
+        if (next != wantedPosition && Map.HasGround && !Map.IsBlocked(wantedPosition)
+            && Map.GroundAt(wantedPosition) < p.Z - 0.6f
+            && !Map.Collides(wantedPosition.X, wantedPosition.Y, Map.BodyRadius)
+            && NoWayOut(p.Position))
+            next = wantedPosition;
         if (next.X != wantedPosition.X)
             p.Velocity.X = 0;
         if (next.Y != wantedPosition.Y)
@@ -367,6 +442,25 @@ internal sealed class Simulation
             p.Z = floor;
             p.FallSpeed = 0;
         }
+    }
+
+    private FlowField?[]? _outFields;
+
+    /// <summary>Whether a grid spot has no route to either side's first
+    /// spawn point: a pocket a body can step into and not out of.</summary>
+    private bool NoWayOut(Vector2 at)
+    {
+        _outFields ??= _spawns.Select(list => list.Count > 0 ? Map.BuildFlowField(list[0].Position) : null).ToArray();
+        bool any = false;
+        foreach (FlowField? field in _outFields)
+        {
+            if (field is null)
+                continue;
+            any = true;
+            if (!float.IsPositiveInfinity(field.DistanceFrom(new Vector3(at, 0))))
+                return false;
+        }
+        return any;
     }
 
     private void Weapon(SimPlayer p)

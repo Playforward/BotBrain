@@ -148,7 +148,14 @@ panel; objectives drawn in their owner's colour from the objective events).
 
 **Sandbox**: `InteractObjectives.cs` plays a file of objectives
 (`--objectives`) by simple rules, so the brain can be tried without the
-game. Any new primitive wants the same.
+game. Any new primitive wants the same. Since 2026-11-22 the file can
+also hold `forward_spawns`: points that open with an objective (Sabotage's
+attacker drop zones open with C, as MAG's `ObjectiveControl` script opens
+them once A and B are held), taken by `forward_share` of a team's
+respawns (0.75, the MAG body's `ForwardShare` [guess]) and parachuted into
+straight down at 5.5 m/s (the MAG body's `ParachuteSpeed` [guess]). The
+summary's `final` line says when C opened and how long attackers spent
+within 10 m of it.
 
 **MAG, the other modes.** Only Sabotage is described to the brain.
 Acquisition (vehicles to steal), Domination (a chain of objectives with

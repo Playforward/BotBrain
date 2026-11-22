@@ -4,3 +4,5 @@ bin/
 obj/
 iteration/cycles/**/recordings/
 iteration/sims/
+# Bench runs: per-frame analysis.json is ~36 MB a run and the bench reproduces it to the digit (bench.sh)
+iteration/cycles/**/bench/**/analysis.json

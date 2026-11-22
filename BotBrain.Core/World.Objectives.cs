@@ -773,7 +773,23 @@ public sealed partial class World
         // warned of fights 100 m out, so nobody plays it from that far.
         float inner = defending ? 6f : GuardInner;
         float outer = defending ? 10f + 12f * a.P.Aggression : GuardOuter;
+        // Defence in depth (cycle 08 item 1): the next post is chosen once
+        // the bot is within DeepChooseWalk of the objective, so a deep
+        // defender heads straight out to it rather than to the objective
+        // first; from further off (a fresh spawn) it comes in on the
+        // objective's own field, as before (choosing at the spawn sent
+        // defenders 100 m+ on searched paths and doubled the stucks).
         float walk = s.Flow.DistanceFrom(new Vector3(position, me.Z));
+        if (defending && (!a.HasPost || _now >= a.PostUntil) && walk <= DeepChooseWalk
+            && GoDeep(a, ref s) && PickDeepPost(a, ref s))
+            a.PostUntil = _now + a.Rng.Range(15f, 40f); // [guess] a deep post is held longer than a close one
+        else if (defending && (!a.HasPost || _now >= a.PostUntil))
+            a.PostDeep = false;
+        if (defending && a.HasPost && a.PostDeep)
+        {
+            Post(a, ref me, position, ref s, inner, outer);
+            return;
+        }
         if (!float.IsFinite(walk) || walk > outer + 10f)
         {
             Travel(a, ref me, position);
@@ -782,6 +798,41 @@ public sealed partial class World
             return;
         }
         Post(a, ref me, position, ref s, inner, outer);
+    }
+
+    /// <summary>The way out to a deep post: a route searched once from where
+    /// the bot sets off (the path budget allowing; it stands a tick if not)
+    /// and followed as hunts follow theirs. A post no route reaches is given
+    /// up, and the next pick is made at once.</summary>
+    private bool DeepWay(Agent a, Vector3 feet, Vector2 position, out Vector2 toward)
+    {
+        toward = default;
+        if (a.Path.Count == 0 || a.PathGoal != a.PostPoint)
+        {
+            if (_pathBudget <= 0 || _now < a.PostPathAt)
+                return false;
+            a.PostPathAt = _now + 2; // [guess] at most one search every 2 s per bot
+            _pathBudget--;
+            Stats.PathRequests++;
+            if (!_map.FindPath(feet, new Vector3(a.PostPoint, a.PostZ), a.Path, _options.MaxPathNodes) || a.Path.Count == 0)
+            {
+                Stats.PathFailures++;
+                a.Path.Clear();
+                a.HasPost = false;
+                a.PostDeep = false;
+                return false;
+            }
+            a.PathIndex = 0;
+            a.PathGoal = a.PostPoint;
+        }
+        // Out of sight of the next waypoint (a corner cut wide): keep on at
+        // it, and search again from here only once the last search is 2 s
+        // old (searching on every lost sight cost 15–20 thousand searches a
+        // match); the stuck check sidesteps it meanwhile.
+        if (!FollowPath(a, position) && _now >= a.PostPathAt)
+            a.Path.Clear();
+        toward = a.Steer - position;
+        return toward.LengthSquared() > 1e-4f;
     }
 
     /// <summary>A spot near an objective to hold for a while, facing out the way the enemy comes; moved every few seconds, as people shift.</summary>
@@ -809,6 +860,7 @@ public sealed partial class World
                 // Facing the way the enemy comes, from where it stands (not merely away from the objective).
                 a.PostLook = ThreatYaw(a.Team, a.Site, candidate);
                 a.HasPost = true;
+                a.PostDeep = false;
                 break;
             }
             a.PostUntil = _now + a.Rng.Range(6f, 18f);
@@ -817,7 +869,7 @@ public sealed partial class World
         // high post tries a few more spots on ground at least 3 m over the
         // objective's floor (per-life draws from LifeRng: the main stream's
         // draw count is untouched).
-        if (a.P.Has("high_ground") && a.HasPost)
+        if (a.P.Has("high_ground") && a.HasPost && !a.PostDeep)
         {
             float toward = ThreatYaw(a.Team, a.Site, s.Stand);
             for (int attempt = 0; attempt < 6; attempt++)
@@ -842,13 +894,27 @@ public sealed partial class World
             if (length > 1f)
             {
                 Vector3 feet = new(position, me.Z);
-                Vector2 toward = _map.ClearPath(feet, new Vector3(a.PostPoint, s.StandZ)) ? to : s.Flow.SteerPoint(feet) - position;
+                Vector2 toward;
+                if (!a.PostDeep)
+                    toward = _map.ClearPath(feet, new Vector3(a.PostPoint, s.StandZ)) ? to : s.Flow.SteerPoint(feet) - position;
+                else if (!DeepWay(a, feet, position, out toward))
+                    return;
                 if (toward.LengthSquared() > 1e-4f)
                 {
                     Vector2 direction = Vector2.Normalize(toward);
                     CheckStuck(a, position, ref direction);
+                    // A deep post it keeps sticking on the way to (a spot the
+                    // body cannot quite stand on, a corridor full of teammates)
+                    // is let go; the next tick picks another.
+                    if (a.PostDeep && a.StuckRun >= 2)
+                    {
+                        a.HasPost = false;
+                        a.PostDeep = false;
+                        a.Path.Clear();
+                        a.StuckRun = 0;
+                    }
                     a.Intent.Move = direction;
-                    a.Intent.Speed = length > 8f ? 1f : 0.55f;
+                    a.Intent.Speed = length > 8f ? 1f : Math.Clamp(0.55f + a.PaceDrift, 0.3f, 1f);
                 }
             }
         }
@@ -927,6 +993,7 @@ public sealed partial class World
         Vector3 stand = new(s.Stand, s.StandZ);
         List<Vector2> points = [];
         List<Vector3> route = [];
+        List<Vector3[]> routes = [];
         HashSet<long> groups = [];
         foreach (MapPoint p in _map.PointsOf(MapPointKind.Spawn))
         {
@@ -952,6 +1019,12 @@ public sealed partial class World
                 last = c;
             }
             points.Add(approach);
+            // The whole way in, from the objective outward, for deep posts (cycle 08 item 1).
+            Vector3[] outward = new Vector3[route.Count + 1];
+            outward[0] = stand;
+            for (int k = 0; k < route.Count; k++)
+                outward[k + 1] = route[route.Count - 1 - k];
+            routes.Add(outward);
         }
         if (points.Count == 0)
         {
@@ -962,6 +1035,106 @@ public sealed partial class World
         }
         Vector2[] result = [.. points];
         _approaches[key] = result;
+        _approachRoutes[key] = [.. routes];
         return result;
     }
+
+    private readonly Dictionary<int, Vector3[][]> _approachRoutes = [];
+
+    /// <summary>The enemy's routes in to an objective, each from the objective outward.</summary>
+    private Vector3[][] ApproachRoutes(byte team, int site)
+    {
+        Approaches(team, site);
+        return _approachRoutes.TryGetValue(team * 4096 + site, out Vector3[][]? r) ? r : [];
+    }
+
+    // Defence in depth (cycle 08 item 1). With the whole team on one
+    // objective (Sabotage's C once A and B lock), every defender used to
+    // post 6–22 m from it: a median 18 of 31 inside 25 m, attackers mown
+    // down in columns 40 m short. Now the close ring holds a few, and the
+    // rest take posts out along the routes the enemy walks in.
+    private const float CloseRing = 25f;
+    /// <summary>[guess] Defenders a ring round one objective holds before the rest go deep.</summary>
+    private const int CloseCap = 8;
+    /// <summary>[guess] Below this many in the ring, everyone may hold close; from it, a bot's own preference decides.</summary>
+    private const int CloseSoft = 4;
+    private const float DeepNear = 25f;
+    /// <summary>[guess] How near the objective (walking) a defender must be to choose a deep post.</summary>
+    private const float DeepChooseWalk = 80f;
+
+    /// <summary>Whether this defender's next post is a deep one: the ring is
+    /// full, or it is getting crowded and this player would rather meet them
+    /// on the way in. A stable lean per player (patient ones hold the
+    /// objective, bold ones go out), not a per-post coin.</summary>
+    private bool GoDeep(Agent a, ref Site s)
+    {
+        int close = 0;
+        foreach (Agent other in _agents)
+        {
+            if (other == a || !other.Alive || other.Team != a.Team || other.Goal != Goal.Objective
+                || other.Site != a.Site || !other.HasPost || other.PostDeep)
+                continue;
+            if (Vector2.DistanceSquared(other.PostPoint, s.Stand) < CloseRing * CloseRing)
+                close++;
+        }
+        if (close >= CloseCap)
+            return true;
+        if (close < CloseSoft)
+            return false;
+        float holdsClose = Math.Clamp(0.3f + 0.45f * a.P.Patience - 0.3f * a.P.Aggression, 0.1f, 0.85f); // [guess]
+        return Persona.Constant(a.P.Seed, 20, 0f, 1f) >= holdsClose;
+    }
+
+    /// <summary>A deep post: a spot beside one of the enemy's routes in, 25 to
+    /// 40 + 30 × Aggression m along it from the objective [guess], facing
+    /// out along the route. False when there are no routes or no free spot.</summary>
+    private bool PickDeepPost(Agent a, ref Site s)
+    {
+        Vector3[][] routes = ApproachRoutes(a.Team, a.Site);
+        if (routes.Length == 0)
+            return false;
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            int ri = a.Rng.NextInt(routes.Length);
+            Vector3[] route = routes[ri];
+            float want = a.Rng.Range(DeepNear, 40f + 30f * a.P.Aggression);
+            // Walk out along the route to that distance.
+            float walked = 0;
+            int k = 0;
+            Vector2 at = Flat(route[0]);
+            Vector2 heading = default;
+            for (; k + 1 < route.Length; k++)
+            {
+                Vector2 b = Flat(route[k + 1]);
+                float leg = Vector2.Distance(at, b);
+                if (leg > 1e-3f)
+                    heading = (b - at) / leg;
+                if (walked + leg >= want)
+                {
+                    at += heading * (want - walked);
+                    walked = want;
+                    break;
+                }
+                walked += leg;
+                at = b;
+            }
+            if (walked < DeepNear || Vector2.DistanceSquared(at, s.Stand) < 20f * 20f)
+                continue;
+            float z = route[Math.Min(k + 1, route.Length - 1)].Z;
+            Vector2 side = new(-heading.Y, heading.X);
+            Vector2 candidate = at + side * a.Rng.Gaussian() * 2.5f;
+            if (!_map.Standable(new Vector3(candidate, z)) || PostTaken(a, candidate)
+                || !_map.ClearPath(new Vector3(at, z), new Vector3(candidate, z)))
+                continue;
+            a.PostPoint = candidate;
+            a.PostLook = MathF.Atan2(heading.Y, heading.X);
+            a.HasPost = true;
+            a.PostDeep = true;
+            a.PostZ = z;
+            a.Path.Clear(); // the way out is searched when it sets off (Post)
+            return true;
+        }
+        return false;
+    }
+
 }

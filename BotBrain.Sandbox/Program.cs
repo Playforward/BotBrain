@@ -21,7 +21,9 @@ namespace BotBrain.Sandbox;
 ///   --humans-sit     stand-in humans stay where they spawn (someone in the match not playing)
 ///   --human-team T   every stand-in human on team T (0 or 1); bots then even the teams up.
 ///                    Without it humans alternate 0, 1, 0... (the baseline)
-///   --objectives F   objectives worked by hand (InteractObjectives.cs), e.g. a Sabotage level's
+///   --objectives F   objectives worked by hand (InteractObjectives.cs), e.g. a Sabotage level's;
+///                    the file's forward_spawns open with an objective (Sabotage's attacker drop
+///                    zones open with C) and are parachuted into from their own height
 /// </summary>
 internal static class Program
 {

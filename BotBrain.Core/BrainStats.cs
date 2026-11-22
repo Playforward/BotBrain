@@ -10,7 +10,7 @@ public sealed class BrainStats
     private string _worst = "";
 
     public double IngestMs, PerceptionMs, DecisionMs, MotorMs, CodecMs, EventsMs, FlowFieldMs, RecordMs;
-    public long Rays, PathRequests, PathFailures, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
+    public long Rays, PathRequests, PathFailures, NoRouteSteps, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
     public readonly long[] Hunts = new long[4];
     public long Flanks, Camps, AgentsLeft;
@@ -80,7 +80,7 @@ public sealed class BrainStats
             s.AppendLine($"  recording  {RecordMs / n:F3} ms per tick, not counted above");
         s.AppendLine($"  fidelity   full {FullAgentTicks / n:F1}  reduced {ReducedAgentTicks / n:F1}  (agent updates per tick)");
         s.AppendLine($"  rays       {Rays / seconds:F0} per second");
-        s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed; flow fields built in {FlowFieldMs:F0} ms");
+        s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed, {NoRouteSteps} steps off a spot with no route; flow fields built in {FlowFieldMs:F0} ms");
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
         s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend; {Flanks} of them round the side; {Camps} camps");

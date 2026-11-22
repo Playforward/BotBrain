@@ -117,6 +117,15 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     /// which is per-life noise enough for a look's 0.3 rad of slack).
     /// </summary>
     public Rng QuirkRng = new(persona.Seed ^ 0x0DD1A5C05UL);
+    /// <summary>
+    /// The pace's own stream (cycle 08 item 2): the stick's slow drift is
+    /// drawn every tick, so it must not shift LifeRng's sequence.
+    /// </summary>
+    public Rng PaceRng = new(persona.Seed ^ 0x9ACE5EEDUL);
+    /// <summary>When Travel, finding no way on from here, may next ask for a new decision (cycle 08 item 3).</summary>
+    public double NoWayDecideAt;
+    /// <summary>How far the travelling stick has drifted from <see cref="Persona.SpeedMult"/> (cycle 08 item 2).</summary>
+    public float PaceDrift;
     public int Squad;
 
     // Parties and lone wolves (phase 4a, World.Parties.cs). Who the bot is
@@ -200,6 +209,12 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public bool HasPost;
     public double PostUntil;
     public float PostLook;
+    /// <summary>A deep post (cycle 08 item 1): out along one of the enemy's
+    /// routes in, not in the ring round the objective. Meaningful only while
+    /// <see cref="HasPost"/>; with the height of the floor it is on.</summary>
+    public bool PostDeep;
+    public float PostZ;
+    public double PostPathAt;
 
     // Who hurt it last, to know its killer when it dies.
     public uint LastAttacker;

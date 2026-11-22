@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BotBrain.Core;
 using BotBrain.Protocol;
 
 namespace BotBrain.Sandbox;
@@ -40,11 +41,31 @@ internal sealed class WaveSpec
     [JsonPropertyName("every")] public List<float> Every { get; set; } = [];
 }
 
+/// <summary>
+/// A spawn point that opens with an objective, as MAG's Sabotage opens the
+/// attackers' drop zones once both uplinks are held: the same moment the
+/// final objective opens (gametype_64.lua, ObjectiveControl). Its height is
+/// the point's own; one in the air is a parachute drop.
+/// </summary>
+internal sealed class ForwardSpawnSpec
+{
+    [JsonPropertyName("team")] public int Team { get; set; }
+    [JsonPropertyName("x")] public float X { get; set; }
+    [JsonPropertyName("y")] public float Y { get; set; }
+    [JsonPropertyName("z")] public float Z { get; set; }
+    /// <summary>The objective whose opening opens this point.</summary>
+    [JsonPropertyName("opens_with")] public int OpensWith { get; set; }
+}
+
 internal sealed class InteractFile
 {
     [JsonPropertyName("objectives")] public List<InteractSpec> Objectives { get; set; } = [];
     /// <summary>Optional: spawn waves for the mode (Sabotage: attackers' first at 35 s, defenders' at 20 s, then every 20 s).</summary>
     [JsonPropertyName("waves")] public WaveSpec? Waves { get; set; }
+    /// <summary>Optional: spawn points that open with an objective (Sabotage's attacker drop zones).</summary>
+    [JsonPropertyName("forward_spawns")] public List<ForwardSpawnSpec> ForwardSpawns { get; set; } = [];
+    /// <summary>The share of respawns that take an open forward spawn (the MAG body's ForwardShare, a [guess]).</summary>
+    [JsonPropertyName("forward_share")] public float ForwardShare { get; set; } = 0.75f;
 }
 
 /// <summary>
@@ -72,13 +93,41 @@ internal sealed class InteractObjectives
 
     private readonly List<State> _states;
     private readonly HashSet<int> _opened = [];
+    private readonly List<ForwardSpawnSpec> _forward;
+    private readonly float _forwardShare;
+    private readonly List<ForwardSpawnSpec> _open = [];
     public float WonAt { get; private set; } = -1;
+    /// <summary>When the final objective opened, seconds; -1 while it is shut.</summary>
+    public float FinalOpenedAt { get; private set; } = -1;
+    /// <summary>Attackers' living seconds within 10 m of the open final objective, summed over players.</summary>
+    public float NearFinal { get; private set; }
+    /// <summary>Respawns that took a forward spawn.</summary>
+    public int ForwardSpawned { get; set; }
 
     public InteractObjectives(string path)
     {
         InteractFile file = JsonSerializer.Deserialize<InteractFile>(File.ReadAllText(path)) ?? new InteractFile();
         _states = [.. file.Objectives.Select(o => new State(o))];
         Waves = file.Waves;
+        _forward = file.ForwardSpawns;
+        _forwardShare = file.ForwardShare;
+    }
+
+    /// <summary>
+    /// Where a respawning player of <paramref name="team"/> goes instead of its
+    /// usual points: one of the team's open forward spawns, for the file's
+    /// share of respawns; null otherwise. Draws from <paramref name="rng"/>
+    /// only while one is open, so a match is unchanged until then.
+    /// </summary>
+    public ForwardSpawnSpec? PickForwardSpawn(int team, ref Rng rng)
+    {
+        _open.Clear();
+        foreach (ForwardSpawnSpec f in _forward)
+            if (f.Team == team && _opened.Contains(f.OpensWith))
+                _open.Add(f);
+        if (_open.Count == 0 || rng.NextFloat() >= _forwardShare)
+            return null;
+        return _open[rng.NextInt(_open.Count)];
     }
 
     /// <summary>The file's spawn waves, if it has any.</summary>
@@ -124,6 +173,8 @@ internal sealed class InteractObjectives
             if (s.Spec.LocksRequires && !_opened.Contains(s.Spec.Id) && s.Spec.Requires.Count > 0 && Workable(s, 1 - s.Spec.Owner))
             {
                 _opened.Add(s.Spec.Id);
+                if (s.Spec.Final)
+                    FinalOpenedAt = now;
                 foreach (int r in s.Spec.Requires)
                 {
                     if (ById(r) is { } q)
@@ -133,11 +184,17 @@ internal sealed class InteractObjectives
                     }
                 }
             }
+            // How long the attackers spend at an open final objective (the bench's B11).
+            if (s.Spec.Final && FinalOpenedAt >= 0)
+                foreach (SimPlayer p in players)
+                    if (p.Alive && !p.Parachuting && p.Team != s.Spec.Owner && MathF.Abs(s.Spec.Z - p.Z) < 3f
+                        && Vector2.Distance(p.Position, new Vector2(s.Spec.X, s.Spec.Y)) < 10f)
+                        NearFinal += Simulation.Dt;
             // Who is at it: the player already working, or the first with interact held, near, who may.
             SimPlayer? worker = null;
             foreach (SimPlayer p in players)
             {
-                if (!p.Alive || (p.Held & Simulation.BitInteract) == 0 || Vector2.Distance(p.Position, new Vector2(s.Spec.X, s.Spec.Y)) > s.Spec.Radius
+                if (!p.Alive || p.Parachuting || (p.Held & Simulation.BitInteract) == 0 || Vector2.Distance(p.Position, new Vector2(s.Spec.X, s.Spec.Y)) > s.Spec.Radius
                     || MathF.Abs(s.Spec.Z - p.Z) > 3f || !MayWork(s, p.Team))
                     continue;
                 if (worker is null || p.Id == s.Worker)
@@ -208,6 +265,15 @@ internal sealed class InteractObjectives
         s.Append("  objectives ");
         s.Append(string.Join("   ", _states.Select(q => $"{q.Spec.Name}: team {q.Owner}{(q.Progress < 1f ? $" claiming {q.Progress:P0}" : "")}{(q.Locked ? " locked" : "")}, {q.Claims} claims, {q.Undone} undone")));
         s.Append(WonAt >= 0 ? $"; attackers won at {WonAt:F0} s" : "; not won");
+        if (_states.FirstOrDefault(q => q.Spec.Final) is { } final)
+        {
+            s.AppendLine();
+            s.Append($"  final      {final.Spec.Name}: ");
+            s.Append(FinalOpenedAt >= 0
+                ? $"final objective opened at {FinalOpenedAt:F0} s; attackers within 10 m of it for {NearFinal:F0} player-seconds"
+                : "final objective never opened");
+            s.Append(_forward.Count > 0 ? $"; {ForwardSpawned} respawns at the {_forward.Count} forward spawns" : "; no forward spawns in the file");
+        }
         return s.ToString();
     }
 }

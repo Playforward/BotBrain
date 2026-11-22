@@ -1385,8 +1385,13 @@ public class BrainTests
             Assert.True(moving > 400, $"seed {simSeed}: barely moved ({moving} ticks)");
             return flips;
         }
-        int quirk = Reversals(with, 70), plain = Reversals(without, 70);
-        string text = $"the quirk bot's heading reversed {quirk} times, a plain bot's {plain} in 70 s";
+        // 210 s, not 70 (cycle 08): one bot's 70 s path is one sample, and
+        // the pace drift's change to that path moved the plain bot's count
+        // anywhere from 7 to 33 (13 before). Over 210 s the pair reads
+        // 115 vs 53 with the drift, 102 vs 50 without: the quirk's sway, not
+        // the draw.
+        int quirk = Reversals(with, 210), plain = Reversals(without, 210);
+        string text = $"the quirk bot's heading reversed {quirk} times, a plain bot's {plain} in 210 s";
         // 2026-11-18: the plain 2x minus two swings' draw noise. The
         // fixture pair sits at the edge (26 vs 13 before the sensitivity
         // band revert, 25 vs 13 after — one swing's worth); the sway
@@ -3626,7 +3631,12 @@ public class BrainTests
                 foreach ((int i, SimPlayer p) in new[] { (0, f1), (1, f2), (2, f3) })
                 {
                     Agent a = world.Agents.First(x => x.Slot == p.Slot);
-                    avenged[i] |= a.Hunt == HuntReason.Avenge;
+                    // This victim's avenging only: a friend who goes hunting
+                    // can die to the same killer, and anyone who bonded with
+                    // that friend meanwhile may avenge them (cycle 08: the
+                    // pace drift's changed paths gave the stranger such a
+                    // second death to avenge on seed 8).
+                    avenged[i] |= a.Hunt == HuntReason.Avenge && a.VengeanceEntity == victimEntity;
                 }
             }
             for (int i = 0; i < 3; i++)
@@ -3966,5 +3976,100 @@ public class BrainTests
         var moods = MoodBlocks(Directory.GetFiles(dir, "*.bbrec")[0]);
         Assert.True(moods.Count >= 3, $"the mood blocks vanished: {moods.Count}");
         Assert.Contains(moods, b => b.Mood == "WarmUp");
+    }
+
+    // ---- Cycle 08 (WO-v2-sim) ----
+
+    /// <summary>
+    /// Cycle 08 item 1: with a whole team defending one objective, the ring
+    /// round it holds a few and the rest take posts out along the routes the
+    /// enemy walks in. Before, every defender's post was 6–22 m from it
+    /// (Syr Darya: a median 18 of 31 inside 25 m of C).
+    /// </summary>
+    [Fact]
+    public void A_crowd_of_defenders_holds_in_depth_not_in_a_ring()
+    {
+        const int size = 160;
+        byte[] blocked = new byte[size * size];
+        for (int i = 0; i < size; i++)
+            blocked[i] = blocked[(size - 1) * size + i] = blocked[i * size] = blocked[i * size + size - 1] = 1;
+        List<MapPoint> points = [];
+        for (int i = 0; i < 4; i++)
+        {
+            points.Add(new MapPoint(MapPointKind.Spawn, 0, i, new Vector2(8, 70 + i * 6), 2));
+            points.Add(new MapPoint(MapPointKind.Spawn, 1, 10 + i, new Vector2(150, 70 + i * 6), 2));
+        }
+        string file = Path.Combine(Path.GetTempPath(), $"bb-depth-{Environment.ProcessId}.json");
+        File.WriteAllText(file, """
+            { "objectives": [ { "id": 0, "name": "C", "x": 120, "y": 80, "z": 0, "owner": 1, "work": 3.5, "hold": 45, "undo": 2.5 } ] }
+            """);
+        Simulation sim = new(new GridMap("depth", size, size, 1f, blocked, points), 5) { Interacts = new InteractObjectives(file) };
+        File.Delete(file);
+        for (int i = 0; i < 40; i++)
+            sim.AddPlayer(PlayerKind.Bot, 1);
+        Vector2 c = new(120, 80);
+        List<int> ring = [], deep = [];
+        Run(sim, 120 * Simulation.TickHz, eachTick: s =>
+        {
+            if (s.Tick < 60 * Simulation.TickHz || s.Tick % Simulation.TickHz != 0)
+                return;
+            int r = 0, d = 0;
+            foreach (SimPlayer p in s.Players)
+            {
+                if (!p.Alive)
+                    continue;
+                float at = Vector2.Distance(p.Position, c);
+                if (at < 25f)
+                    r++;
+                else if (at < 80f && p.Position.X < c.X)
+                    d++;
+            }
+            ring.Add(r);
+            deep.Add(d);
+        });
+        ring.Sort();
+        deep.Sort();
+        Assert.True(ring[ring.Count / 2] <= 12, $"median {ring[ring.Count / 2]} defenders within 25 m of the objective");
+        Assert.True(deep[deep.Count / 2] >= 6, $"median {deep[deep.Count / 2]} out on the enemy's side 25–80 m");
+    }
+
+    /// <summary>
+    /// Cycle 08 item 2: a thumb, not a cruise control. No bot holds one
+    /// partial-stick speed for most of its walking (the slowest used to walk
+    /// 75–85% of their moving time at exactly 3.2 m/s), and every bot that
+    /// travels a good while sprints at least once (4–5 a match never did).
+    /// </summary>
+    [Fact]
+    public void Bots_walk_at_a_pace_that_drifts_and_all_of_them_sprint_sometimes()
+    {
+        Simulation sim = Match(4, 8, mapSize: 300);
+        Dictionary<SimPlayer, List<float>> walking = [];
+        Dictionary<SimPlayer, int> sprinted = [], moving = [];
+        Run(sim, 240 * Simulation.TickHz, eachTick: s =>
+        {
+            foreach (SimPlayer p in s.Players)
+            {
+                if (!p.Alive)
+                    continue;
+                float v = p.Velocity.Length();
+                if (v > 1.5f)
+                    moving[p] = moving.GetValueOrDefault(p) + 1;
+                if (p.Sprinting)
+                    sprinted[p] = sprinted.GetValueOrDefault(p) + 1;
+                else if (v is > 1.5f and < 3.7f) // a stick clearly short of full (full is 4.2)
+                    (walking.TryGetValue(p, out var l) ? l : walking[p] = []).Add(MathF.Round(v, 1));
+            }
+        });
+        foreach (var (p, n) in moving)
+            if (n > 60 * Simulation.TickHz)
+                Assert.True(sprinted.GetValueOrDefault(p) > 0, $"bot {p.Slot} moved {n / Simulation.TickHz} s and never sprinted");
+        foreach (var (p, speeds) in walking)
+        {
+            if (speeds.Count < 20 * Simulation.TickHz)
+                continue;
+            float mode = speeds.GroupBy(v => v).OrderByDescending(g => g.Count()).First().Key;
+            float share = speeds.Count(v => MathF.Abs(v - mode) <= 0.15f) / (float)speeds.Count;
+            Assert.True(share < 0.6f, $"bot {p.Slot} walked {share:P0} of its partial-stick time at {mode} m/s");
+        }
     }
 }

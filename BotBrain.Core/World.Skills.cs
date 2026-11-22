@@ -1,4 +1,5 @@
 using System.Numerics;
+using BotBrain.Maps;
 using BotBrain.Protocol;
 
 namespace BotBrain.Core;
@@ -11,6 +12,10 @@ public sealed partial class World
         ref EntityRecord me = ref _entities[a.EntityIndex];
         Vector2 position = new(me.X, me.Y);
         a.Intent = default;
+        // The thumb's slow drift (cycle 08 item 2), every tick whatever the
+        // goal, so a walk that sets its own stick (a zone hold, a post) is
+        // not a fixed speed either.
+        a.PaceDrift += -a.PaceDrift / PaceTau * dt + PaceSigma * MathF.Sqrt(2f * dt / PaceTau) * a.PaceRng.Gaussian();
         // The getting-ready beat ends at once at fire: nobody keeps fiddling
         // with the loadout while shot at (cycle 03 item 1).
         if (_now < a.SpawnReadyUntil && a.ThreatLookUntil > _now)
@@ -465,6 +470,32 @@ public sealed partial class World
 
         Vector2 to = a.Steer - position;
         float length = to.Length();
+        // No way from here (cycle 08 item 3, the statues): the field gives
+        // the bot's own spot as the way on when that spot has no route, such
+        // as a body pressed into the foot of a ledge whose cell is the top's.
+        // It used to stand there for minutes, eyes frozen, the stuck check
+        // never reached. Step to the nearest spot beside it that has one.
+        if (length < 0.05f)
+        {
+            // With no such spot, its goal may have no route from here while
+            // another has one: choose again (once a second).
+            // A step off that has not freed it twice running is not tried
+            // again: it re-decides instead (Darien: one bot stepped toward a
+            // drop the mesh has no link down, 3,500 times, 800 stucks).
+            if (a.StuckRun < 2 && WayOff(a, me.Z, position, out Vector2 off))
+            {
+                Stats.NoRouteSteps++;
+                a.Steer = off;
+                to = off - position;
+                length = to.Length();
+            }
+            else if (_now >= a.NoWayDecideAt)
+            {
+                a.NoWayDecideAt = _now + 1;
+                a.HasSteer = false;
+                a.NeedsDecision = true;
+            }
+        }
         if (length < 0.05f)
             return;
         Vector2 direction = to / length;
@@ -567,16 +598,24 @@ public sealed partial class World
         // The bot's own pace (cycle 03 item 3) on its own wandering legs —
         // Roam, Hunt, GoZone, Investigate — where a population spans about
         // 2:1 from slowest to fastest. Objective and camp approaches keep
-        // the body's full speed: nobody dawdles on the way to work. Below
-        // 0.8 the body's sprint check (a near-full stick) never fires: those
-        // players jog everywhere they wander.
+        // the body's full speed: nobody dawdles on the way to work. A sprint
+        // pushes the stick all the way (below); players below 0.8 take one
+        // only now and then (cycle 08 item 2; before, they never did).
         bool ownLegs = a.Goal is Goal.Roam or Goal.Hunt or Goal.Investigate or Goal.GoZone;
-        a.Intent.Speed = pausing ? 0 : ownLegs ? a.P.SpeedMult : 1f;
+        // A thumb, not a cruise control (cycle 08 item 2): the stick's tilt
+        // drifts slowly round the bot's own pace (SpeedMult stays its centre;
+        // the drift is advanced in RunSkill).
+        // The median bot spent 48% of its moving time within 0.15 m/s of one
+        // speed, and the slowest 75–85% at exactly 3.2 m/s. Full-stick bots
+        // stay mostly at the top, as people with the stick pushed do.
+        a.Intent.Speed = pausing ? 0 : ownLegs ? Math.Clamp(a.P.SpeedMult + a.PaceDrift, 0.5f, 1f) : 1f;
         bool careful = a.Suppression > 0
             || BelievedEnemyNear(a, position, 45f, a.P.MemorySeconds)
             || ContactNear(a.Team, position, 30f)
             || a.Goal == Goal.Camp;
-        a.Intent.Sprint = !careful && !pausing && (!ownLegs || a.P.SpeedMult >= 0.8f)
+        // Slow walkers sprint too, now and then (cycle 08 item 2: 4–5 bots a
+        // match never sprinted): below 0.8 the burst start is a roll (below).
+        a.Intent.Sprint = !careful && !pausing
             && (closingOn is not { } end || Vector2.DistanceSquared(position, end) > 30f * 30f);
         // A blind corner close ahead (cycle 05 item 2): off the sprint and
         // slower, the more careful the player, to look round it first.
@@ -584,7 +623,7 @@ public sealed partial class World
         if (corner)
         {
             a.Intent.Sprint = false;
-            a.Intent.Speed = MathF.Min(a.Intent.Speed, 0.6f + 0.3f * a.P.Aggression);
+            a.Intent.Speed = MathF.Min(a.Intent.Speed, Math.Clamp(0.6f + 0.3f * a.P.Aggression + a.PaceDrift, 0.4f, 1f)); // the thumb drifts here too (cycle 08)
         }
         // prefire_corners (phase 1c): a short burst just before a blind
         // corner whose far leg the team lately met an enemy behind — no
@@ -622,6 +661,12 @@ public sealed partial class World
         {
             if (_now < a.SprintRestUntil)
                 a.Intent.Sprint = false;
+            else if (a.SprintSince == 0 && ownLegs && a.P.SpeedMult < 0.8f
+                && a.PaceRng.NextFloat() >= 0.15f + 0.35f * a.P.Aggression) // [guess] a slow walker's appetite
+            {
+                a.SprintRestUntil = _now + a.PaceRng.Range(4f, 10f);
+                a.Intent.Sprint = false;
+            }
             else if (a.SprintSince == 0)
             {
                 a.SprintSince = _now;
@@ -636,6 +681,9 @@ public sealed partial class World
         }
         else if (_now >= a.SprintRestUntil)
             a.SprintSince = 0;
+        // A sprint is a stick pushed all the way.
+        if (a.Intent.Sprint)
+            a.Intent.Speed = 1f;
 
         // Eyes: mostly where the feet are going, with the odd glance to the side.
         if (_now >= a.NextGlanceAt)
@@ -863,6 +911,67 @@ public sealed partial class World
         a.PathGoal = new Vector2(1e9f);
     }
 
+    private static readonly Vector2[] WayOffDirections = Enumerable.Range(0, 16)
+        .Select(i => new Vector2(MathF.Cos(i * MathF.PI / 8), MathF.Sin(i * MathF.PI / 8))).ToArray();
+
+    /// <summary>
+    /// A spot within 1.5 m from which the field this goal walks by has a
+    /// route (the nearest to its end), for a bot standing where it has none
+    /// (cycle 08 item 3). First choice is floor at the bot's own height,
+    /// walked to straight (a bot pressed into a corner the route turns at).
+    /// With none, a drop to lower floor beside it: a player stuck on a ledge
+    /// with no way back up jumps down (sver's 1 m strip 5 m above the
+    /// street). False when there is no field or no such spot; the caller
+    /// then asks for a new decision (another goal may have a route from
+    /// here). A true pocket of the map (sver's grid at 221,178) keeps it:
+    /// cycle 08's code-log.
+    /// </summary>
+    private bool WayOff(Agent a, float z, Vector2 position, out Vector2 off)
+    {
+        off = default;
+        FlowField? field = a.Goal == Goal.Hunt ? a.HuntFlow ?? a.Flow : a.Flow;
+        if (field is null)
+            return false;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool drop = pass == 1;
+            float best = float.PositiveInfinity;
+            foreach (float reach in WayOffReaches)
+            {
+                foreach (Vector2 d in WayOffDirections)
+                {
+                    Vector2 p = position + d * reach;
+                    if (!_map.OnFloor(new Vector3(p, z)))
+                        continue;
+                    if (drop)
+                    {
+                        // Only on a grid that knows its ground: lower floor, never
+                        // higher. On a mesh a body goes down only where the mesh
+                        // has a drop link, and the field already routes by those.
+                        if (_map.Nav is not null || !_map.HasGround || _map.GroundAt(p) > z - WayOffStep)
+                            continue;
+                    }
+                    else if (_map.HasGround && MathF.Abs(_map.GroundAt(p) - z) > WayOffStep
+                        || !_map.ClearPath(new Vector3(position, z), new Vector3(p, z)))
+                        continue;
+                    float distance = field.DistanceFrom(new Vector3(p, drop ? _map.GroundAt(p) : z));
+                    if (distance < best)
+                    {
+                        best = distance;
+                        off = p;
+                    }
+                }
+                if (!float.IsPositiveInfinity(best))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static readonly float[] WayOffReaches = [0.75f, 1.5f];
+    private const float PaceSigma = 0.08f, PaceTau = 3f; // [guess] the stick's drift: spread, and how slowly it wanders (s)
+    private const float WayOffStep = 0.6f; // [guess] a step a body walks up without a jump
+
     /// <summary>
     /// No progress for a second means stuck on something: step sideways and
     /// pick a new line. A stored route is searched again from here; stuck three
@@ -938,7 +1047,7 @@ public sealed partial class World
             if (length > 1f)
             {
                 a.Intent.Move = to / length;
-                a.Intent.Speed = 0.7f;
+                a.Intent.Speed = Math.Clamp(0.7f + a.PaceDrift, 0.4f, 1f);
             }
         }
         LookAround(a, ref me, position);
