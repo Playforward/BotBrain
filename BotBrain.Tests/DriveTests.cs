@@ -13,7 +13,23 @@ namespace BotBrain.Tests;
 /// </summary>
 public sealed class DriveTests
 {
-    private const string Maps = "/home/euler/Documents/projects/RE-Work/mag/v212/maps";
+    /// <summary>
+    /// Where MAG's built map packages are: <c>BOTBRAIN_MAG_MAPS</c> if set, else
+    /// <c>RE-Work/mag/v212/maps</c> beside this checkout. The real-level tests
+    /// skip when the folder or the level's package is not there.
+    /// </summary>
+    private static readonly string Maps = Environment.GetEnvironmentVariable("BOTBRAIN_MAG_MAPS") is { Length: > 0 } dir
+        ? dir
+        : Path.Combine(CheckoutParent(), "RE-Work", "mag", "v212", "maps");
+
+    /// <summary>The folder that holds this checkout (the one with BotBrain.slnx), or the test's own folder.</summary>
+    private static string CheckoutParent()
+    {
+        for (DirectoryInfo? d = new(AppContext.BaseDirectory); d is not null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "BotBrain.slnx")))
+                return d.Parent?.FullName ?? d.FullName;
+        return AppContext.BaseDirectory;
+    }
 
     private static readonly GroundVehicle.Handling Apc = new(15, 5, 3, 6, 8, 50 * MathF.PI / 180, 3.15f, 1.5f);
 
