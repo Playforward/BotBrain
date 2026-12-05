@@ -13,7 +13,7 @@ namespace BotBrain.MapTool;
 /// Builds a level's navigation mesh with Recast (DotRecast): every floor a
 /// body fits on, then one-way links down every ledge it can drop off (by the
 /// grid's own rule, <see cref="AddDrops"/>), then the mesh again with those
-/// links in it. See docs/M11-LAYERED-MAP.md.
+/// links in it.
 /// </summary>
 internal static class NavMeshBuild
 {
@@ -26,7 +26,11 @@ internal static class NavMeshBuild
     /// </summary>
     public static readonly NavMap.Body Default = new(Radius: 0.25f, Height: 1.8f, Climb: 0.45f, MaxDrop: 4f, CellSize: 0.25f);
 
-    public static NavMap Build(TriangleMesh mesh, NavMap.Body body, out double seconds)
+    public static NavMap Build(TriangleMesh mesh, NavMap.Body body, out double seconds) => Build(mesh, body, [], out seconds);
+
+    /// <summary>As <see cref="Build(TriangleMesh, NavMap.Body, out double)"/>, with one-way links of the caller's
+    /// besides the drops (<see cref="NavMap.WaysOff"/>: the way off a floor bodies land on from the air).</summary>
+    public static NavMap Build(TriangleMesh mesh, NavMap.Body body, IReadOnlyList<(Vector3 From, Vector3 To)> links, out double seconds)
     {
         Stopwatch clock = Stopwatch.StartNew();
         ReadOnlySpan<Vector3> vertices = mesh.Vertices;
@@ -72,13 +76,35 @@ internal static class NavMeshBuild
         };
         NavMeshBuildResult first = new TileNavMeshBuilder().Build(geometry, settings);
         Drops = AddDrops(first.NavMesh, mesh, geometry, body);
+        foreach ((Vector3 from, Vector3 to) in links)
+            geometry.AddOffMeshConnection(NavMap.ToRecast(from), NavMap.ToRecast(to), 0.3f, false, 5, 8);
         NavMeshBuildResult second = new TileNavMeshBuilder().Build(geometry, settings);
         seconds = clock.Elapsed.TotalSeconds;
         return new NavMap(second.NavMesh, body);
     }
 
+    /// <summary>
+    /// Where bodies land from spawn points in the air: the first collision straight
+    /// under each point more than <paramref name="above"/> metres over it, as both
+    /// bodies bring a parachute down (the sandbox's and the MAG body's LandingUnder).
+    /// Points on or near a floor give none.
+    /// </summary>
+    public static List<Vector3> Landings(TriangleMesh mesh, IEnumerable<Vector3> spawns, float above = 2f)
+    {
+        List<Vector3> landings = [];
+        foreach (Vector3 at in spawns)
+        {
+            float down = mesh.Raycast(at, -Vector3.UnitZ, 400f);
+            if (down < 400f && down > above)
+                landings.Add(at - new Vector3(0, 0, down));
+        }
+        return landings;
+    }
+
     /// <summary>How many drop links the last build added (for the map tool's report).</summary>
     public static int Drops;
+    /// <summary>How many drops the last build left out for crossing a tile's edge.</summary>
+    public static int CrossTileDrops;
 
     /// <summary>
     /// One-way drop links by the grid's rule (MeshMapBuilder): along every
@@ -99,6 +125,7 @@ internal static class NavMeshBuild
         float[] reach = [0.6f, 0.9f, 1.2f, 1.6f, 2.0f];
         float[] probes = [0.5f, 1.0f, 1.5f];
         int added = 0;
+        CrossTileDrops = 0;
         for (int t = 0; t < nav.GetMaxTiles(); t++)
         {
             if (nav.GetTile(t)?.data is not { header: not null } data)
@@ -148,6 +175,16 @@ internal static class NavMeshBuild
                             if (!clear)
                                 break; // something in the way out there: no further try on this spot either
                             long key = ((long)MathF.Floor(edge.X) << 40) ^ ((long)MathF.Floor(edge.Y) << 20) ^ (long)MathF.Floor(edge.Z * 2);
+                            // Both ends in one tile: DotRecast overflows a tile's links connecting a drop that lands
+                            // in the next tile (IndexOutOfRange in ConnectExtOffMeshLinks: Panama with 5.5 m drops and
+                            // its objective structures, 2026-12-05). A drop across a tile's edge is left out.
+                            nav.CalcTileLoc(NavMap.ToRecast(edge), out int etx, out int ety);
+                            nav.CalcTileLoc(NavMap.ToRecast(land), out int ltx, out int lty);
+                            if (etx != ltx || ety != lty)
+                            {
+                                CrossTileDrops++;
+                                break;
+                            }
                             if (taken.Add(key))
                             {
                                 geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(land), 0.3f, false, 5, 8);

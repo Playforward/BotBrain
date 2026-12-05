@@ -6,26 +6,69 @@ namespace BotBrain.Core;
 public sealed partial class World
 {
     /// <summary>
-    /// What one agent can see right now. The body sent the truth about
-    /// everyone; this is where an agent is denied most of it. An enemy must be
-    /// inside the field of view and in line of sight, and even then is only
-    /// registered after a reaction time.
+    /// One enemy in view range as an agent's eyes found it this beat, before
+    /// anything is decided about it (<see cref="Look"/>).
     /// </summary>
-    private void Perceive(Agent a)
+    private struct Sighting
+    {
+        public int Index;
+        public float Distance, Cos;
+        public bool Close, Heard, AtWork, Visible;
+    }
+
+    private readonly List<Agent> _perceivers = [];
+    private Sighting[][] _sightings = [];
+    private int[] _sightingCounts = [];
+    [ThreadStatic] private static int[]? t_near;
+
+    /// <summary>[guess] Below this many agents perceiving in a tick, the sight pass stays on the tick's own thread: handing out the work would cost more than it saves.</summary>
+    private const int ParallelLookMin = 8;
+
+    /// <summary>
+    /// Every perceiving agent's <see cref="Look"/>, on every core (2026-12-03:
+    /// the sight rays were over half of a 255-bot tick). Each writes only its
+    /// own slot, and <see cref="Look"/> reads only, so the result is the same
+    /// whichever thread ran it and in whatever order.
+    /// </summary>
+    private void LookAll()
+    {
+        int n = _perceivers.Count;
+        if (_sightings.Length < n)
+        {
+            Array.Resize(ref _sightings, Math.Max(n, _sightings.Length * 2));
+            Array.Resize(ref _sightingCounts, _sightings.Length);
+        }
+        if (n < ParallelLookMin)
+        {
+            for (int k = 0; k < n; k++)
+                _sightingCounts[k] = Look(_perceivers[k], ref _sightings[k]);
+            return;
+        }
+        Parallel.For(0, n, k => _sightingCounts[k] = Look(_perceivers[k], ref _sightings[k]));
+    }
+
+    /// <summary>
+    /// The enemies in an agent's view range, in the order the spatial grid
+    /// lists them, with whether each is in view and in line of sight: the
+    /// costly part of <see cref="Perceive"/>, the sight rays. Reads the world
+    /// and the map only (no randomness, no state written but the buffer), so
+    /// it may run on any thread.
+    /// </summary>
+    private int Look(Agent a, ref Sighting[]? into)
     {
         ref EntityRecord me = ref _entities[a.EntityIndex];
         Vector2 eye = new(me.X, me.Y);
         Vector3 eye3 = new(me.X, me.Y, me.Z + EyeHeight);
         Vector2 facing = new(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw));
         float cosFov = MathF.Cos(a.P.FovHalfAngle);
-
-        for (int t = 0; t < MaxTracks; t++)
-            a.Tracks[t].Touched = false;
-
-        int count = QueryNear(eye, ViewRange);
+        int[] near = t_near is { } buffer && buffer.Length >= _near.Length ? buffer : t_near = new int[_near.Length];
+        int count = QueryNear(eye, ViewRange, near);
+        if (into is null || into.Length < count)
+            into = new Sighting[Math.Max(count, 16)];
+        int found = 0;
         for (int i = 0; i < count; i++)
         {
-            int index = _near[i];
+            int index = near[i];
             if (index == a.EntityIndex)
                 continue;
             ref EntityRecord other = ref _entities[index];
@@ -34,10 +77,49 @@ public sealed partial class World
             Vector2 to = new(other.X - eye.X, other.Y - eye.Y);
             float distance = to.Length();
             float cos = distance > 0.01f ? Vector2.Dot(to, facing) / distance : 1f;
+            // Close quarters: someone within a few metres
+            // moving, firing or touching is heard or felt whichever way the
+            // bot faces. An enemy at work on an objective near it is
+            // the one thing everyone there watches: noticed whichever way.
+            bool close = distance < CloseSense;
+            bool heard = distance < LoudSense && Audible(ref other, index, distance);
+            bool atWork = !close && WorkingNear(ref other, eye);
+            bool inView = cos >= cosFov || distance < 3f || heard || atWork;
             // Seen if the chest or, failing that, the head is in the open: someone behind low cover still shows.
-            bool visible = (cos >= cosFov || distance < 3f)
+            bool visible = inView
                 && (_map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + ChestHeight))
                     || _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + EyeHeight - 0.05f)));
+            into[found++] = new Sighting { Index = index, Distance = distance, Cos = cos, Close = close, Heard = heard, AtWork = atWork, Visible = visible };
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// What one agent can see right now. The body sent the truth about
+    /// everyone; this is where an agent is denied most of it. An enemy must be
+    /// inside the field of view and in line of sight, and even then is only
+    /// registered after a reaction time. The sight rays were cast already, by
+    /// <see cref="Look"/>; this takes its sightings in order.
+    /// </summary>
+    private void Perceive(Agent a, ReadOnlySpan<Sighting> sightings)
+    {
+        ref EntityRecord me = ref _entities[a.EntityIndex];
+        Vector3 eye3 = new(me.X, me.Y, me.Z + EyeHeight);
+        float cosFov = MathF.Cos(a.P.FovHalfAngle);
+
+        for (int t = 0; t < MaxTracks; t++)
+            a.Tracks[t].Touched = false;
+
+        foreach (Sighting seen in sightings)
+        {
+            int index = seen.Index;
+            ref EntityRecord other = ref _entities[index];
+            float distance = seen.Distance, cos = seen.Cos;
+            bool close = seen.Close, heard = seen.Heard, atWork = seen.AtWork, visible = seen.Visible;
+            // Smoke and a flash (World.Gear.Throw.cs): smoke thins the view
+            // rather than walling it off; always clear without gear.
+            float clearness = visible ? GearSight(a, eye3, new Vector3(other.X, other.Y, other.Z + ChestHeight)) : 0f;
+            visible &= clearness > 0;
 
             int slot = FindTrack(a, other.Id);
             if (!visible)
@@ -52,10 +134,28 @@ public sealed partial class World
                 if (slot < 0)
                     continue; // attention is full of nearer things
                 float offCentre = MathF.Acos(Math.Clamp(cos, -1f, 1f));
-                float delay = a.Rng.LogNormal(a.P.Reaction, 0.3f) * NoticeDifficulty(a, index, distance, offCentre)
-                    * MoodNoticeMult(a);
-                a.Tracks[slot] = new Track { State = TrackState.Noticing, Entity = other.Id, NoticeAt = _now + delay };
-                // Spotted something: the getting-ready beat is over (cycle 03 item 1).
+                // K3 (2026-11-29): veterans notice sooner, rookies later [guess: x0.75 to x1.35].
+                float difficulty = NoticeDifficulty(a, index, distance, offCentre) * a.P.NoticeScale;
+                // Out of the field of view, it is the ears (or a bump) that
+                // tell, or the objective's own pull: not the
+                // corner of the eye, whose term would make someone right
+                // behind take tens of seconds [guess at the caps].
+                if (atWork)
+                    difficulty = MathF.Min(difficulty, WorkNotice);
+                else if (heard && cos < cosFov)
+                    difficulty = MathF.Min(difficulty, HeardNotice);
+                else if (close && cos < cosFov)
+                    difficulty = MathF.Min(difficulty, StillCloseNotice);
+                float delay = a.Rng.LogNormal(a.P.Reaction, 0.3f) * difficulty
+                    * MoodNoticeMult(a)
+                    // A figure half lost in smoke takes longer to make out [guess: up to 3x].
+                    * (1f + 2f * (1f - clearness));
+                a.Tracks[slot] = new Track
+                {
+                    State = TrackState.Noticing, Entity = other.Id, NoticeAt = _now + delay,
+                    NoticeStart = _now, NoticeBase = difficulty > 0 ? delay / difficulty : 0,
+                };
+                // Spotted something: the getting-ready beat is over.
                 a.SpawnReadyUntil = a.SpawnBeatUntil = 0;
             }
             ref Track track = ref a.Tracks[slot];
@@ -66,6 +166,19 @@ public sealed partial class World
                 // Seen again where it was expected: quicker than a cold notice.
                 track.State = TrackState.Noticing;
                 track.NoticeAt = _now + a.Rng.LogNormal(a.P.Reaction, 0.3f) * 0.6f;
+                track.NoticeBase = 0; // already quick: nothing to bring forward
+            }
+            // At a gun (World.Guns.cs): a figure first glimpsed at the edge of view
+            // and then brought into the middle as the gun swings round, or by a
+            // moving vehicle, is made out as if it had been there from the start:
+            // the notice is brought forward, never put back. On foot the notice
+            // stays as first judged.
+            if (track.State == TrackState.Noticing && a.Mode == ControlMode.Turret && track.NoticeBase > 0)
+            {
+                float offNow = MathF.Acos(Math.Clamp(cos, -1f, 1f));
+                double sooner = track.NoticeStart + track.NoticeBase * NoticeDifficulty(a, index, distance, offNow) * a.P.NoticeScale;
+                if (sooner < track.NoticeAt)
+                    track.NoticeAt = sooner;
             }
             if (track.State == TrackState.Noticing && _now >= track.NoticeAt)
             {
@@ -102,6 +215,57 @@ public sealed partial class World
             if (track.State == TrackState.Lost && _now - track.SeenAt > a.P.MemorySeconds)
                 track.State = TrackState.Free;
         }
+        if (_recording is not null)
+            CountCloseSight(a, eye3); // diagnostic only: costs a sight ray or two, so only in recorded matches
+    }
+
+    /// <summary>
+    /// A diagnostic, no behaviour, run only in recorded matches
+    /// (2026-11-24): for the nearest
+    /// enemy within 15 m, is something seen, and if not, is that enemy in the
+    /// open (map line of sight to chest or head) or behind a wall. The live
+    /// report counts distance only, so walls are in its "sees no one".
+    /// </summary>
+    private void CountCloseSight(Agent a, Vector3 eye3)
+    {
+        int nearest = -1;
+        float best = 15f * 15f;
+        for (int i = 0; i < _entityCount; i++)
+        {
+            ref EntityRecord o = ref _entities[i];
+            if (_entitySeenTick[i] != _tick || o.Kind != EntityKind.Player || (o.Flags & EntityFlags.Alive) == 0 || !_hostile[a.Team * 256 + o.Team])
+                continue;
+            float d2 = (o.X - eye3.X) * (o.X - eye3.X) + (o.Y - eye3.Y) * (o.Y - eye3.Y);
+            if (d2 < best)
+            {
+                best = d2;
+                nearest = i;
+            }
+        }
+        if (nearest < 0)
+            return;
+        Stats.CloseChecks++;
+        if (SeesAnyone(a))
+        {
+            Stats.CloseSeeing++;
+            return;
+        }
+        ref EntityRecord e = ref _entities[nearest];
+        bool open = _map.LineOfSight(eye3, new Vector3(e.X, e.Y, e.Z + ChestHeight))
+            || _map.LineOfSight(eye3, new Vector3(e.X, e.Y, e.Z + EyeHeight - 0.05f));
+        if (!open)
+            Stats.CloseWalled++;
+        else if (FindTrack(a, e.Id) is int t and >= 0 && a.Tracks[t].State == TrackState.Noticing)
+            Stats.CloseNoticing++;
+        else if (GearSight(a, eye3, new Vector3(e.X, e.Y, e.Z + ChestHeight)) <= 0)
+            Stats.CloseSmoked++;
+        else
+        {
+            ref EntityRecord me = ref _entities[a.EntityIndex];
+            Vector2 to = Vector2.Normalize(new Vector2(e.X - me.X, e.Y - me.Y) + new Vector2(1e-4f, 0));
+            if (Vector2.Dot(to, new Vector2(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw))) < MathF.Cos(a.P.FovHalfAngle))
+                Stats.CloseOutOfView++;
+        }
     }
 
     /// <summary>
@@ -130,7 +294,76 @@ public sealed partial class World
             size = 1f + 0.3f * far * far;
             motion = 0.6f;
         }
+        // Someone at an objective stands out almost as much as someone firing:
+        // it is the one place everyone watches, and the game marks what happens
+        // there (2026-11-23: attackers guarding A never noticed a defender
+        // standing still on it, retaking it, 9 m away). [guess]
+        else if (AtObjective(ref other))
+        {
+            size = 1f + 0.3f * far * far;
+            motion = MathF.Min(motion, 1.4f); // standing still there reads as walking, not as a statue
+        }
         return size * edge * motion;
+    }
+
+    // ---- Close quarters and the objective's pull  ----
+    // In every live recording, bots with an enemy within 15 m saw no one
+    // 70-97% of the time; within 5 m, 95%. Without smoke the cause is the
+    // field of view: nothing told a bot of someone right beside or behind
+    // it, and an enemy working the console a bot was guarding went unseen
+    // unless it happened to look.
+
+    /// <summary>Within this, metres, an enemy can be heard or felt in any direction [guess].</summary>
+    internal const float CloseSense = 5f;
+    /// <summary>Within this, metres, an enemy running or firing is heard in any direction [guess: footsteps and gunfire at close range].</summary>
+    internal const float LoudSense = 10f;
+    /// <summary>Running, m/s: louder footsteps than a walk [guess].</summary>
+    private const float LoudSpeed = 3f;
+    /// <summary>Within this, metres, an enemy is bumped into, still or not [guess].</summary>
+    private const float TouchRange = 1.5f;
+    /// <summary>An enemy at an objective is noticed in any direction from within this of it, metres [guess].</summary>
+    internal const float WorkWatch = 25f;
+    /// <summary>Caps on how hard noticing is: an enemy at work on an objective; one heard or bumped; one standing still close by out of view [guess, all three].</summary>
+    private const float WorkNotice = 0.6f, HeardNotice = 1.5f, StillCloseNotice = 3f;
+
+    /// <summary>
+    /// Whether an enemy makes itself known without being looked at: close
+    /// enough to touch; firing or just fired, or running, within
+    /// <see cref="LoudSense"/>; moving at all within <see cref="CloseSense"/>.
+    /// </summary>
+    private bool Audible(ref EntityRecord other, int index, float distance)
+    {
+        if (distance < TouchRange)
+            return true;
+        if ((other.Flags & EntityFlags.Firing) != 0 || _now - _shotAt[index] < 1.0)
+            return true;
+        float speed2 = other.Vx * other.Vx + other.Vy * other.Vy;
+        return speed2 > LoudSpeed * LoudSpeed || distance < CloseSense && speed2 > 1f;
+    }
+
+    /// <summary>Whether an enemy is at an objective (within its reach, give or take a step) that this eye is within <see cref="WorkWatch"/> of.</summary>
+    private bool WorkingNear(ref EntityRecord other, Vector2 eye)
+    {
+        foreach (ref Site s in _sites.AsSpan())
+        {
+            if (MathF.Abs(other.Z - s.Height) < 3.5f
+                && Vector2.DistanceSquared(new Vector2(other.X, other.Y), s.Position) < (s.Radius + 1.5f) * (s.Radius + 1.5f)
+                && Vector2.DistanceSquared(eye, s.Position) < WorkWatch * WorkWatch)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether a player is at an objective: within reach of it, give or take a step.</summary>
+    private bool AtObjective(ref EntityRecord other)
+    {
+        foreach (ref Site s in _sites.AsSpan())
+        {
+            if (MathF.Abs(other.Z - s.Height) < 3.5f
+                && Vector2.DistanceSquared(new Vector2(other.X, other.Y), s.Position) < (s.Radius + 1.5f) * (s.Radius + 1.5f))
+                return true;
+        }
+        return false;
     }
 
     private void LoseSight(ref Track track)
@@ -155,7 +388,8 @@ public sealed partial class World
     private static int AllocateTrack(Agent a, float distance)
     {
         int stalest = -1, farthest = -1;
-        for (int t = 0; t < MaxTracks; t++)
+        // K3: a rookie keeps fewer enemies in mind (2 slots), a veteran all 4 [guess].
+        for (int t = 0; t < a.P.TrackSlots; t++)
         {
             ref Track track = ref a.Tracks[t];
             if (track.State == TrackState.Free)
@@ -187,7 +421,8 @@ public sealed partial class World
             switch (e.Kind)
             {
                 case EventKind.Damage:
-                    OnDamage(ref e);
+                    if (!OnVehicleDamage(ref e)) // a hit on a vehicle is the gunner's to weigh (World.Guns.cs)
+                        OnDamage(ref e);
                     break;
                 case EventKind.Shot:
                     OnShot(ref e);
@@ -197,6 +432,21 @@ public sealed partial class World
                     break;
                 case EventKind.Objective:
                     OnObjective((int)e.A, (int)e.B, e.Value, (ObjectiveFlags)e.C);
+                    break;
+                case EventKind.Revive:
+                    OnRevive(ref e);
+                    break;
+                case EventKind.Explosion:
+                    OnGearExplosion(ref e);
+                    break;
+                case EventKind.Unit:
+                    OnUnit(ref e); // leadership (World.Leaders.cs)
+                    break;
+                case EventKind.Order:
+                    OnOrderEvent(ref e);
+                    break;
+                case EventKind.Strike:
+                    OnStrikeEvent(ref e);
                     break;
             }
         }
@@ -213,7 +463,7 @@ public sealed partial class World
         // Remembered even on the killing blow, so its death knows who did it.
         a.LastAttacker = e.B;
         a.LastAttackedAt = _now;
-        // Relationship web (phase 5, World.Relations.cs): the last few
+        // Relationship web (World.Relations.cs): the last few
         // seconds of damage name the helpers of a kill (the assist), kept
         // even on the killing blow.
         a.RecentDamage[a.RecentDamageIndex++ % World.RecentDamageSlots] = (e.B, _now);
@@ -224,9 +474,23 @@ public sealed partial class World
         if (a.AtCamp && FindTrack(a, e.B) is int seen && (seen < 0 || a.Tracks[seen].State != TrackState.Visible))
             EndCamp(a, burned: true);
         Vector2 position = PositionOf(victim);
+        // A Holder hit at its post gives the spot up at once: the next draw
+        // is a band inward, not the same lane (
+        // ).
+        if (a.P.Cast == CastKind.Holder && a.Role == Role.Defender)
+        {
+            a.HasPost = false;
+            a.PostUntil = 0;
+            a.PostFallBack = 1;
+            a.NeedsDecision = true;
+        }
+        // K3 mistake (2026-11-29): a rookie sometimes does not react to being shot for a beat.
+        bool numb = !_k3Off && a.SavvyRng.NextFloat() < MathF.Min(0.4f, 0.12f * a.P.MistakeRate);
+        if (numb)
+            Stats.Mistakes++;
         float distance = 25f;
         bool known = _entityIndex.TryGetValue(e.B, out int attacker);
-        // A teammate's bullet stings the friendship (phase 5, World.Relations.cs).
+        // A teammate's bullet stings the friendship (World.Relations.cs).
         if (known && _entities[attacker].Team == _entities[victim].Team)
             RelateFriendlyFire(a, attacker);
         if (known)
@@ -240,7 +504,7 @@ public sealed partial class World
             ? new Vector3(PositionOf(attacker), _entities[attacker].Z + EyeHeight)
             : new Vector3(guess, _entities[victim].Z + EyeHeight);
         bool sees = FindTrack(a, e.B) is int t && t >= 0 && a.Tracks[t].State == TrackState.Visible;
-        if (!sees)
+        if (!sees && !numb)
             LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
         AddSuppression(a, SuppressionPerShot, from, sees, e.B);
     }
@@ -258,10 +522,12 @@ public sealed partial class World
         Agent a = _agents[_agentOfEntity[killer]];
         if (!a.Alive || !_hostile[a.Team * 256 + _entities[victim].Team])
             return;
+        if (a.Mode == ControlMode.Turret)
+            Stats.GunKills++;
         a.PostKillUntil = _now + a.Rng.Range(0.7f, 1.1f) + (1f - a.P.Aggression) * a.Rng.Range(0.6f, 1.4f);
         MoodKill(a); // moods (World.Moods.cs): a kill breaks a tilt, two quick ones make the bot push
         RememberGoodKill(a); // memory (World.Memory.cs): the spot it won at becomes a good place
-        // Relationship web (phase 5, World.Relations.cs): killing them back
+        // Relationship web (World.Relations.cs): killing them back
         // settles the anger; a helper made the play together; so did a
         // teammate fighting an enemy of the same side right alongside.
         RelateKill(a, victim, a.Team, _entities[victim].Team);
@@ -276,6 +542,8 @@ public sealed partial class World
         CheckNearMisses(ref e, shooter);
         byte team = _entities[shooter].Team;
         Vector2 source = new(e.X, e.Y);
+        NoteSiteFire(team, source); // 2026-11-24: the enemy firing near an objective ends its quiet
+        NoteMinimap(e.A, team, source); // N4: a teammate near enough sees it on the map
         HearFarGunfire(team, source, e.Z - EyeHeight);
         int count = QueryNear(source, HearRange);
         for (int i = 0; i < count; i++)
@@ -284,7 +552,7 @@ public sealed partial class World
             if (agentIndex < 0)
                 continue;
             Agent a = _agents[agentIndex];
-            if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage || a.Rng.NextFloat() > 0.25f)
+            if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage || a.Rng.NextFloat() > (_k3Off ? 0.25f : 0.12f + 0.38f * a.P.Savvy)) // K3: rookies often do not turn to gunfire (was a flat 0.25) [guess]
                 continue;
             a.QuietSince = _now; // moods (World.Moods.cs): shots heard, the quiet is over
             Alert(a, e.A, source + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * 8f);
@@ -314,17 +582,17 @@ public sealed partial class World
         };
         a.NeedsDecision = true;
         a.QuietSince = _now; // moods (World.Moods.cs): something is believed, the quiet is over
-        AddContact(a.Team, guess);
+        AddContact(a.Team, guess, seen: false);
         Stats.Alerts++;
     }
 
-    /// <summary>How far a sprinting enemy is heard, metres (cycle 06) [guess: no number from MAG].</summary>
+    /// <summary>How far a sprinting enemy is heard, metres [guess: no number from MAG].</summary>
     private const float FootstepRange = 15f;
     /// <summary>Share of that reach through a wall [guess].</summary>
     private const float FootstepThroughWall = 0.6f;
 
     /// <summary>
-    /// Footsteps (cycle 06 item 3): an enemy sprinting close by is heard, as
+    /// Footsteps: an enemy sprinting close by is heard, as
     /// people with headsets hear them, and the bot turns to them after its
     /// reaction time, with an alert there. A sprint is the body's flag, or a
     /// speed past halfway between the game's walk and sprint (a body may flag

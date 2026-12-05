@@ -4,7 +4,7 @@ using BotBrain.Maps;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Eyes that use height (cycle 04 item 2). Every look outside a fight used
+/// Eyes that use height. Every look outside a fight used
 /// to be drawn at eye height 20 m out, so the crosshair sat within 2° of
 /// level 94–96% of the time. People follow the ground with their eyes (up a
 /// slope, down a staircase), glance up at places that can see them, and

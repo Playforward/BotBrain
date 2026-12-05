@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// The relationship web within one match (work order phase 5, 2026-11-19):
+/// The relationship web within one match (2026-11-19):
 /// directed edges between players — friendship (likes playing with), anger
 /// (wants to beat / avoids), respect (rates as a player) — that rise and
 /// fade with events and change play. Nodes are players: every bot, and every
@@ -82,7 +82,7 @@ public sealed partial class World
     }
 
     // ---- Sizes. All [guess], under the moods' "small but real" note. ----
-    /// <summary>Edges kept per bot, top by strength [guess: the work order's ~6; "2–3 friends, 2–3 enemies" is the shape the eviction lands near].</summary>
+    /// <summary>Edges kept per bot, top by strength [guess: the plan's ~6; "2–3 friends, 2–3 enemies" is the shape the eviction lands near].</summary>
     internal const int MaxEdges = 6;
     /// <summary>The assist ring kept on a bot victim, entries [guess].</summary>
     internal const int RecentDamageSlots = 4;

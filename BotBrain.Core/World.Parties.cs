@@ -3,7 +3,7 @@ using System.Numerics;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Parties and lone wolves (work order phase 4a/4b, 2026-11-19). About a
+/// Parties and lone wolves (2026-11-19). About a
 /// third of bots play in parties of 2–4 [guess at the share]: same team,
 /// and the same squad when the body allows (AssignSquad prefers it). Party
 /// members keep loose company — their roam picks lean toward the party,
@@ -28,7 +28,7 @@ namespace BotBrain.Core;
 /// (recording block kind 11): <see cref="Agent.Party"/> is exposed on the
 /// agent and in the recording's agent block, and the vengeance event
 /// (<see cref="CallTheParty"/>) is one method the relationship web hangs its
-/// friendship events on (phase 5, World.Relations.cs: a strong non-party
+/// friendship events on (World.Relations.cs: a strong non-party
 /// friend of the victim avenges too, and the hunt's want scales with the
 /// friendship).</para>
 /// </summary>
@@ -61,10 +61,10 @@ public sealed partial class World
     /// <summary>How far off a hunt destination leans toward the party's centroid (Gunfire hunts only; revenge and vengeance are personal) [guess].</summary>
     private const float PartyHuntBias = 0.15f;
     /// <summary>
-    /// Ambient company (phase 4c): the band of mate distances a traveling
+    /// Ambient company: the band of mate distances a traveling
     /// member drifts within. Below the near edge the SpaceKeep band and the
     /// personal-space rules own the range (company means NEAR, not stacked)
-    /// [guess: the work order's loose company is 8–25 m, so 25 is the edge
+    /// [guess: the plan's loose company is 8–25 m, so 25 is the edge
     /// where company is lost]. The far edge is where the mate stops being
     /// company and becomes another errand: drawn at 70. A first pass
     /// widened it to 95 [guess, measured and dropped]: the scattered tail
@@ -213,7 +213,7 @@ public sealed partial class World
     }
 
     /// <summary>
-    /// Ambient co-travel drift (phase 4c): the lean a party member adds to
+    /// Ambient co-travel drift: the lean a party member adds to
     /// its steer direction while its movement is just travel — a Roam, the
     /// leg of a Hunt (its last stretch is the hunt's own), a zone or post
     /// approach — toward its nearest LIVING own-party mate when that mate
@@ -299,7 +299,7 @@ public sealed partial class World
     /// they are already in still wins in Decide — a party member fights its
     /// own fight first); dead ones go back for them when they respawn, like
     /// the plain revenge does. One-shot per mate, and a mate with its own
-    /// grudge pending keeps that instead. Phase 5 (World.Relations.cs)
+    /// grudge pending keeps that instead. (World.Relations.cs)
     /// extends it: a strong non-party friend of the victim also gets avenge
     /// weight, scaling with the friendship (strangers get none beyond this
     /// party path), and every avenge hunt's want scales with the friendship

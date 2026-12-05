@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Personal space (cycle 04 item 1). People do not walk through each other
+/// Personal space. People do not walk through each other
 /// or stand inside each other: they sidestep someone in the way, pass on
 /// their usual side, and shuffle off when crowded. Before this, a bot spent
 /// 9% of a Sabotage match inside another player (whole sides following one
@@ -22,6 +22,13 @@ public sealed partial class World
     private const float PostSpacing = 4f;
     /// <summary>A teammate's cover spot within this, metres, is theirs (FindCover).</summary>
     private const float CoverSpacing = 1.2f;
+    /// <summary>On the way in to an objective, nobody follows a teammate closer than 8 to 12 m, by player [guess].</summary>
+    private static float FollowGap(Agent a) => 8f + 4f * Persona.Constant(a.P.Seed, 42, 0f, 1f);
+
+    /// <summary>On the way in to the objective it is sent to take, still well out from it.</summary>
+    private bool OnTheWayIn(Agent a, Vector2 position) =>
+        a.Goal == Goal.Objective && PlaysSite(a) && StanceOf(a.Site, a.Team) == Stance.Take && !a.Interacting
+        && Vector2.DistanceSquared(position, _sites[a.Site].Stand) > 25f * 25f;
 
     /// <summary>
     /// Works out the give-way push from everyone within <see cref="BodySpace"/>
@@ -33,11 +40,13 @@ public sealed partial class World
     {
         a.Space = default;
         a.Tailgating = false;
+        a.Following = false;
         ref EntityRecord me = ref _entities[a.EntityIndex];
         Vector2 position = new(me.X, me.Y);
         Vector2 myVel = new(me.Vx, me.Vy);
         float mySpeed = myVel.Length();
-        int count = QueryNear(position, TailGap);
+        float follow = OnTheWayIn(a, position) ? FollowGap(a) : 0f;
+        int count = QueryNear(position, MathF.Max(TailGap, follow));
         for (int i = 0; i < count; i++)
         {
             int index = _near[i];
@@ -48,11 +57,17 @@ public sealed partial class World
                 continue; // another floor
             Vector2 off = position - new Vector2(other.X, other.Y);
             float distance = off.Length();
-            // A teammate just ahead going the same way: no sprinting up their back.
+            // A teammate just ahead going the same way: no sprinting up their back;
+            // on the way in to an objective, not in their footsteps either.
             if (mySpeed > 1f && other.Team == me.Team && distance > 0.01f
                 && Vector2.Dot(-off / distance, myVel / mySpeed) > 0.7f
                 && Vector2.Dot(new Vector2(other.Vx, other.Vy), myVel) > 0.5f * mySpeed * mySpeed)
-                a.Tailgating = true;
+            {
+                if (distance < TailGap)
+                    a.Tailgating = true;
+                if (distance < follow)
+                    a.Following = true;
+            }
             if (distance >= BodySpace)
                 continue;
             // Exactly on top of each other: split by slot so the two go opposite ways.
@@ -82,6 +97,19 @@ public sealed partial class World
             a.Intent.Sprint = false;
             a.Intent.Speed = MathF.Min(a.Intent.Speed, Math.Clamp(0.85f + a.PaceDrift, 0.5f, 1f));
         }
+        // On the way in, inside its following gap: it drops
+        // back and steps out of their line, to its own passing side, rather
+        // than walk in their footsteps [guess: how much].
+        if (a.Following && a.Goal == Goal.Objective && a.Intent.Speed > 0 && a.Intent.Move.LengthSquared() > 0.01f)
+        {
+            a.Intent.Sprint = false;
+            a.Intent.Speed = MathF.Min(a.Intent.Speed, Math.Clamp(0.5f + a.PaceDrift, 0.35f, 0.7f));
+            float side = a.P.PassingSide != 0 ? a.P.PassingSide : (a.Slot & 1) == 0 ? 1f : -1f;
+            Vector2 move = Vector2.Normalize(a.Intent.Move);
+            Vector2 aside = Vector2.Normalize(move + new Vector2(-move.Y, move.X) * (0.8f * side));
+            if (_map.OnFloor(new Vector3(position + aside * 1.5f, me.Z)))
+                a.Intent.Move = aside;
+        }
         float push = a.Space.Length();
         if (push < 0.05f || a.Intent.Interact || a.Interacting)
             return;
@@ -105,6 +133,11 @@ public sealed partial class World
                 return;
             direction = a.Space / push;
         }
+        // 2026-11-24: tried sliding a blocked give-way along the
+        // wall (both branches, then standing only) — both benches made the
+        // Objective stucks worse (386 → 533 → 574, seed 1): a sideways step
+        // out of the crowd's way walks the holder off its post and the crowd
+        // across itself. The give-way stays as it was.
         if (!_map.OnFloor(new Vector3(position + direction * 1f, me.Z)))
             return;
         a.Intent.Move = direction;
@@ -117,14 +150,36 @@ public sealed partial class World
         }
     }
 
-    /// <summary>Whether a teammate already holds, or is on the way to, a post near this spot.</summary>
-    private bool PostTaken(Agent a, Vector2 candidate)
+    /// <summary>Whether a teammate already holds, or is on the way to, a post near this spot; or a vehicle stands on it.</summary>
+    private bool PostTaken(Agent a, Vector2 candidate) => PostTaken(a, candidate, PostSpacing) || InVehicleHull(candidate);
+
+    /// <summary>
+    /// Whether a body standing here would be inside a ground vehicle's hull (its
+    /// manifest length and width, plus half a metre): bodies are kept out of hulls
+    /// (2026-12-05, MAG: a bot guarding a parked transport stood inside it, unseen).
+    /// </summary>
+    private bool InVehicleHull(Vector2 p)
+    {
+        foreach (VehicleState v in _vehicleList)
+        {
+            if (v.EntityIndex < 0 || v.Class.Spec.Drive is not { } drive || !VehicleAlive(v))
+                continue;
+            ref Protocol.EntityRecord e = ref _entities[v.EntityIndex];
+            Vector2 d = p - new Vector2(e.X, e.Y), f = new(MathF.Cos(e.Yaw), MathF.Sin(e.Yaw)), r = new(f.Y, -f.X);
+            if (MathF.Abs(Vector2.Dot(d, f)) < drive.LengthM / 2 + 0.5f && MathF.Abs(Vector2.Dot(d, r)) < drive.WidthM / 2 + 0.5f)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>As above, at a given spacing: the on-objective band's crowd stands tighter than the ordinary post (2026-11-24) [guess].</summary>
+    private bool PostTaken(Agent a, Vector2 candidate, float spacing)
     {
         foreach (Agent other in _agents)
         {
-            if (other == a || !other.Alive || other.Team != a.Team || !other.HasPost || other.Goal != Goal.Objective)
+            if (other == a || !other.Alive || other.Team != a.Team || !other.HasPost || other.Goal is not (Goal.Objective or Goal.Guard))
                 continue;
-            if (Vector2.DistanceSquared(other.PostPoint, candidate) < PostSpacing * PostSpacing)
+            if (Vector2.DistanceSquared(other.PostPoint, candidate) < spacing * spacing)
                 return true;
         }
         return false;

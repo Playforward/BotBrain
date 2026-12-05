@@ -4,8 +4,8 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Memory and adaptation within a match (work order WO-2026-11-18-personality
-/// phase 3b, the "no moods or habits over time" second half). A player's later
+/// Memory and adaptation within a match (
+/// the "no moods or habits over time" second half). A player's later
 /// lives differ from its first, in the direction its temperament sets:
 ///
 /// <list type="number">
@@ -21,7 +21,7 @@ namespace BotBrain.Core;
 /// a strength that rises on success and fades over ~5 minutes, and biases
 /// the same point weights the way <c>favourite_spot</c> does — but earned in
 /// this match, on top of the persona's habits. A "went well" is a kill the
-/// bot earned (the spot it fought from and won at; the work order's literal
+/// bot earned (the spot it fought from and won at; the plan's literal
 /// reading — the victim falling within ~10 m of a point the bot had chosen —
 /// fired twice in a 600 s wild match, because by the time a fight starts the
 /// bot's roam target has moved on), or a camp that survived a fight there.
@@ -38,7 +38,7 @@ namespace BotBrain.Core;
 /// scaled by Discipline).</item>
 /// </list>
 ///
-/// <para>The nemesis half of the work order is deliberately deferred to the
+/// <para>The nemesis half of the plan is deliberately deferred to the
 /// later relationship web and is not built here. No new recording block: the
 /// effects are measured from the existing roam/camp/goal/hunt blocks and
 /// positions. Everything is event-driven — deaths, kills, camp ends,
@@ -81,13 +81,13 @@ public sealed partial class World
 
     // ---- Good places (habits that form). [guess sizes: 4 places, ~5 minutes, ×2.4 cap.] ----
     internal const int MaxGoodNotes = 4;
-    /// <summary>A kill earned at a point makes points within this of the spot pull, metres [guess: the work order's ~10; at 20 the pull smears over every point around the spot, at 15 it lands on the spot's own point].</summary>
+    /// <summary>A kill earned at a point makes points within this of the spot pull, metres [guess: the plan's ~10; at 20 the pull smears over every point around the spot, at 15 it lands on the spot's own point].</summary>
     private const float GoodSpotReach = 15f;
     /// <summary>How long a good place is remembered, seconds (~5 minutes).</summary>
     private const float GoodSpotLife = 300f;
     /// <summary>How fast a good place's pull fades inside its life, seconds.</summary>
     private const float GoodSpotFade = 120f;
-    /// <summary>The pull of one success at full strength; three successes (the cap) reach <see cref="GoodSpotCeil"/> fresh [guess: raised from the work order's ×1.8 cap — the reach stays at 15 m, so the pull lands on few picks and must be felt when it lands; still well under favourite_spot's ×6].</summary>
+    /// <summary>The pull of one success at full strength; three successes (the cap) reach <see cref="GoodSpotCeil"/> fresh [guess: raised from the plan's ×1.8 cap — the reach stays at 15 m, so the pull lands on few picks and must be felt when it lands; still well under favourite_spot's ×6].</summary>
     private const float GoodSpotStep = 0.9f, GoodSpotCeil = 2.4f, GoodSpotStrengthMax = 3f;
     /// <summary>Survived a fight at the camp this long ago, and it counts as one that went well, seconds [guess].</summary>
     private const float GoodCampFightWindow = 90f;
@@ -111,7 +111,7 @@ public sealed partial class World
     /// A death (World.Roaming.cs <c>OnAgentDied</c>): the place joins the
     /// death list, flagged when the bot was crossing open ground when it
     /// happened — the open crossings are the ones a timid route detours
-    /// harder (the work order's mistake (a)).
+    /// harder (the plan's mistake (a)).
     /// </summary>
     private void RememberDeath(Agent a)
     {
@@ -125,7 +125,7 @@ public sealed partial class World
     /// <summary>
     /// A kill the bot earned (World.Perception.cs <c>OnKill</c>): the spot
     /// it fought from and won at went well, and that is where a player goes
-    /// back to. (The work order's literal reading — the victim falling
+    /// back to. (The plan's literal reading — the victim falling
     /// within reach of a point the bot had *chosen* — measured 2 fires in a
     /// 600 s wild match: by the time a fight starts, the bot's roam target
     /// has usually moved on. The killer's own position is the chosen spot in
@@ -188,15 +188,24 @@ public sealed partial class World
     /// The weight a remembered place puts on a roam or camp point, applied
     /// multiplicatively in the point's weight: a timid bot's avoidance and a
     /// bold bot's contest of its death spots, and the pull of its earned
-    /// good places, each fading with age, each capped.
+    /// good places, each fading with age, each capped. Internal for the
+    /// rusher-exemption test (a rusher re-takes its death route; a timid bot does
+    /// not).
     /// </summary>
-    private float MemoryFactor(Agent a, Vector2 at)
+    internal float MemoryFactor(Agent a, Vector2 at)
     {
         if (a.DeathNoteCount == 0 && a.GoodNoteCount == 0)
             return 1f;
         float death = 1f, good = 1f;
         float reach2 = DeathSpotReach * DeathSpotReach;
         float timid = Math.Clamp(-a.P.Boldness, 0f, 1.5f) / 1.5f;
+        // 2026-11-24: the death-spot memory is persona-scaled, and the
+        // rusher (high Rush and bold — MannerOf) is exempt outright: the
+        // route it died on is the route it re-takes, death after death (the
+        // plan's "both right and dumb"; stubbornness may become a
+        // full trait later). The timid penalty stands for everyone else.
+        if (MannerOf(a.P) == AttackManner.Rush)
+            timid = 0f;
         float bold = Math.Clamp(a.P.Boldness, 0f, 1.5f) / 1.5f;
         for (int i = 0; i < a.DeathNoteCount; i++)
         {

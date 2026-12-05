@@ -20,8 +20,8 @@ internal enum Mood : byte
 }
 
 /// <summary>
-/// Moods over a match (work order WO-2026-11-18-personality phase 3a, and
-/// WO-2026-11-18-turing item 11 — tilt and varied mistakes — done once
+/// Moods over a match (and
+///  — tilt and varied mistakes — done once
 /// here; that file is not in the repo, see the plan's Notes). The research
 /// (League of Legends, 597,680 matches, CHI PLAY 2024) found streak effects
 /// small but real, so every effect is a small multiplier on a term the
@@ -53,7 +53,7 @@ public sealed partial class World
     // ---- Boredom: a long quiet stretch [guess]. ----
     /// <summary>
     /// No believed enemy, no fresh team contact, no heard fire for this
-    /// long. The work order's ~90 s was a guess for lonelier matches;
+    /// long. The plan's ~90 s was a guess for lonelier matches;
     /// measured in a 63-bot sver match the longest local quiet any bot got
     /// was 61 s (p50 32), so 45 s is what a long quiet stretch means there
     /// — on a quiet match it is simply reached sooner.
@@ -136,7 +136,7 @@ public sealed partial class World
     /// stretch). The direction is the Composure split [guess at the split]:
     /// low Composure plays recklessly, high Composure sulks; the size is
     /// ×(1 − 0.5×Composure) clamped to 0.15–1.6, so a composed bot barely
-    /// tilts (the work order's scaling).
+    /// tilts (the plan's scaling).
     /// </summary>
     private void MoodDeath(Agent a)
     {

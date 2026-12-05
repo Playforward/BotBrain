@@ -38,10 +38,21 @@ public sealed class GridMap
     private readonly float[]? _ground;
     private readonly byte[]? _links;
 
-    private int[]? _g, _stamp, _parent;
-    private int _generation;
-    private readonly PriorityQueue<int, int> _open = new();
-    private readonly List<int> _cells = [];
+    /// <summary>
+    /// The 2D route search's buffers, one set per thread (2026-12-03): the
+    /// brain builds objective routes on every core at match start, and a
+    /// driver's route is searched on a worker while the tick runs, so a
+    /// shared set would let two searches overwrite each other.
+    /// </summary>
+    private sealed class Search
+    {
+        public int[]? G, Stamp, Parent;
+        public int Generation;
+        public readonly PriorityQueue<int, int> Open = new();
+        public readonly List<int> Cells = [];
+    }
+
+    private readonly ThreadLocal<Search> _search = new(() => new Search());
 
     public string Id { get; }
     public int Width { get; }
@@ -186,7 +197,7 @@ public sealed class GridMap
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     public float Raycast(Vector2 origin, Vector2 direction, float maxDistance)
     {
-        RaysCast++;
+        Interlocked.Increment(ref RaysCast); // sight rays run on several threads at once
         float ox = (origin.X - Origin.X) / CellSize, oy = (origin.Y - Origin.Y) / CellSize;
         int cx = (int)MathF.Floor(ox), cy = (int)MathF.Floor(oy);
         if (IsBlockedCell(cx, cy))
@@ -294,19 +305,22 @@ public sealed class GridMap
         path.Clear();
         if (!NearestFree(from, out int sx, out int sy) || !NearestFree(to, out int tx, out int ty))
             return false;
-        _g ??= new int[Width * Height];
-        _stamp ??= new int[Width * Height];
-        _parent ??= new int[Width * Height];
-        _generation++;
-        _open.Clear();
+        Search search = _search.Value!;
+        int[] cost = search.G ??= new int[Width * Height];
+        int[] stamp = search.Stamp ??= new int[Width * Height];
+        int[] parent = search.Parent ??= new int[Width * Height];
+        int generation = ++search.Generation;
+        PriorityQueue<int, int> open = search.Open;
+        List<int> cells = search.Cells;
+        open.Clear();
         int start = sy * Width + sx, goal = ty * Width + tx;
-        _g[start] = 0;
-        _stamp[start] = _generation;
-        _parent[start] = -1;
-        _open.Enqueue(start, Octile(sx, sy, tx, ty));
+        cost[start] = 0;
+        stamp[start] = generation;
+        parent[start] = -1;
+        open.Enqueue(start, Octile(sx, sy, tx, ty));
         bool found = false;
         int expanded = 0;
-        while (_open.TryDequeue(out int current, out int priority))
+        while (open.TryDequeue(out int current, out int priority))
         {
             if (current == goal)
             {
@@ -314,7 +328,7 @@ public sealed class GridMap
                 break;
             }
             int cx = current % Width, cy = current / Width;
-            int g = _g[current];
+            int g = cost[current];
             if (priority > g + Octile(cx, cy, tx, ty))
                 continue; // a better route to this cell was queued later
             if (++expanded > maxNodes)
@@ -326,41 +340,53 @@ public sealed class GridMap
                 int nx = cx + Dx[d], ny = cy + Dy[d];
                 int n = ny * Width + nx;
                 int ng = g + (d < 4 ? 10 : 14);
-                if (_stamp[n] == _generation && _g[n] <= ng)
+                if (stamp[n] == generation && cost[n] <= ng)
                     continue;
-                _stamp[n] = _generation;
-                _g[n] = ng;
-                _parent[n] = current;
-                _open.Enqueue(n, ng + Octile(nx, ny, tx, ty));
+                stamp[n] = generation;
+                cost[n] = ng;
+                parent[n] = current;
+                open.Enqueue(n, ng + Octile(nx, ny, tx, ty));
             }
         }
         if (!found)
             return false;
 
-        _cells.Clear();
-        for (int c = goal; c != -1; c = _parent[c])
-            _cells.Add(c);
-        _cells.Reverse();
+        cells.Clear();
+        for (int c = goal; c != -1; c = parent[c])
+            cells.Add(c);
+        cells.Reverse();
+        Shorten(from, to, cells, path);
+        return true;
+    }
 
+    /// <summary>
+    /// A route's cells (start first, goal last) as waypoints: shortened so
+    /// each leg is a straight walk, ending at <paramref name="to"/> itself
+    /// when it can be walked to from the last one. Shared by
+    /// <see cref="FindPath(Vector2, Vector2, List{Vector2}, int)"/> and a
+    /// flow field's <see cref="FlowField.Route"/>; reads the map only, so any
+    /// thread may call it.
+    /// </summary>
+    internal void Shorten(Vector2 from, Vector2 to, List<int> cells, List<Vector2> path)
+    {
         Vector2 anchor = from;
         int i = 0;
-        while (i < _cells.Count - 1)
+        while (i < cells.Count - 1)
         {
-            int j = Math.Min(_cells.Count - 1, i + 32);
+            int j = Math.Min(cells.Count - 1, i + 32);
             for (; j > i + 1; j--)
             {
-                if (ClearPath(anchor, CellCenter(_cells[j])))
+                if (ClearPath(anchor, CellCenter(cells[j])))
                     break;
             }
-            anchor = CellCenter(_cells[j]);
+            anchor = CellCenter(cells[j]);
             path.Add(anchor);
             i = j;
         }
         if (path.Count == 0)
-            path.Add(CellCenter(goal));
+            path.Add(CellCenter(cells[^1]));
         if (!IsBlocked(to) && ClearPath(path[^1], to))
             path[^1] = to;
-        return true;
     }
 
     private static int Octile(int x, int y, int tx, int ty)
@@ -505,7 +531,7 @@ public sealed class GridMap
         return stream.ToArray();
     }
 
-    // ---- Questions with heights (M11 stage 2): answered on the navigation mesh when the package has one, else on the grid. ----
+    // ---- Questions with heights: answered on the navigation mesh when the package has one, else on the grid. ----
 
     /// <summary>Whether the brain's movement questions go to the navigation mesh.</summary>
     public bool OnMesh => Nav is not null;
@@ -556,6 +582,50 @@ public sealed class GridMap
         if (!NearestFree(new Vector2(point.X, point.Y), out int cx, out int cy))
             return false;
         floor = OnGround(CellCenter(cx, cy));
+        return true;
+    }
+
+    /// <summary>
+    /// Where a body coming straight down from <paramref name="at"/> (a parachute) ends up:
+    /// the first collision under it that has walkable floor (on the navigation mesh, in
+    /// use) within 1.5 m, with that floor's polygon. Collision with none, such as a
+    /// leaning tree trunk or a pole, does not hold it: it slides off and keeps falling,
+    /// as a game's physics pushes a person off. With no such floor anywhere below it takes
+    /// the first collision (polygon 0); on a package without a mesh, the grid's ground.
+    /// False when nothing at all is under the point.
+    /// </summary>
+    public bool LandingUnder(Vector3 at, out float height, out long polygon)
+    {
+        polygon = 0;
+        height = 0;
+        if (Mesh is not { } mesh)
+        {
+            height = GroundAt(new Vector2(at.X, at.Y));
+            return true;
+        }
+        float first = float.NaN;
+        Vector3 from = at;
+        for (int hits = 0; hits < 64; hits++)
+        {
+            float down = mesh.Raycast(from, -Vector3.UnitZ, 400f);
+            if (down >= 400f)
+                break;
+            Vector3 hit = from - new Vector3(0, 0, down);
+            if (float.IsNaN(first))
+                first = hit.Z;
+            if (Nav is not { } nav)
+                break; // the grid has one floor: the first collision is it
+            if (nav.Floor(hit, out long p, out Vector3 floor, across: 1.5f, below: 1.5f, above: 1f))
+            {
+                polygon = p;
+                height = floor.Z;
+                return true;
+            }
+            from = hit - new Vector3(0, 0, 0.05f);
+        }
+        if (float.IsNaN(first))
+            return false;
+        height = first;
         return true;
     }
 
@@ -632,6 +702,16 @@ public abstract class FlowField
     /// <summary>A point on the ground plane to walk straight at, from feet at this point.</summary>
     public abstract Vector2 SteerPoint(Vector3 position, int lookahead = 10);
 
+    /// <summary>
+    /// The whole route from feet at <paramref name="from"/> to the target, as
+    /// its corners with heights (the first is the next to walk to, the last
+    /// the target), read back from the field instead of searched for: the
+    /// same shape <see cref="GridMap.FindPath(Vector3, Vector3, List{Vector3}, int)"/>
+    /// gives. False when the target cannot be walked to from there. Reads
+    /// only, so any thread may call it.
+    /// </summary>
+    public abstract bool Route(Vector3 from, List<Vector3> corners);
+
     /// <summary>The same, from a point on the grid's ground (no height known).</summary>
     public float DistanceFrom(Vector2 position) => DistanceFrom(Ground(position));
 
@@ -650,6 +730,31 @@ public sealed class GridFlowField(GridMap map, int[] distance, Vector2 target) :
     public override float DistanceFrom(Vector3 position) => DistanceOnGrid(new Vector2(position.X, position.Y));
 
     public override Vector2 SteerPoint(Vector3 position, int lookahead = 10) => SteerOnGrid(new Vector2(position.X, position.Y), lookahead);
+
+    public override bool Route(Vector3 from, List<Vector3> corners)
+    {
+        corners.Clear();
+        Vector2 start = new(from.X, from.Y);
+        if (!map.NearestFree(start, out int cx, out int cy))
+            return false;
+        int cell = cy * map.Width + cx;
+        if (distance[cell] == int.MaxValue)
+            return false;
+        // Downhill to the target cell: every step is strictly nearer, so this ends.
+        List<int> cells = [cell];
+        while (distance[cell] > 0)
+        {
+            cell = map.BestNeighbour(distance, cell % map.Width, cell / map.Width);
+            if (cell < 0)
+                return false;
+            cells.Add(cell);
+        }
+        List<Vector2> flat = [];
+        map.Shorten(start, Target, cells, flat);
+        foreach (Vector2 p in flat)
+            corners.Add(map.OnGround(p));
+        return true;
+    }
 
     private float DistanceOnGrid(Vector2 position)
     {

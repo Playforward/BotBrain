@@ -1,0 +1,1439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BotBrain replay 3D</title>
+<!--
+  The 3D replay: a .bbrec recording inside its level's .bbmap package (collision triangles,
+  navigation mesh, map points). Same recording reader as index.html (the 2D viewer); keep the
+  two in step when the recording format changes. three.js is pinned and loaded from a CDN;
+  there is no build step.
+  Open: serve /home/euler/Documents/projects over http and open
+    BotBrain/viewer/3d.html?file=<recording url>[&map=<package url>]
+  Without &map the page looks for <map id>-<map hash>.bbmap in the usual map folders.
+-->
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<style>
+:root {
+  --bg: #0e1116; --panel: #161b22; --panel2: #1c232d; --line: #2a323d; --text: #e6e9ee; --dim: #8b95a3;
+  --accent: #6cb6ff; --good: #4ade80; --bad: #f87171; --warn: #fbbf24;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header strong { font-size: 14px; }
+#meta { color: var(--dim); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a.switch { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+a.switch:hover { border-color: var(--accent); }
+button, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer; }
+button:hover, select:hover { border-color: var(--accent); }
+button.on { background: #23364d; border-color: var(--accent); }
+main { display: grid; grid-template-columns: 1fr 460px; min-height: 0; }
+#stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#gl, #labels { position: absolute; inset: 0; width: 100%; height: 100%; }
+#labels { pointer-events: none; }
+#feed { position: absolute; left: 10px; top: 10px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; }
+#feed div { background: rgba(14,17,22,.78); padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+#hint { position: absolute; right: 10px; top: 8px; max-width: 60%; color: var(--dim); font-size: 11px; pointer-events: none; text-align: right; background: rgba(14,17,22,.6); padding: 2px 6px; border-radius: 4px; }
+#camBar { position: absolute; left: 10px; bottom: 8px; display: flex; gap: 6px; align-items: center; background: rgba(14,17,22,.75); padding: 4px 6px; border-radius: 6px; }
+#camBar label { color: var(--dim); font-size: 11px; }
+#drop { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; color: var(--dim); padding: 24px; background: var(--bg); }
+#drop.over { outline: 2px dashed var(--accent); outline-offset: -12px; color: var(--text); }
+#drop h2 { margin: 0; color: var(--text); font-weight: 600; }
+#status { color: var(--warn); max-width: 640px; }
+aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; min-height: 0; }
+aside section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+aside h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.name { font-size: 16px; font-weight: 600; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; border: 1px solid var(--line); color: var(--dim); margin-left: 6px; vertical-align: 2px; }
+.kv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; margin-top: 8px; }
+.kv div { min-width: 0; }
+.kv span { display: block; color: var(--dim); font-size: 11px; }
+.kv b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.note { color: var(--dim); font-size: 11px; margin-top: 6px; }
+.warnline { color: var(--warn); font-size: 12px; margin-top: 6px; }
+.row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.row label { color: var(--dim); font-size: 11px; }
+.row select { padding: 3px 6px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 3px 4px; text-align: right; white-space: nowrap; }
+th { color: var(--dim); font-weight: 500; font-size: 11px; position: sticky; top: 0; background: var(--panel); }
+th:first-child, td:first-child { text-align: left; }
+td.who { text-align: left; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--panel2); }
+tbody tr.sel { background: #23364d; }
+.scroll { max-height: 300px; overflow-y: auto; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.dot.human { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px #fff; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+.stat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.stat div { background: var(--panel2); border-radius: 6px; padding: 5px 8px; }
+.stat b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--dim); font-size: 11px; }
+footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6px 12px 8px; }
+#timeline { width: 100%; height: 38px; display: block; cursor: pointer; }
+.bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+#clock { font-variant-numeric: tabular-nums; min-width: 140px; }
+.spacer { flex: 1; }
+.empty { color: var(--dim); }
+input[type=range] { width: 110px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<header>
+  <strong>BotBrain replay 3D</strong>
+  <span id="meta">No recording open</span>
+  <a class="switch" id="to2d" href="index.html" title="The same recording in the 2D viewer">2D view</a>
+  <button id="open">Open recording…</button>
+  <button id="openMap" title="Open the level's .bbmap package by hand">Open map…</button>
+  <input type="file" id="file" accept=".bbrec" hidden>
+  <input type="file" id="mapFile" accept=".bbmap" hidden>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="labels"></canvas>
+    <div id="feed"></div>
+    <div id="camBar">
+      <label for="camMode">Camera</label>
+      <select id="camMode" title="1 orbit · 2 free fly · 3 follow (behind) · 4 through the eyes">
+        <option value="orbit">1 Orbit</option><option value="fly">2 Free fly</option><option value="chase">3 Follow</option><option value="eyes">4 Eyes</option>
+      </select>
+      <label for="cutMode">Roof</label>
+      <select id="cutMode" title="Cut away the level above a height, to see indoors">
+        <option value="off">show</option><option value="sel">cut above selected</option><option value="fixed">cut at height</option>
+      </select>
+      <input type="range" id="cutAt" min="0" max="100" step="0.5" value="100" title="Cut height" hidden>
+      <span id="cutText" class="note" style="margin:0"></span>
+    </div>
+    <div id="hint"></div>
+    <div id="drop">
+      <h2>Drop a recording and its map here</h2>
+      <div>A <code>.bbrec</code> recording, and the level's <code>.bbmap</code> package if it is not found by itself.</div>
+      <div id="status"></div>
+    </div>
+  </div>
+  <aside>
+    <section id="selected"><h3>Player</h3><div class="empty">Click a player in the level or in the table.</div></section>
+    <section id="shotsBox" hidden>
+      <h3>Shots through the level's collision</h3>
+      <div class="stat" id="shotStats"></div>
+      <div class="row">
+        <select id="sfWho" title="Whose shots"><option value="all">everyone's shots</option><option value="bots" selected>bots' shots</option><option value="people">people's shots</option></select>
+        <select id="sfKind" title="Which lines"><option value="red" selected>red: whole body hidden</option><option value="any">red and amber</option><option value="hits">hits with a blocked line</option><option value="onperson">at a person, red or amber</option><option value="allonperson">every shot at a person</option></select>
+      </div>
+      <div class="scroll"><table><thead><tr><th>Time</th><th>Shooter</th><th>Target</th><th title="Distance, m">m</th><th title="Did it hit">Hit</th><th title="Where the eye-to-chest line meets collision, m from the shooter (in brackets: the head line)">Wall</th><th title="Share of the target's body with a clear line from the shooter's eye">Open</th><th title="Seconds since the shooter last had the target's chest or head in sight (the brain's own test)">Seen</th><th title="The shooter's belief about the target (the brain's track state)">Track</th></tr></thead><tbody id="shotRows"></tbody></table></div>
+      <div class="note">Lines go from the shooter's eye to the target's chest (1.2 m) and head (1.55 m), the two lines the brain's own sight test uses. <span class="sw" style="background:#fde68a"></span>clear: both open · <span class="sw" style="background:#f59e0b"></span>amber: one or both cross collision, but part of the body (35 lines to an upright 0.76 m cylinder) is in the open · <span class="sw" style="background:#ef4444"></span>red: the whole body is behind collision. Target = who was hit, else the bot's target. Press [ or ] for the previous or next row.</div>
+      <h3 style="margin-top:10px">Where red lines meet collision (5 m squares)</h3>
+      <div class="scroll" style="max-height:160px"><table><thead><tr><th>Place</th><th>Height</th><th>Red lines</th><th>Shooters</th></tr></thead><tbody id="spotRows"></tbody></table></div>
+    </section>
+    <section id="board" hidden>
+      <h3>Players</h3>
+      <table><thead><tr><th>Name</th><th title="Kills">K</th><th title="Deaths">D</th><th title="Shots fired">Shots</th><th title="Shots whose chest and head lines both cross collision">Red</th><th title="Share of time alive off the navigation mesh">Off mesh</th></tr></thead><tbody id="rows"></tbody></table>
+    </section>
+    <section id="mapBox" hidden><h3>Level</h3><div id="mapInfo" class="note" style="margin:0"></div></section>
+  </aside>
+</main>
+<footer>
+  <canvas id="timeline" title="Deaths (bars), and red shots (red ticks along the top)"></canvas>
+  <div class="bar">
+    <button id="play" title="Space">Play</button>
+    <button id="back" title="Left arrow: one frame. Shift: one second.">◀</button>
+    <button id="fwd" title="Right arrow: one frame. Shift: one second.">▶</button>
+    <select id="rate" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+    <span id="clock">0:00.0</span>
+    <select id="soloPick" title="One-bot review: keep only this player in the level and filter the feed to its events; the camera stays free"><option value="">One bot: all</option></select>
+    <span class="spacer"></span>
+    <button id="tLevel" class="on" title="The level's collision triangles">Level</button>
+    <button id="tXray" title="See-through level">X-ray</button>
+    <button id="tNav" title="The navigation mesh: walkable floors (teal), floors switched off as unreachable (dim red), drop links (orange)">Nav mesh</button>
+    <button id="tPaths" class="on" title="Each bot's route to where it is going, worked out again by this page on the nav mesh from the recorded destination (the recording keeps only the next corner and the destination, not the whole route). Dot: the next corner the bot steered to.">Paths: selected</button>
+    <button id="tObj" class="on" title="Objectives, coloured by owner at this moment">Objectives</button>
+    <button id="tPoints" title="Spawns (squares), roam points (diamonds), camp spots (triangles)">Map points</button>
+    <button id="tGear" class="on" title="Gear in use: throws (arc, item flying along it), rockets, blasts, flashes, smoke and gas clouds, heals and revives">Gear</button>
+    <button id="tShots" class="on" title="Shot lines, shooter's eye to target, for a moment after each shot; red where the line crosses collision">Shots</button>
+    <select id="shotWindow" title="How long shot lines stay drawn"><option value="0.3" selected>0.3 s</option><option value="2">2 s</option><option value="10">10 s</option><option value="1e9">all</option></select>
+    <button id="tRedOnly" title="Draw only red and amber shot lines">Red only</button>
+    <button id="tTrail" class="on" title="Where the selected player has been in the last 15 seconds">Trail</button>
+    <button id="tNames" title="Names over everyone (the selected player always has one)">Names</button>
+  </div>
+</footer>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+'use strict';
+const $ = id => document.getElementById(id);
+const TEAM = ['#4da3ff', '#ff8a4d', '#7ddc6f', '#e06bd6', '#e5d15a', '#5fd6c8'];
+const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c' };
+const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire', Assist: 'going to help a teammate', Repair: 'repairing a structure' };
+const ALIVE = 1, HUMAN = 2;
+const EV_DAMAGE = 1, EV_DEATH = 2, EV_SHOT = 3, EV_EXPLOSION = 4, EV_REVIVE = 9;
+// Body numbers: the brain's sight lines (World.cs EyeHeight, ChestHeight) and MAG's body (BotGame.cs BodyHeight, BodyRadius).
+const EYE = 1.6, CHEST = 1.2, HEAD = 1.55, BODY_H = 1.8, BODY_R = 0.4;
+
+let R = null;            // the open recording
+let M = null;            // the open map package
+let cur = 0, playing = false, lastStamp = 0, sel = null;
+let opts = { level: true, xray: false, nav: false, paths: 'selected', obj: true, points: false, gear: true, shots: true, redOnly: false, trail: true, names: false, solo: false };
+
+// ======================================================================
+// Recording reader: the same as index.html's parse(), kept in step with it.
+// ======================================================================
+
+async function inflate(blob) {
+  const reader = blob.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const chunks = []; let total = 0, cut = false;
+  try { for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); total += value.length; } }
+  catch (e) { cut = true; }
+  const out = new Uint8Array(total); let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return { bytes: out, cut };
+}
+
+function parse(bytes, cut, name) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = o => dv.getUint16(o, true), u32 = o => dv.getUint32(o, true), i16 = o => dv.getInt16(o, true), f32 = o => dv.getFloat32(o, true);
+  const text = (o, n) => new TextDecoder().decode(bytes.subarray(o, o + n));
+  if (bytes.length < 12 || u32(0) !== 0x43524242) throw new Error('This is not a BotBrain recording.');
+  if (u32(4) !== 1) throw new Error('This recording is version ' + u32(4) + '; this viewer reads version 1.');
+  const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
+  let o = 12 + hl + m.width * m.height;
+  const frameAt = [], ticks = [], times = [], agents = {}, events = [], hunts = [], camps = [], roles = [], gears = []; let objectives = [];
+  while (o + 5 <= bytes.length) {
+    const kind = bytes[o], len = u32(o + 1), p = o + 5;
+    if (p + len > bytes.length) { cut = true; break; }
+    if (kind === 1) { const a = JSON.parse(text(p, len)); agents[a.slot] = a; }
+    else if (kind === 2) objectives = JSON.parse(text(p, len)).objectives || [];
+    else if (kind === 6) hunts.push(JSON.parse(text(p, len)));
+    else if (kind === 7) camps.push(JSON.parse(text(p, len)));
+    else if (kind === 8) roles.push(JSON.parse(text(p, len)));
+    else if (kind === 12) gears.push(JSON.parse(text(p, len)));
+    else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
+    else if (kind === 4) {
+      const tick = u32(p), n = u16(p + 4);
+      for (let i = 0; i < n; i++) { const q = p + 6 + i * 29; events.push({ tick, kind: bytes[q], a: u32(q + 1), b: u32(q + 5), c: u32(q + 9), x: f32(q + 13), y: f32(q + 17), z: f32(q + 21), value: f32(q + 25) }); }
+    }
+    o = p + len;
+  }
+  const F = frameAt.length;
+  if (F < 2) throw new Error('This recording has no frames in it yet.');
+  const t = new Float64Array(F); for (let f = 0; f < F; f++) t[f] = times[f] - times[0];
+  const step = (t[F - 1] - t[0]) / (F - 1);
+  const byId = new Map(), ents = [], agentsAt = new Uint32Array(F);
+  for (let f = 0; f < F; f++) {
+    let q = frameAt[f] + 8; const n = u16(q); q += 2;
+    for (let i = 0; i < n; i++, q += 29) {
+      const id = u32(q); let e = byId.get(id);
+      if (!e) {
+        e = { id, kind: bytes[q + 4], team: bytes[q + 5], slot: null, human: false, x: new Float32Array(F).fill(NaN), y: new Float32Array(F).fill(NaN), z: new Float32Array(F), yaw: new Float32Array(F), pitch: new Float32Array(F), flags: new Uint16Array(F), health: new Uint8Array(F), seen: new Uint8Array(F) };
+        byId.set(id, e); ents.push(e);
+      }
+      e.team = bytes[q + 5]; e.flags[f] = u16(q + 6); e.x[f] = f32(q + 8); e.y[f] = f32(q + 12); e.z[f] = f32(q + 16); e.yaw[f] = f32(q + 20); e.pitch[f] = f32(q + 24); e.health[f] = bytes[q + 28]; e.seen[f] = 1;
+      if (e.flags[f] & HUMAN) e.human = true;
+    }
+    agentsAt[f] = q;
+    const na = u16(q); q += 2;
+    for (let i = 0; i < na; i++) {
+      const e = byId.get(u32(q + 2));
+      if (e) {
+        if (e.slot === null) { e.slot = u16(q); e.goal = new Uint8Array(F); e.held = new Uint32Array(F); }
+        e.goal[f] = bytes[q + 6]; e.held[f] = u32(q + 20);
+      }
+      q += 55 + bytes[q + 54] * 17;
+    }
+  }
+  for (const e of ents) {
+    const a = e.slot !== null ? agents[e.slot] : null;
+    e.agent = a; e.name = a ? a.name : e.human ? 'Player ' + e.id : 'Entity ' + e.id; e.bot = !!a;
+  }
+  const botBySlot = new Map(); for (const e of ents) if (e.bot) botBySlot.set(e.agent.slot, e);
+  const frameOfTick = tick => { let lo = 0, hi = F - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (ticks[mid] < tick) lo = mid + 1; else hi = mid; } return lo; };
+  for (const ev of events) { ev.f = frameOfTick(ev.tick); ev.t = t[ev.f]; }
+  for (const l of [hunts, camps, roles, gears]) { for (const b of l) b.t = t[frameOfTick(b.tick)]; l.sort((p, q) => p.t - q.t); }
+  for (const ob of objectives) ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }];
+  for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
+  events.sort((a, b) => a.t - b.t);
+  return { name, header, map: m, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, hunts, camps, roles, gears,
+    uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), botBySlot, ents, byId, cut,
+    players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH) };
+}
+
+const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const aliveAt = (e, f) => e.seen[f] && (e.flags[f] & ALIVE);
+const fmt = s => { const tenths = Math.round(Math.max(0, s) * 10), m = Math.floor(tenths / 600); return m + ':' + ((tenths - m * 600) / 10).toFixed(1).padStart(4, '0'); };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function frameAtTime(time) { let lo = 0, hi = R.F - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (R.t[mid] <= time) lo = mid; else hi = mid - 1; } return lo; }
+function firstEventAfter(time) { let lo = 0, hi = R.events.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (R.events[mid].t < time) lo = mid + 1; else hi = mid; } return lo; }
+function lastFor(list, e, time) { if (!e.bot || !e.agent) return null; let found = null; for (const h of list) { if (h.t > time) break; if (h.slot === e.agent.slot) found = h; } return found; }
+
+/** Where a player is at a moment between two frames (feet, facing). */
+function at(e, f, a) {
+  if (!e.seen[f]) return null;
+  let x = e.x[f], y = e.y[f], z = e.z[f], yaw = e.yaw[f], pitch = e.pitch[f];
+  const g = f + 1, alive = !!(e.flags[f] & ALIVE);
+  if (a > 0 && g < R.F && alive && aliveAt(e, g)) {
+    const dx = e.x[g] - x, dy = e.y[g] - y;
+    if (dx * dx + dy * dy < 25) { x += dx * a; y += dy * a; z += (e.z[g] - z) * a; yaw += wrap(e.yaw[g] - yaw) * a; pitch += (e.pitch[g] - pitch) * a; }
+  }
+  return { x, y, z, yaw, pitch, alive };
+}
+
+/** Everything the brain said about each bot in one frame (the agent records). */
+let detailFrame = -1, detail = new Map();
+function details(f) {
+  if (f === detailFrame) return detail;
+  detail = new Map(); detailFrame = f;
+  const { dv, bytes } = R, f32 = o => dv.getFloat32(o, true);
+  let q = R.agentsAt[f]; const n = dv.getUint16(q, true); q += 2;
+  for (let i = 0; i < n; i++) {
+    const nt = bytes[q + 54], tracks = [];
+    for (let k = 0; k < nt; k++) { const w = q + 55 + k * 17; tracks.push({ entity: dv.getUint32(w, true), state: bytes[w + 4], x: f32(w + 5), y: f32(w + 9), age: f32(w + 13) }); }
+    detail.set(dv.getUint32(q + 2, true), { goal: bytes[q + 6], tier: bytes[q + 7], target: dv.getUint32(q + 8, true), ammo: dv.getUint16(q + 24, true), steer: [f32(q + 26), f32(q + 30)], dest: [f32(q + 34), f32(q + 38)], look: [f32(q + 42), f32(q + 46), f32(q + 50)], tracks });
+    q += 55 + nt * 17;
+  }
+  return detail;
+}
+
+// ======================================================================
+// Map package reader (.bbmap, GridMap.Serialize): grid, collision soup (BBSP), and from
+// version 3 the navigation mesh (DotRecast's DtMeshSetWriter, little endian, not C-compatible).
+// ======================================================================
+
+function parseMap(buffer) {
+  const dv = new DataView(buffer), bytes = new Uint8Array(buffer); let o = 0;
+  const u8 = () => bytes[o++], i32 = () => { const v = dv.getInt32(o, true); o += 4; return v; }, u32 = () => { const v = dv.getUint32(o, true); o += 4; return v; };
+  const f32 = () => { const v = dv.getFloat32(o, true); o += 4; return v; }, i64 = () => { const v = Number(dv.getBigInt64(o, true)); o += 8; return v; };
+  const str = () => { let n = 0, sh = 0, b; do { b = bytes[o++]; n |= (b & 0x7f) << sh; sh += 7; } while (b & 0x80); const s = new TextDecoder().decode(bytes.subarray(o, o + n)); o += n; return s; };
+  if (u32() !== 0x4D474242) throw new Error('This is not a BotBrain map package.');
+  const version = i32();
+  if (version < 2 || version > 4) throw new Error('Map package version ' + version + '; this page reads 2 to 4.');
+  const id = str(), width = i32(), height = i32(), cell = f32(), ox = f32(), oy = f32();
+  o += width * height;                                   // blocked cells
+  if (u8()) o += 4 * width * height;                     // ground heights
+  if (u8()) o += width * height;                         // links
+  let soup = null;
+  if (u8()) {
+    if (u32() !== 0x50534242 || i32() !== 1) throw new Error('The package\'s collision mesh is not a version-1 soup.');
+    const nv = i32(), nt = i32();
+    const verts = new Float32Array(buffer.slice(o, o + nv * 12)); o += nv * 12;
+    const tris = new Int32Array(buffer.slice(o, o + nt * 12)); o += nt * 12;
+    soup = { verts, tris, nv, nt };
+  }
+  let nav = null;
+  if (version >= 3) {
+    const body = { radius: f32(), height: f32(), climb: f32(), maxDrop: f32(), cell: f32() };
+    const length = i64(), end = o + length;
+    nav = parseNavMesh(dv, bytes, o, end); nav.body = body;
+    o = end;
+  }
+  const count = i32(), points = [];
+  const KIND = { 1: 'Spawn', 2: 'Zone', 3: 'Interest', 4: 'Vantage' };
+  for (let i = 0; i < count; i++) {
+    const kind = KIND[u8()] || 'Point', team = u8(), pid = i32(), x = f32(), y = f32(), radius = f32(), z = version >= 4 ? f32() : NaN;
+    points.push({ kind, team, id: pid, x, y, radius, z });
+  }
+  return { id, version, width, height, cell, ox, oy, soup, nav, points, size: buffer.byteLength };
+}
+
+/** DotRecast nav mesh set. Recast's axes are (x, up, z); the brain's are (x, y = Recast z, z = up). */
+function parseNavMesh(dv, bytes, o, end) {
+  const i32 = () => { const v = dv.getInt32(o, true); o += 4; return v; }, f32 = () => { const v = dv.getFloat32(o, true); o += 4; return v; };
+  const u16 = () => { const v = dv.getUint16(o, true); o += 2; return v; };
+  if (i32() !== 0x4D534554) throw new Error('The package\'s nav mesh is not a DotRecast mesh set.');
+  const setVersion = i32(); if (setVersion !== 34818) throw new Error('Nav mesh set version ' + setVersion + ' is not the one this page reads (34818).');
+  const numTiles = i32(); o += 5 * 4 + 2 * 4; const nvp = i32();
+  const vx = [], polys = [], offMesh = [], dverts = [];
+  let vbase = 0;
+  for (let t = 0; t < numTiles; t++) {
+    o += 8; const size = i32(), start = o;
+    const magic = i32(), ver = i32(); o += 4 * 4;
+    const polyCount = i32(), vertCount = i32(); i32(); const dmc = i32(), dvc = i32(), dtc = i32(), bvc = i32(), omc = i32(), omb = i32();
+    o += 3 * 4 + 6 * 4 + 4;
+    if (magic !== 0x444E4156 || ver !== 34825) throw new Error('Nav mesh tile ' + t + ' has an unknown header.');
+    for (let i = 0; i < vertCount; i++) { const x = f32(), up = f32(), z = f32(); vx.push(x, z, up); }
+    const tilePolys = [];
+    for (let i = 0; i < polyCount; i++) {
+      const pv = [], pn = [];
+      for (let k = 0; k < nvp; k++) pv.push(u16());
+      for (let k = 0; k < nvp; k++) pn.push(u16());
+      const flags = u16(), n = bytes[o++], at = bytes[o++];
+      const p = { tile: t, local: i, verts: pv.slice(0, n).map(v => vbase + v), neis: pn.slice(0, n), flags, type: at >> 6, area: at & 63, det: null };
+      tilePolys.push(p);
+    }
+    const dms = [];
+    for (let i = 0; i < dmc; i++) { const vb = i32(), tb = i32(), vc = bytes[o++], tc = bytes[o++]; dms.push({ vb, tb, vc, tc }); }
+    const dvStart = dverts.length / 3;
+    for (let i = 0; i < dvc; i++) { const x = f32(), up = f32(), z = f32(); dverts.push(x, z, up); }
+    const dtris = bytes.slice(o, o + dtc * 4); o += dtc * 4;
+    o += bvc * 28;
+    for (let i = 0; i < omc; i++) {
+      const ax = f32(), ay = f32(), az = f32(), bx = f32(), by = f32(), bz = f32(), rad = f32(); const poly = u16(), flags = bytes[o++], side = bytes[o++]; i32();
+      offMesh.push({ a: [ax, az, ay], b: [bx, bz, by], rad, flags, side, tile: t, poly });
+    }
+    if (o !== start + size) throw new Error('Nav mesh tile ' + t + ' read ' + (o - start) + ' bytes of ' + size + '.');
+    // Detail triangles, in brain coordinates, per ground polygon (for drawing and floor heights).
+    for (let i = 0; i < Math.min(dmc, polyCount); i++) {
+      const p = tilePolys[i], d = dms[i]; if (p.type !== 0) continue;
+      const tri = [];
+      for (let k = 0; k < d.tc; k++) {
+        const b = (d.tb + k) * 4;
+        for (let j = 0; j < 3; j++) { const v = dtris[b + j]; tri.push(v < p.verts.length ? -1 - p.verts[v] : dvStart + d.vb + (v - p.verts.length)); }
+      }
+      p.det = tri;  // negative: -1 - polygon vertex index; else detail vertex index
+    }
+    polys.push(...tilePolys);
+    vbase += vertCount;
+  }
+  return { nvp, verts: new Float32Array(vx), dverts: new Float32Array(dverts), polys, offMesh, tiles: numTiles };
+}
+
+// ======================================================================
+// Rays against the collision soup: the same test as TriangleMesh.Raycast (two-sided
+// triangles, 4 m buckets over the ground plane).
+// ======================================================================
+
+function buildRayGrid(soup) {
+  const { verts: V, tris: T, nt } = soup, B = 4;
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < V.length; i += 3) { const x = V[i], y = V[i + 1], z = V[i + 2]; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; if (z < minZ) minZ = z; if (z > maxZ) maxZ = z; }
+  const nx = Math.max(1, Math.ceil((maxX - minX) / B)), ny = Math.max(1, Math.ceil((maxY - minY) / B));
+  const bx = x => Math.min(nx - 1, Math.max(0, Math.floor((x - minX) / B))), by = y => Math.min(ny - 1, Math.max(0, Math.floor((y - minY) / B)));
+  const start = new Int32Array(nx * ny + 1);
+  const box = t => { const a = T[3 * t] * 3, b = T[3 * t + 1] * 3, c = T[3 * t + 2] * 3; return [bx(Math.min(V[a], V[b], V[c])), by(Math.min(V[a + 1], V[b + 1], V[c + 1])), bx(Math.max(V[a], V[b], V[c])), by(Math.max(V[a + 1], V[b + 1], V[c + 1]))]; };
+  for (let t = 0; t < nt; t++) { const [x0, y0, x1, y1] = box(t); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) start[y * nx + x + 1]++; }
+  for (let i = 0; i < nx * ny; i++) start[i + 1] += start[i];
+  const fill = start.slice(0, nx * ny), items = new Int32Array(start[nx * ny]);
+  for (let t = 0; t < nt; t++) { const [x0, y0, x1, y1] = box(t); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) items[fill[y * nx + x]++] = t; }
+  return { V, T, B, minX, minY, minZ, maxX, maxY, maxZ, nx, ny, start, items, bx, by };
+}
+
+function hitTri(G, t, ox, oy, oz, dx, dy, dz) {
+  const V = G.V, a = G.T[3 * t] * 3, b = G.T[3 * t + 1] * 3, c = G.T[3 * t + 2] * 3;
+  const e1x = V[b] - V[a], e1y = V[b + 1] - V[a + 1], e1z = V[b + 2] - V[a + 2];
+  const e2x = V[c] - V[a], e2y = V[c + 1] - V[a + 1], e2z = V[c + 2] - V[a + 2];
+  const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  if (det > -1e-9 && det < 1e-9) return -1;
+  const inv = 1 / det, sx = ox - V[a], sy = oy - V[a + 1], sz = oz - V[a + 2];
+  const u = (sx * px + sy * py + sz * pz) * inv; if (u < 0 || u > 1) return -1;
+  const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+  const v = (dx * qx + dy * qy + dz * qz) * inv; if (v < 0 || u + v > 1) return -1;
+  return (e2x * qx + e2y * qy + e2z * qz) * inv;
+}
+
+/** Distance along a unit ray to the first collision triangle, or max when none is closer. */
+function raycast(G, ox, oy, oz, dx, dy, dz, max) {
+  let enter = 0, exit = max;
+  const clip = (o, d, lo, hi) => { if (Math.abs(d) < 1e-12) return o >= lo && o <= hi; let t0 = (lo - o) / d, t1 = (hi - o) / d; if (t0 > t1) [t0, t1] = [t1, t0]; enter = Math.max(enter, t0); exit = Math.min(exit, t1); return enter <= exit; };
+  if (!clip(ox, dx, G.minX, G.maxX) || !clip(oy, dy, G.minY, G.maxY)) return max;
+  let cx = G.bx(ox + dx * enter), cy = G.by(oy + dy * enter);
+  const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+  const ddx = dx !== 0 ? G.B / Math.abs(dx) : Infinity, ddy = dy !== 0 ? G.B / Math.abs(dy) : Infinity;
+  let nxt = dx > 0 ? (G.minX + (cx + 1) * G.B - ox) / dx : dx < 0 ? (G.minX + cx * G.B - ox) / dx : Infinity;
+  let nyt = dy > 0 ? (G.minY + (cy + 1) * G.B - oy) / dy : dy < 0 ? (G.minY + cy * G.B - oy) / dy : Infinity;
+  let best = max;
+  for (;;) {
+    const k = cy * G.nx + cx;
+    for (let i = G.start[k]; i < G.start[k + 1]; i++) { const t = hitTri(G, G.items[i], ox, oy, oz, dx, dy, dz); if (t >= 0 && t < best) best = t; }
+    const leave = Math.min(nxt, nyt);
+    if (best <= leave || leave >= exit) break;
+    if (nxt < nyt) { cx += sx; nxt += ddx; if (cx < 0 || cx >= G.nx) break; }
+    else { cy += sy; nyt += ddy; if (cy < 0 || cy >= G.ny) break; }
+  }
+  return best;
+}
+
+/** Where the straight line a→b first meets collision: distance from a, or -1 if it is clear. */
+function blockedAt(a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4 || !RG) return -1;
+  const t = raycast(RG, a[0], a[1], a[2], dx / len, dy / len, dz / len, len);
+  return t >= len - 1e-3 ? -1 : t;
+}
+let RG = null;
+
+// ======================================================================
+// Navigation mesh: polygon lookup, A* over polygons, and the funnel, to redraw a bot's route.
+// ======================================================================
+
+let NAV = null;
+function buildNav(nav) {
+  const P = nav.polys, Vt = nav.verts, n = P.length, B = 4;
+  const cx = new Float32Array(n), cy = new Float32Array(n), cz = new Float32Array(n), x0 = new Float32Array(n), y0 = new Float32Array(n), x1 = new Float32Array(n), y1 = new Float32Array(n), z0 = new Float32Array(n), z1 = new Float32Array(n);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const p = P[i]; let sx = 0, sy = 0, sz = 0; x0[i] = y0[i] = z0[i] = Infinity; x1[i] = y1[i] = z1[i] = -Infinity;
+    for (const v of p.verts) { const X = Vt[3 * v], Y = Vt[3 * v + 1], Z = Vt[3 * v + 2]; sx += X; sy += Y; sz += Z; x0[i] = Math.min(x0[i], X); x1[i] = Math.max(x1[i], X); y0[i] = Math.min(y0[i], Y); y1[i] = Math.max(y1[i], Y); z0[i] = Math.min(z0[i], Z); z1[i] = Math.max(z1[i], Z); }
+    const k = p.verts.length || 1; cx[i] = sx / k; cy[i] = sy / k; cz[i] = sz / k;
+    if (p.type === 0) { minX = Math.min(minX, x0[i]); minY = Math.min(minY, y0[i]); maxX = Math.max(maxX, x1[i]); maxY = Math.max(maxY, y1[i]); }
+  }
+  // A bucket grid over the polygons' footprints.
+  const nx = Math.max(1, Math.ceil((maxX - minX) / B) + 1), ny = Math.max(1, Math.ceil((maxY - minY) / B) + 1), buckets = Array.from({ length: nx * ny }, () => []);
+  const bx = x => Math.min(nx - 1, Math.max(0, Math.floor((x - minX) / B))), by = y => Math.min(ny - 1, Math.max(0, Math.floor((y - minY) / B)));
+  for (let i = 0; i < n; i++) if (P[i].type === 0) for (let y = by(y0[i]); y <= by(y1[i]); y++) for (let x = bx(x0[i]); x <= bx(x1[i]); x++) buckets[y * nx + x].push(i);
+  // Neighbours: inside a tile by index, across tiles by matching border edges, and the drop links.
+  const tileFirst = []; for (let i = 0; i < n; i++) if (P[i].local === 0) tileFirst[P[i].tile] = i;
+  const adj = Array.from({ length: n }, () => []);
+  const border = new Map();
+  const V3 = v => [Vt[3 * v], Vt[3 * v + 1], Vt[3 * v + 2]];
+  for (let i = 0; i < n; i++) {
+    const p = P[i]; if (p.type !== 0) continue;
+    for (let k = 0; k < p.verts.length; k++) {
+      const nei = p.neis[k], a = V3(p.verts[k]), b = V3(p.verts[(k + 1) % p.verts.length]);
+      if (nei === 0) continue;
+      if (!(nei & 0x8000)) { const j = tileFirst[p.tile] + nei - 1; if (P[j] && P[j].type === 0) adj[i].push({ to: j, l: a, r: b }); continue; }
+      // a tile border: the edge lies on x = const or y = const
+      const key = Math.abs(a[0] - b[0]) < 1e-3 ? 'x' + Math.round(a[0] * 100) : Math.abs(a[1] - b[1]) < 1e-3 ? 'y' + Math.round(a[1] * 100) : null;
+      if (!key) continue;
+      let l = border.get(key); if (!l) border.set(key, l = []); l.push({ i, a, b, along: key[0] === 'x' ? 1 : 0 });
+    }
+  }
+  for (const list of border.values()) {
+    for (const e of list) for (const g of list) {
+      if (g.i === e.i || P[g.i].tile === P[e.i].tile) continue;
+      const ax = e.along, ea = Math.min(e.a[ax], e.b[ax]), eb = Math.max(e.a[ax], e.b[ax]), ga = Math.min(g.a[ax], g.b[ax]), gb = Math.max(g.a[ax], g.b[ax]);
+      const lo = Math.max(ea, ga), hi = Math.min(eb, gb); if (hi - lo < 0.01) continue;
+      if (Math.abs((e.a[2] + e.b[2]) / 2 - (g.a[2] + g.b[2]) / 2) > 2) continue;
+      const span = e.b[ax] - e.a[ax], t0 = (lo - e.a[ax]) / span, t1 = (hi - e.a[ax]) / span, ta = Math.min(t0, t1), tb = Math.max(t0, t1);
+      const lerp = t => [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, e.a[2] + (e.b[2] - e.a[2]) * t];
+      adj[e.i].push({ to: g.i, l: lerp(ta), r: lerp(tb) });
+    }
+  }
+  NAV = { P, Vt, D: nav.dverts, n, cx, cy, cz, x0, y0, x1, y1, z0, z1, buckets, bx, by, nx, adj, nav };
+  for (const c of nav.offMesh) {
+    const s = findPoly(c.a, Math.max(c.rad, 0.5), 2, 2), e = findPoly(c.b, Math.max(c.rad, 0.5), 2, 2);
+    c.from = s ? s.poly : -1; c.to = e ? e.poly : -1;
+    if (s && e) { adj[s.poly].push({ to: e.poly, link: [c.a, c.b] }); if (c.flags & 1) adj[e.poly].push({ to: s.poly, link: [c.b, c.a] }); }
+  }
+  NAV.stamp = new Uint32Array(n); NAV.gen = 0; NAV.g = new Float64Array(n); NAV.parent = new Int32Array(n); NAV.via = new Array(n); NAV.pos = new Array(n); NAV.closed = new Uint32Array(n);
+}
+
+const inUse = i => (NAV.P[i].flags & 1) !== 0;
+
+/** The floor height of polygon i at (x, y), from its detail triangles; NaN when (x, y) is outside it. */
+function polyHeight(i, x, y) {
+  const p = NAV.P[i], T = p.det; if (!T) return NaN;
+  const pt = k => k < 0 ? [NAV.Vt[3 * (-1 - k)], NAV.Vt[3 * (-1 - k) + 1], NAV.Vt[3 * (-1 - k) + 2]] : [NAV.D[3 * k], NAV.D[3 * k + 1], NAV.D[3 * k + 2]];
+  for (let j = 0; j < T.length; j += 3) {
+    const a = pt(T[j]), b = pt(T[j + 1]), c = pt(T[j + 2]);
+    const v0x = c[0] - a[0], v0y = c[1] - a[1], v1x = b[0] - a[0], v1y = b[1] - a[1], v2x = x - a[0], v2y = y - a[1];
+    const den = v0x * v1y - v1x * v0y; if (Math.abs(den) < 1e-12) continue;
+    const u = (v2x * v1y - v1x * v2y) / den, v = (v0x * v2y - v2x * v0y) / den;
+    if (u >= -1e-4 && v >= -1e-4 && u + v <= 1 + 1e-4) return a[2] + u * (c[2] - a[2]) + v * (b[2] - a[2]);
+  }
+  return NaN;
+}
+
+/** The walkable polygon nearest a point: inside it within [z - below, z + above], else the nearest centre within `across`. */
+function findPoly(p, across, below, above) {
+  if (!NAV) return null;
+  const [x, y, z] = p; let best = null, bestScore = Infinity;
+  for (let gy = NAV.by(y - across); gy <= NAV.by(y + across); gy++) for (let gx = NAV.bx(x - across); gx <= NAV.bx(x + across); gx++) {
+    for (const i of NAV.buckets[gy * NAV.nx + gx]) {
+      if (x < NAV.x0[i] - across || x > NAV.x1[i] + across || y < NAV.y0[i] - across || y > NAV.y1[i] + across) continue;
+      if (NAV.z1[i] < z - below - 1 || NAV.z0[i] > z + above + 1) continue;
+      let h = polyHeight(i, x, y), d2 = 0;
+      if (isNaN(h)) { const dx = Math.max(NAV.x0[i] - x, 0, x - NAV.x1[i]), dy = Math.max(NAV.y0[i] - y, 0, y - NAV.y1[i]); d2 = Math.hypot(dx, dy); if (d2 > across) continue; h = NAV.cz[i]; d2 += 0.5; }
+      if (h < z - below || h > z + above) continue;
+      const score = d2 * 4 + Math.abs(h - z) + (inUse(i) ? 0 : 0.25);
+      if (score < bestScore) { bestScore = score; best = { poly: i, z: h, inside: d2 === 0 }; }
+    }
+  }
+  return best;
+}
+
+/** A route over the nav mesh as corners [[x, y, z], ...], or null. Detour's way: A* over polygons, then the funnel. */
+function findPath(from, to) {
+  const s = findPoly(from, 1, 1.5, 2), e = findPoly(to, 2, 3, 1.5);
+  if (!s || !e) return null;
+  const gen = ++NAV.gen, heap = [], push = (k, f) => { heap.push([f, k]); let i = heap.length - 1; while (i > 0) { const pa = (i - 1) >> 1; if (heap[pa][0] <= heap[i][0]) break; [heap[pa], heap[i]] = [heap[i], heap[pa]]; i = pa; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  const start = [from[0], from[1], s.z], end = [to[0], to[1], e.z], H = (a) => Math.hypot(a[0] - end[0], a[1] - end[1], a[2] - end[2]);
+  NAV.stamp[s.poly] = gen; NAV.g[s.poly] = 0; NAV.parent[s.poly] = -1; NAV.via[s.poly] = null; NAV.pos[s.poly] = start; push(s.poly, H(start));
+  let found = false, expanded = 0;
+  while (heap.length && expanded < 12000) {
+    const [, k] = pop(); if (NAV.closed[k] === gen) continue; NAV.closed[k] = gen; expanded++;
+    if (k === e.poly) { found = true; break; }
+    for (const ed of NAV.adj[k]) {
+      const j = ed.to; if (!inUse(j) || NAV.closed[j] === gen) continue;
+      const mid = ed.link ? ed.link[1] : [(ed.l[0] + ed.r[0]) / 2, (ed.l[1] + ed.r[1]) / 2, (ed.l[2] + ed.r[2]) / 2];
+      const pk = NAV.pos[k], g = NAV.g[k] + Math.hypot(mid[0] - pk[0], mid[1] - pk[1], mid[2] - pk[2]);
+      if (NAV.stamp[j] === gen && NAV.g[j] <= g) continue;
+      NAV.stamp[j] = gen; NAV.g[j] = g; NAV.parent[j] = k; NAV.via[j] = ed; NAV.pos[j] = mid; push(j, g + H(mid));
+    }
+  }
+  if (!found) return null;
+  const steps = []; for (let k = e.poly; NAV.parent[k] >= 0 || k === s.poly; k = NAV.parent[k]) { steps.push(NAV.via[k]); if (k === s.poly) break; }
+  steps.reverse();
+  // Funnel each stretch between drop links.
+  const corners = []; let portals = [[start, start]];
+  const run = (stopAt) => { portals.push([stopAt, stopAt]); for (const c of funnel(portals)) corners.push(c); };
+  for (const st of steps) {
+    if (!st) continue;
+    if (st.link) { run(st.link[0]); corners.push(st.link[1]); portals = [[st.link[1], st.link[1]]]; }
+    else portals.push([st.l, st.r]);
+  }
+  run(end);
+  // drop repeats
+  const out = []; for (const c of corners) { const l = out[out.length - 1]; if (!l || Math.hypot(l[0] - c[0], l[1] - c[1], l[2] - c[2]) > 0.05) out.push(c); }
+  return out.slice(1);   // the corners after the start, as NavMap.FindPath gives them
+}
+
+/** The simple stupid funnel over portals [left, right] (Detour's orientation: dtTriArea2D on the ground plane). */
+function funnel(portals) {
+  const area = (a, b, c) => (c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1]);
+  const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-4;
+  const out = [];
+  let apex = portals[0][0], left = portals[0][0], right = portals[0][1], ai = 0, li = 0, ri = 0;
+  out.push(apex);
+  for (let i = 1; i < portals.length && out.length < 500; i++) {
+    const l = portals[i][0], r = portals[i][1];
+    if (area(apex, right, r) <= 0) {
+      if (same(apex, right) || area(apex, left, r) > 0) { right = r; ri = i; }
+      else { out.push(left); apex = left; ai = li; left = right = apex; li = ri = ai; i = ai; continue; }
+    }
+    if (area(apex, left, l) >= 0) {
+      if (same(apex, left) || area(apex, right, l) < 0) { left = l; li = i; }
+      else { out.push(right); apex = right; ai = ri; left = right = apex; li = ri = ai; i = ai; continue; }
+    }
+  }
+  out.push(portals[portals.length - 1][0]);
+  return out;
+}
+
+// ======================================================================
+// Shots: every recorded shot, with its target and whether the sight lines cross collision.
+// ======================================================================
+
+let SHOTS = [], SPOTS = [];
+
+/** Share of 35 lines from an eye to a body (an upright cylinder 0.76 m across, 0.1 to 1.78 m up) that are clear of collision. */
+function exposure(from, T, f) {
+  const cx = T.x[f], cy = T.y[f], z = T.z[f], dx = cx - from[0], dy = cy - from[1], L = Math.hypot(dx, dy) || 1, px = -dy / L, py = dx / L;
+  let n = 0, clear = 0;
+  for (const side of [-0.38, -0.2, 0, 0.2, 0.38]) for (const h of [0.1, 0.4, 0.7, 1.0, 1.3, 1.6, 1.78]) { n++; if (blockedAt(from, [cx + px * side, cy + py * side, z + h]) < 0) clear++; }
+  return clear / n;
+}
+
+/** Seconds since the shooter last had the target's chest or head in sight (the brain's test), up to 4 s back; Infinity beyond. */
+function lastInSight(e, T, f) {
+  for (let g = f - 1; g >= 0 && R.t[f] - R.t[g] <= 4; g--) {
+    if (!e.seen[g] || !T.seen[g]) continue;
+    const eye = [e.x[g], e.y[g], e.z[g] + EYE];
+    if (blockedAt(eye, [T.x[g], T.y[g], T.z[g] + CHEST]) < 0 || blockedAt(eye, [T.x[g], T.y[g], T.z[g] + HEAD]) < 0) return R.t[f] - R.t[g];
+  }
+  return Infinity;
+}
+
+function analyseShots() {
+  SHOTS = []; SPOTS = [];
+  if (!R) return;
+  const damage = new Map();
+  for (const ev of R.events) if (ev.kind === EV_DAMAGE) ev.used = false;
+  for (const ev of R.events) if (ev.kind === EV_DAMAGE && ev.b) { let l = damage.get(ev.b); if (!l) damage.set(ev.b, l = []); l.push(ev); }
+  for (const ev of R.events) {
+    if (ev.kind !== EV_SHOT) continue;
+    const shooter = R.byId.get(ev.a); if (!shooter) continue;
+    const f = ev.f, s = { t: ev.t, f, tick: ev.tick, shooter, from: [ev.x, ev.y, ev.z], target: null, hit: false, state: null, status: 'none' };
+    const hits = damage.get(ev.a);
+    // A shot's damage is in the same tick (Kennicott 2026-11-23: 1,325 of 1,352 hits; one a tick later; the rest had no shot: blasts).
+    if (hits) for (const d of hits) { if (d.used || d.tick < ev.tick) continue; if (d.tick > ev.tick + 1) break; d.used = true; s.target = R.byId.get(d.a) || null; s.hit = true; break; }
+    if (shooter.bot) {
+      const d = details(f).get(shooter.id);
+      if (d && !s.target && d.target) s.target = R.byId.get(d.target) || null;
+      if (d && s.target) { const tr = d.tracks.find(k => k.entity === s.target.id); s.state = tr ? R.header.track_states[tr.state] : 'none'; }
+    }
+    const T = s.target;
+    if (T && T.seen[f]) {
+      const tz = T.z[f];
+      s.to = [T.x[f], T.y[f], tz + CHEST]; s.head = [T.x[f], T.y[f], tz + HEAD];
+      s.dist = Math.hypot(s.to[0] - s.from[0], s.to[1] - s.from[1], s.to[2] - s.from[2]);
+      if (RG) {
+        s.chestAt = blockedAt(s.from, s.to); s.headAt = blockedAt(s.from, s.head);
+        if (s.chestAt < 0 && s.headAt < 0) s.status = 'clear';
+        else {
+          // A blocked chest or head line: how much of the body was in the open, and how long since the brain's own test (chest or head line clear) last passed.
+          s.exposed = exposure(s.from, T, f);
+          s.status = s.exposed > 0 ? 'amber' : 'red';
+          const k = s.chestAt >= 0 ? s.chestAt : s.headAt, to = s.chestAt >= 0 ? s.to : s.head;
+          s.wall = s.from.map((v, i) => v + (to[i] - v) * k / Math.hypot(to[0] - s.from[0], to[1] - s.from[1], to[2] - s.from[2]));
+          s.inSightAgo = lastInSight(shooter, T, f);
+        }
+      }
+    } else {
+      // No target: the aim ray along the shooter's facing, to its first wall.
+      const yaw = shooter.yaw[f], pitch = shooter.pitch[f], dir = [Math.cos(yaw) * Math.cos(pitch), Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch)];
+      const k = RG ? raycast(RG, s.from[0], s.from[1], s.from[2], dir[0], dir[1], dir[2], 120) : 60;
+      s.to = s.from.map((v, i) => v + dir[i] * k);
+    }
+    SHOTS.push(s);
+  }
+  // Red lines grouped by where they meet collision.
+  const spots = new Map();
+  for (const s of SHOTS) if (s.status === 'red') {
+    const key = Math.floor(s.wall[0] / 5) + ':' + Math.floor(s.wall[1] / 5);
+    let g = spots.get(key); if (!g) spots.set(key, g = { x: Math.floor(s.wall[0] / 5) * 5 + 2.5, y: Math.floor(s.wall[1] / 5) * 5 + 2.5, zs: [], shots: [], shooters: new Set() });
+    g.zs.push(s.wall[2]); g.shots.push(s); g.shooters.add(s.shooter);
+  }
+  SPOTS = [...spots.values()].sort((a, b) => b.shots.length - a.shots.length);
+  for (const p of R.players) p.red = 0;
+  for (const s of SHOTS) if (s.status === 'red' && s.shooter.kind === 0) s.shooter.red = (s.shooter.red || 0) + 1;
+}
+
+function measureOffMesh() {
+  for (const e of R.players) {
+    e.offMesh = null; if (!NAV) continue;
+    let alive = 0, off = 0; const step = Math.max(1, Math.round(1 / R.step));   // once a second
+    for (let f = 0; f < R.F; f += step) { if (!aliveAt(e, f)) continue; alive++; if (!findPoly([e.x[f], e.y[f], e.z[f]], 0.6, 1.5, 1.5)) off++; }
+    e.offMesh = alive ? off / alive : null;
+  }
+}
+
+// ======================================================================
+// The scene
+// ======================================================================
+
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+const canvas = $('gl'), labels = $('labels'), lx = labels.getContext('2d');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0e1116');
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 4000);
+camera.position.set(0, -80, 80);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.dampingFactor = 0.15; controls.screenSpacePanning = false; controls.maxPolarAngle = Math.PI * 0.98;
+scene.add(new THREE.HemisphereLight(0xdfe7f2, 0x2b2f36, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(0.45, 0.3, 1); scene.add(sun);
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e6);
+const clip = [cutPlane];
+
+const groups = { level: new THREE.Group(), nav: new THREE.Group(), points: new THREE.Group(), obj: new THREE.Group(), players: new THREE.Group(), fx: new THREE.Group(), paths: new THREE.Group(), shots: new THREE.Group() };
+for (const g of Object.values(groups)) scene.add(g);
+let levelMat = null, levelMesh = null;
+
+function clearGroup(g) { for (const c of [...g.children]) { g.remove(c); c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !o.material.shared) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose()); }); } }
+
+function buildLevel() {
+  clearGroup(groups.level); clearGroup(groups.nav); clearGroup(groups.points); levelMesh = null;
+  if (!M || !M.soup) return;
+  const { verts: V, tris: T, nt } = M.soup;
+  const pos = new Float32Array(nt * 9), col = new Float32Array(nt * 9), c = new THREE.Color();
+  const zLo = RG.minZ, zHi = RG.maxZ;
+  for (let t = 0; t < nt; t++) {
+    const a = T[3 * t] * 3, b = T[3 * t + 1] * 3, d = T[3 * t + 2] * 3;
+    const e1 = [V[b] - V[a], V[b + 1] - V[a + 1], V[b + 2] - V[a + 2]], e2 = [V[d] - V[a], V[d + 1] - V[a + 1], V[d + 2] - V[a + 2]];
+    const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0], nl = Math.hypot(nx, ny, nz) || 1, up = Math.abs(nz / nl);
+    const h = Math.max(0, Math.min(1, ((V[a + 2] + V[b + 2] + V[d + 2]) / 3 - zLo) / Math.max(1, zHi - zLo)));
+    if (up > 0.7) c.setRGB(0.36 + 0.18 * h, 0.42 + 0.16 * h, 0.36 + 0.12 * h, THREE.SRGBColorSpace);        // floors: grey-green, lighter higher up
+    else if (up > 0.3) c.setRGB(0.55, 0.52, 0.42, THREE.SRGBColorSpace);                                    // slopes
+    else c.setRGB(0.70, 0.64, 0.55, THREE.SRGBColorSpace);                                                  // walls
+    for (let k = 0; k < 3; k++) { const v = [a, b, d][k]; pos.set([V[v], V[v + 1], V[v + 2]], t * 9 + k * 3); col.set([c.r, c.g, c.b], t * 9 + k * 3); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.computeVertexNormals(); geo.computeBoundingSphere();
+  levelMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clip });
+  levelMesh = new THREE.Mesh(geo, levelMat); groups.level.add(levelMesh);
+  // edges of the walls, faintly, so corners read
+  const ln = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 35), new THREE.LineBasicMaterial({ color: 0x1b1f26, transparent: true, opacity: 0.35, clippingPlanes: clip }));
+  groups.level.add(ln);
+  if (M.nav) buildNavGeometry();
+  buildPoints();
+  $('cutAt').min = Math.floor(zLo); $('cutAt').max = Math.ceil(zHi + 1); $('cutAt').value = Math.ceil(zHi + 1);
+  applyLook();
+}
+
+function buildNavGeometry() {
+  const pos = [], col = [], P = NAV.P, Vt = NAV.Vt, D = NAV.D;
+  const on = new THREE.Color('#14b8a6'), off = new THREE.Color('#7f1d1d');
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i]; if (p.type !== 0 || !p.det) continue;
+    const c = inUse(i) ? on : off;
+    for (const k of p.det) { if (k < 0) pos.push(Vt[3 * (-1 - k)], Vt[3 * (-1 - k) + 1], Vt[3 * (-1 - k) + 2] + 0.06); else pos.push(D[3 * k], D[3 * k + 1], D[3 * k + 2] + 0.06); col.push(c.r, c.g, c.b); }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: clip });
+  groups.nav.add(new THREE.Mesh(geo, mat));
+  // polygon outlines
+  const lp = [];
+  for (const p of P) { if (p.type !== 0) continue; for (let k = 0; k < p.verts.length; k++) { const a = p.verts[k], b = p.verts[(k + 1) % p.verts.length]; lp.push(Vt[3 * a], Vt[3 * a + 1], Vt[3 * a + 2] + 0.08, Vt[3 * b], Vt[3 * b + 1], Vt[3 * b + 2] + 0.08); } }
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+  groups.nav.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.18, clippingPlanes: clip })));
+  // drop links
+  const dp = []; for (const c of NAV.nav.offMesh) dp.push(...c.a, ...c.b);
+  const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.Float32BufferAttribute(dp, 3));
+  groups.nav.add(new THREE.LineSegments(dg, new THREE.LineBasicMaterial({ color: 0xfb923c, clippingPlanes: clip })));
+}
+
+function buildPoints() {
+  if (!M) return;
+  const shapes = { Spawn: new THREE.BoxGeometry(0.7, 0.7, 0.7), Vantage: new THREE.ConeGeometry(0.45, 0.9, 3), other: new THREE.OctahedronGeometry(0.4) };
+  shapes.Vantage.rotateX(Math.PI / 2);
+  for (const p of M.points) {
+    const z = isNaN(p.z) ? groundZ(p.x, p.y, R ? R.map.ground_low : 0) : p.z;
+    const colour = p.kind === 'Spawn' ? TEAM[p.team % TEAM.length] : p.kind === 'Vantage' ? GOAL.Camp : '#9aa4b2';
+    const m = new THREE.Mesh(shapes[p.kind] || shapes.other, new THREE.MeshBasicMaterial({ color: colour, wireframe: p.kind !== 'Spawn' }));
+    m.position.set(p.x, p.y, z + 0.5); groups.points.add(m);
+  }
+}
+
+/** The collision floor under a point (a ray straight down from 2 m above), or fallback. */
+function groundZ(x, y, fallback, from = 400) {
+  if (!RG) return fallback;
+  const top = Math.min(from, RG.maxZ + 1), k = raycast(RG, x, y, top, 0, 0, -1, top - RG.minZ + 1);
+  return k < top - RG.minZ + 1 ? top - k : fallback;
+}
+
+// ---------- players ----------
+
+const playerGeo = new THREE.CapsuleGeometry(BODY_R, BODY_H - 2 * BODY_R, 4, 12); playerGeo.rotateX(Math.PI / 2); playerGeo.translate(0, 0, BODY_H / 2);
+const noseGeo = new THREE.ConeGeometry(0.13, 0.5, 8); noseGeo.rotateZ(-Math.PI / 2);   // points along +x
+const ringGeo = new THREE.RingGeometry(0.6, 0.75, 32);
+const dropGeo = new THREE.SphereGeometry(0.18, 10, 8);
+const teamMats = TEAM.map(c => new THREE.MeshLambertMaterial({ color: c })); teamMats.forEach(m => m.shared = true);
+const deadMat = new THREE.MeshLambertMaterial({ color: 0x555b66, transparent: true, opacity: 0.55 }); deadMat.shared = true;
+const pickables = [];
+
+function playerObject(e) {
+  if (e.obj) return e.obj;
+  const g = new THREE.Group();
+  if (e.kind === 0) {
+    const body = new THREE.Mesh(playerGeo, teamMats[e.team % TEAM.length]); body.userData.ent = e; g.add(body); pickables.push(body);
+    const head = new THREE.Group(); head.position.z = EYE; g.add(head);
+    const nose = new THREE.Mesh(noseGeo, new THREE.MeshBasicMaterial({ color: 0xffffff })); nose.position.x = 0.55; head.add(nose);
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })); ring.position.z = 0.05; g.add(ring);
+    const goal = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: 0x888888 })); goal.position.z = BODY_H + 0.3; g.add(goal);
+    e.parts = { body, head, nose, ring, goal };
+  } else {
+    const m = new THREE.Mesh(dropGeo, new THREE.MeshBasicMaterial({ color: e.kind === 4 ? 0xf5f5f4 : new THREE.Color(TEAM[e.team % TEAM.length]) })); g.add(m);
+  }
+  groups.players.add(g); e.obj = g; return g;
+}
+
+// ---------- dynamic lines (shots, paths, trails, gear) ----------
+
+class Lines {
+  constructor(max, opts = {}) {
+    this.max = max; this.pos = new Float32Array(max * 6); this.col = new Float32Array(max * 6); this.n = 0;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
+    this.obj = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: opts.opacity ?? 1, depthTest: opts.depthTest ?? true }));
+    this.obj.frustumCulled = false; this.c = new THREE.Color();
+  }
+  begin() { this.n = 0; }
+  add(a, b, colour, fade = 1) {
+    if (this.n >= this.max) return; this.c.set(colour); const k = this.n * 6;
+    this.pos.set(a, k); this.pos.set(b, k + 3);
+    for (let i = 0; i < 2; i++) { this.col[k + 3 * i] = this.c.r * fade; this.col[k + 3 * i + 1] = this.c.g * fade; this.col[k + 3 * i + 2] = this.c.b * fade; }
+    this.n++;
+  }
+  poly(points, colour, fade) { for (let i = 1; i < points.length; i++) this.add(points[i - 1], points[i], colour, fade); }
+  end() { const g = this.obj.geometry; g.setDrawRange(0, this.n * 2); g.attributes.position.needsUpdate = g.attributes.color.needsUpdate = true; }
+}
+const shotLines = new Lines(20000), pathLines = new Lines(8000), fxLines = new Lines(6000), xrayShotLines = new Lines(4000, { depthTest: false, opacity: 0.35 });
+groups.shots.add(shotLines.obj, xrayShotLines.obj); groups.paths.add(pathLines.obj); groups.fx.add(fxLines.obj);
+
+// markers where red lines meet collision, and other small points
+function makePoints(max, colour, size) {
+  const g = new THREE.BufferGeometry(), pos = new Float32Array(max * 3); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ color: colour, size, sizeAttenuation: false, depthTest: false })); p.frustumCulled = false;
+  return { obj: p, pos, n: 0, max, begin() { this.n = 0; }, add(v) { if (this.n < this.max) this.pos.set(v, 3 * this.n++); }, end() { g.setDrawRange(0, this.n); g.attributes.position.needsUpdate = true; } };
+}
+const wallDots = makePoints(4000, 0xff3b3b, 7), cornerDots = makePoints(3000, 0xffffff, 5), steerDots = makePoints(200, 0xfacc15, 9);
+groups.shots.add(wallDots.obj); groups.paths.add(cornerDots.obj, steerDots.obj);
+
+// spheres for blasts and clouds, pooled
+const fxPool = [], sphereGeo = new THREE.SphereGeometry(1, 20, 14);
+function fxSphere(i, at, r, colour, opacity) {
+  let m = fxPool[i];
+  if (!m) { m = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })); fxPool[i] = m; groups.fx.add(m); }
+  m.visible = true; m.position.set(at[0], at[1], at[2]); m.scale.setScalar(Math.max(0.05, r)); m.material.color.set(colour); m.material.opacity = opacity;
+}
+
+// objectives
+function buildObjectives() {
+  clearGroup(groups.obj);
+  if (!R) return;
+  for (const ob of R.objectives) {
+    const g = new THREE.Group(); g.position.set(ob.x, ob.y, ob.z || 0);
+    const r = Math.max(1, ob.radius || 3);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.08, 6, 48), new THREE.MeshBasicMaterial({ color: 0x14b8a6 })); ring.position.z = 0.1; g.add(ring);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 30, 8), new THREE.MeshBasicMaterial({ color: 0x14b8a6, transparent: true, opacity: 0.35 })); beam.rotation.x = Math.PI / 2; beam.position.z = 15; g.add(beam);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.45), new THREE.MeshBasicMaterial({ color: 0x14b8a6 })); g.add(core);
+    ob.obj = g; ob.parts = [ring, beam, core]; groups.obj.add(g);
+  }
+}
+
+// ======================================================================
+// Per frame
+// ======================================================================
+
+const pathCache = new Map();
+function routeFor(e, f, d, p) {
+  if (!NAV || !d || isNaN(d.dest[0])) return null;
+  const key = e.id, c = pathCache.get(key), destKey = d.dest[0].toFixed(1) + ',' + d.dest[1].toFixed(1);
+  // Re-plan twice a second while playing (a failed search, which costs most, every 2 s), and whenever the bot moves 3 m or changes destination.
+  if (c && c.dest === destKey && Math.abs(c.t - R.t[f]) < (c.route ? (playing ? 0.5 : 0.001) : 2) && Math.hypot(c.x - p.x, c.y - p.y) < 3) return c.route;
+  const route = findPath([p.x, p.y, p.z], [d.dest[0], d.dest[1], destHeight(e, d, p)]);
+  pathCache.set(key, { dest: destKey, t: R.t[f], x: p.x, y: p.y, route });
+  return route;
+}
+/** The recording keeps a destination's x, y only. Its height: an objective, map point or player standing there, else the bot's own floor. */
+function destHeight(e, d, p) {
+  const [x, y] = d.dest, near = (a, b, r) => Math.hypot(a - x, b - y) < r;
+  const target = d.target ? R.byId.get(d.target) : null, f = frameAtTime(cur);
+  if (target && target.seen[f] && near(target.x[f], target.y[f], 3)) return target.z[f];
+  for (const ob of R.objectives) if (near(ob.x, ob.y, Math.max(3, ob.radius || 0))) return ob.z;
+  if (M) for (const q of M.points) if (!isNaN(q.z) && near(q.x, q.y, 1.5)) return q.z;
+  for (const c of R.camps) if (near(c.x, c.y, 1) && c.z !== undefined) return c.z;
+  return p.z;
+}
+
+function updateScene(f, a) {
+  const det = details(f);
+  // players
+  for (const e of R.ents) {
+    const p = at(e, f, a), g = playerObject(e);
+    if (!p) { g.visible = false; continue; }
+    g.visible = true; g.position.set(p.x, p.y, p.z);
+    // One-bot review: hide everyone but the picked player (3D keeps the level,
+    // objectives and the camera where the user left them).
+    if (opts.solo && sel && e !== sel) { g.visible = false; continue; }
+    if (e.kind !== 0) continue;
+    const P = e.parts;
+    g.rotation.set(0, 0, 0);
+    if (!p.alive) { P.body.material = deadMat; g.rotation.set(0, Math.PI / 2, p.yaw, 'ZYX'); g.position.z = p.z + BODY_R; P.body.position.set(0, 0, 0); P.head.visible = false; P.goal.visible = false; }
+    else {
+      P.body.material = teamMats[e.team % TEAM.length]; P.body.position.set(0, 0, 0); P.head.visible = true;
+      P.head.rotation.set(0, -p.pitch, p.yaw, 'ZYX');
+      const d = e.bot ? det.get(e.id) : null;
+      P.goal.visible = !!d; if (d) P.goal.material.color.set(GOAL[R.header.goals[d.goal]] || '#888');
+    }
+    P.ring.visible = e === sel || e.human;
+    P.ring.material.color.set(e === sel ? '#ffffff' : '#c7d2fe'); P.ring.scale.setScalar(e === sel ? 1.25 : 1);
+  }
+  // objectives
+  for (const ob of R.objectives) {
+    if (!ob.obj) continue; ob.obj.visible = opts.obj;
+    let now = ob.track[0]; for (const s of ob.track) { if (s.t <= cur) now = s; else break; }
+    ob.now = now; const owned = now.owner != null && now.owner !== 255;
+    for (const m of ob.parts) m.material.color.set(owned ? TEAM[now.owner % TEAM.length] : '#14b8a6');
+  }
+  // shots
+  shotLines.begin(); xrayShotLines.begin(); wallDots.begin();
+  if (opts.shots) {
+    const win = +$('shotWindow').value;
+    for (let i = shotIndexAfter(cur - win); i < SHOTS.length && SHOTS[i].t <= cur; i++) {
+      const s = SHOTS[i]; if (opts.redOnly && s.status !== 'red' && s.status !== 'amber') continue;
+      const age = cur - s.t, fade = win > 1 ? Math.max(0.35, 1 - age / Math.min(win, 30)) : Math.max(0.25, 1 - age / win);
+      const colour = s.status === 'red' ? '#ef4444' : s.status === 'amber' ? '#f59e0b' : s.status === 'clear' ? '#fde68a' : '#94a3b8';
+      shotLines.add(s.from, s.to, colour, fade);
+      if (s.status === 'red' || s.status === 'amber') { xrayShotLines.add(s.from, s.to, colour, fade); wallDots.add(s.wall); }
+    }
+  }
+  shotLines.end(); xrayShotLines.end(); wallDots.end();
+  // paths and trails
+  pathLines.begin(); cornerDots.begin(); steerDots.begin();
+  const routeOf = e => {
+    const p = at(e, f, a), d = det.get(e.id); if (!p || !p.alive || !d) return;
+    const colour = GOAL[R.header.goals[d.goal]] || '#ffffff', route = opts.paths !== 'off' ? routeFor(e, f, d, p) : null;
+    const feet = [p.x, p.y, p.z + 0.15];
+    if (route) { pathLines.poly([feet, ...route.map(c => [c[0], c[1], c[2] + 0.15])], colour, e === sel ? 1 : 0.7); for (const c of route) cornerDots.add([c[0], c[1], c[2] + 0.15]); }
+    else if (!isNaN(d.dest[0])) pathLines.add(feet, [d.dest[0], d.dest[1], p.z + 0.15], NAV ? '#ff00ff' : colour, 0.6);   // magenta: the nav mesh has no route there
+    if (!isNaN(d.steer[0])) steerDots.add([d.steer[0], d.steer[1], (route && route[0] ? route[0][2] : p.z) + 0.3]);
+  };
+  if (opts.paths === 'all') for (const e of R.players) { if (e.bot) routeOf(e); }
+  else if (opts.paths === 'selected' && sel && sel.bot) routeOf(sel);
+  if (sel && opts.trail) {
+    const f0 = frameAtTime(cur - 15), colour = TEAM[sel.team % TEAM.length]; let prev = null;
+    for (let i = f0; i <= f; i++) { if (!aliveAt(sel, i)) { prev = null; continue; } const q = [sel.x[i], sel.y[i], sel.z[i] + 0.1]; if (prev && Math.hypot(q[0] - prev[0], q[1] - prev[1]) < 5) pathLines.add(prev, q, colour, 0.35 + 0.65 * (i - f0) / Math.max(1, f - f0)); prev = q; }
+  }
+  if (sel && sel.kind === 0) {
+    // the selected player's aim: from the eye to the first wall along its facing
+    const p = at(sel, f, a);
+    if (p && p.alive && RG) {
+      const eye = [p.x, p.y, p.z + EYE], dir = [Math.cos(p.yaw) * Math.cos(p.pitch), Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch)];
+      const k = raycast(RG, ...eye, ...dir, 150); pathLines.add(eye, eye.map((v, i) => v + dir[i] * k), '#ffffff', 0.55);
+    }
+  }
+  pathLines.end(); cornerDots.end(); steerDots.end();
+  updateGear(f);
+  groups.shots.visible = opts.shots; groups.paths.visible = true; cornerDots.obj.visible = steerDots.obj.visible = opts.paths !== 'off';
+  // the roof cut
+  const mode = $('cutMode').value;
+  if (mode === 'sel' && sel && sel.seen[f]) cutPlane.constant = sel.z[f] + 2.6;
+  else if (mode === 'fixed') cutPlane.constant = +$('cutAt').value;
+  else cutPlane.constant = 1e6;
+  $('cutText').textContent = mode === 'off' ? '' : cutPlane.constant < 1e5 ? 'above ' + cutPlane.constant.toFixed(1) + ' m' : '';
+}
+
+function shotIndexAfter(time) { let lo = 0, hi = SHOTS.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (SHOTS[mid].t < time) lo = mid + 1; else hi = mid; } return lo; }
+
+const GEAR_COLOUR = { blast: '#fb923c', smoke: '#cbd5e1', gas: '#a3e635', blind: '#ffffff', heal: '#4ade80' };
+function gearKind(it) { const fx = (it && it.effects) || []; return fx.includes('smoke') ? 'smoke' : fx.includes('gas') ? 'gas' : fx.includes('blind') ? 'blind' : fx.includes('blast') ? 'blast' : fx.includes('heal') || fx.includes('revive') ? 'heal' : null; }
+function eyeAt(e, time) { if (!e) return null; const f = frameAtTime(time); return e.seen[f] ? [e.x[f], e.y[f], e.z[f] + EYE] : null; }
+
+function updateGear(f) {
+  fxLines.begin(); let k = 0;
+  if (opts.gear) {
+    for (let i = firstEventAfter(cur - 32); i < R.events.length && R.events[i].t <= cur; i++) {
+      const ev = R.events[i], age = cur - ev.t;
+      if (ev.kind === EV_EXPLOSION) {
+        const it = R.itemById.get(ev.c), kind = gearKind(it) || 'blast', p = [ev.x, ev.y, ev.z];
+        if (kind === 'smoke' || kind === 'gas') { const life = (it && it.effect_s) || 20; if (age < life) fxSphere(k++, p, ((it && it.area_m) || 6) * Math.min(1, 0.3 + age / 1.5), GEAR_COLOUR[kind], 0.3 * Math.min(1, (life - age) / (0.2 * life))); }
+        else if (kind === 'blind' && age < 0.9) fxSphere(k++, p, Math.max(1, Math.min(ev.value, 15)) * (0.5 + age), '#ffffff', 0.55 * (1 - age / 0.9));
+        else if (age < 0.9) fxSphere(k++, p, Math.max(1, ev.value) * (0.35 + 0.65 * age / 0.9), GEAR_COLOUR.blast, 0.55 * (1 - age / 0.9));
+      } else if (ev.kind === EV_REVIVE && age < 2) {
+        const a = eyeAt(R.byId.get(ev.a), ev.t), b = eyeAt(R.byId.get(ev.b), ev.t);
+        if (a && b) fxLines.add(b, a, GEAR_COLOUR.heal, 1 - age / 2);
+      }
+    }
+    for (const g of R.uses) {
+      const age = cur - g.t; if (age < 0 || age > 1.6) continue;
+      const it = R.itemById.get(g.item), kind = gearKind(it), u = R.botBySlot.get(g.slot), from = eyeAt(u, g.t);
+      if (!from || !it) continue;
+      const colour = GEAR_COLOUR[kind] || '#e5e7eb', fade = Math.max(0, 1 - age / 1.6);
+      if ((it.use === 'throw' || g.what === 'fire') && g.x !== undefined && g.x !== null) {
+        const to = [g.x, g.y, g.z ?? from[2] - EYE];
+        if (g.what === 'fire') { fxLines.add(from, to, colour, fade); const s = Math.min(1, age / 0.4); fxSphere(k++, from.map((v, i) => v + (to[i] - v) * s), 0.25, '#fef08a', fade); }
+        else {
+          const len = Math.hypot(to[0] - from[0], to[1] - from[1]), lift = Math.max(1.5, len * 0.25), pts = [];
+          for (let i = 0; i <= 16; i++) { const s = i / 16; pts.push([from[0] + (to[0] - from[0]) * s, from[1] + (to[1] - from[1]) * s, from[2] + (to[2] - from[2]) * s + 4 * lift * s * (1 - s)]); }
+          fxLines.poly(pts, colour, fade);
+          const s = Math.min(1, age / 0.9); fxSphere(k++, [from[0] + (to[0] - from[0]) * s, from[1] + (to[1] - from[1]) * s, from[2] + (to[2] - from[2]) * s + 4 * lift * s * (1 - s)], 0.2, colour, 1);
+        }
+      } else if (it.use === 'place' && g.x !== undefined && g.x !== null) fxSphere(k++, [g.x, g.y, (g.z ?? from[2] - EYE) + 0.1], 0.3, GEAR_COLOUR.blast, fade);
+      else if (kind === 'heal') { const on = g.target ? eyeAt(R.byId.get(g.target), g.t) : null; if (on) fxLines.add(from, on, GEAR_COLOUR.heal, fade); else fxSphere(k++, [from[0], from[1], from[2] + 0.6], 0.25, GEAR_COLOUR.heal, fade); }
+    }
+  }
+  for (let i = k; i < fxPool.length; i++) fxPool[i].visible = false;
+  fxLines.end();
+}
+
+// ---------- labels ----------
+
+const v3 = new THREE.Vector3();
+function toScreen(x, y, z) { v3.set(x, y, z).project(camera); if (v3.z > 1 || v3.z < -1) return null; return [(v3.x + 1) / 2 * vw, (1 - v3.y) / 2 * vh]; }
+function drawLabels(f, a) {
+  lx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); lx.clearRect(0, 0, vw, vh);
+  if (!R) return;
+  lx.font = '12px system-ui, sans-serif'; lx.textBaseline = 'bottom'; lx.textAlign = 'center';
+  for (const e of R.players) {
+    if (opts.solo && sel && e !== sel) continue;
+    // From far off a 1.8 m body is under a pixel: mark living players with a dot in their team's colour.
+    const q = at(e, f, a);
+    if ((camMode === 'orbit' || camMode === 'fly') && q && q.alive && camera.position.distanceTo(v3.set(q.x, q.y, q.z)) > 90) { const s = toScreen(q.x, q.y, q.z + 1); if (s) { lx.fillStyle = TEAM[e.team % TEAM.length]; lx.beginPath(); lx.arc(s[0], s[1], e === sel ? 4.5 : 3, 0, 7); lx.fill(); if (e.human || e === sel) { lx.strokeStyle = '#fff'; lx.lineWidth = 1.5; lx.stroke(); lx.lineWidth = 1; } } }
+    if (!(opts.names || e === sel) || (camMode === 'eyes' && e === sel)) continue;
+    const p = at(e, f, a); if (!p) continue;
+    const s = toScreen(p.x, p.y, p.z + BODY_H + 0.55); if (!s) continue;
+    const text = e.name + (p.alive ? '' : ' (dead)');
+    lx.fillStyle = 'rgba(14,17,22,.7)'; const w = lx.measureText(text).width + 8; lx.fillRect(s[0] - w / 2, s[1] - 16, w, 16);
+    lx.fillStyle = e === sel ? '#ffffff' : TEAM[e.team % TEAM.length]; lx.fillText(text, s[0], s[1] - 2);
+  }
+  if (opts.obj) for (const ob of R.objectives) {
+    const s = toScreen(ob.x, ob.y, (ob.z || 0) + 2.2); if (!s) continue;
+    const now = ob.now || ob.track[0], text = 'objective ' + ob.id + (ob.primitive === 'interact' && now.progress < 0.999 ? ' ' + Math.round(now.progress * 100) + '%' : '') + (ob.locked ? ' (locked)' : '');
+    lx.fillStyle = 'rgba(14,17,22,.7)'; const w = lx.measureText(text).width + 8; lx.fillRect(s[0] - w / 2, s[1] - 16, w, 16);
+    lx.fillStyle = '#5eead4'; lx.fillText(text, s[0], s[1] - 2);
+  }
+  // the crosshair, through the eyes
+  if (camMode === 'eyes') { lx.strokeStyle = 'rgba(255,255,255,.7)'; lx.beginPath(); lx.moveTo(vw / 2 - 8, vh / 2); lx.lineTo(vw / 2 + 8, vh / 2); lx.moveTo(vw / 2, vh / 2 - 8); lx.lineTo(vw / 2, vh / 2 + 8); lx.stroke(); }
+}
+
+function drawFeed() {
+  const feed = $('feed'); let html = '';
+  const solo = opts.solo && sel;
+  if (R) for (const ev of R.deaths) {
+    if (ev.t > cur || ev.t < cur - 6) continue;
+    if (solo && ev.a !== sel.id && ev.b !== sel.id) continue;
+    const v = R.byId.get(ev.a), k = R.byId.get(ev.b), who = e => e ? `<span style="color:${TEAM[e.team % TEAM.length]}">${esc(e.name)}</span>` : 'someone';
+    html += `<div>${k && k !== v ? who(k) + ' killed ' + who(v) : who(v) + ' died'}</div>`;
+  }
+  if (feed.innerHTML !== html) feed.innerHTML = html;
+}
+
+// ======================================================================
+// Cameras: orbit, free fly, follow (behind), eyes
+// ======================================================================
+
+let camMode = 'orbit';
+const fly = { yaw: 0, pitch: -0.4, keys: new Set(), speed: 12 };
+function setCam(mode) {
+  if (mode === 'chase' || mode === 'eyes') { if (!sel && R) { const first = R.players.find(e => e.bot) || R.players[0]; if (first) select(first); } }
+  camMode = mode; $('camMode').value = mode;
+  controls.enabled = mode === 'orbit' || mode === 'chase';
+  if (mode === 'fly') { const d = new THREE.Vector3(); camera.getWorldDirection(d); fly.yaw = Math.atan2(d.y, d.x); fly.pitch = Math.asin(Math.max(-1, Math.min(1, d.z))); }
+  if (mode === 'chase' && sel) { const f = frameAtTime(cur), p = at(sel, f, 0); if (p) { controls.target.set(p.x, p.y, p.z + EYE); camera.position.set(p.x - Math.cos(p.yaw) * 7, p.y - Math.sin(p.yaw) * 7, p.z + EYE + 3.5); } }
+  if (mode === 'orbit' && sel && R) { const f = frameAtTime(cur); if (sel.seen[f]) controls.target.set(sel.x[f], sel.y[f], sel.z[f] + 1); }
+  camera.fov = mode === 'eyes' ? 70 : 60; camera.updateProjectionMatrix();
+  hint();
+}
+function hint() {
+  $('hint').textContent = !R ? '' : camMode === 'fly' ? 'drag to look · W A S D move · Q E down/up · shift faster · wheel speed · click a player'
+    : camMode === 'eyes' ? 'through the selected player\'s eyes · N/P next player · 1 orbit'
+    : 'drag to turn · right-drag to pan · wheel to zoom · double-click to aim the camera · click a player · space plays · ← → step · o one bot';
+}
+function updateCamera(dt, f, a) {
+  if (camMode === 'chase' && sel) {
+    const p = at(sel, f, a);
+    if (p) { const tgt = new THREE.Vector3(p.x, p.y, p.z + EYE), d = tgt.clone().sub(controls.target); camera.position.add(d); controls.target.copy(tgt); }
+  }
+  if (camMode === 'eyes' && sel) {
+    const p = at(sel, f, a);
+    if (p) { camera.position.set(p.x, p.y, p.z + EYE); camera.lookAt(p.x + Math.cos(p.yaw) * Math.cos(p.pitch), p.y + Math.sin(p.yaw) * Math.cos(p.pitch), p.z + EYE + Math.sin(p.pitch)); }
+    if (sel.obj) sel.obj.visible = false;
+  }
+  if (camMode === 'fly') {
+    const sp = fly.speed * (fly.keys.has('shift') ? 4 : 1) * dt, fw = [Math.cos(fly.yaw) * Math.cos(fly.pitch), Math.sin(fly.yaw) * Math.cos(fly.pitch), Math.sin(fly.pitch)], rt = [Math.sin(fly.yaw), -Math.cos(fly.yaw), 0];
+    const k = fly.keys, mv = [0, 0, 0];
+    const addv = (v, s) => { mv[0] += v[0] * s; mv[1] += v[1] * s; mv[2] += v[2] * s; };
+    if (k.has('w')) addv(fw, 1); if (k.has('s')) addv(fw, -1); if (k.has('d')) addv(rt, 1); if (k.has('a')) addv(rt, -1); if (k.has('e')) mv[2] += 1; if (k.has('q')) mv[2] -= 1;
+    camera.position.x += mv[0] * sp; camera.position.y += mv[1] * sp; camera.position.z += mv[2] * sp;
+    camera.lookAt(camera.position.x + fw[0], camera.position.y + fw[1], camera.position.z + fw[2]);
+  }
+  if (controls.enabled) controls.update();
+}
+
+// ======================================================================
+// Side panel, timeline, loading
+// ======================================================================
+
+function buildBoard() {
+  const rows = $('rows'); rows.textContent = '';
+  const st = new Map(R.players.map(e => [e, { k: 0, d: 0, s: 0 }]));
+  for (const ev of R.events) {
+    const a = R.byId.get(ev.a), b = R.byId.get(ev.b);
+    if (ev.kind === EV_SHOT && st.has(a)) st.get(a).s++;
+    if (ev.kind === EV_DEATH) { if (st.has(a)) st.get(a).d++; if (st.has(b) && b !== a) st.get(b).k++; }
+  }
+  for (const e of [...R.players].sort((a, b) => a.team - b.team || st.get(b).k - st.get(a).k || a.name.localeCompare(b.name))) {
+    const s = st.get(e), tr = document.createElement('tr'); tr.dataset.id = e.id;
+    tr.innerHTML = `<td title="${esc(e.name)}${e.human ? ' (a person)' : ''}"><span class="dot${e.human ? ' human' : ''}" style="background:${TEAM[e.team % TEAM.length]}"></span>${esc(e.name)}</td><td>${s.k}</td><td>${s.d}</td><td>${s.s || '–'}</td><td>${e.red || '–'}</td><td>${e.offMesh == null ? '–' : Math.round(e.offMesh * 100) + '%'}</td>`;
+    tr.onclick = () => select(e); rows.appendChild(tr);
+  }
+  $('board').hidden = false;
+}
+
+function select(e) {
+  sel = e;
+  for (const tr of $('rows').children) tr.classList.toggle('sel', !!e && +tr.dataset.id === e.id);
+  for (const x of R.ents) if (x.obj) x.obj.visible = true;
+  if (camMode === 'orbit' && e) { const f = frameAtTime(cur); if (e.seen[f]) { const tgt = new THREE.Vector3(e.x[f], e.y[f], e.z[f] + 1), d = tgt.clone().sub(controls.target); controls.target.copy(tgt); camera.position.add(d); } }
+  if (opts.solo) { if (!e || !e.bot) { opts.solo = false; $('soloPick').value = ''; } else $('soloPick').value = String(e.id); }
+  showSelected();
+}
+
+/** One-bot review: only the picked player
+ * stays in the level, the feed keeps its events, and the camera is not moved. */
+function buildSoloPick() {
+  const c = $('soloPick'); c.textContent = '';
+  c.appendChild(new Option('One bot: all', ''));
+  for (const e of [...R.players].filter(e => e.bot).sort((a, b) => a.team - b.team || a.name.localeCompare(b.name)))
+    c.appendChild(new Option(`${e.name} (team ${e.team})`, e.id));
+  c.value = '';
+}
+
+function setSolo(id) {
+  opts.solo = !!id;
+  if (id) {
+    sel = R.byId.get(+id) || null;
+    for (const tr of $('rows').children) tr.classList.toggle('sel', !!sel && +tr.dataset.id === sel.id);
+    showSelected();
+  }
+  $('soloPick').value = id || '';
+  hint();
+}
+
+function showSelected() {
+  const box = $('selected');
+  if (!sel) { box.innerHTML = '<h3>Player</h3><div class="empty">Click a player in the level or in the table.</div>'; return; }
+  box.innerHTML = `<h3>Player</h3><div><span class="dot${sel.human ? ' human' : ''}" style="background:${TEAM[sel.team % TEAM.length]}"></span><span class="name">${esc(sel.name)}</span><span class="tag">${sel.bot ? 'bot' : sel.human ? 'person' : 'unknown'}</span><span class="tag">team ${sel.team}</span></div>
+    <div class="kv"><div><span>Now</span><b id="vState">–</b></div><div><span>Health</span><b id="vHealth">–</b></div><div><span>Feet at</span><b id="vZ">–</b></div><div><span>Facing</span><b id="vYaw">–</b></div>
+    ${sel.bot ? '<div style="grid-column:1 / -1"><span>Doing</span><b id="vGoal">–</b></div><div style="grid-column:span 2"><span>Target</span><b id="vTarget">–</b></div><div style="grid-column:span 2"><span>Route</span><b id="vRoute">–</b></div>' : ''}</div>
+    <div id="vMesh" class="warnline"></div>`;
+}
+
+function drawPanel(f) {
+  if (!sel || !$('vState')) return;
+  const alive = aliveAt(sel, f);
+  $('vState').textContent = !sel.seen[f] ? 'not in the match' : alive ? 'alive' : 'dead'; $('vState').style.color = alive ? '' : 'var(--bad)';
+  $('vHealth').textContent = sel.seen[f] ? Math.round(sel.health[f] / 254 * 100) + '%' : '–';
+  $('vZ').textContent = sel.seen[f] ? sel.z[f].toFixed(1) + ' m' : '–';
+  $('vYaw').textContent = sel.seen[f] ? Math.round(sel.yaw[f] * 180 / Math.PI) + '°, ' + (sel.pitch[f] >= 0 ? '+' : '') + Math.round(sel.pitch[f] * 180 / Math.PI) + '°' : '–';
+  if (sel.bot) {
+    const d = details(f).get(sel.id), goal = d ? R.header.goals[d.goal] : 'None';
+    $('vGoal').textContent = alive ? GOAL_TEXT[goal] || goal : '–'; $('vGoal').style.color = alive ? GOAL[goal] : '';
+    const target = d && d.target ? R.byId.get(d.target) : null, tr = target && d.tracks.find(k => k.entity === target.id);
+    $('vTarget').textContent = alive && target ? target.name + (tr ? ' (' + R.header.track_states[tr.state].toLowerCase() + ')' : '') : '–';
+    const c = pathCache.get(sel.id);
+    $('vRoute').textContent = !alive || !d || isNaN(d.dest[0]) ? '–' : c && c.route ? c.route.length + ' corners, ' + Math.round(c.route.reduce((s, q, i, l) => s + (i ? Math.hypot(q[0] - l[i - 1][0], q[1] - l[i - 1][1]) : 0), 0)) + ' m' : NAV ? 'no route found (magenta)' : 'no nav mesh';
+  }
+  let warn = '';
+  if (alive && NAV && sel.seen[f] && !findPoly([sel.x[f], sel.y[f], sel.z[f]], 0.6, 1.5, 1.5)) warn = 'Standing off the nav mesh here.';
+  $('vMesh').textContent = warn;
+}
+
+function buildShotPanel() {
+  if (!R) return;
+  $('shotsBox').hidden = false;
+  const bots = SHOTS.filter(s => s.shooter.bot), people = SHOTS.filter(s => s.shooter.human);
+  const withT = SHOTS.filter(s => s.status !== 'none'), red = SHOTS.filter(s => s.status === 'red'), amber = SHOTS.filter(s => s.status === 'amber');
+  const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '–';
+  $('shotStats').innerHTML = !RG ? '<div style="grid-column:1/-1"><span>No collision mesh: open the level\'s .bbmap to test the lines.</span></div>' :
+    `<div><b>${SHOTS.length}</b><span>shots (${bots.length} by bots, ${people.length} by people)</span></div>
+     <div><b style="color:#ef4444">${red.length}</b><span>red (whole body hidden), ${pct(red.length, withT.length)} of ${withT.length} with a target</span></div>
+     <div><b style="color:#f59e0b">${amber.length}</b><span>amber (partly in the open)</span></div>
+     <div><b>${red.filter(s => s.shooter.bot).length}</b><span>red by bots · ${red.filter(s => s.inSightAgo <= 0.5).length} within 0.5 s of last sight</span></div>
+     <div><b>${red.filter(s => s.hit).length}</b><span>red that hit</span></div>
+     <div><b>${red.filter(s => s.target && s.target.human).length} / ${SHOTS.filter(s => s.shooter.bot && s.target && s.target.human).length}</b><span>red / all bot shots at a person</span></div>`;
+  fillShotRows();
+  const rows = $('spotRows'); rows.textContent = '';
+  for (const g of SPOTS.slice(0, 40)) {
+    const tr = document.createElement('tr'), zs = g.zs.sort((a, b) => a - b), mid = zs[zs.length >> 1];
+    tr.innerHTML = `<td>${g.x.toFixed(0)}, ${g.y.toFixed(0)}</td><td>${mid.toFixed(1)}</td><td>${g.shots.length}</td><td class="who" title="${esc([...g.shooters].map(e => e.name).join(', '))}">${g.shooters.size}</td>`;
+    tr.onclick = () => jumpTo(g.shots[0]); rows.appendChild(tr);
+  }
+}
+
+let shotRowList = [], shotRowAt = -1;
+function fillShotRows() {
+  const who = $('sfWho').value, kind = $('sfKind').value;
+  shotRowList = SHOTS.filter(s => (who === 'all' || (who === 'bots' ? s.shooter.bot : s.shooter.human))
+    && (kind === 'red' ? s.status === 'red' : kind === 'any' ? s.status === 'red' || s.status === 'amber' : kind === 'hits' ? s.hit && (s.status === 'red' || s.status === 'amber')
+      : kind === 'onperson' ? s.target && s.target.human && (s.status === 'red' || s.status === 'amber') : s.target && s.target.human));
+  const rows = $('shotRows'); rows.textContent = ''; shotRowAt = -1;
+  const frag = document.createDocumentFragment();
+  shotRowList.slice(0, 2000).forEach((s, i) => {
+    const tr = document.createElement('tr'), col = s.status === 'red' ? '#ef4444' : s.status === 'amber' ? '#f59e0b' : '#fde68a';
+    tr.innerHTML = `<td><span class="sw" style="background:${col}"></span>${fmt(s.t)}</td><td class="who">${esc(s.shooter.name)}</td><td class="who">${s.target ? esc(s.target.name) : '–'}</td><td>${s.dist ? s.dist.toFixed(0) : '–'}</td><td>${s.hit ? 'hit' : ''}</td><td>${s.chestAt >= 0 ? s.chestAt.toFixed(1) : s.headAt >= 0 ? '(' + s.headAt.toFixed(1) + ')' : '–'}</td><td>${s.exposed !== undefined ? Math.round(s.exposed * 100) + '%' : '–'}</td><td>${s.inSightAgo === undefined ? '–' : s.inSightAgo === Infinity ? '>4 s' : s.inSightAgo.toFixed(2)}</td><td>${s.state ? s.state.toLowerCase() : s.shooter.bot ? '–' : 'person'}</td>`;
+    tr.onclick = () => { shotRowAt = i; jumpTo(s); markRow(); }; frag.appendChild(tr);
+  });
+  rows.appendChild(frag);
+  if (shotRowList.length > 2000) { const tr = document.createElement('tr'); tr.innerHTML = `<td colspan="9" class="empty">and ${shotRowList.length - 2000} more</td>`; rows.appendChild(tr); }
+}
+function markRow() { [...$('shotRows').children].forEach((tr, i) => tr.classList.toggle('sel', i === shotRowAt)); const tr = $('shotRows').children[shotRowAt]; if (tr) tr.scrollIntoView({ block: 'nearest' }); }
+
+/** Jump to a shot: a moment before it, paused, shooter selected, camera beside the line looking at where it meets the wall. */
+function jumpTo(s) {
+  playing = false; syncButtons(); seek(s.t);
+  select(s.shooter);
+  if (camMode !== 'orbit' && camMode !== 'eyes') setCam('orbit');
+  if (camMode === 'orbit') {
+    const focus = s.wall || s.to, a = s.from, b = s.to, dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+    controls.target.set(focus[0], focus[1], focus[2]);
+    const side = Math.min(25, Math.max(8, (s.dist || 20) * 0.6));
+    camera.position.set(focus[0] - dy / len * side - dx / len * side * 0.4, focus[1] + dx / len * side - dy / len * side * 0.4, focus[2] + side * 0.6);
+  }
+  if ($('shotWindow').value === '0.3') $('shotWindow').value = '2';
+}
+
+function drawTimeline() {
+  const c = $('timeline'), r = devicePixelRatio, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = '#10151c'; g.fillRect(0, 0, w, h);
+  if (!R) return;
+  const X = t => t / R.duration * w;
+  if (sel && sel.bot) {
+    const stepF = Math.max(1, Math.floor(R.F / (w * 2)));
+    for (let f = 0; f < R.F; f += stepF) { if (!aliveAt(sel, f)) continue; g.fillStyle = GOAL[R.header.goals[sel.goal[f]]] || '#555'; g.fillRect(X(R.t[f]), h - 7, Math.max(1, X(R.t[Math.min(R.F - 1, f + stepF)]) - X(R.t[f])), 7); }
+  }
+  for (const ev of R.deaths) {
+    const v = R.byId.get(ev.a), mine = sel && (ev.a === sel.id || ev.b === sel.id);
+    g.fillStyle = sel && ev.b === sel.id && ev.a !== sel.id ? '#4ade80' : sel && ev.a === sel.id ? '#f87171' : v ? TEAM[v.team % TEAM.length] : '#888';
+    g.globalAlpha = mine ? 1 : sel ? 0.35 : 0.7; g.fillRect(X(ev.t) - 1, 12, 2, h - 21);
+  }
+  g.globalAlpha = 1; g.fillStyle = '#ef4444';
+  for (const s of shotRowList) g.fillRect(X(s.t) - 0.5, 1, 1.5, 8);
+  g.fillStyle = '#fff'; g.fillRect(X(cur) - 1, 0, 2, h);
+}
+
+let vw = 0, vh = 0;
+function resizeAll() {
+  const st = $('stage'); vw = st.clientWidth; vh = st.clientHeight;
+  renderer.setSize(vw, vh, false); camera.aspect = vw / Math.max(1, vh); camera.updateProjectionMatrix();
+  labels.width = Math.round(vw * devicePixelRatio); labels.height = Math.round(vh * devicePixelRatio);
+}
+
+function frame(stamp) {
+  const dt = Math.min(0.1, (stamp - lastStamp) / 1000); lastStamp = stamp;
+  if (R && playing) { cur += dt * +$('rate').value; if (cur >= R.duration) { cur = R.duration; playing = false; syncButtons(); } }
+  if (R) {
+    const f = frameAtTime(cur), a = f + 1 < R.F ? Math.min(1, (cur - R.t[f]) / Math.max(1e-6, R.t[f + 1] - R.t[f])) : 0;
+    updateScene(f, a); updateCamera(dt, f, a);
+    renderer.render(scene, camera);
+    drawLabels(f, a); drawFeed(); drawTimeline(); drawPanel(f);
+    $('clock').textContent = fmt(cur) + ' / ' + fmt(R.duration);
+  } else { if (controls.enabled) controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(frame);
+}
+
+function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, time)); }
+function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
+function syncButtons() {
+  $('play').textContent = playing ? 'Pause' : 'Play';
+  for (const [id, key] of [['tLevel', 'level'], ['tXray', 'xray'], ['tNav', 'nav'], ['tObj', 'obj'], ['tPoints', 'points'], ['tGear', 'gear'], ['tShots', 'shots'], ['tRedOnly', 'redOnly'], ['tTrail', 'trail'], ['tNames', 'names']]) $(id).classList.toggle('on', !!opts[key]);
+  $('tPaths').textContent = 'Paths: ' + { off: 'off', selected: 'selected', all: 'all bots' }[opts.paths]; $('tPaths').classList.toggle('on', opts.paths !== 'off');
+  applyLook();
+}
+function applyLook() {
+  groups.level.visible = opts.level; groups.nav.visible = opts.nav; groups.points.visible = opts.points; groups.obj.visible = opts.obj;
+  if (levelMat) { levelMat.transparent = opts.xray; levelMat.opacity = opts.xray ? 0.22 : 1; levelMat.depthWrite = !opts.xray; levelMat.needsUpdate = true; }
+}
+function toggle(key) { opts[key] = !opts[key]; syncButtons(); }
+
+// ---------- loading ----------
+
+const MAP_DIRS = ['../../medius-testserver/maps/', '../../RE-Work/mag/v212/maps/v3/', '../../RE-Work/mag/v212/maps/', '../maps/', '../../medius-testserver/maps/superseded/', '../../RE-Work/mag/v212/maps/superseded/'];
+const params = new URLSearchParams(location.search);
+let recUrl = null;
+
+async function openRecording(blob, name) {
+  $('status').textContent = 'Reading ' + name + '…';
+  try { const { bytes, cut } = await inflate(blob); R = parse(bytes, cut, name); }
+  catch (e) { $('status').textContent = e.message || String(e); return; }
+  cur = 0; playing = false; sel = null; detailFrame = -1; pathCache.clear();
+  opts.solo = false;
+  clearGroup(groups.players); pickables.length = 0;
+  const h = R.header, people = R.players.filter(e => e.human).length, bots = R.players.filter(e => e.bot).length;
+  $('meta').textContent = `${h.title} ${h.build} · ${R.map.id} · ${fmt(R.duration)} · ${bots} bots, ${people} ${people === 1 ? 'person' : 'people'}` + (R.cut ? ' · the file ends early' : '');
+  document.title = name + ' · BotBrain 3D';
+  if (recUrl) $('to2d').href = 'index.html?file=' + encodeURIComponent(recUrl);
+  buildObjectives();
+  if (!M || M.id !== R.map.id || !(M.name || '').includes(R.map.hash.slice(0, 12))) {
+    $('status').textContent = 'Looking for the map ' + R.map.id + '…';
+    const want = params.get('map') ? [params.get('map')] : MAP_DIRS.map(d => d + R.map.id + '-' + R.map.hash + '.bbmap');
+    let found = false;
+    for (const url of want) {
+      try { const r = await fetch(url); if (!r.ok) continue; await openMap(await r.arrayBuffer(), url.split('/').pop()); found = true; break; } catch (e) { /* next folder */ }
+    }
+    if (!found && M && M.id === R.map.id) { afterLoad(); return; }   // keep the open build of this level (the panel warns about the hash)
+    if (!found) { $('status').innerHTML = `Recording read. Its map package <code>${esc(R.map.id)}-${esc(R.map.hash.slice(0, 12))}….bbmap</code> was not found next to this page: drop it here or use “Open map…”.`; afterLoad(); return; }
+  } else afterLoad();
+}
+
+async function openMap(buffer, name) {
+  $('status').textContent = 'Reading the map ' + name + '…';
+  await new Promise(r => setTimeout(r, 0));
+  M = parseMap(buffer); M.name = name;
+  RG = M.soup ? buildRayGrid(M.soup) : null; NAV = null;
+  if (M.nav) buildNav(M.nav);
+  buildLevel();
+  $('mapBox').hidden = false;
+  const hashNote = R && R.map.id !== M.id ? ` <span style="color:var(--warn)">This is not the recording's level (${esc(R.map.id)}).</span>` : R && !name.includes(R.map.hash.slice(0, 12)) ? ` <span style="color:var(--warn)">The file name does not carry the recording's map hash; it may be another build of the level.</span>` : '';
+  $('mapInfo').innerHTML = `${esc(name)} · package version ${M.version} · ${M.soup ? M.soup.nt.toLocaleString() + ' collision triangles' : 'no collision mesh'} · ${M.nav ? M.nav.polys.filter(p => p.type === 0).length.toLocaleString() + ' nav polygons in ' + M.nav.tiles + ' tiles, ' + M.nav.offMesh.length + ' drop links' : 'no nav mesh (version 2)'} · ${M.points.length} map points.${hashNote}`;
+  if (R) afterLoad();
+}
+
+function afterLoad() {
+  analyseShots(); measureOffMesh();
+  clearGroup(groups.points); buildPoints();
+  buildBoard(); buildShotPanel(); buildSoloPick(); showSelected();
+  $('drop').hidden = !!(R && M);
+  if (R && M) frameWhole();
+  // ?t=seconds from the recording's start, ?at=x,y,z to look at (links from the match reports)
+  if (R && params.get('t')) seek(+params.get('t'));
+  const at = (params.get('at') || '').split(',').map(Number);
+  if (R && M && at.length === 3 && at.every(Number.isFinite)) window.BB3D.look(at[0], at[1], at[2], 25);
+  hint();
+}
+
+function frameWhole() {
+  if (!RG) return;
+  const cx = (RG.minX + RG.maxX) / 2, cy = (RG.minY + RG.maxY) / 2, span = Math.max(RG.maxX - RG.minX, RG.maxY - RG.minY);
+  const players = R ? R.players.filter(e => e.seen[0]) : [];
+  let tx = cx, ty = cy, r = span * 0.6;
+  if (players.length) { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const f of [0, Math.floor(R.F / 2)]) for (const e of R.players) if (e.seen[f]) { x0 = Math.min(x0, e.x[f]); x1 = Math.max(x1, e.x[f]); y0 = Math.min(y0, e.y[f]); y1 = Math.max(y1, e.y[f]); } if (x1 > x0) { tx = (x0 + x1) / 2; ty = (y0 + y1) / 2; r = Math.max(60, Math.max(x1 - x0, y1 - y0) * 0.8); } }
+  const z = groundZ(tx, ty, R ? R.map.ground_low : 0);
+  controls.target.set(tx, ty, z); camera.position.set(tx, ty - r, z + r * 0.9); camera.far = span * 4 + 500; camera.updateProjectionMatrix();
+  setCam('orbit');
+}
+
+// ---------- input ----------
+
+$('open').onclick = () => $('file').click();
+$('openMap').onclick = () => $('mapFile').click();
+$('file').onchange = e => { const f = e.target.files[0]; if (f) { recUrl = null; openRecording(f, f.name); } e.target.value = ''; };
+$('mapFile').onchange = async e => { const f = e.target.files[0]; if (f) await openMap(await f.arrayBuffer(), f.name); e.target.value = ''; };
+$('play').onclick = () => { if (!R) return; if (cur >= R.duration) cur = 0; playing = !playing; syncButtons(); };
+$('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
+for (const [id, key] of [['tLevel', 'level'], ['tXray', 'xray'], ['tNav', 'nav'], ['tObj', 'obj'], ['tPoints', 'points'], ['tGear', 'gear'], ['tShots', 'shots'], ['tRedOnly', 'redOnly'], ['tTrail', 'trail'], ['tNames', 'names']]) $(id).onclick = () => toggle(key);
+$('tPaths').onclick = () => { opts.paths = { off: 'selected', selected: 'all', all: 'off' }[opts.paths]; pathCache.clear(); syncButtons(); };
+$('camMode').onchange = e => setCam(e.target.value);
+$('soloPick').onchange = e => setSolo(e.target.value);
+$('cutMode').onchange = e => { $('cutAt').hidden = e.target.value !== 'fixed'; };
+$('sfWho').onchange = fillShotRows; $('sfKind').onchange = fillShotRows;
+
+const stage = $('stage'), drop = $('drop');
+addEventListener('dragover', e => { e.preventDefault(); drop.hidden = false; drop.classList.add('over'); });
+addEventListener('dragleave', () => { drop.classList.remove('over'); if (R && M) drop.hidden = true; });
+addEventListener('drop', async e => {
+  e.preventDefault(); drop.classList.remove('over');
+  const files = [...e.dataTransfer.files], map = files.find(f => f.name.endsWith('.bbmap')), rec = files.find(f => !f.name.endsWith('.bbmap'));
+  if (map) await openMap(await map.arrayBuffer(), map.name);
+  if (rec) { recUrl = null; await openRecording(rec, rec.name); }
+  if (R && M) drop.hidden = true;
+});
+
+let down = null;
+canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false, button: e.button }; if (camMode === 'fly') canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  if (Math.hypot(dx, dy) > 4) down.moved = true;
+  if (camMode === 'fly') { fly.yaw -= dx * 0.004; fly.pitch = Math.max(-1.5, Math.min(1.5, fly.pitch - dy * 0.004)); down.x = e.clientX; down.y = e.clientY; }
+});
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function pickAt(e, list) { const b = canvas.getBoundingClientRect(); ndc.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1); ray.setFromCamera(ndc, camera); return ray.intersectObjects(list, false)[0]; }
+canvas.addEventListener('pointerup', e => {
+  if (down && !down.moved && down.button === 0 && R) { const hit = pickAt(e, pickables.filter(m => m.parent && m.parent.visible)); if (hit) select(hit.object.userData.ent); }
+  down = null;
+});
+canvas.addEventListener('dblclick', e => { if (camMode !== 'orbit' || !levelMesh) return; const hit = pickAt(e, [levelMesh]); if (hit) controls.target.copy(hit.point); });
+canvas.addEventListener('wheel', e => { if (camMode === 'fly') { fly.speed = Math.max(1, Math.min(200, fly.speed * Math.exp(-e.deltaY * 0.001))); e.preventDefault(); } }, { passive: false });
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (camMode === 'fly' && 'wasdqe'.includes(k) && k.length === 1) { fly.keys.add(k); e.preventDefault(); return; }
+  if (e.key === 'Shift') fly.keys.add('shift');
+  if (!R) return;
+  if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+  else if (e.code === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? seek(cur - 1) : stepFrames(-1); }
+  else if (e.code === 'ArrowRight') { e.preventDefault(); e.shiftKey ? seek(cur + 1) : stepFrames(1); }
+  else if (k === '1') setCam('orbit'); else if (k === '2') setCam('fly'); else if (k === '3') setCam('chase'); else if (k === '4') setCam('eyes');
+  else if (k === 'o') { if (sel) setSolo(opts.solo ? '' : String(sel.id)); }
+  else if (k === 'n' || k === 'p') { const list = [...$('rows').children].map(tr => R.byId.get(+tr.dataset.id)), i = list.indexOf(sel); select(list[(i + (k === 'n' ? 1 : list.length - 1)) % list.length] || list[0]); if (camMode === 'chase') setCam('chase'); }
+  else if (e.key === ']' || e.key === '[') { if (!shotRowList.length) return; shotRowAt = Math.max(0, Math.min(shotRowList.length - 1, shotRowAt + (e.key === ']' ? 1 : -1))); jumpTo(shotRowList[shotRowAt]); markRow(); }
+});
+addEventListener('keyup', e => { fly.keys.delete(e.key.toLowerCase()); if (e.key === 'Shift') fly.keys.delete('shift'); });
+
+const timeline = $('timeline'); let scrub = false;
+const scrubTo = e => { const box = timeline.getBoundingClientRect(); seek((e.clientX - box.left) / box.width * R.duration); };
+timeline.addEventListener('pointerdown', e => { if (!R) return; scrub = true; timeline.setPointerCapture(e.pointerId); scrubTo(e); });
+timeline.addEventListener('pointermove', e => { if (scrub) scrubTo(e); });
+timeline.addEventListener('pointerup', () => { scrub = false; });
+
+new ResizeObserver(resizeAll).observe(stage);
+resizeAll(); syncButtons(); requestAnimationFrame(frame);
+
+// Served over http: ?file=recording opens it (and its map, found by id and hash, or ?map=).
+const askedFor = params.get('file');
+if (askedFor) {
+  recUrl = askedFor;
+  fetch(askedFor).then(r => { if (!r.ok) throw new Error(askedFor + ': ' + r.status); return r.blob(); }).then(b => openRecording(b, askedFor.split('/').pop())).catch(e => { $('status').textContent = e.message; });
+}
+// for checking from the console
+window.BB3D = { camera, controls, look: (x, y, z, dist = 30, from = -Math.PI / 2) => { setCam('orbit'); controls.target.set(x, y, z); camera.position.set(x + Math.cos(from) * dist, y + Math.sin(from) * dist, z + dist * 0.8); }, get R() { return R; }, get M() { return M; }, get SHOTS() { return SHOTS; }, get SPOTS() { return SPOTS; }, findPath, findPoly, blockedAt, raycast: (...a) => raycast(RG, ...a), seek, select, setCam, jumpTo };
+</script>
+</body>
+</html>

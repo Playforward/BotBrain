@@ -4,7 +4,7 @@ using BotBrain.Maps;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Helpers for the signature quirks (phase 1c). Each quirk's behaviour lives
+/// Helpers for the signature quirks. Each quirk's behaviour lives
 /// in the hook that already runs it — the post-kill beat, the travel texture,
 /// the roam pause, the camp and post and roam-point weights — so this file
 /// holds only what several quirks share: side-of-the-heading walkability
@@ -58,7 +58,7 @@ public sealed partial class World
         // zigzag_open (repaired 2026-11-18): "open" used to mean no blocked
         // sample at all — on real maps, with buildings a step or two off the
         // line, that almost never held, so the carriers' sine ran on a
-        // sliver of ground and drowned under the wander noise (cycle-07
+        // sliver of ground and drowned under the wander noise (
         // review: sway sd inside the controls' range, zero crossings).
         // Open ground now means nothing within 4 m either side and clear at
         // 8 m too. The middle loosening (near pair only, one far blocked)

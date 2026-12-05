@@ -42,6 +42,29 @@ public sealed class MeshMapOptions
     /// </summary>
     public float PlayRadius { get; set; } = 130f;
 
+    /// <summary>
+    /// The level's own play areas, when the game has them: polygons (x, y) of
+    /// where each side may go. Given, the play area is inside any of them, not
+    /// <see cref="PlayRadius"/>'s stand-in (MAG's attacker and defender
+    /// boundaries: bots were seen in the mountains past them, 2026-12-05).
+    /// </summary>
+    public List<Vector2[]>? PlayAreas { get; set; }
+
+    /// <summary>Whether a point is inside any of the polygons (even-odd rule).</summary>
+    public static bool InsideAny(IReadOnlyList<Vector2[]> areas, Vector2 p)
+    {
+        foreach (Vector2[] poly in areas)
+        {
+            bool inside = false;
+            for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+                if ((poly[i].Y > p.Y) != (poly[j].Y > p.Y) && p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X)
+                    inside = !inside;
+            if (inside)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Points spread over the walkable area for bots to head for when nothing else calls.</summary>
     public int InterestPoints { get; set; } = 16;
 
@@ -186,6 +209,8 @@ public static class MeshMapBuilder
         }
         bool InPlay(int cx, int cy)
         {
+            if (options.PlayAreas is { Count: > 0 } areas)
+                return MeshMapOptions.InsideAny(areas, new Vector2((cx + 0.5f) * cell, (cy + 0.5f) * cell));
             if (options.PlayRadius <= 0)
                 return true;
             Vector2 p = new((cx + 0.5f) * cell, (cy + 0.5f) * cell), axis = endB - endA;

@@ -4,7 +4,7 @@ using System.Text.Json;
 using BotBrain.Maps;
 
 // Builds a map package from a level's collision mesh.
-//   build <mesh.soup> <points.json> <out dir> [--cell 0.5] [--radius 130] [--id name] [--no-navmesh] [--objectives file]
+//   build <mesh.soup> <points.json> <out dir> [--cell 0.5] [--radius 130] [--id name] [--no-navmesh] [--objectives file] [--max-drop 4] [--bounds areas.json]
 // With a navigation mesh (the default, package version 3) it also writes <id>.floors.png: every
 // floor bots can walk, upstairs included; places with more than one floor are tinted violet;
 // drop links are orange. --objectives (a sandbox objectives file) reports whether each objective
@@ -33,6 +33,15 @@ for (int i = 4; i < args.Length; i++)
         options.CellSize = float.Parse(args[++i]);
     else if (args[i] == "--radius")
         options.PlayRadius = float.Parse(args[++i]);
+    else if (args[i] == "--bounds")
+    {
+        // The level's own play areas: {"0": [[x, y], ...], "1": [...]} (MAG: tools/re/boundaries.py).
+        using JsonDocument bounds = JsonDocument.Parse(File.ReadAllText(args[++i]));
+        options.PlayAreas = [.. bounds.RootElement.EnumerateObject().Select(team => team.Value.EnumerateArray()
+            .Select(p => new Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray())];
+    }
+    else if (args[i] == "--max-drop")
+        options.MaxDrop = float.Parse(args[++i]); // the game's own: MAG's fall damage starts at 5.5 m
     else if (args[i] == "--id")
         id = args[++i];
 }
@@ -74,13 +83,48 @@ Console.WriteLine("  height differences refused (m: count): " + string.Join("  "
 
 if (navmesh)
 {
-    NavMap nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, BotBrain.MapTool.NavMeshBuild.Default, out double navSeconds);
+    // The mesh drops as far as the grid does (--max-drop), so a spawn platform the grid lets bodies off is left on the mesh too.
+    NavMap.Body navBody = BotBrain.MapTool.NavMeshBuild.Default with { MaxDrop = options.MaxDrop };
+    NavMap nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, out double navSeconds);
     (int tiles, int polygons, int drops) = nav.Count();
     Console.WriteLine($"navigation mesh: {polygons} polygons in {tiles} tiles, {drops} one-way drops, built in {navSeconds:F1} s");
-    // Only floors someone can get to from a spawn count; roofs and sealed rooms are switched off.
-    int kept = nav.KeepReachable(seeds.Select(s => s.Position));
-    Console.WriteLine($"  {kept} of {polygons} polygons can be walked to from a spawn");
-    // Roam points and camp spots found again on the mesh, every floor counting (M11 stage 4).
+    // Spawn points high in the air (drop zones): bodies come down by parachute onto the floor
+    // straight under them. That floor counts as a start too, and where no walk from it joins the
+    // spawns' floors it gets a one-way link off its edge (2026-11-23: on a re-export, attackers
+    // landed in a walled yard whose one way out the new build no longer joined, and stayed there).
+    List<Vector3> ground = [], landings = [];
+    foreach (MapSeed seed in seeds)
+    {
+        List<Vector3> under = BotBrain.MapTool.NavMeshBuild.Landings(mesh, [seed.Position]);
+        if (under.Count > 0)
+            landings.Add(under[0]);
+        else
+            ground.Add(seed.Position);
+    }
+    List<(Vector3 From, Vector3 To)> waysOff = nav.WaysOff(ground, landings, mesh.LineOfSight);
+    if (waysOff.Count > 0)
+    {
+        nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, waysOff, out navSeconds);
+        foreach ((Vector3 from, Vector3 to) in waysOff)
+            Console.WriteLine($"  a landing floor no walk joins to the rest: link from ({from.X:F1}, {from.Y:F1}, {from.Z:F1}) to ({to.X:F1}, {to.Y:F1}, {to.Z:F1}), {Vector2.Distance(new(from.X, from.Y), new(to.X, to.Y)):F1} m across");
+    }
+    // Only floors someone can get to from a spawn or a landing count; roofs and sealed rooms are switched off.
+    int kept = nav.KeepReachable(ground.Concat(landings));
+    if (options.PlayAreas is { Count: > 0 } playAreas)
+    {
+        int outside = nav.KeepWithin(playAreas);
+        kept -= outside;
+        Console.WriteLine($"  {outside} polygons outside the level's play areas switched off");
+    }
+    Console.WriteLine($"  {kept} of {polygons} polygons can be walked to from a spawn ({landings.Count} spawn points in the air, landing on the floor under them)");
+    foreach (Vector3 landing in landings)
+    {
+        float walk = ground.Select(g => nav.WalkLength(landing, g)).DefaultIfEmpty(float.PositiveInfinity).Min();
+        Console.WriteLine(float.IsFinite(walk)
+            ? $"  landing at ({landing.X:F1}, {landing.Y:F1}, {landing.Z:F1}): walks to a spawn on the ground in {walk:F0} m"
+            : $"  WARNING: the landing at ({landing.X:F1}, {landing.Y:F1}, {landing.Z:F1}) has no way to any spawn on the ground");
+    }
+    // Roam points and camp spots found again on the mesh, every floor counting.
     MeshMapReport meshReport = new();
     List<MapPoint> meshPoints = BotBrain.MapTool.NavPoints.Find(map, nav, mesh, seeds, new MeshMapOptions(), meshReport);
     map = map.WithNav(nav, meshPoints);

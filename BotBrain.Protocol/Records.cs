@@ -12,6 +12,34 @@ public enum ControlMode : byte
     Turret = 3,
     Bike2D = 4,
     Fly = 5,
+    /// <summary>A seat with no gun and no wheel: look only, no actions (agreed 2026-11-29).</summary>
+    Ride = 6,
+}
+
+/// <summary>
+/// The "seat" command (agreed 2026-11-29): a <see cref="CommandRecord"/>
+/// whose <see cref="CommandRecord.Id"/> is <see cref="Id"/>. Its target entity
+/// is the vehicle (0: get out of whatever it is in); X is the seat index, or
+/// NaN for any free seat of the role in Y (<see cref="AnyGunner"/> or
+/// <see cref="AnyPassenger"/>). The body applies the game's own rules (team,
+/// free, in reach) and silently refuses what they refuse.
+/// </summary>
+public static class SeatCommand
+{
+    public const byte Id = 255;
+    public const float AnyGunner = 0, AnyPassenger = 1;
+}
+
+/// <summary>
+/// In the <c>turret</c> control mode, byte 0 of <see cref="AgentRecord.Cooldowns"/>
+/// is the gun's heat (agreed 2026-11-29): 0 cold to 254 just short of locking,
+/// <see cref="Locked"/> overheated and locked. <see cref="AgentRecord.AmmoInMag"/>
+/// is the selected weapon's rounds, <see cref="Unlimited"/> for a gun that never runs dry.
+/// </summary>
+public static class TurretHeat
+{
+    public const byte Locked = 255;
+    public const ushort Unlimited = ushort.MaxValue;
 }
 
 public enum EntityKind : byte
@@ -45,23 +73,46 @@ public enum EntityFlags : ushort
 
 public enum EventKind : byte
 {
-    /// <summary>A = victim, B = attacker (0 if unknown), XYZ = unit direction from victim to the source, Value = amount.</summary>
+    /// <summary>A = victim (a player, or a vehicle), B = attacker (0 if unknown), XYZ = unit direction from victim to the source, Value = amount.</summary>
     Damage = 1,
     /// <summary>A = victim, B = killer, C = item.</summary>
     Death = 2,
     /// <summary>A = shooter, XYZ = where it was fired from.</summary>
     Shot = 3,
-    /// <summary>XYZ = position, Value = radius.</summary>
+    /// <summary>XYZ = position, Value = radius; A = the thrower's entity (0 unknown), C = the manifest item id (0 unknown).</summary>
     Explosion = 4,
     /// <summary>A = objective id, B = owning team (255 none), C = flags (<see cref="ObjectiveFlags"/>), Value = progress.</summary>
     Objective = 5,
     /// <summary>A = team, Value = score.</summary>
     Score = 6,
+    /// <summary>
+    /// An order or a reveal (agreed 2026-11-29), from a person or a bot: A = the
+    /// issuer's entity (0 the game), B = the squad it is for (the body's squad
+    /// number; 0xFFFFFFFF every squad under the issuer), C = the target
+    /// (<see cref="OrderKinds.ObjectiveFlag"/> | objective id, or an entity, 0
+    /// none), XYZ = a point (NaN none), Value = the kind (<see cref="OrderKinds"/>).
+    /// </summary>
     Order = 7,
     Hint = 8,
+    /// <summary>A = the patient, B = the medic.</summary>
     Revive = 9,
+    /// <summary>Sent for every player (agreed 2026-11-29): A = the player, B = the vehicle (0: got out), C = the seat (255 none).</summary>
     SeatChange = 10,
+    /// <summary>Sent for agents (agreed 2026-11-29): A = the agent's entity, B = the new <see cref="Protocol.ControlMode"/>, C = the entity it now controls. The agent record's mode is the truth each tick; this is the edge.</summary>
     ControlMode = 11,
+    /// <summary>
+    /// Where a player stands in the chain of command (agreed 2026-11-29), sent
+    /// for every player when it joins and whenever it changes: A = the player,
+    /// B = its squad (the body's number; 0xFFFFFFFF none), C = its rank
+    /// (<see cref="Ranks"/>), Value = its platoon (-1 none).
+    /// </summary>
+    Unit = 12,
+    /// <summary>
+    /// A strike was called (agreed 2026-11-29): A = the caller, C = the ability
+    /// id, XYZ = its centre, Value = its radius. It lands after the ability's
+    /// delay as explosion and damage events.
+    /// </summary>
+    Strike = 13,
 }
 
 /// <summary>The C field of an objective event. Added 2026-11-17; a body that sends 0 means none of them.</summary>
@@ -98,7 +149,11 @@ public struct AgentRecord
     public ControlMode ControlMode;
     public ushort AmmoInMag;
     public ushort AmmoReserve;
-    /// <summary>Eight cooldowns, one byte each, in tenths of a second.</summary>
+    /// <summary>
+    /// Eight cooldowns, one byte each, in tenths of a second. Byte i is the
+    /// i-th gear item (an item with a use) of the seat's loadout, in the
+    /// loadout's order; 255 means none of it left.
+    /// </summary>
     public ulong Cooldowns;
     public uint LockTarget;
 }
@@ -122,6 +177,13 @@ public struct ActRecord
     public uint Held;
 }
 
+/// <summary>
+/// "Use item": <see cref="Id"/> is the manifest item id; <see cref="TargetEntity"/>
+/// is who it is used on (0 none; the user itself for a self heal); XYZ is the
+/// point (NaN none): where a throw should land, where to lay a mine. An
+/// aim_fire item with no target is brought up, and the held fire fires it.
+/// The body applies the game's own rules and silently refuses what they refuse.
+/// </summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct CommandRecord
 {
@@ -230,6 +292,13 @@ public sealed class ActFrame
         if (Count == Records.Length)
             Array.Resize(ref Records, Count * 2);
         Records[Count++] = record;
+    }
+
+    public void AddCommand(in CommandRecord command)
+    {
+        if (CommandCount == Commands.Length)
+            Array.Resize(ref Commands, CommandCount * 2);
+        Commands[CommandCount++] = command;
     }
 
     public int Encode(ref byte[] buffer)

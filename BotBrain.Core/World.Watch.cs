@@ -3,7 +3,7 @@ using System.Numerics;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Restless eyes when still (cycle 06 item 1). A standing bot used to turn
+/// Restless eyes when still. A standing bot used to turn
 /// its eyes by a random radian every 1–3 s, and they moved only 36–44% of
 /// the time. People standing look between the places an enemy could come
 /// from (a doorway, a lane, where the team last met someone, now and then

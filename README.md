@@ -5,7 +5,6 @@ to it.
 
 | To do this | Read |
 |---|---|
-| Pick this project up: the owner's rules, where everything is, the commands, the work queue | [AGENTS.md](AGENTS.md) |
 | Understand the design and the wire format; see what is built and what it costs | [docs/ATTACH-PROTOCOL.md](docs/ATTACH-PROTOCOL.md) (section 14 for what is built) |
 | Change how bots behave | [docs/CHANGING-BEHAVIOUR.md](docs/CHANGING-BEHAVIOUR.md) |
 | Give bots a new action, objective type or vehicles | [docs/ADDING-CAPABILITIES.md](docs/ADDING-CAPABILITIES.md) |

@@ -10,6 +10,15 @@ public sealed class BrainOptions
     /// <summary>Run every agent at full fidelity whether or not a human can see it (the worst case).</summary>
     public bool ForceFullFidelity { get; set; }
     public ulong Seed { get; set; } = 1;
+
+    /// <summary>
+    /// K3/N4 (2026-11-29): skill reaches decisions (awareness, fight picking,
+    /// pre-aim, reloading, rookie mistakes, the minimap). On by default; off
+    /// reproduces the brain as it was before K3 (the environment variable
+    /// BB_K3OFF turns it off for before/after sandbox runs, and the older
+    /// mechanisms' test fixtures run with it off).
+    /// </summary>
+    public bool DecisionSkill { get; set; } = Environment.GetEnvironmentVariable("BB_K3OFF") is null;
     /// <summary>Individual route searches allowed per tick; the rest wait a tick.</summary>
     public int MaxPathRequestsPerTick { get; set; } = 2;
 
@@ -39,6 +48,8 @@ public sealed partial class World
 
     private readonly GridMap _map;
     private readonly BrainOptions _options;
+    /// <summary>True when the world runs without K3's decision skill (<see cref="BrainOptions.DecisionSkill"/> off).</summary>
+    private bool _k3Off => !_options.DecisionSkill;
     private readonly int _tickHz;
 
     // Entities, as last reported.
@@ -62,7 +73,7 @@ public sealed partial class World
     private int _observerCount;
     private readonly bool[] _hostile = new bool[256 * 256];
 
-    private readonly uint _bitFire, _bitSprint, _bitReload, _bitInteract;
+    private readonly uint _bitFire, _bitSprint, _bitReload, _bitInteract, _bitUseItem, _bitGiveUp;
     private readonly float _maxTurn, _maxPitch, _deadzone, _inverseExponent, _sprintHeard;
 
     private double _now;
@@ -88,11 +99,13 @@ public sealed partial class World
         _bitSprint = BitOf(mode, "sprint");
         _bitReload = BitOf(mode, "reload");
         _bitInteract = BitOf(mode, "interact");
+        _bitUseItem = BitOf(mode, "use_item");
+        _bitGiveUp = BitOf(mode, "give_up");
         foreach (int team in manifest.Teams.Ids)
             _teamIds.Add((byte)team);
         _maxTurn = mode.Look.MaxTurnDegS * MathF.PI / 180f;
         // Faster than halfway between the game's walk and sprint is a sprint,
-        // heard as footsteps (cycle 06): for bodies that flag only some sprinters.
+        // heard as footsteps: for bodies that flag only some sprinters.
         _sprintHeard = (mode.Move.WalkMS + mode.Move.SprintMS) / 2f;
         _maxPitch = mode.Look.MaxPitchDegS * MathF.PI / 180f;
         _deadzone = mode.Look.Deadzone;
@@ -107,10 +120,13 @@ public sealed partial class World
         _bucketsX = Math.Max(1, (int)MathF.Ceiling(map.WorldWidth / BucketSize));
         _bucketsY = Math.Max(1, (int)MathF.Ceiling(map.WorldHeight / BucketSize));
         _bucketStart = new int[_bucketsX * _bucketsY + 1];
-        // Parties (phase 4a, World.Parties.cs): their own seeded stream, in
+        // Parties (World.Parties.cs): their own seeded stream, in
         // the _roleRng pattern (World.Objectives.cs) — a seed seats the
         // same parties however the match plays out.
         _partyRng = new Rng(_options.Seed * 0x9E3779B97F4A7C15UL + 0x0AA7E5UL);
+        ReadGear(manifest);
+        ReadVehicles(manifest, mode); // guns and seats (World.Guns.cs)
+        ReadAbilities(manifest); // leaders' orders, tags and strikes (World.Leaders.cs)
         StartRecording(manifest);
     }
 
@@ -129,8 +145,10 @@ public sealed partial class World
     public Persona AddAgent(int slot, int team)
     {
         Persona persona = Persona.Generate(_options.Seed * 1000003UL + (ulong)slot * 7919UL + 17);
+        if (!_options.DecisionSkill)
+            persona = persona.WithoutDecisionSkill();
         Agent agent = new(slot, (byte)team, persona);
-        // Stable per-bot constant (cycle 07 repair, 2026-11-18), in the
+        // Stable per-bot constant (2026-11-18), in the
         // Persona.Constant pattern so the draw does not reshuffle the
         // persona's own stream: how readily it gives ground under fire
         // (suppression, World.Suppression.cs). Mean about 0.5, and strongly
@@ -139,7 +157,13 @@ public sealed partial class World
         // the open).
         agent.CoverDrive = Math.Clamp(0.25f + 0.5f * Persona.Constant(persona.Seed, 10, 0f, 1f)
             + 0.9f * (0.5f - persona.Nerve) - 0.3f * persona.Boldness, 0.05f, 0.95f);
-        // Parties and lone wolves (phase 4a, World.Parties.cs): drawn before
+        // Cast lean: a Holder ducks
+        // early and often, a Rusher barely at all [guess].
+        if (persona.Cast == CastKind.Holder)
+            agent.CoverDrive = MathF.Max(agent.CoverDrive, 0.78f);
+        else if (persona.Cast == CastKind.Rusher)
+            agent.CoverDrive = MathF.Min(agent.CoverDrive, 0.2f);
+        // Parties and lone wolves (World.Parties.cs): drawn before
         // the squad is assigned, so party members can share one.
         DrawParty(agent);
         if (slot >= _agentBySlot.Length)
@@ -184,7 +208,7 @@ public sealed partial class World
         _agents.Remove(agent);
         foreach (Squad squad in _squads)
             squad.Members.Remove(agent);
-        // Parties (phase 4a): the seat leaves its party, and a party that
+        // Parties: the seat leaves its party, and a party that
         // has fallen below two members stops being one — its last member
         // goes back to being a solo.
         if (agent.Party >= 0)
@@ -213,11 +237,16 @@ public sealed partial class World
     }
 
     /// <summary>Runs one tick: takes in ground truth, updates every agent, and fills the controls to send back.</summary>
+    /// <summary>The clock at the first tick: how long the match has run is <c>_now - _startedAt</c>.</summary>
+    private double _startedAt;
+
     public void Tick(ObserveFrame frame, ActFrame act)
     {
         long t0 = Stopwatch.GetTimestamp();
         double now = frame.TimeMs / 1000.0;
         float dt = _started ? (float)Math.Clamp(now - _now, 0.001, 0.25) : 1f / _tickHz;
+        if (!_started)
+            _startedAt = now;
         _started = true;
         _now = now;
         _tickDt = dt;
@@ -228,6 +257,7 @@ public sealed partial class World
         Ingest(frame);
         if (_tick % (uint)_tickHz == 0)
         {
+            UpdateLeaders();
             UpdateSquads();
             UpdateContacts();
         }
@@ -235,17 +265,19 @@ public sealed partial class World
             UpdateFidelity();
         long t1 = Stopwatch.GetTimestamp();
 
+        // Who perceives this tick, then their sight rays on every core (each into its own slot,
+        // World.Perception.cs Look), then the rest one agent at a time in slot order as before.
+        _perceivers.Clear();
         foreach (Agent a in _agents)
+            if (a.Alive && (_tick + (uint)a.Slot) % (a.Tier == Tier.Full ? 3u : 6u) == 0)
+                _perceivers.Add(a);
+        LookAll();
+        for (int k = 0; k < _perceivers.Count; k++)
         {
-            if (!a.Alive)
-                continue;
-            uint period = a.Tier == Tier.Full ? 3u : 6u;
-            if ((_tick + (uint)a.Slot) % period == 0)
-            {
-                Perceive(a);
-                UpdateBodySpace(a);
-                HearFootsteps(a, period * dt);
-            }
+            Agent a = _perceivers[k];
+            Perceive(a, _sightings[k].AsSpan(0, _sightingCounts[k]));
+            UpdateBodySpace(a);
+            HearFootsteps(a, (a.Tier == Tier.Full ? 3u : 6u) * dt);
         }
         long t2 = Stopwatch.GetTimestamp();
 
@@ -272,6 +304,12 @@ public sealed partial class World
         {
             if (a.EntityIndex < 0)
                 continue;
+            // Downed (World.Gear.cs): a short think, then give up or wait. Only for a game with give_up.
+            if (!a.Alive && _bitGiveUp != 0 && (_entities[a.EntityIndex].Flags & EntityFlags.Downed) != 0)
+            {
+                DownedThink(a, act);
+                continue;
+            }
             if (!a.Alive)
             {
                 if (!a.SentNeutral)
@@ -304,6 +342,7 @@ public sealed partial class World
                 Fault(a, "skill", e);
             }
         }
+        EmitLeadCommands(act);
         long t4 = Stopwatch.GetTimestamp();
         RecordFrame(frame);
         Stats.RecordMs += Stopwatch.GetElapsedTime(t4).TotalMilliseconds;
@@ -340,6 +379,8 @@ public sealed partial class World
             _entities[index] = record;
             _entitySeenTick[index] = frame.Tick;
         }
+        IngestVehicles();
+        SpotVehicles(); // which enemy vehicles each side has in view (World.Armour.cs)
 
         for (int i = 0; i < frame.AgentCount; i++)
         {
@@ -364,8 +405,20 @@ public sealed partial class World
             {
                 agent.ResetForSpawn();
                 agent.Alive = true;
-                OnAgentSpawned(agent);
+                agent.DownedAt = agent.WaveAt = double.NaN;
+                agent.GaveUp = false;
+                if (agent.RevivePending)
+                    OnAgentRevived(agent); // got up where it fell, its gear as it was (World.Gear.cs)
+                else
+                {
+                    OnAgentSpawned(agent);
+                    GearSpawned(agent);
+                }
             }
+            // In the turret mode the cooldown bytes are the gun's heat (World.Guns.cs), not the gear's.
+            if (agent.Gear is { } gear && record.ControlMode == ControlMode.FootShooter)
+                ReadCooldowns(gear, record.Cooldowns, _now);
+            UpdateSeat(agent, ref record, alive);
             agent.Alive = alive;
         }
 
@@ -395,7 +448,8 @@ public sealed partial class World
     private bool IsLivePlayer(int index) =>
         _entitySeenTick[index] == _tick
         && _entities[index].Kind == EntityKind.Player
-        && (_entities[index].Flags & EntityFlags.Alive) != 0;
+        && (_entities[index].Flags & EntityFlags.Alive) != 0
+        && ((_entities[index].Flags & EntityFlags.InSeat) == 0 || !Riding(index));
 
     private int BucketOf(float x, float y)
     {
@@ -405,7 +459,10 @@ public sealed partial class World
     }
 
     /// <summary>Indices of living players within a radius, written to <see cref="_near"/>.</summary>
-    private int QueryNear(Vector2 position, float radius)
+    private int QueryNear(Vector2 position, float radius) => QueryNear(position, radius, _near);
+
+    /// <summary>The same into a caller's buffer (one per thread in the parallel sight pass); reads only.</summary>
+    private int QueryNear(Vector2 position, float radius, int[] _near)
     {
         int x0 = Math.Clamp((int)((position.X - radius - _map.Origin.X) / BucketSize), 0, _bucketsX - 1);
         int x1 = Math.Clamp((int)((position.X + radius - _map.Origin.X) / BucketSize), 0, _bucketsX - 1);
@@ -441,7 +498,7 @@ public sealed partial class World
         {
             if (a.EntityIndex < 0)
                 continue;
-            bool full = _options.ForceFullFidelity;
+            bool full = _options.ForceFullFidelity || a.Mode == ControlMode.Drive; // a driver steers every tick
             Vector2 position = PositionOf(a.EntityIndex);
             Vector3 head = new(position, _entities[a.EntityIndex].Z + EyeHeight);
             for (int i = 0; i < _observerCount && !full; i++)

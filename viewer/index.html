@@ -71,6 +71,7 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
 <header>
   <strong>BotBrain replay</strong>
   <span id="meta">No recording open</span>
+  <a id="to3d" href="3d.html" title="The same recording inside the level's 3D collision (3d.html)" style="color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:4px 9px">3D view</a>
   <button id="open">Open recording…</button>
   <input type="file" id="file" accept=".bbrec" hidden>
 </header>
@@ -120,11 +121,13 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
     <button id="fwd" title="Right arrow: one frame. Shift: one second.">▶</button>
     <select id="rate" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
     <span id="clock">0:00.0</span>
+    <select id="soloPick" title="One-bot review: keep only this bot bright and filter the feed to its events; the camera stays free"><option value="">One bot: all</option></select>
     <span class="spacer"></span>
     <button id="tFollow" class="on" title="F: keep the selected player in the middle">Follow</button>
     <button id="tCones" class="on" title="What each player can see in front of them">View cones</button>
     <button id="tNames" title="Show names next to players">Names</button>
     <button id="tTrail" class="on" title="Where the selected player has been in the last 15 seconds">Trail</button>
+    <button id="tGear" class="on" title="Gear in use: throws (a dashed arc, the grenade flying along it), rockets (a line), blasts (orange rings), flashes (white), smoke and gas clouds (grey, green) for their life, heals and revives (green)">Gear</button>
     <button id="tPoints" class="on" title="Spawns, the points bots roam between (grey diamonds), the spots campers wait at (blue triangles), and the places each team last met the enemy (small crosses in the team's colour, fading with age)">Map points</button>
     <button id="tRel" title="The relationship web as it stands right now: each bot's friendship (green), anger (red) and respect (muted gold) drawn as a directed line to the other player, thicker and brighter the stronger. Scrub the timeline to watch edges rise and fade">Rel</button>
     <button id="tFloors" title="Maps with more than one floor: show all floors (two-floor places tinted violet, players on a lower floor ringed dark), only the upper floors, or only the lower ones (players on the other floor faded)" hidden>Floors: all</button>
@@ -135,13 +138,13 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
 'use strict';
 const $ = id => document.getElementById(id);
 const TEAM = ['#4da3ff', '#ff8a4d', '#7ddc6f', '#e06bd6', '#e5d15a', '#5fd6c8'];
-const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15' };
-const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire' };
+const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c', Mount: '#a3e635', Gun: '#84cc16', Ride: '#94a3b8', Drive: '#f97316', Charge: '#dc2626' };
+const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire', Assist: 'going to help a teammate (revive or heal)', Repair: 'repairing a structure or a vehicle', Mount: 'going to get on a gun', Gun: 'on a gun, watching its arc', Ride: 'riding in a vehicle', Drive: 'driving a vehicle to a spot short of an objective', Charge: 'setting a charge on an enemy structure, or pulling one off its own' };
 const ROLE_TEXT = { Seeker: 'plays for kills', Defender: 'defender', Attacker: 'attacker' };
-const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard' };
+const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard', Avenge: 'going after a friend\'s killer', Vehicle: 'going after an enemy vehicle with a launcher' };
 const MOOD_COLOUR = { WarmUp: '#fbbf24', Confident: '#4ade80', Reckless: '#f87171', Sulky: '#a78bfa', Bored: '#8b95a3', Steady: '#6cb6ff' };
 const ALIVE = 1, HUMAN = 2, FIRING = 64;
-const EV_DAMAGE = 1, EV_DEATH = 2, EV_SHOT = 3;
+const EV_DAMAGE = 1, EV_DEATH = 2, EV_SHOT = 3, EV_EXPLOSION = 4, EV_REVIVE = 9;
 const WINDOW = 6;
 
 let R = null;            // the open recording
@@ -149,7 +152,7 @@ let cur = 0;             // playback time, seconds from the first frame
 let playing = false, dirty = true, lastStamp = 0;
 let sel = null, cmp = null;
 let cam = { x: 0, y: 0, zoom: 2 };
-let opts = { follow: true, cones: true, names: false, trail: true, points: true, rel: false, floor: 'all' };
+let opts = { follow: true, cones: true, names: false, trail: true, points: true, rel: false, gear: true, floor: 'all', solo: false };
 let half = 0.1;
 let detailFrame = -1, detail = new Map();
 
@@ -175,7 +178,7 @@ function parse(bytes, cut, name) {
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   let o = 12 + hl;
   const raster = bytes.subarray(o, o + m.width * m.height); o += m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = []; let objectives = [], lower = null;
+  const frameAt = [], ticks = [], times = [], agents = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = []; let objectives = [], lower = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -187,6 +190,8 @@ function parse(bytes, cut, name) {
     else if (kind === 8) roles.push(JSON.parse(text(p, len)));
     else if (kind === 10) moods.push(JSON.parse(text(p, len)));
     else if (kind === 11) edges.push(JSON.parse(text(p, len)));
+    else if (kind === 12) gears.push(JSON.parse(text(p, len)));
+    else if (kind === 13) leads.push(JSON.parse(text(p, len)));
     else if (kind === 9) lower = bytes.subarray(p, p + len);
     else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
     else if (kind === 4) {
@@ -236,6 +241,7 @@ function parse(bytes, cut, name) {
   for (const ev of events) { ev.f = frameOfTick(ev.tick); ev.t = t[ev.f]; }
   for (const c of contacts) c.t = t[frameOfTick(c.tick)];
   for (const h of hunts) h.t = t[frameOfTick(h.tick)];
+  for (const l of leads) l.t = t[frameOfTick(l.tick)];
   for (const c of camps) c.t = t[frameOfTick(c.tick)];
   for (const r of roles) r.t = t[frameOfTick(r.tick)];
   // Moods (kind 10) and relationship edges (kind 11), both JSON: same .t as the other
@@ -243,6 +249,9 @@ function parse(bytes, cut, name) {
   // reads them degrades silently.
   for (const b of moods) b.t = t[frameOfTick(b.tick)];
   for (const b of edges) b.t = t[frameOfTick(b.tick)];
+  // Gear (kind 12): loadout picks and item uses; absent on older recordings.
+  for (const b of gears) b.t = t[frameOfTick(b.tick)];
+  gears.sort((p, q) => p.t - q.t);
   moods.sort((p, q) => p.t - q.t);
   edges.sort((p, q) => p.t - q.t);
   const moodsBySlot = new Map(); for (const b of moods) { let l = moodsBySlot.get(b.slot); if (!l) moodsBySlot.set(b.slot, l = []); l.push(b); }
@@ -253,7 +262,7 @@ function parse(bytes, cut, name) {
   for (const ob of objectives) { ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }]; }
   for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
   events.sort((a, b) => a.t - b.t);
-  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, contacts, hunts, camps, roles, moods, edges, moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
+  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
@@ -316,7 +325,8 @@ async function openBlob(blob, name) {
   const h = R.header, people = R.players.filter(e => e.human).length, bots = R.players.filter(e => e.bot).length;
   $('meta').textContent = `${h.title} ${h.build} · ${R.map.id} · ${fmt(R.duration)} · ${bots} ${bots === 1 ? 'bot' : 'bots'}, ${people} ${people === 1 ? 'person' : 'people'} · ${Math.round(1 / R.step)} frames a second` + (R.cut ? ' · the file ends early (match still running, or the server was stopped)' : '');
   document.title = name + ' · BotBrain replay';
-  buildBoard(); buildCompare(); showSelected(); fit(); syncButtons(); dirty = true;
+  opts.solo = false;
+  buildBoard(); buildCompare(); buildSoloPick(); showSelected(); fit(); syncButtons(); dirty = true;
 }
 
 const fmt = s => { const tenths = Math.round(Math.max(0, s) * 10), m = Math.floor(tenths / 600); return m + ':' + ((tenths - m * 600) / 10).toFixed(1).padStart(4, '0'); };
@@ -336,7 +346,7 @@ function buildBoard() {
     const s = e.stats, tr = document.createElement('tr');
     tr.dataset.id = e.id;
     tr.innerHTML = `<td title="${esc(e.name)}${e.human ? ' (a person)' : ''}"><span class="dot${e.human ? ' human' : ''}" style="background:${TEAM[e.team % TEAM.length]}"></span>${esc(e.name)}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.shots || '–'}</td><td>${pct(s.hits, s.shots)}</td><td>${pct(s.still, s.alive)}</td><td>${s.alive ? (s.distance / s.alive).toFixed(1) : '–'}</td><td>${s.turnN ? Math.round(s.turn / s.turnN) : '–'}</td>`;
-    tr.onclick = () => { opts.follow = true; syncButtons(); select(e); };
+    tr.onclick = () => { if (!opts.solo) { opts.follow = true; syncButtons(); } select(e); };
     rows.appendChild(tr);
   }
   $('board').hidden = false;
@@ -352,9 +362,31 @@ function buildCompare() {
   cmp = c.value; $('lgCmp').textContent = c.selectedOptions[0].text;
 }
 
+/** One-bot review: pick one player to keep
+ * bright; the rest dim, the feed keeps only that player's events, and the
+ * camera is left free (solo mode never turns Follow on). */
+function buildSoloPick() {
+  const c = $('soloPick'); c.textContent = '';
+  c.appendChild(new Option('One bot: all', ''));
+  const list = [...R.players].filter(e => e.bot).sort((a, b) => a.team - b.team || a.name.localeCompare(b.name));
+  for (const e of list) c.appendChild(new Option(`${e.name} (team ${e.team})`, e.id));
+  c.value = '';
+}
+
+function setSolo(id) {
+  opts.solo = !!id;
+  if (id) {
+    const e = R.byId.get(+id);
+    if (e) { sel = e; for (const tr of $('rows').children) tr.classList.toggle('sel', +tr.dataset.id === e.id); showSelected(); }
+  }
+  $('soloPick').value = id || '';
+  dirty = true;
+}
+
 function select(e) {
   sel = e; dirty = true;
   for (const tr of $('rows').children) tr.classList.toggle('sel', !!e && +tr.dataset.id === e.id);
+  if (opts.solo) { if (!e || !e.bot) { opts.solo = false; $('soloPick').value = ''; } else $('soloPick').value = String(e.id); }
   showSelected();
 }
 
@@ -372,6 +404,7 @@ function showSelected() {
     const total = Object.values(s.goals).reduce((a, b) => a + b, 0);
     if (total > 0) html += `<div class="legend" style="margin-top:8px">Whole match: ${Object.entries(s.goals).sort((a, b) => b[1] - a[1]).map(([g, v]) => `<i style="background:${GOAL[g] || '#888'};height:8px"></i>${GOAL_TEXT[g] || g} ${Math.round(100 * v / total)}%`).join('')}</div>`;
     // Mood (kind 10) and edges (kind 11), filled in per frame by drawPanel; absent on older recordings.
+    if (R.loadouts.length) html += `<div class="legend" style="margin-top:8px" title="Loadout picked at the last spawn (World.Gear.cs)">Loadout: <b id="vLoadout">–</b></div>`;
     if (R.moods.length || R.edges.length) html += `<div style="margin-top:10px">${R.moods.length ? '<span class="tag" id="vMood" style="margin-left:0;vertical-align:middle" title="">–</span>' : ''}${R.edges.length ? '<div id="vEdges" class="legend" style="margin:6px 0 0"></div>' : ''}</div>`;
   }
   box.innerHTML = html;
@@ -453,6 +486,30 @@ function latestBefore(list, time) {
 }
 
 /** The entry of a time-sorted per-bot list (hunts, camps) a bot most recently started. */
+// What a gear use reads as in the feed: "threw a frag-type grenade" by its use and effects, never a name.
+function gearVerb(g) {
+  const it = R.itemById.get(g.item), fx = (it && it.effects) || [], use = it && it.use;
+  const kind = fx.includes('smoke') ? 'smoke' : fx.includes('gas') ? 'gas' : fx.includes('blind') ? 'a flashbang' : fx.includes('blast') ? 'a grenade' : 'something';
+  if (g.what === 'fire') return 'fired a rocket';
+  if (use === 'throw') return kind === 'smoke' || kind === 'gas' ? `threw ${kind}` : `threw ${kind}`;
+  if (use === 'aim_fire') return 'raised a launcher';
+  if (use === 'place') return 'laid a mine';
+  if (use === 'structure') return 'repaired';
+  if (fx.includes('heal') || fx.includes('revive')) {
+    const on = g.target ? R.byId.get(g.target) : null, u = R.botBySlot.get(g.slot);
+    if (!on || on === u) return 'patched themselves up';
+    return on.seen && on.health && on.health[frameAtTime(g.t)] === 0 ? 'revived' : 'healed';
+  }
+  return 'used ' + itemText(g.item);
+}
+
+// A manifest item as the brain sees it: its use and effects (or a gun's class), never a name.
+function itemText(id) {
+  const it = (R.header.items || []).find(i => i.id === id);
+  if (!it) return 'item ' + id;
+  return it.use ? `${it.use.replace('_', ' ')} ${(it.effects || []).join('+')}`.trim() : (it.class || 'item ' + id);
+}
+
 function lastFor(list, e, time) {
   if (!e.bot || !e.agent) return null;
   let found = null;
@@ -525,6 +582,27 @@ function drawMap() {
       const x = SX(c.x), y = SY(c.y);
       vx.strokeStyle = TEAM[c.team % TEAM.length]; vx.globalAlpha = Math.max(0.15, 0.8 * Math.exp(-age / 25)); vx.lineWidth = 2;
       vx.beginPath(); vx.moveTo(x - 4, y - 4); vx.lineTo(x + 4, y + 4); vx.moveTo(x + 4, y - 4); vx.lineTo(x - 4, y + 4); vx.stroke();
+    }
+    vx.globalAlpha = 1; vx.lineWidth = 1;
+    // Leaders (block 13): each squad's latest order, a dashed line from its leader to
+    // where it sends them (platoon orders thinner), and strikes as rings until they land.
+    const orders = new Map();
+    for (const l of R.leads) {
+      if (l.t > cur) break;
+      if (l.what === 'strike') {
+        const since = cur - l.t; if (since > 14) continue;
+        vx.strokeStyle = '#ef4444'; vx.globalAlpha = 0.85 * (1 - since / 14); vx.setLineDash([3, 3]); vx.lineWidth = 2;
+        vx.beginPath(); vx.arc(SX(l.x), SY(l.y), Math.max(6, l.radius * z), 0, 7); vx.stroke(); vx.setLineDash([]);
+        vx.fillStyle = '#ef4444'; vx.fillText(l.label || 'strike', SX(l.x) + 6, SY(l.y));
+      } else orders.set(`${l.team}:${l.squad}:${l.what}`, l);
+    }
+    vx.globalAlpha = 1;
+    for (const l of orders.values()) {
+      if (l.kind === 0 || cur - l.t > 180) continue;
+      const leader = l.slot >= 0 ? R.botBySlot.get(l.slot) : null, p = leader ? at(leader, f, a) : null;
+      vx.strokeStyle = TEAM[l.team % TEAM.length]; vx.globalAlpha = 0.7; vx.lineWidth = l.what === 'order' ? 2 : 1; vx.setLineDash([8, 5]);
+      if (p) { vx.beginPath(); vx.moveTo(SX(p.x), SY(p.y)); vx.lineTo(SX(l.x), SY(l.y)); vx.stroke(); }
+      vx.setLineDash([]); vx.beginPath(); vx.moveTo(SX(l.x), SY(l.y)); vx.lineTo(SX(l.x), SY(l.y) - 12); vx.lineTo(SX(l.x) + 8, SY(l.y) - 9); vx.lineTo(SX(l.x), SY(l.y) - 6); vx.stroke();
     }
     vx.globalAlpha = 1; vx.lineWidth = 1;
     for (const ob of R.objectives) {
@@ -610,6 +688,8 @@ function drawMap() {
   // shots and hits that just happened
   for (let i = firstEventAfter(cur - 0.5); i < R.events.length && R.events[i].t <= cur; i++) {
     const ev = R.events[i], age = cur - ev.t;
+    if (opts.solo && sel && ev.kind === EV_SHOT && ev.a !== sel.id) continue;
+    if (opts.solo && sel && ev.kind === EV_DAMAGE && ev.a !== sel.id && ev.b !== sel.id) continue;
     if (ev.kind === EV_SHOT && age < 0.12) {
       const e = R.byId.get(ev.a); if (!e || !e.seen[ev.f]) continue;
       const yaw = e.yaw[ev.f], len = 45;
@@ -619,12 +699,29 @@ function drawMap() {
       vx.strokeStyle = '#ef4444'; vx.globalAlpha = 1 - age / 0.5; vx.lineWidth = 2; vx.beginPath(); vx.arc(SX(e.x[ev.f]), SY(e.y[ev.f]), size + 3 + age * 16, 0, 7); vx.stroke(); vx.lineWidth = 1; vx.globalAlpha = 1;
     }
   }
+  if (opts.gear) drawGear(f, z);
 
   for (const e of R.ents) {
     const p = at(e, f, a); if (!p) continue;
+    // One-bot review: everyone except the picked player is dimmed to a dot, so
+    // the eye judges one individual. The selected player keeps cones, name,
+    // trail, plan and gear; the camera is untouched.
+    if (opts.solo && sel && e !== sel) {
+      if (e.kind === 0) {
+        vx.globalAlpha = 0.13; vx.fillStyle = TEAM[e.team % TEAM.length];
+        vx.beginPath(); vx.arc(SX(p.x), SY(p.y), Math.max(2, size * 0.55), 0, 7); vx.fill();
+        vx.globalAlpha = 1;
+      }
+      continue;
+    }
     const x = SX(p.x), y = SY(p.y);
     if (x < -60 || y < -60 || x > vw + 60 || y > vh + 60) continue;
     const colour = TEAM[e.team % TEAM.length];
+    // Gear: a thrown item in flight (kind 4) is a small white dot; a cloud or a laid mine (kind 5) a faint ring in its side's colour.
+    if (e.kind === 4) { vx.fillStyle = '#f5f5f4'; vx.beginPath(); vx.arc(x, y, 2.5, 0, 7); vx.fill(); continue; }
+    if (e.kind === 5) { vx.strokeStyle = colour; vx.globalAlpha = 0.5; vx.beginPath(); vx.arc(x, y, Math.max(3, 4 * z), 0, 7); vx.stroke(); vx.globalAlpha = 1; vx.fillStyle = colour; vx.fillRect(x - 1.5, y - 1.5, 3, 3); continue; }
+    // A vehicle or fixed gun (kind 2): a square in its side's colour, faint once destroyed.
+    if (e.kind === 2) { const r = Math.max(5, 2.5 * z); vx.strokeStyle = colour; vx.globalAlpha = (e.flags[f] & 1) ? 0.9 : 0.3; vx.lineWidth = 2; vx.strokeRect(x - r, y - r, 2 * r, 2 * r); if (e.yaw) { const a = e.yaw[f]; vx.beginPath(); vx.moveTo(x, y); vx.lineTo(x + Math.cos(a) * 2 * r, y - Math.sin(a) * 2 * r); vx.stroke(); } vx.lineWidth = 1; vx.globalAlpha = 1; continue; }
     if (e.kind !== 0) { vx.fillStyle = '#9aa4b2'; vx.fillRect(x - 3, y - 3, 6, 6); continue; }
     // On a map with floors: faded when on the floor not being shown, ringed dark when on a lower floor.
     const floor = floorOf(p.x, p.y, e.z[f]);
@@ -658,13 +755,92 @@ function firstEventAfter(time) {
   return lo;
 }
 
+// ---------- gear on the map: throws, rockets, blasts, clouds, flashes, heals, revives ----------
+
+const GEAR_COLOUR = { blast: '#fb923c', smoke: '#cbd5e1', gas: '#a3e635', blind: '#ffffff', heal: '#4ade80' };
+function gearKind(it) { const fx = (it && it.effects) || []; return fx.includes('smoke') ? 'smoke' : fx.includes('gas') ? 'gas' : fx.includes('blind') ? 'blind' : fx.includes('blast') ? 'blast' : fx.includes('heal') || fx.includes('revive') ? 'heal' : null; }
+function posAt(e, time) { if (!e) return null; const f = frameAtTime(time); return e.seen[f] ? { x: e.x[f], y: e.y[f] } : null; }
+
+function drawGear(f, z) {
+  // Things going off and what they leave: a blast's ring, a flash's white-out, smoke and gas clouds for their life.
+  for (let i = firstEventAfter(cur - 32); i < R.events.length && R.events[i].t <= cur; i++) {
+    const ev = R.events[i], age = cur - ev.t;
+    if (ev.kind === EV_EXPLOSION) {
+      const it = R.itemById.get(ev.c), kind = gearKind(it) || 'blast', x = SX(ev.x), y = SY(ev.y);
+      if (kind === 'smoke' || kind === 'gas') {
+        const life = (it && it.effect_s) || 20, r = ((it && it.area_m) || 6) * z * Math.min(1, 0.3 + age / 1.5);
+        if (age >= life) continue;
+        vx.fillStyle = GEAR_COLOUR[kind]; vx.globalAlpha = 0.32 * Math.min(1, (life - age) / (0.2 * life));
+        vx.beginPath(); vx.arc(x, y, Math.max(4, r), 0, 7); vx.fill(); vx.globalAlpha = 1;
+      } else if (kind === 'blind' && age < 0.9) {
+        vx.fillStyle = '#ffffff'; vx.globalAlpha = 0.55 * (1 - age / 0.9);
+        vx.beginPath(); vx.arc(x, y, Math.max(6, Math.min(ev.value, 15) * z), 0, 7); vx.fill(); vx.globalAlpha = 1;
+      } else if (age < 0.9) {
+        const r = Math.max(5, ev.value * z) * (0.35 + 0.65 * age / 0.9);
+        vx.fillStyle = '#fdba74'; vx.globalAlpha = 0.75 * (1 - age / 0.7); if (age < 0.7) { vx.beginPath(); vx.arc(x, y, r * 0.7, 0, 7); vx.fill(); }
+        vx.strokeStyle = GEAR_COLOUR.blast; vx.lineWidth = 3; vx.globalAlpha = 1 - age / 0.9; vx.beginPath(); vx.arc(x, y, r, 0, 7); vx.stroke(); vx.lineWidth = 1; vx.globalAlpha = 1;
+      }
+    } else if (ev.kind === EV_REVIVE && age < 2) {
+      const p = posAt(R.byId.get(ev.a), ev.t), m = posAt(R.byId.get(ev.b), ev.t);
+      if (!p) continue;
+      vx.strokeStyle = GEAR_COLOUR.heal; vx.globalAlpha = 1 - age / 2; vx.lineWidth = 2;
+      if (m) { vx.beginPath(); vx.moveTo(SX(m.x), SY(m.y)); vx.lineTo(SX(p.x), SY(p.y)); vx.stroke(); }
+      vx.beginPath(); vx.arc(SX(p.x), SY(p.y), 8 + age * 10, 0, 7); vx.stroke(); vx.lineWidth = 1; vx.globalAlpha = 1;
+    }
+  }
+  // Each use, for a moment: a throw's arc with the item flying along it, a rocket's line, a heal's link, a mine laid.
+  for (const g of R.uses) {
+    const age = cur - g.t;
+    if (age < 0 || age > 1.6) continue;
+    const it = R.itemById.get(g.item), kind = gearKind(it), u = R.botBySlot.get(g.slot), from = posAt(u, g.t);
+    if (!from || !it) continue;
+    const x0 = SX(from.x), y0 = SY(from.y), colour = GEAR_COLOUR[kind] || '#e5e7eb';
+    vx.globalAlpha = Math.max(0, 1 - age / 1.6);
+    if ((it.use === 'throw' || g.what === 'fire') && g.x !== undefined) {
+      const x1 = SX(g.x), y1 = SY(g.y);
+      if (g.what === 'fire') {
+        const k = Math.min(1, age / 0.4);
+        vx.strokeStyle = colour; vx.lineWidth = 2; vx.beginPath(); vx.moveTo(x0, y0); vx.lineTo(x1, y1); vx.stroke(); vx.lineWidth = 1;
+        vx.fillStyle = '#fef08a'; vx.beginPath(); vx.arc(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, 3, 0, 7); vx.fill();
+      } else {
+        // An arc above the straight line (the map is from above: the lift is drawn sideways a little).
+        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, len = Math.hypot(x1 - x0, y1 - y0) || 1;
+        const cx = mx - (y1 - y0) / len * len * 0.18, cy = my + (x1 - x0) / len * len * 0.18, k = Math.min(1, age / 0.9);
+        vx.strokeStyle = colour; vx.setLineDash([4, 3]); vx.beginPath(); vx.moveTo(x0, y0); vx.quadraticCurveTo(cx, cy, x1, y1); vx.stroke(); vx.setLineDash([]);
+        const bx = (1 - k) * (1 - k) * x0 + 2 * (1 - k) * k * cx + k * k * x1, by = (1 - k) * (1 - k) * y0 + 2 * (1 - k) * k * cy + k * k * y1;
+        vx.fillStyle = colour; vx.beginPath(); vx.arc(bx, by, 3, 0, 7); vx.fill();
+        vx.beginPath(); vx.arc(x1, y1, 4, 0, 7); vx.stroke();
+      }
+    } else if (it.use === 'place' && g.x !== undefined) {
+      vx.fillStyle = GEAR_COLOUR.blast; vx.fillRect(SX(g.x) - 3, SY(g.y) - 3, 6, 6);
+    } else if (kind === 'heal') {
+      const on = g.target ? posAt(R.byId.get(g.target), g.t) : null;
+      vx.strokeStyle = GEAR_COLOUR.heal; vx.lineWidth = 2;
+      if (on && R.byId.get(g.target) !== u) { vx.beginPath(); vx.moveTo(x0, y0); vx.lineTo(SX(on.x), SY(on.y)); vx.stroke(); }
+      else { vx.beginPath(); vx.moveTo(x0 - 5, y0 - 12); vx.lineTo(x0 + 5, y0 - 12); vx.moveTo(x0, y0 - 17); vx.lineTo(x0, y0 - 7); vx.stroke(); }
+      vx.lineWidth = 1;
+    }
+    vx.globalAlpha = 1;
+  }
+}
+
 function drawFeed() {
   const feed = $('feed'); let html = '';
+  const solo = opts.solo && sel;
   if (R) for (const ev of R.deaths) {
     if (ev.t > cur || ev.t < cur - 6) continue;
+    if (solo && ev.a !== sel.id && ev.b !== sel.id) continue;
     const v = R.byId.get(ev.a), k = R.byId.get(ev.b);
     const who = e => e ? `<span style="color:${TEAM[e.team % TEAM.length]}">${esc(e.name)}</span>` : 'someone';
     html += `<div>${k && k !== v ? who(k) + ' killed ' + who(v) : who(v) + ' died'}</div>`;
+  }
+  // Gear uses in the same feed (kind 12): who used what, on whom.
+  if (R) for (const g of R.uses) {
+    if (g.t > cur || g.t < cur - 6) continue;
+    if (solo && g.slot !== (sel.agent && sel.agent.slot) && g.target !== sel.id) continue;
+    const u = R.botBySlot.get(g.slot), on = g.target ? R.byId.get(g.target) : null;
+    const who = e => e ? `<span style="color:${TEAM[e.team % TEAM.length]}">${esc(e.name)}</span>` : 'someone';
+    html += `<div>${who(u)} ${esc(gearVerb(g))}${on && on !== u ? ' ' + who(on) : ''}</div>`;
   }
   if (feed.innerHTML !== html) feed.innerHTML = html;
 }
@@ -744,6 +920,10 @@ function drawPanel() {
     $('vTier').textContent = d ? R.header.tiers[d.tier].toLowerCase() : '–';
     const role = lastFor(R.roles, sel, cur);
     $('vRole').textContent = role ? (ROLE_TEXT[role.role] || role.role) + (role.site >= 0 ? `, objective ${role.site}` : '') : '–';
+    if ($('vLoadout')) {
+      const lo = lastFor(R.loadouts, sel, cur);
+      $('vLoadout').textContent = lo ? `${lo.label || ''} (${(lo.items || []).map(itemText).join(', ')})` : '–';
+    }
     if ($('vMood')) {
       const mb = moodAt(sel.agent.slot, cur);
       $('vMood').textContent = mb ? 'mood: ' + mb.mood : 'no mood yet';
@@ -819,7 +999,7 @@ function frame(stamp) {
     dirty = false;
     drawMap(); drawFeed(); drawTimeline(); drawPanel();
     if (R) $('clock').textContent = fmt(cur) + ' / ' + fmt(R.duration);
-    $('hint').textContent = R ? 'drag to move · wheel to zoom · click a player · space plays · ← → step' : '';
+    $('hint').textContent = R ? 'drag to move · wheel to zoom · click a player · space plays · ← → step · o one bot' : '';
   }
   requestAnimationFrame(frame);
 }
@@ -828,7 +1008,7 @@ function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, tim
 function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
-  for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel']]) $(id).classList.toggle('on', opts[key]);
+  for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel'], ['tGear', 'gear']]) $(id).classList.toggle('on', opts[key]);
   $('tFloors').hidden = !(R && R.lower); $('tFloors').textContent = 'Floors: ' + opts.floor; $('tFloors').classList.toggle('on', opts.floor !== 'all');
 }
 function toggle(key) { opts[key] = !opts[key]; syncButtons(); dirty = true; }
@@ -838,8 +1018,9 @@ $('file').onchange = e => { const f = e.target.files[0]; if (f) openBlob(f, f.na
 $('play').onclick = () => { if (!R) return; if (cur >= R.duration) cur = 0; playing = !playing; syncButtons(); };
 $('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
 $('tFloors').onclick = () => { if (!R || !R.lower) return; opts.floor = { all: 'upper', upper: 'lower', lower: 'all' }[opts.floor]; mapImage = buildMapImage(); syncButtons(); dirty = true; };
-$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel');
+$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel'); $('tGear').onclick = () => toggle('gear');
 $('fit').onclick = fit;
+$('soloPick').onchange = e => setSolo(e.target.value);
 $('smooth').onchange = e => { half = +e.target.value; dirty = true; };
 $('compare').onchange = e => { const v = e.target.value; cmp = v === '' ? null : v === 'people' || v === 'bots' ? v : R.byId.get(+v); $('lgCmp').textContent = e.target.selectedOptions[0].text; dirty = true; };
 
@@ -888,6 +1069,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? seek(cur - 1) : stepFrames(-1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); e.shiftKey ? seek(cur + 1) : stepFrames(1); }
   else if (e.key === 'f') toggle('follow');
+  else if (e.key === 'o') { if (sel) setSolo(opts.solo ? '' : String(sel.id)); }
   else if (e.key === 'n' || e.key === 'p') {
     const list = [...$('rows').children].map(tr => R.byId.get(+tr.dataset.id)), i = list.indexOf(sel);
     select(list[(i + (e.key === 'n' ? 1 : list.length - 1)) % list.length] || list[0]);
@@ -899,6 +1081,7 @@ resizeAll(); syncButtons(); requestAnimationFrame(frame);
 
 // Served over http, ?file=name.bbrec opens that file from the same folder as this page.
 const asked_for = new URLSearchParams(location.search).get('file');
+if (asked_for) $('to3d').href = '3d.html?file=' + encodeURIComponent(asked_for);
 if (asked_for) fetch(asked_for).then(r => { if (!r.ok) throw new Error(asked_for + ': ' + r.status); return r.blob(); }).then(b => openBlob(b, asked_for.split('/').pop())).catch(e => { $('status').textContent = e.message; });
 </script>
 </body>

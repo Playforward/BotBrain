@@ -41,7 +41,7 @@ public sealed class SandboxTests
     }
 
     /// <summary>
-    /// WO-v2-sim S2: as MAG's Sabotage (gametype_64.lua, ObjectiveControl),
+    /// as MAG's Sabotage (gametype_64.lua, ObjectiveControl),
     /// the attackers' drop zones open only when both uplinks are theirs, the
     /// moment C opens. A respawn then takes one and comes down under a canopy
     /// at the MAG body's 5.5 m/s, unable to walk, shoot or work until it lands.
@@ -108,7 +108,7 @@ public sealed class SandboxTests
     /// A 40 m square: street at height 0 for y below 18, a 1 m strip at 5 m
     /// (y 18), a platform at 5.5 m beyond it. The grid's links step up at
     /// most 0.3 m and down at most 1 m, so the platform steps down onto the
-    /// strip and nothing leads off it: sver's ledge at 210,300 (cycle 08).
+    /// strip and nothing leads off it: sver's ledge at 210,300.
     /// </summary>
     private static GridMap Ledge()
     {
@@ -141,7 +141,7 @@ public sealed class SandboxTests
     }
 
     /// <summary>
-    /// Cycle 08 item 3: a body that stepped down onto a ledge the grid gives
+    /// a body that stepped down onto a ledge the grid gives
     /// no way off walks off its edge and drops to the street, as a player
     /// would; the street's bodies still cannot climb the 5 m onto it.
     /// </summary>

@@ -11,12 +11,12 @@ namespace BotBrain.Maps;
 /// licence): every floor a body can walk, upstairs and indoors included,
 /// as polygons, with one-way links where a body can drop off a ledge.
 /// Built offline by the map tool (BotBrain.MapTool, NavMeshBuild.cs) and
-/// carried in the map package from version 3 (docs/M11-LAYERED-MAP.md).
+/// carried in the map package from version 3.
 /// <para>Positions here are the brain's: x and y on the ground, z up.
 /// Recast's own are y-up; the swap is made at this class's edge and
 /// nowhere else.</para>
 /// </summary>
-public sealed class NavMap
+public sealed partial class NavMap
 {
     /// <summary>The body the mesh was built for: its radius and height, the step it can climb, the drop it will take, the cell size. Written into the package.</summary>
     public sealed record Body(float Radius, float Height, float Climb, float MaxDrop, float CellSize);
@@ -28,6 +28,7 @@ public sealed class NavMap
         public readonly long[] Path = new long[4096];
         public readonly DtStraightPath[] Straight = new DtStraightPath[1024];
         public readonly long[] Visited = new long[32];
+        public readonly long[] Near = new long[256];
     }
 
     private readonly ThreadLocal<Scratch> _scratch;
@@ -57,26 +58,7 @@ public sealed class NavMap
     /// </summary>
     public int KeepReachable(IEnumerable<Vector3> starts)
     {
-        HashSet<long> reached = [];
-        Stack<long> open = new();
-        foreach (Vector3 start in starts)
-        {
-            // The floor under that point (1.5 m down at most), not merely the nearest: a spawn on a
-            // platform must not start from the ground under it.
-            if (Floor(start, out long polygon, out _, across: 3f, below: 1.5f, above: 1f) && reached.Add(polygon))
-                open.Push(polygon);
-        }
-        while (open.Count > 0)
-        {
-            long current = open.Pop();
-            Mesh.GetTileAndPolyByRefUnsafe(current, out DtMeshTile tile, out DtPoly poly);
-            for (int link = poly.firstLink; link != DtDetour.DT_NULL_LINK; link = tile.links[link].next)
-            {
-                long next = tile.links[link].refs;
-                if (next != 0 && reached.Add(next))
-                    open.Push(next);
-            }
-        }
+        HashSet<long> reached = Reach(starts);
         int kept = 0;
         for (int t = 0; t < Mesh.GetMaxTiles(); t++)
         {
@@ -92,6 +74,168 @@ public sealed class NavMap
             }
         }
         return kept;
+    }
+
+    /// <summary>
+    /// Switches off every polygon whose middle lies outside all of the play areas
+    /// (polygons in x, y): the level's out of bounds. Returns how many it switched off.
+    /// </summary>
+    public int KeepWithin(IReadOnlyList<Vector2[]> areas)
+    {
+        int off = 0;
+        for (int t = 0; t < Mesh.GetMaxTiles(); t++)
+        {
+            DtMeshTile? tile = Mesh.GetTile(t);
+            if (tile?.data?.header is not { } header)
+                continue;
+            for (int p = 0; p < header.polyCount; p++)
+            {
+                DtPoly poly = tile.data.polys[p];
+                if (poly.flags == 0 || poly.vertCount == 0)
+                    continue;
+                Vector2 centre = default;
+                for (int k = 0; k < poly.vertCount; k++)
+                    centre += new Vector2(tile.data.verts[poly.verts[k] * 3], tile.data.verts[poly.verts[k] * 3 + 2]) / poly.vertCount;
+                if (!MeshMapOptions.InsideAny(areas, centre))
+                {
+                    poly.flags = 0;
+                    off++;
+                }
+            }
+        }
+        return off;
+    }
+
+    /// <summary>Every polygon a walk (drop links included) reaches from the floors under <paramref name="starts"/>.</summary>
+    private HashSet<long> Reach(IEnumerable<Vector3> starts)
+    {
+        HashSet<long> reached = [];
+        Stack<long> open = new();
+        foreach (Vector3 start in starts)
+        {
+            // The floor under that point (1.5 m down at most), not merely the nearest: a spawn on a
+            // platform must not start from the ground under it.
+            if (Floor(start, out long polygon, out _, across: 3f, below: 1.5f, above: 1f) && reached.Add(polygon))
+                open.Push(polygon);
+        }
+        Flood(reached, open);
+        return reached;
+    }
+
+    /// <summary>Adds to <paramref name="reached"/> everything the polygons in <paramref name="open"/> lead to.</summary>
+    private void Flood(HashSet<long> reached, Stack<long> open)
+    {
+        while (open.Count > 0)
+        {
+            long current = open.Pop();
+            Mesh.GetTileAndPolyByRefUnsafe(current, out DtMeshTile tile, out DtPoly poly);
+            for (int link = poly.firstLink; link != DtDetour.DT_NULL_LINK; link = tile.links[link].next)
+            {
+                long next = tile.links[link].refs;
+                if (next != 0 && reached.Add(next))
+                    open.Push(next);
+            }
+        }
+    }
+
+    /// <summary>A query filter that passes only the polygons in a set.</summary>
+    private sealed class Only(HashSet<long> refs) : IDtQueryFilter
+    {
+        public bool PassFilter(long polyRef, DtMeshTile tile, DtPoly poly) => refs.Contains(polyRef);
+
+        public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly) =>
+            RcVec3f.Distance(pa, pb);
+    }
+
+    /// <summary>
+    /// Floors a body is put on that no walk from <paramref name="starts"/>' floors joins
+    /// up with: for each of <paramref name="landings"/> (where a body comes down from a
+    /// spawn point high in the air), if nothing walkable from its floor leads to the
+    /// floor the starts reach, the shortest way off: a one-way link from the edge of
+    /// that floor across at most <paramref name="maxGap"/> metres onto floor the starts
+    /// reach, no higher than a step and no lower than a drop, with the way across
+    /// <paramref name="clear"/> at knee, waist and chest height. A landing whose floor
+    /// has no such edge gets none (reported by the map tool). Ask this of a mesh
+    /// fresh from the build, before <see cref="KeepReachable"/> switches anything off;
+    /// then build again with the links and keep the landings' floors along with the starts'.
+    /// </summary>
+    public List<(Vector3 From, Vector3 To)> WaysOff(IEnumerable<Vector3> starts, IEnumerable<Vector3> landings, Func<Vector3, Vector3, bool> clear, float maxGap = 2.5f)
+    {
+        HashSet<long> reached = Reach(starts);
+        Only onReached = new(reached);
+        HashSet<long> seen = [];
+        List<(Vector3 From, Vector3 To)> ways = [];
+        float[] heights = [0.5f, 1.0f, 1.5f];
+        foreach (Vector3 landing in landings)
+        {
+            if (!Floor(landing, out long first, out _, across: 1.5f, below: 1.5f, above: 1f) || reached.Contains(first) || !seen.Add(first))
+                continue;
+            // The floor it lands on, and everything a walk from there reaches.
+            HashSet<long> pocket = [first];
+            Flood(pocket, new Stack<long>([first]));
+            seen.UnionWith(pocket);
+            if (pocket.Overlaps(reached))
+                continue; // it walks off by itself (only the floor under it needs keeping)
+
+            float bestGap = float.MaxValue;
+            (Vector3 From, Vector3 To) best = default;
+            foreach (long polyRef in pocket)
+            {
+                Mesh.GetTileAndPolyByRefUnsafe(polyRef, out DtMeshTile tile, out DtPoly poly);
+                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
+                    continue;
+                Vector3 Vert(int k) => FromRecast(new RcVec3f(tile.data.verts[poly.verts[k] * 3], tile.data.verts[poly.verts[k] * 3 + 1], tile.data.verts[poly.verts[k] * 3 + 2]));
+                Vector3 centre = default;
+                for (int k = 0; k < poly.vertCount; k++)
+                    centre += Vert(k) / poly.vertCount;
+                for (int k = 0; k < poly.vertCount; k++)
+                {
+                    // An edge with a link into the pocket is inside it; every other edge is a way out to look over.
+                    bool inside = false;
+                    for (int link = poly.firstLink; link != DtDetour.DT_NULL_LINK && !inside; link = tile.links[link].next)
+                        inside = tile.links[link].edge == k && pocket.Contains(tile.links[link].refs);
+                    if (inside)
+                        continue;
+                    Vector3 a = Vert(k), b = Vert((k + 1) % poly.vertCount);
+                    Vector2 along = new(b.X - a.X, b.Y - a.Y);
+                    float length = along.Length();
+                    if (length < 0.3f)
+                        continue;
+                    along /= length;
+                    Vector2 outward = new(along.Y, -along.X);
+                    Vector2 mid = new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+                    if (Vector2.Dot(outward, mid - new Vector2(centre.X, centre.Y)) < 0)
+                        outward = -outward;
+                    for (float s = Math.Min(0.25f, length / 2); s <= length - 0.1f; s += 0.5f)
+                    {
+                        Vector3 edge = Vector3.Lerp(a, b, s / length) - new Vector3(outward * 0.05f, 0);
+                        for (float gap = 0.3f; gap <= maxGap && gap < bestGap; gap += 0.3f)
+                        {
+                            Vector2 out2 = new Vector2(edge.X, edge.Y) + outward * gap;
+                            float low = edge.Z - BuiltFor.MaxDrop, high = edge.Z + BuiltFor.Climb;
+                            _query.FindNearestPoly(ToRecast(new Vector3(out2, (low + high) / 2)), new RcVec3f(0.2f, (high - low) / 2, 0.2f), onReached,
+                                out long landRef, out RcVec3f landR, out bool over);
+                            if (landRef == 0 || !over)
+                                continue;
+                            Vector3 land = FromRecast(landR);
+                            float top = MathF.Max(edge.Z, land.Z);
+                            bool open = true;
+                            foreach (float h in heights)
+                                open &= clear(new Vector3(edge.X, edge.Y, top + h), new Vector3(out2, top + h));
+                            open &= land.Z >= edge.Z || clear(new Vector3(out2, edge.Z + 0.5f), new Vector3(out2, land.Z + 0.3f));
+                            if (!open)
+                                break; // something in the way out there: no further try from this spot
+                            bestGap = gap;
+                            best = (edge, land);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (bestGap < float.MaxValue)
+                ways.Add(best);
+        }
+        return ways;
     }
 
     /// <summary>The flag every polygon a body can reach carries; unreachable ones carry none and no query uses them.</summary>
@@ -115,15 +259,46 @@ public sealed class NavMap
         return (tiles, polygons, links);
     }
 
+    /// <summary>[guess] How much further a floor beside a point counts than one under it.</summary>
+    private const float BesideFloorM = 0.25f;
+
     /// <summary>
     /// The walkable floor under (or nearest) a point: within <paramref name="across"/>
     /// metres sideways and from <paramref name="below"/> under it to <paramref name="above"/> over it.
     /// </summary>
+    /// <remarks>
+    /// The nearest by the floor's own height under the point, not Detour's
+    /// FindNearestPoly: that measures from the middle of the box and counts
+    /// every floor within a step of it as equally near, keeping whichever it
+    /// met first. Where two floors overlap a few centimetres apart the brain
+    /// then planned from one while the body stood on the other, and was sent
+    /// at an edge the body's floor does not have (Sver, Raven). A floor the
+    /// point is not over counts <see cref="BesideFloorM"/> further off: a
+    /// parachutist on Cosmodrome was put on a sliver of the next tile 0.16 m
+    /// beside it, a hair nearer in height than the floor under it, and could
+    /// not walk off it.
+    /// </remarks>
     public bool Floor(Vector3 at, out long polygon, out Vector3 floor, float across = 1.5f, float below = 2.5f, float above = 0.5f)
     {
         float middle = (above - below) / 2f, half = (above + below) / 2f;
-        _query.FindNearestPoly(ToRecast(at + new Vector3(0, 0, middle)), new RcVec3f(across, half, across), _filter, out polygon, out RcVec3f found, out _);
-        floor = FromRecast(found);
+        Scratch s = _scratch.Value!;
+        RcVec3f feet = ToRecast(at);
+        s.Query.QueryPolygons(ToRecast(at + new Vector3(0, 0, middle)), new RcVec3f(across, half, across), _filter, s.Near, out int count, s.Near.Length);
+        polygon = 0;
+        floor = default;
+        float best = float.MaxValue;
+        for (int i = 0; i < count; i++)
+        {
+            if (!s.Query.ClosestPointOnPoly(s.Near[i], feet, out RcVec3f found, out bool over).Succeeded())
+                continue;
+            float d = over ? (found.Y - feet.Y) * (found.Y - feet.Y) : RcVec3f.DistanceSquared(found, feet) + BesideFloorM * BesideFloorM;
+            if (d < best)
+            {
+                best = d;
+                polygon = s.Near[i];
+                floor = FromRecast(found);
+            }
+        }
         return polygon != 0;
     }
 
@@ -166,7 +341,7 @@ public sealed class NavMap
         return new NavMap(new DtMeshSetReader().Read(inner), body);
     }
 
-    // ---- Queries for the brain and the bodies (M11 stage 2). Heights are always the feet's. ----
+    // ---- Queries for the brain and the bodies. Heights are always the feet's. ----
 
     /// <summary>The floor a body standing at <paramref name="feet"/> is on: from 1.5 m under its feet to 2 m over them, within a metre sideways.</summary>
     public bool PolygonAt(Vector3 feet, out long polygon, out Vector3 floor) =>
@@ -206,6 +381,11 @@ public sealed class NavMap
     {
         corners.Clear();
         if (!PolygonAt(from, out long start, out Vector3 a) || !Floor(to, out long end, out Vector3 b, across: 2f, below: 3f, above: 1.5f))
+            return false;
+        // Different islands: no route, whatever a search would cover.
+        Graph g = _graph.Value;
+        if (g.Index.TryGetValue(start, out int fromPlace) && g.Index.TryGetValue(end, out int toPlace)
+            && (g.Island[fromPlace] != g.Island[toPlace] || g.Group[fromPlace] < g.Group[toPlace]))
             return false;
         Scratch s = _scratch.Value!;
         s.Query.FindPath(start, end, ToRecast(a), ToRecast(b), _filter, s.Path, out int count, s.Path.Length);
@@ -394,6 +574,22 @@ public sealed class NavMap
         public readonly float[] OutCost;
         public readonly List<(Vector3 Start, Vector3 End)> Drops = [];
         private readonly Dictionary<long, List<int>> _dropCells = [];
+        /// <summary>
+        /// Each polygon's island: polygons joined by any link, either way
+        /// (2026-12-02). No route joins two islands, so a route search between
+        /// them is answered at once instead of searching the whole mesh (one
+        /// toward an enemy on Elk Bay's unreachable bay floor took 1.5–3 s).
+        /// </summary>
+        public readonly int[] Island;
+        /// <summary>
+        /// Each polygon's strongly connected group, numbered as Tarjan's
+        /// algorithm finishes them (2026-12-02): a link between two groups
+        /// always runs from a higher number to a lower one, so a route from a
+        /// polygon whose number is lower than the target's cannot exist (a
+        /// floor reached only by one-way drops, seen from below it). On Elk
+        /// Bay such a search covered the mesh for 1.4–2.5 s in one tick.
+        /// </summary>
+        public readonly int[] Group;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
         public Graph(NavMap nav)
@@ -440,6 +636,20 @@ public sealed class NavMap
                         edges.Add((i, to, 0));
                 }
             }
+            int[] parent = new int[Refs.Length];
+            for (int i = 0; i < parent.Length; i++)
+                parent[i] = i;
+            int Root(int i)
+            {
+                while (parent[i] != i)
+                    i = parent[i] = parent[parent[i]];
+                return i;
+            }
+            foreach ((int from, int to, float _) in edges)
+                parent[Root(from)] = Root(to);
+            Island = new int[Refs.Length];
+            for (int i = 0; i < Island.Length; i++)
+                Island[i] = Root(i);
             // Ways in to each polygon, for walking distances back from a target.
             InStart = new int[Refs.Length + 1];
             foreach ((int _, int to, float _) in edges)
@@ -470,6 +680,61 @@ public sealed class NavMap
                 OutTo[k] = to;
                 OutCost[k] = Vector3.Distance(Centre[from], Centre[to]);
             }
+            Group = Tarjan(Refs.Length, OutStart, OutTo);
+        }
+
+        /// <summary>Strongly connected groups, iteratively (no recursion on a 60,000-polygon mesh), numbered in the order they finish.</summary>
+        private static int[] Tarjan(int n, int[] outStart, int[] outTo)
+        {
+            int[] index = new int[n], low = new int[n], group = new int[n], edge = new int[n];
+            bool[] onStack = new bool[n];
+            Array.Fill(index, -1);
+            Stack<int> stack = new(), call = new();
+            int next = 0, groups = 0;
+            for (int root = 0; root < n; root++)
+            {
+                if (index[root] >= 0)
+                    continue;
+                call.Push(root);
+                index[root] = low[root] = next++;
+                edge[root] = outStart[root];
+                stack.Push(root);
+                onStack[root] = true;
+                while (call.Count > 0)
+                {
+                    int v = call.Peek();
+                    if (edge[v] < outStart[v + 1])
+                    {
+                        int w = outTo[edge[v]++];
+                        if (index[w] < 0)
+                        {
+                            index[w] = low[w] = next++;
+                            edge[w] = outStart[w];
+                            stack.Push(w);
+                            onStack[w] = true;
+                            call.Push(w);
+                        }
+                        else if (onStack[w])
+                            low[v] = Math.Min(low[v], index[w]);
+                        continue;
+                    }
+                    call.Pop();
+                    if (call.Count > 0)
+                        low[call.Peek()] = Math.Min(low[call.Peek()], low[v]);
+                    if (low[v] != index[v])
+                        continue;
+                    int x;
+                    do
+                    {
+                        x = stack.Pop();
+                        onStack[x] = false;
+                        group[x] = groups;
+                    }
+                    while (x != v);
+                    groups++;
+                }
+            }
+            return group;
         }
 
         private static long Cell(Vector3 p) => ((long)MathF.Floor(p.X / 4f) << 32) ^ (uint)(int)MathF.Floor(p.Y / 4f);
@@ -492,6 +757,10 @@ public sealed class NavMap
     /// </summary>
     private sealed class NavFlowField : FlowField
     {
+        /// <summary>[guess] Feet this close to a corner of the route stand on it.</summary>
+        private const float CornerReachedM = 0.25f;
+        /// <summary>[guess] How far into the next polygon a body on a corner aims.</summary>
+        private const float CrossIntoM = 0.4f;
         private readonly NavMap _nav;
         private readonly Graph _graph;
         private readonly float[] _distance;
@@ -549,6 +818,34 @@ public sealed class NavMap
             return _distance[i];
         }
 
+        /// <summary>
+        /// The corridor of polygons from the feet's to the target's along the
+        /// field, pulled straight as <see cref="FindPath"/> pulls a searched
+        /// one. Uses this thread's scratch.
+        /// </summary>
+        public override bool Route(Vector3 from, List<Vector3> corners)
+        {
+            corners.Clear();
+            if (_goal < 0 || !_nav.PolygonAt(from, out long r, out Vector3 a) || !_graph.Index.TryGetValue(r, out int i) || float.IsInfinity(_distance[i]))
+                return false;
+            Scratch s = _nav._scratch.Value!;
+            int count = 0;
+            for (int at = i; ; at = _next[at])
+            {
+                if (at < 0 || count == s.Path.Length)
+                    return false; // longer than a searched route may be
+                s.Path[count++] = _graph.Refs[at];
+                if (at == _goal)
+                    break;
+            }
+            s.Query.FindStraightPath(ToRecast(a), ToRecast(_target), s.Path, count, s.Straight, out int n, s.Straight.Length, 0);
+            for (int k = 1; k < n; k++)
+                corners.Add(FromRecast(s.Straight[k].pos));
+            if (corners.Count == 0)
+                corners.Add(_target);
+            return true;
+        }
+
         public override Vector2 SteerPoint(Vector3 position, int lookahead = 10)
         {
             Vector2 here = new(position.X, position.Y);
@@ -569,10 +866,30 @@ public sealed class NavMap
             s.Query.FindStraightPath(ToRecast(floor), ToRecast(end), s.Path, count, s.Straight, out int corners, 8, 0);
             if (corners < 2)
                 return new Vector2(end.X, end.Y);
-            DtStraightPath next = s.Straight[1];
-            Vector3 c = FromRecast(next.pos);
+            // A corner the feet are already on is not the way on: a body that
+            // walked onto a wall's corner was handed that same corner back and
+            // stood on it, or, past it by a hand's width, was sent along the
+            // wall and slid back (Raven, 14% of walkers past one walled
+            // square, where two floors overlap at a short edge). From a
+            // corner, step across into the corridor's next polygon: every
+            // crossing is a step nearer the target.
+            DtStraightPath first = s.Straight[1];
+            if (count > 1 && (first.flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) == 0
+                && _nav.Mesh.GetTileAndPolyByRef(s.Path[1], out _, out DtPoly over).Succeeded() && over.GetPolyType() == DtPolyTypes.DT_POLYTYPE_GROUND
+                && Vector2.DistanceSquared(here, new Vector2(first.pos.X, first.pos.Z)) < CornerReachedM * CornerReachedM
+                && s.Query.ClosestPointOnPoly(s.Path[1], ToRecast(floor), out RcVec3f inside, out _).Succeeded())
+            {
+                Vector3 edge = FromRecast(inside), centre = _graph.Centre[_next[i]];
+                Vector2 into = new(centre.X - edge.X, centre.Y - edge.Y);
+                float length = into.Length();
+                Vector2 across = new(edge.X, edge.Y);
+                if (length > 1e-3f)
+                    across += into / length * MathF.Min(CrossIntoM, length);
+                return across;
+            }
+            Vector3 c = FromRecast(first.pos);
             // At the top of a drop the way on is its far end: step off.
-            if ((next.flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0 && corners > 2
+            if ((first.flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0 && corners > 2
                 && Vector2.DistanceSquared(here, new Vector2(c.X, c.Y)) < 0.75f * 0.75f)
                 c = FromRecast(s.Straight[2].pos);
             return new Vector2(c.X, c.Y);

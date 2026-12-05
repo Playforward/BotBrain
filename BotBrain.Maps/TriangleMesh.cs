@@ -90,7 +90,7 @@ public sealed class TriangleMesh
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     public float Raycast(Vector3 origin, Vector3 direction, float maxDistance)
     {
-        RaysCast++;
+        Interlocked.Increment(ref RaysCast); // sight rays run on several threads at once
         float enter = 0, exit = maxDistance;
         if (!Clip(origin.X, direction.X, _minX, _maxX, ref enter, ref exit)
             || !Clip(origin.Y, direction.Y, _minY, _maxY, ref enter, ref exit))

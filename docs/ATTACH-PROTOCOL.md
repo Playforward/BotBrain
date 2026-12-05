@@ -91,7 +91,7 @@ body                                   brain
 | `HELLO` | body → brain | Protocol version and the manifest (section 5). |
 | `WELCOME` | brain → body | World id. Lists which manifest entries the brain accepted and which it does not support, so the body knows what will be ignored. |
 | `SEATS` | body → brain | Slots available now, with team and any restrictions. Re-sent when it changes. |
-| `SEAT_TAKE` | brain → body | Bind a persona to a slot: display name, account id, cosmetic preferences. The body makes that player appear. |
+| `SEAT_TAKE` | brain → body | Bind a persona to a slot: display name, account id, cosmetic preferences, and (since 2026-11-29) `leadership`, the bot's leadership standing 0 to 1, which a body that appoints leaders weighs its picks by. The body makes that player appear. |
 | `SEAT_LEAVE` | brain → body | Remove the bot. The body makes it leave the way a player leaves. |
 | `SEAT_LEAVE` | body → brain | The body took the seat back (added 2026-11-16, same payload: a person needed the seat). The brain forgets the bot; the body does not reuse the slot. More bots later come as a new `SEATS` offer, which the brain answers at any time. |
 | `PHASE` | body → brain | Where the match is, per world or per agent: `lobby`, `loading`, `spawn_select`, `live`, `dead`, `killcam`, `scoreboard`, `post_match`. |
@@ -127,7 +127,7 @@ in `HELLO`.
 | `teams` | Team ids and, per mode, which teams are hostile to which. Not assumed to be two. |
 | `items` | Weapons and tools as data (section 6.4). |
 | `vehicles` | Vehicle classes, seats and roles as data. |
-| `abilities` | Targeted or timed abilities as data (section 6.5). |
+| `abilities` | Targeted or timed abilities as data (section 6.5). `strike_shared_cooldown_s`: seconds after any strike before the same team may call another (0 none). |
 | `objectives` | Which objective primitives this mode uses (section 6.3). The live objects arrive in `OBSERVE`. |
 | `identity_hidden` | True when players cannot be told from non-player characters by looking (section 6.6). |
 | `map` | Map id and content hash. The brain loads the matching map package (section 9) or reports that it has none. |
@@ -151,7 +151,7 @@ Example, trimmed (values are illustrative, not measured):
   "teams": { "ids": [0, 1], "hostile": [[0, 1]] },
   "items": [
     { "id": 12, "class": "rifle", "fire": "auto", "mag": 30, "reload_s": 2.4,
-      "range_m": [5, 60], "projectile_m_s": 0 }
+      "range_m": [5, 60], "projectile_ms": 0 }
   ],
   "objectives": ["hold_zone", "score_race"],
   "identity_hidden": false,
@@ -173,8 +173,9 @@ brain.
 |---|---|---|
 | `foot_shooter` | move x, move y, look x, look y | First- or third-person shooting on foot. |
 | `foot_melee_stealth` | move x, move y, look x, look y | Third-person, targets chosen by lock-on, climbing, crowds. |
-| `drive` | steer, throttle, brake | Ground vehicles. Optional look axes for a free camera. |
-| `turret` | look x, look y | Fixed or vehicle-mounted gun. |
+| `drive` | steer, pedals | Ground vehicles (specified 2026-11-30). Axis 0 is the wheel (+ right, as the move stick's x); axis 1 the pedals: + throttle, − brake, and reverse once stopped (a console's two triggers on one axis); axes 2 and 3 a free look the body may ignore. The vehicle's handling is the manifest's `vehicles[].drive`. |
+| `turret` | look x, look y | Fixed or vehicle-mounted gun. Axes 2 and 3 carry the look, as on foot; 0 and 1 are ignored. Its look curve is the mode's own `look`. Agreed 2026-11-29. |
+| `ride` | look x, look y | A seat with no gun and no wheel: look only, no actions. Agreed 2026-11-29. |
 | `bike_2d` | lean, throttle, brake | Reserved (Trials). Not specified in v0. |
 | `fly` | Reserved | Not specified in v0. |
 
@@ -216,13 +217,77 @@ settled, below 1 while a claim is still running down and the other side
 can undo it (a hack holding, a charge armed). `requires` lists the
 objectives a team must hold, settled, before it can work this one.
 `radius` is how close a body must stand to work it. `locked` (added
-2026-11-17 with the owner's agreement; absent means false) says nobody can
+2026-11-17; absent means false) says nobody can
 work it any more, whoever holds it. The `objective` event carries the same
 owner and progress, and the lock as bit 0 of its C field
 (`ObjectiveFlags.Locked`; a body that sends 0 means not locked). Which button press does what
 (start, undo, retake) is the body's business: the brain holds `interact`
 at the objective and watches for the owner or progress to change. MAG's
 mapping from its objective states is in `Plugin.MagGameServer/Battle/BotObjectives.cs`.
+An objective that starts as nobody's has `owner_team` 255, and every side
+takes it: MAG's Interdiction command posts (2026-11-29) are three of these,
+with no `requires`, which each side then holds or takes back.
+
+**Structures: `interact` with `tool: "repair"` (2026-11-22; charges
+2026-12-01, proposed to the owner, no wire change).** A structure belongs to
+a side. Whole and untouched, `owner_team` is that side and `progress` 1.
+Destroyed, it is still that side's, with `progress` its integrity (0, rising
+as its side holds `use_item` with a repair item at it). The other side may
+set a charge on it by holding `interact` there, as at any objective; while
+the charge runs, `owner_team` is the side that set it and `progress` stays
+1; its own side pulls the charge by holding `interact` in turn (back to its
+own side, 1) or the charge goes off (its own side, 0). The brain reads "its
+own side" as the owner it was first described with, or the owner whenever
+`progress` is below 1. Such a structure draws a few saboteurs, not a post's
+crowd, and leaders may call strikes on it. MAG's Interdiction mortar
+batteries are these (`BotObjectives.Read`); a body whose structures cannot
+be charged simply never reports another side's owner.
+
+**A structure's `value` (2026-12-03, agreed with the owner: the one new
+wire field).** Optional on any objective with `tool: "repair"`: what the
+structure is worth to its side, 0 to 1 (absent weighs as 0.5, the old
+behaviour). Repairs, charges, defuses, leaders' strikes and leaders' marks
+are weighted by it, and by how near the team's current fighting the
+structure stands (`World.Structures.cs`). A squad leader may mark a
+structure for its squad to repair, defend or destroy with an ordinary
+objective order (`C` = the flagged objective id), so a person's FRAGO on a
+structure works the same way. MAG's body sets it from what the structure
+does (`BotObjectives.StructureValue`: AA 1.0, bunker 0.9, mortar 0.8,
+motor pool and bridge 0.6, gate 0.5, sensor 0.4, roadblock 0.3).
+
+**An objective's `squads` (2026-12-04, agreed with the owner: "Yes squad
+lanes").** Optional on any objective or structure: the body's squad numbers
+(as its unit events give them, `B`) whose area it is. A squad with an area
+keeps to it (`World.Lanes.cs`): its leader marks structures only there and
+orders elsewhere only when nothing there needs doing (×0.05), and its members
+weight their own area's objectives, repairs and charges ×3 and others' ×0.1
+[guess], and do not rotate out of it when its only objective stops being their
+business. Lone wolves ignore it. Absent for everyone's (the old behaviour).
+MAG's body sets it from each level's squad objective lists (each pair of a
+platoon's squads shares three objectives, both sides the same), and gives
+each structure the squads of the listed objective nearest it [guess]
+(`BotObjectives.Lanes`, `SetLanes`). The same body spawns each bot at its own
+squad's points while one is open.
+
+**`carry`, as built (2026-12-02, proposed to the owner, no new wire
+fields).** The thing to carry is the objective's `attached_entity` (a
+vehicle), the destination is the objective's own position, and `radius` is
+how close the vehicle must come. `owner_team` is the side that must stop
+it until the vehicle arrives, then the side that brought it (settled,
+`locked`); `requires` are what that side must hold, settled, before the
+vehicle counts (MAG: the transport's hack). The brain drives a vehicle
+named by a `carry` only while its own side can bring it in, and then
+straight into the objective, not parking short; nobody works a `carry` by
+hand: the side bringing it clears and holds the place, its owners defend
+it. The body says which vehicle opens when: one the game keeps shut simply
+refuses the seat. MAG's Acquisition arrivals are these (`BotObjectives`).
+
+**Three or more teams (2026-12-02).** Nothing in an objective is two-sided:
+`owner_team` is whichever team holds it, any hostile team may take it, and
+a `locked` objective that unlocks (MAG's Escalation D, opened for the team
+holding two of A, B, C) is simply described again without the lock, with
+its new owner. The body sends no `requires` for an objective whose opening
+it decides itself.
 
 ### 6.4 Entities, items and vehicles
 
@@ -235,9 +300,70 @@ weapon without knowing its name: class (`rifle`, `smg`, `shotgun`, `sniper`,
 `deployable`), fire mode, magazine size, reload time, useful range band,
 projectile speed (0 for instant), blast radius.
 
+**Gear (2026-11-22).** An item
+with a `use` is gear. `use` is how it is operated: `throw`, `aim_fire`
+(raised by a "use item" command, then fired with `fire`), `self`, `ally`,
+`place`, `structure` (held `use_item` at an objective marked `tool`) or
+`passive`. `effects` is what it does: any of `blast`, `smoke`, `blind`,
+`gas`, `heal`, `revive`, `repair`, `reveal`, `jam`. The numbers: `count`
+(per life, 0 unlimited), `cooldown_s`, `use_s` (hands busy), `effect_s`
+(a heal's time, a cloud's life, a blinding), `fuse_s`, `throw_ms`,
+`loft_deg`, `blast_m`, `blast_half_m`, `area_m`, `reach_m`, `heal_share`,
+`targets` (`person`, `vehicle`, `structure`), `max_placed`. Since
+2026-12-01 the brain acts on `targets`: a launcher listing `vehicle` is
+fired at the other side's vehicles (and its carrier goes after one its side
+has seen), and a mounted gun whose weapon item lists `vehicle` is laid on
+them; a gun item with no `targets` is for people only. The brain
+reasons only about these, never an item's name: a new game's gear needs
+only a manifest. Using an item is one targeted command (section 7.2):
+the item id, a target entity (the user itself for a self heal) and a
+point. The loadout is a `CHOICE` of kind `loadout` at every spawn; each
+option lists item ids and, in `without`, effects this seat cannot get
+(a medkit's `revive` without the skill). `AgentRecord.Cooldowns` byte i
+is the i-th gear item of the loadout (255: none left). `explosion`
+events name the thrower (A) and the item (C); `revive` names the patient
+(A) and the medic (B).
+
 Vehicles: class, top speed, and seats with a role each (`driver`, `gunner`,
 `passenger`). Taking a seat changes the agent's control mode to the one the
 seat declares.
+
+**Vehicles and guns, as agreed 2026-11-29.**
+
+- **The manifest's `vehicles`** is a list of classes: `id`, `class`
+  (`emplacement`, `wheeled`, `tracked` or `air`), `moves` (false for a fixed
+  gun), `health`, `reach_m` (how close a body must be to get in), `seats` and
+  `guns`.
+  - **Seats:** each seat has `role`, `mode` (`drive`, `turret` or `ride`),
+    `gun` (an index into the guns; null means a gun the body gives no aim
+    numbers for, which the brain does not take) and `count` (a run of alike
+    seats). Seat indexes count every seat.
+  - **Guns:** each gun has `items` (manifest item ids: the weapons are
+    ordinary items) and `yaw_deg` (relative to the vehicle's facing; null
+    means all the way round). It also has `pitch_deg` (up positive) and the
+    heat numbers `shots_to_overheat`, `cool_s` and `overheat_s`.
+- **A vehicle is an entity** of kind `vehicle`: `appearance` is the class id,
+  plus its team, health and facing, and Alive while not destroyed.
+- **Whoever is aboard,** person or bot, carries `parent` (the vehicle), `seat`
+  and `in_seat`. A gunner's record is the gun: its position is the gun's eye
+  less the eye height, and its yaw and pitch are the gun's. A passenger is
+  inside: the brain does not see or target it.
+- **In the `turret` mode, the agent record** has `ammo_in_mag` as the weapon's
+  rounds (65535 for unlimited) and cooldown byte 0 as the heat: 0 cold to 254,
+  with 255 meaning overheated and locked.
+- **Driving (2026-11-30).** A class with a `drive` seat may carry `drive`:
+  `top_speed_ms`, `reverse_speed_ms`, `accel_ms2`, `brake_ms2`,
+  `turn_radius_m` (its tightest turn), `max_yaw_deg_s`, `length_m` and
+  `width_m`. The brain plans speed, turns and routes from these (a missing
+  block means the brain's defaults). Whoever moves the vehicle (the game's
+  client, or a server-side body that has none) reports it as the entity's
+  position, facing and velocity as before; the brain asks for the driver's
+  seat with the seat command and an explicit seat index.
+- **Getting in, changing seats and getting out** is one targeted command with
+  the reserved item id 255 ("seat"). The target is the vehicle, or 0 to get
+  out. X is the seat index, or NaN for any free seat of the role in Y (0
+  gunner, 1 passenger). The body applies the game's rules and silently
+  refuses what they refuse.
 
 ### 6.5 Abilities
 
@@ -246,6 +372,27 @@ Each ability has an effect class (`area_denial`, `self_buff`, `disguise`,
 `self`, `entity`, `point`), a cooldown and a range. `possess` moves the
 agent's control to another entity. `order` is a command given to other
 players and arrives at them as an event.
+
+**Leaders' abilities, as agreed 2026-11-29** (built: `order`, `reveal`, `strike`).
+
+- **The manifest's `abilities`** lists them: `id` (the body's, clear of every
+  item id and of the seat command 255), `effect` (`order`, `reveal` or
+  `strike`), `target` (`objective`, `entity` or `point`), `targets` (for an
+  entity target: any of `person`, `vehicle`), `rank` (the lowest rank that
+  has it: 1 squad leader, 2 platoon leader, 3 commander), `teams` (empty: all),
+  `cooldown_s`, `delay_s` and `duration_s` (a strike's wait and length),
+  `radius_m` and `damage` (for judging; the body does the harm), `label` (logs only).
+- **Using one** is a targeted command (`CommandRecord`) whose `Id` is the
+  ability's. The target entity names an objective as `0x80000000 | its id`,
+  or an entity by its id; 0 is a cancel. For `order`, X is the squad
+  addressed (the body's squad number; NaN for the issuer's own squad) and Y,
+  Z are NaN; for `strike`, XYZ is the point. The body applies the game's
+  rules (rank, side, cooldowns) and silently refuses what they refuse.
+- **What comes back:** the body echoes an order or a reveal as an `order`
+  event, announces a strike with a `strike` event, and reports its landing as
+  `explosion` and `damage` events.
+- **The chain of command** is the body's: it appoints leaders and tells the
+  brain by `unit` events (6.7). The brain never appoints.
 
 ### 6.6 Hidden identity and hints
 
@@ -268,6 +415,26 @@ killer, item), `shot` (entity, position), `explosion` (position, radius),
 `objective` (id, new state, progress, owning team, flags: locked), `score` (team, value),
 `order` (issuer, objective or point), `hint` (section 6.6), `revive`,
 `seat_change`, `control_mode` (agent, new mode, new controlled entity).
+
+As agreed 2026-11-29:
+- **`seat_change`** is sent for every player: A the player, B the vehicle (0
+  got out), C the seat (255 none).
+- **`control_mode`** is sent for agents: A the agent's entity, B the new mode,
+  C the entity it now controls. The agent record's mode is the truth each
+  tick; the event is the edge.
+- **A `damage` event can name a vehicle** as its A.
+- **`order`** (kind 7, from a person or a bot, the echo of a bot's own
+  included): A the issuer (0 the game), B the squad it is for (the body's
+  squad number; 0xFFFFFFFF every squad under the issuer), C the target
+  (`0x80000000 | objective id`, an entity, 0 none), XYZ a point (NaN none),
+  Value the kind: 0 cancel, 1 objective, 2 entity (a reveal: the squad keeps
+  its order and learns where the enemy is), 3 point.
+- **`unit`** (kind 12), for every player when it joins and whenever it
+  changes: A the player, B its squad (the body's number; 0xFFFFFFFF none),
+  C its rank (0 member, 1 squad leader, 2 platoon leader, 3 commander), Value
+  its platoon (-1 none).
+- **`strike`** (kind 13): A the caller, C the ability id, XYZ the centre,
+  Value the radius. It lands after the ability's delay.
 
 The brain derives footsteps and other continuous sound from entity speed and
 stance. The body does not send them.
@@ -734,21 +901,24 @@ second, for sight and for steering.
 |---|---|
 | Framing, `HELLO`, `WELCOME`, `SEATS`, `SEAT_TAKE`, `OBJECTIVES`, `OBSERVE`, `ACT`, `EVENT`, `BYE` | Implemented. |
 | `SEAT_LEAVE` | Body → brain acted on (the bot is removed). Brain → body never sent. |
-| `CHOICE`, `CHOICE_REPLY`, `RATE`, `PHASE` handling, targeted commands | Defined, not acted on. |
-| Control modes | `foot_shooter` only. |
-| Objective primitives | `hold_zone`; `interact` with roles (section 14.8); `score_race` is accepted and ignored. |
+| `CHOICE` kind `loadout`, `CHOICE_REPLY`, the "use item" targeted command | Implemented 2026-11-22: loadout picks at every spawn; item uses: heals, revives, repair, throws and mines (section 6.4). |
+| Other `CHOICE` kinds, `RATE`, `PHASE` handling | Defined, not acted on. |
+| Control modes | `foot_shooter`; `turret` and `ride` since 2026-11-29 (section 6.4: mounted guns, seats, the seat command; brain `World.Guns.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotTurret.cs`); `drive` since 2026-11-30 (6.1, 6.4: brain `World.Driving.cs`, the kinematic vehicle `BotBrain.Maps/GroundVehicle.cs` and hull-fit routes `NavMap.Vehicles.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotDrive.cs`/`BotGame.Drive.cs`). |
+| Objective primitives | `hold_zone`; `interact` with roles (section 14.8); `carry` since 2026-12-02 (6.3: a vehicle driven into the objective; MAG's Acquisition); `score_race` is accepted and ignored. Three teams play the same objectives (MAG's Escalation, 2026-12-02). |
 | Perception | Field of view (about 80 degrees), line of sight against the collision mesh only (bushes and the like do not hide anyone), reaction delay that grows with distance, angle off centre and stillness, four tracked enemies, memory that fades, alerts from being hit and from nearby gunfire, distant gunfire out to 160 m, a team's shared memory of where it met the enemy (contacts). |
 | Decisions | Fight, chase a remembered enemy, hunt (back to its killer, toward distant gunfire, by persona, some round the side), camp at a vantage point (by persona), go to a zone, hold a zone, roam toward the fight when there is no objective. Squads of eight spread over zones once a second. With `interact` objectives: a role per bot (seeker, defender, attacker), an objective per bot, working it (holding `interact`), guarding a teammate at work, keeping a post round a defended one (14.8). |
-| Motor | Aim re-planned from a noisy error estimate, thumb as a damped spring, tremor, anticipation of moving targets, trigger delay, bursts. Outside fights the look's pitch follows the ground and the bot's crosshair habit, with glances up at high places (cycle 04). Each persona's own top turn rate (sensitivity), flicks that overshoot and come back, strafers read a beat late (cycle 05). |
-| Bodies among bodies | Personal space: give way within 1.5 m, pass on a persona side, shuffle off when crowded, no sprinting up a teammate's back; posts and cover spots never shared (cycle 04). Every life starts with a 0.4–2.5 s beat at spawn (cycle 04). Slowing and looking round blind corners, looks behind, sprinting in bursts; fighting from cover with peeks (cycle 05). Standing eyes rest on lanes, doorways and the last contact and drift; reload habits per persona, giving ground when caught empty; hearing a sprinting enemy within 15 m (cycle 06). |
-| Personas | Generated from a seed: a play style (all-rounder / slayer / overwatch / anchor / objective / wanderer) drawn first, six latent temperament dimensions drawn around its centre, every visible trait derived ~60% latent + 40% own noise, and 0–2 signature quirks per bot (phase 1 of the personality work order, 2026-11-19). No persistence across matches (the owner's choice: a fresh crowd every server start), but within a match each bot has moods (warm-up, confidence, tilt reckless or sulky by Composure, boredom — recorded as block 10), earned memories (death spots, good places, learned mistakes) and, with parties, friends and grudges. |
+| Motor | Aim re-planned from a noisy error estimate, thumb as a damped spring, tremor, anticipation of moving targets, trigger delay, bursts. Outside fights the look's pitch follows the ground and the bot's crosshair habit, with glances up at high places. Each persona's own top turn rate (sensitivity), flicks that overshoot and come back, strafers read a beat late. |
+| Bodies among bodies | Personal space: give way within 1.5 m, pass on a persona side, shuffle off when crowded, no sprinting up a teammate's back; posts and cover spots never shared. Every life starts with a 0.4–2.5 s beat at spawn. Slowing and looking round blind corners, looks behind, sprinting in bursts; fighting from cover with peeks. Standing eyes rest on lanes, doorways and the last contact and drift; reload habits per persona, giving ground when caught empty; hearing a sprinting enemy within 15 m. |
+| Personas | Generated from a seed: a play style (all-rounder / slayer / overwatch / anchor / objective / wanderer) drawn first, six latent temperament dimensions drawn around its centre, every visible trait derived ~60% latent + 40% own noise, and 0–2 signature quirks per bot (2026-11-19). No persistence across matches (by design: a fresh crowd every server start), but within a match each bot has moods (warm-up, confidence, tilt reckless or sulky by Composure, boredom — recorded as block 10), earned memories (death spots, good places, learned mistakes) and, with parties, friends and grudges. |
 | Relationships | Within a match, each bot keeps at most six directed edges (friend / anger / respect, 0–1) to other players, moved by events (kills, friendly fire, side-by-side fights, assists, avenging, party membership) and fading with time apart; the strongest anger edge is the nemesis (bold bots hunt its last-known place, timid ones avoid it), strong friends are avenged, respected enemies are kept at a touch more range. Recorded as block 11 for the viewer's Relationships overlay (2026-11-19). |
 | Fidelity | Full and Reduced. No Coarse. |
 | Worlds | One link per world. Merging several partial links into one world is not built. |
 | Maps | Grid package with heights, one-way links and a triangle mesh for sight (section 9.1). One walkable layer. Built from a triangle soup by `BotBrain.MapTool`. |
-| Bodies | The sandbox, and MAG 2.12 inside its game server (section 14.4). |
+| Bodies | The sandbox, and MAG 2.12 inside its game server (section 14.4). Since 2026-12-04 the sandbox can play at a game's own pace with `--profile` (`SandboxProfile.cs`: look, move, respawn, regen, body types, guns with damage, falloff, pellets, bursts and aimed spread; each gun a loadout the brain picks). Gotham City Impostors' profile is written from its database (ADDING-A-GAME.md 4.1). |
 | Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6), each camp (14.7), each bot's style / temperament / quirks / party in its agent block, its mood changes (block 10) and its relationship edges (block 11), all drawn by the viewer. |
-| Hidden identity, hints, vehicles, abilities, lobby choices | Not built. |
+| Vehicles | Guns and seats (2026-11-29): bots get on a free gun of their side, aim and fire it through its own curve, arc and heat, ride and get out. Driving since 2026-11-30. Since 2026-12-01 vehicles and structures are fought over (`World.Armour.cs`): launchers and anti-vehicle guns at the other side's vehicles (by item `targets`), launcher carriers go after a vehicle their side has seen, repair kits on their side's damaged vehicles, charges set on and pulled off structures, leaders' strikes on the other side's structure (6.3, 6.4). |
+| Leadership | Since 2026-11-29 (brain `World.Leaders.cs`, sandbox `SandboxLeaders.cs` with `--leaders`, MAG body `MagGameComponent.Leaders.cs` and `BotGame.Leaders.cs`): the body appoints squad, platoon and commander leaders (unit events); bot leaders order their squads to objectives (or, with none, to places), platoon leaders order squads, a commander points platoons (inside the brain only); leaders reveal seen enemies and call strikes; followers take an order by Obedience (lone wolves and seekers never). Persona traits `Leadership`, `ReadsFight`, `Initiative`, `StrikeSense`. Recorded as block 13. |
+| Hidden identity, hints, other abilities, lobby choices | Not built. |
 
 ### 14.4 First real level and first real body (2026-11-15)
 
@@ -841,13 +1011,13 @@ arrives. Nothing has been changed in response yet.
 
 ### 14.6 Roaming toward the fight, and hunting (2026-11-16)
 
-The owner, watching a recording: bots "constantly sweeping the back where
+Seen in a recording: bots "constantly sweeping the back where
 there is nothing". Measured on the sandbox sample: 10 of 17 roam points sat
 on the rim of the play area (the 130 m cut around the spawn line, not the
 level's real edge), 65% of roam trips went there, bots roamed 91% of the
 time and had no enemy within 60 m 83% of the time.
 
-The owner added what real players do: go back for whoever killed them,
+Real players instead go back for whoever killed them,
 head for gunfire, or flank.
 
 Changed: the map tool places roam points only on the ways between the two
@@ -887,18 +1057,18 @@ flank route.
 bot time in the sandbox, which may be too much once real people are in the
 match.
 
-**First real match (owner, Valour, 11 min, 4 a side, 2026-11-16).** Bots
+**First real match (a person against bots, Valour, 11 min, 4 a side, 2026-11-16).** Bots
 kept off the back: after the first 15 s of a life, 0 to 9% of their time
 in the rear fifth of their own side. 35 hunts, 28 of them ending in a
 fight. Hunting was 27% of bot time (roaming 55%). What still gave them
-away, against the owner in the same match: bots stood still 0 to 4% of the
-time where the owner did 20%, sprinted 70 to 81% against 40%, paused 3 to
+away, against the person in the same match: bots stood still 0 to 4% of the
+time where the person did 20%, sprinted 70 to 81% against 40%, paused 3 to
 9 times in 11 minutes against 95, and turned up to about 210°/s against
 141. Not changed yet.
 
 ### 14.7 Human eyesight and campers (2026-11-16)
 
-The owner: bots "got too good of vision", seeing too far and too wide; and
+From play: bots "got too good of vision", seeing too far and too wide; and
 some bots should camp at points with good sight lines.
 
 **Eyesight, measured in that match:** half of the bots' first sightings
@@ -936,23 +1106,23 @@ points", says "camping" and draws the watch direction.
 
 ### 14.8 Objective roles, and Sabotage (2026-11-17)
 
-The owner asked for objective play so Sabotage can be tested, and set the
+Objective play was added so Sabotage could be tested, with this
 shape: a few bots who only play for kills; the rest split into defenders
 and attackers, never exactly half and half (the bigger part 51 to 57%);
 defenders go to their side's objectives; an objective lost, a player
 either goes to defend the other one or goes for the nearest objective;
-attackers the same, the other way round. The owner also asked for
+attackers the same, the other way round. It draws on
 research into how people really play. Code: `World.Objectives.cs`.
 
 **Roles.** Per team, from a plan drawn once per match: seekers 6 to 14%
-[guess: the owner's "a small number"; no study measures it], and of the
+[guess: "a small number"; no study measures it], and of the
 rest the team's natural side (defending, for the team that starts with
 more objectives) gets 51 to 57%. Roles are given one bot at a time
 against whole-number targets, so the natural side always has the
 majority, and a bot that joins later takes whatever the team is short of.
 Once the objectives a chain end requires are all locked (Sabotage: A and
-B, when C opens), the seekers join in for the rest of the match (the
-owner's rule, 2026-11-22). Before that only a couple of defenders fall
+B, when C opens), the seekers join in for the rest of the match (a design
+rule, 2026-11-22). Before that only a couple of defenders fall
 back to the chain end, as the last requirement's claim runs down.
 
 **Which objective.** What each objective is to a team (its *stance*):
@@ -1016,7 +1186,7 @@ starts.
   spawn ([PlayStation Blog, 2010](https://blog.playstation.com/2010/02/09/mag-developer-tips-sabotage/)).
 - No study measures how many players ignore objectives. The figures
   found are forum guesses and one unsourced blog figure (87%). The
-  seekers' share is the owner's call.
+  seekers' share is a design choice.
 - People respawn and come back one at a time ("staggering"); Overwatch 2
   added group respawn to soften it ([esports.gg](https://esports.gg/news/overwatch/overwatch-2-now-live-with-group-respawn)).
 
@@ -1043,8 +1213,8 @@ the sides. The packages were checked against the brain's stand-spot rule:
 
 So bots can take and retake uplinks on two levels, and nowhere can they
 arm or defuse C. A person can arm C; bots then fight round it but cannot
-defuse. Fixing it means interiors and upper floors in the map: task M11
-("rooms above rooms"), research.
+defuse. Fixing it meant interiors and upper floors in the map
+("rooms above rooms"): the navigation mesh, added 2026-11-17.
 
 **Sandbox**, 63 bots and the stand-in person, 600 s, seed 1, `--objectives`
 from `RE-Work/mag/v212/maps/<level>.objectives.json` (written by
@@ -1070,7 +1240,7 @@ changes. The viewer draws each objective in its current owner's colour
 (a solid ring and a percentage while a claim runs down), says "playing the
 objective", and shows the role and objective in the player panel.
 
-**Changed the same day, after the owner watched a recording** (two
+**Changed the same day, after watching a recording** (two
 things seen: both sides spawned at once; too many defenders sat at C
 before it opened, and too many attackers stayed on A and B when C needed
 taking):
@@ -1088,9 +1258,9 @@ taking):
   that requires others) counts double once it can be taken or must be held.
 - *Attackers left on A and B.* MAG locks A and B for good the moment the
   attackers hold both, and opens C (`gametype_64.lua`, ObjectiveControl).
-  The brain had no way to know. The owner agreed a `locked` flag (above).
+  The brain had no way to know, so objectives gained a `locked` flag (above).
   A locked objective is nobody's business, so after the lock both sides'
-  role players all go to C. The owner's idea of changing the shares as the
+  role players all go to C. Changing the shares as the
   match goes on falls out of this: a role with nothing of its own to do
   does the other's.
 
@@ -1101,7 +1271,7 @@ team's 30 role players are at C; at 200 s all 27 and 30 are. Darien
 Network (900 s): A taken 24 times, 15 undone. Suppression baseline
 unchanged.
 
-**Forward spawns in the sandbox (2026-11-22, WO-v2-sim S2).** The same
+**Forward spawns in the sandbox (2026-11-22).** The same
 `ObjectiveControl` call that locks A and B completes four spawn
 objectives, which open the attackers' LALO drop zones (points 1, 4, 7, 10
 on all three levels). The objectives files now carry them
@@ -1109,22 +1279,21 @@ on all three levels). The objectives files now carry them
 once C opens, by parachute, as the MAG body does since 2026-11-18. Syr
 Darya: C armed on seed 3 (it wasn't before), not on seed 1; attackers
 still die a median 38–45 m short of C, as without them, because the drop
-zones are 170 m out. Details: `iteration/setup-2026-11-22.md`.
+zones are 170 m out.
 
-**Defence in depth (2026-11-22, WO-v2-sim cycle 08, sandbox only).** Once
+**Defence in depth (2026-11-22, sandbox only).** Once
 A and B lock, the whole defending team plays C, and every defender's post
 was 6–22 m from it: a median 18 of 31 inside 25 m, attackers mown down in
 columns 40 m short, C armed on 1 of 4 bench runs. Now the ring round an
 objective holds about 8 [guess] close posts; the rest (by a stable
 per-player lean, patient ones close, bold ones out) take deep posts beside
 the enemy's routes in, 25–70 m along them [guess], facing out, walked to by
-a searched path. Nothing in the protocol changed. Bench numbers:
-`iteration/cycles/cycle-08/code-log.md`. Open: whether real MAG defenders
-held C or its approaches after the lock (an owner question).
+a searched path. Nothing in the protocol changed. Open: whether real MAG defenders
+held C or its approaches after the lock.
 
 ### 14.9 Being shot at: near misses and suppression (2026-11-18)
 
-The owner asked for bots to react to bullets landing near them, as a
+Bots react to bullets landing near them, as a
 person does to MAG's HUD: a white marker for a miss, yellow for a near
 miss, red for a hit, each pointing toward the fire. Code:
 `World.Suppression.cs`. No wire change: the brain already gets the shot
@@ -1159,17 +1328,17 @@ that measures how fast game players turn to a damage marker.
   players respawn and fight back more, so fewer go [guess]: 26 to 68%
   against a shooter they can't see; against one they can, mostly only
   when hurt. While fighting, each near miss shakes its aim a little.
-- Since cycle 05 (2026-11-18) a bot fights from cover. It remembers who
+- Since 2026-11-18 a bot fights from cover. It remembers who
   pinned it (the shooter's id now comes through `AddSuppression`). It
   runs a long way to cover facing the run, and a step or two facing the
   fire. Once settled it makes 2 to 4 peeks: a step back out to where it
   was pinned, where a shooter it sees is fought with the normal aim and
   trigger while cover is kept, then a duck back. It leaves when the
-  peeks are spent or the shooter has been quiet for 3 s. Since cycle 06
+  peeks are spent or the shooter has been quiet for 3 s. Since 2026-11-18
   a spot the fire still reaches 1.5 s after the bot got down is fought
   from at once rather than hidden in for the full 6 s. The pinning
   numbers above are unchanged.
-- Since cycle 04 (2026-11-18), two bots never pick the same cover spot:
+- Since 2026-11-18, two bots never pick the same cover spot:
   a spot within 1.2 m of one a living teammate holds or is running to is
   skipped. With every spot held, it has none and fights on
   (`Stats.CoverNone`, as before).

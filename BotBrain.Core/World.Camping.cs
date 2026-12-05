@@ -16,6 +16,8 @@ public sealed partial class World
     private bool _campOnInterest;
     /// <summary>For each team, the direction to watch from each spot.</summary>
     private readonly Dictionary<byte, float[]> _campWatch = [];
+    /// <summary>For each team, how open each spot's watch line is at long range, 0..1 (Marksman vantage, 2026-11-28).</summary>
+    private readonly Dictionary<byte, float[]> _campSight = [];
     /// <summary>Which agent (by slot) holds each spot for each team; -1 for nobody.</summary>
     private readonly Dictionary<byte, int[]> _campHeld = [];
 
@@ -111,6 +113,58 @@ public sealed partial class World
     }
 
     /// <summary>
+    /// How long and open the view is from each spot along its team's watch
+    /// direction (2026-11-28, Marksman vantage): clear lines at 40, 60, 80 and
+    /// 100 m, on the watch yaw and 12 degrees either side, as a share of those
+    /// 12 rays. Reuses <see cref="WatchFor"/>'s direction rather than a new ray
+    /// system, is worked out once per team and only when a Marksman first asks
+    /// (so a match with none pays nothing), 12 rays a spot. The distances and
+    /// the spread are [guess].
+    /// </summary>
+    private float[] SightFor(byte team)
+    {
+        if (_campSight.TryGetValue(team, out float[]? sight))
+            return sight;
+        float[] watch = WatchFor(team);
+        sight = new float[watch.Length];
+        ReadOnlySpan<float> reach = [40f, 60f, 80f, 100f];
+        ReadOnlySpan<float> spread = [-0.21f, 0f, 0.21f];
+        for (int i = 0; i < sight.Length; i++)
+        {
+            Vector2 at = _campPoints![i].Position;
+            float ground = _map.OnMesh ? _map.PointAt(_campPoints[i]).Z : _map.HasGround ? _map.GroundAt(at) : 0;
+            Vector3 eye = new(at, ground + EyeHeight);
+            int open = 0;
+            foreach (float off in spread)
+            {
+                Vector2 dir = new(MathF.Cos(watch[i] + off), MathF.Sin(watch[i] + off));
+                foreach (float r in reach)
+                {
+                    Vector2 p = at + dir * r;
+                    float z;
+                    if (_map.OnMesh)
+                    {
+                        if (!_map.Nav!.Floor(new Vector3(p, ground), out _, out Vector3 floor, across: 1f, below: 12f, above: 3f))
+                            continue;
+                        z = floor.Z + ChestHeight;
+                    }
+                    else
+                    {
+                        if (_map.IsBlocked(p))
+                            continue;
+                        z = _map.HasGround ? _map.GroundAt(p) + ChestHeight : eye.Z;
+                    }
+                    if (_map.LineOfSight(eye, new Vector3(p, z)))
+                        open++;
+                }
+            }
+            sight[i] = open / 12f;
+        }
+        _campSight[team] = sight;
+        return sight;
+    }
+
+    /// <summary>
     /// Maybe settle somewhere to camp: by the persona's <c>Camper</c> chance,
     /// not straight after leaving a spot, at a spot no teammate holds, near
     /// the bot's front line and not too far away.
@@ -119,6 +173,10 @@ public sealed partial class World
     {
         // Attackers mostly keep moving; a few still settle somewhere to cover the push.
         float camper = a.Role == Role.Attacker ? a.P.Camper * 0.4f : a.P.Camper;
+        // A Holder lives at its lane's vantage (
+        // ); it settles there far more readily than the average defender.
+        if (a.P.Cast == CastKind.Holder)
+            camper = MathF.Max(camper, 0.55f);
         if (a.CampSpot >= 0 || _now < a.CampCooldownUntil || a.Rng.NextFloat() >= camper || !EnsureCampPoints())
             return;
         if (_zones.Length > 0 && (uint)a.Zone >= (uint)_zones.Length)
@@ -142,6 +200,13 @@ public sealed partial class World
         Vector2 axis = homes > 0 && aways > 0 ? away / aways - home / homes : Vector2.Zero;
         Span<float> weight = _campPoints!.Length <= 128 ? stackalloc float[_campPoints.Length] : new float[_campPoints.Length];
         float total = 0;
+        // A Marksman sits back from the objective with a long open view toward
+        // the approach, instead of beside it (2026-11-28). Everyone else is
+        // exactly as before: none of this runs for them.
+        bool marksman = a.Gear?.Kit.Role == KitRole.Marksman;
+        float[]? sight = marksman ? SightFor(a.Team) : null;
+        // Where it likes to sit from the objective: 0.6 of its gun's preferred range, 30-55 m [guess].
+        float sitBack = marksman ? Math.Clamp(0.6f * a.Gear!.Kit.PreferredRange, 30f, 55f) : 0f;
         for (int i = 0; i < _campPoints.Length; i++)
         {
             weight[i] = 0;
@@ -154,14 +219,13 @@ public sealed partial class World
             float distance = Vector2.Distance(position, at);
             weight[i] = MathF.Exp(-f * f) / (1f + distance / 80f);
             // This bot's own windows: a stable per-spot bias, so the map's
-            // vantage points all see use instead of one third of them
-            // (cycle 03 item 2).
+            // vantage points all see use instead of one third of them.
             weight[i] *= Persona.Affinity(a.P.Seed, i, a.P.CampSector);
-            // high_ground (phase 1c): a bot with the quirk fancies a spot
+            // high_ground: a bot with the quirk fancies a spot
             // that stands well above what surrounds it.
             if (a.P.Has("high_ground") && CampPerched()[i])
                 weight[i] *= HighGroundWeight;
-            // Memory within the match (phase 3b, World.Memory.cs): this
+            // Memory within the match (World.Memory.cs): this
             // bot's death spots and earned good places tilt its camp choice
             // the way they tilt its roam choice.
             weight[i] *= MemoryFactor(a, at);
@@ -172,12 +236,26 @@ public sealed partial class World
             if (_zones.Length > 0 && (uint)a.Zone < (uint)_zones.Length)
             {
                 float z = Vector2.Distance(at, _zones[a.Zone].Position) / (_zones[a.Zone].Radius + 25f);
+                if (marksman)
+                {
+                    // Off the objective: a wide ring at its sit-back distance beyond the zone edge [guess].
+                    float beyond = MathF.Max(0f, Vector2.Distance(at, _zones[a.Zone].Position) - _zones[a.Zone].Radius);
+                    z = (beyond - sitBack) / 45f;
+                }
                 weight[i] *= MathF.Exp(-z * z);
             }
             else if (PlaysSite(a))
             {
                 float z = Vector2.Distance(at, _sites[a.Site].Stand) / 35f;
+                if (marksman)
+                    z = (Vector2.Distance(at, _sites[a.Site].Stand) - sitBack) / 45f;
                 weight[i] *= MathF.Exp(-z * z);
+            }
+            // The open sight line toward the approach: a closed spot keeps a fifth of its pull [guess].
+            if (sight is not null)
+            {
+                float v = 0.2f + 0.8f * sight[i];
+                weight[i] *= v * v;
             }
             total += weight[i];
         }
@@ -194,12 +272,12 @@ public sealed partial class World
                 break;
             }
         }
-        // Opening trickle (cycle 07 repair C, 2026-11-18): a cap on how many
+        // Opening trickle (2026-11-18): a cap on how many
         // bots may hold a camp spot at once, ramping with the match clock
         // (2 at the start, +1 every 8 s), so the opening's camps trickle in
         // instead of piling up. Measured on sver 600 s: 16–17 bots camped at
         // once in the first 30 s, 76 events on 12 spots (seed 2: 65). A
-        // per-bot first-camp delay — the work order's first suggestion —
+        // per-bot first-camp delay — the plan's first suggestion —
         // cleaned the opening but cost 25–37% of all camps (delaying every
         // first camp costs each camper a camp cycle in a fixed-length
         // match); the cap trickles the same cohort in over the first minute
@@ -270,7 +348,9 @@ public sealed partial class World
             EndCamp(a);
             return 0;
         }
-        return (0.55f + 0.35f * a.P.Camper) * (a.Goal == Goal.Camp ? 1.15f : 1f);
+        // A long primary likes a vantage; a close one does not sit still.
+        float kit = a.Gear?.Kit.Camp ?? 1f;
+        return (0.55f + 0.35f * a.P.Camper) * (a.Goal == Goal.Camp ? 1.15f : 1f) * kit;
     }
 
     /// <summary>Whether the agent is sitting at its spot right now (and should fight from it, not advance).</summary>
@@ -403,7 +483,7 @@ public sealed partial class World
                 : a.CampWatch + Math.Clamp(a.Rng.Gaussian() * 0.45f * a.P.ScanHabit, -0.9f, 0.9f);
             a.CampLookUntil = _now + a.Rng.Range(1.2f, 3.5f);
             // From a spot with a long view the eyes are on the ground it
-            // watches: down from a roof, up a hill (cycle 04 item 2).
+            // watches: down from a roof, up a hill.
             a.ScanPitch = ScanPitchFor(a, position, me.Z, a.CampLook, 25f);
         }
         a.Intent.HasLook = true;

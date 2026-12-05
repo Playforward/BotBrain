@@ -50,13 +50,19 @@ namespace BotBrain.Core;
 ///                 names (a person has no slot, so edges are keyed by entity id). Written only on
 ///                 changes, at most 4 a minute per bot; the viewer rebuilds the web's ebb and flow
 ///                 from the changes, no snapshot is sent
+///  12 gear        JSON: tick, slot, what ("loadout", "use" or "fire"); for a loadout: items (manifest ids)
+///                 and label; for a use: item (manifest id), target (entity id, 0 none), x, y, z
+///                 (absent for none); "fire" is a raised launcher's trigger, at the point it lined up on.
+///                 Gear's effects show in the events block too: explosion (A thrower, C item), revive.
+///                 The header's items list (the manifest's) says what each id is
+///                 (World.Gear.cs)
 /// Readers skip block kinds they do not know, so these leave version 1 readable.
 /// </code>
 /// </summary>
 public sealed partial class World
 {
     private const uint RecordingMagic = 0x43524242; // "BBRC"
-    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockFloors = 9, BlockMood = 10, BlockEdge = 11;
+    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockFloors = 9, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13;
 
     private Stream? _recording;
     private FileStream? _recordingFile;
@@ -96,6 +102,7 @@ public sealed partial class World
                 started_utc = DateTime.UtcNow.ToString("o"),
                 seed = _options.Seed,
                 actions = mode?.Actions ?? [],
+                items = manifest.Items,
                 look = mode?.Look,
                 move = mode?.Move,
                 goals = Enum.GetNames<Goal>(),
@@ -225,6 +232,41 @@ public sealed partial class World
         }
     }
 
+    private void RecordGear(Agent a, string what, int item, uint target, System.Numerics.Vector3? at, List<int>? items, string? label)
+    {
+        if (_recording is null)
+            return;
+        if (what == "loadout")
+            RecordJson(BlockGear, new { tick = _tick, slot = a.Slot, what, items, label });
+        else
+            RecordJson(BlockGear, new { tick = _tick, slot = a.Slot, what, item, target, x = at?.X, y = at?.Y, z = at?.Z });
+    }
+
+    /// <summary>Leadership (kind 13): an order a squad now has, or a strike called.</summary>
+    private void RecordOrder(Squad s, LeadOrder o, bool own)
+    {
+        if (_recording is null)
+            return;
+        int leader = -1;
+        foreach (Agent a in _agents)
+            if (a.EntityId == o.Issuer && o.Issuer != 0)
+                leader = a.Slot;
+        RecordJson(BlockLead, new
+        {
+            tick = _tick, what = own ? "order" : "platoon_order", team = (int)s.Team, squad = s.BodyId >= 0 ? s.BodyId : s.Index,
+            issuer = o.Issuer, slot = leader, kind = o.Kind, site = o.Site >= 0 ? _sites[o.Site].Id : -1,
+            structure = o.Structure >= 0 && o.Structure < _repairs.Length ? _repairs[o.Structure].Id : -1, x = o.Point.X, y = o.Point.Y,
+            members = s.Members.Select(m => m.Slot),
+        });
+    }
+
+    private void RecordStrike(Agent a, AbilitySpec spec, Vector2 at, float z, float radius)
+    {
+        if (_recording is null)
+            return;
+        RecordJson(BlockLead, new { tick = _tick, what = "strike", team = (int)a.Team, slot = a.Slot, label = spec.Label, x = at.X, y = at.Y, z, radius });
+    }
+
     private void RecordContacts()
     {
         if (_recording is null)
@@ -269,16 +311,21 @@ public sealed partial class World
     }
 
     /// <summary>
-    /// The agent block (kind 1) carries the party membership too (phase 4a):
+    /// The agent block (kind 1) carries the party membership too:
     /// <c>party</c> is the world's small party id, −1 for a solo, and
     /// <c>lone_wolf</c> marks the wolves. Old viewers ignore unknown JSON
     /// members; the fingerprint tool's nearest-party-member measure
-    /// (a TODO in <c>iteration/tools/persona-fingerprint.py</c>) reads
+    /// (a TODO in an analysis tool) reads
     /// <c>party</c> from here later, and the relationship web (kind 11)
     /// will hang off the same id.
     /// </summary>
     private void RecordAgent(Agent agent) =>
-        RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, squad = agent.Squad, party = agent.Party, lone_wolf = agent.LoneWolf, persona = agent.P });
+        // 2026-11-24: the persona's attacking manner rides the agent
+        // block so the live report can read the rush/middle/hang-back mix
+        // directly — darien's respawn walk dominates the median-distance
+        // classes, which cannot see it.
+        RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, squad = agent.Squad, party = agent.Party, lone_wolf = agent.LoneWolf,
+            manner = MannerOf(agent.P) switch { AttackManner.Rush => "rush", AttackManner.HangBack => "hang-back", _ => "middle" }, persona = agent.P });
 
     private void RecordEvents(EventBatch batch)
     {
@@ -414,6 +461,8 @@ public sealed partial class World
                 return _campPoints![a.CampSpot].Position;
             case Goal.Cover when a.HasCover:
                 return new Vector2(a.CoverPoint.X, a.CoverPoint.Y);
+            case Goal.Drive when a.HasDrivePark:
+                return Flat(a.DrivePark);
             case Goal.Objective when (uint)a.Site < (uint)_sites.Length:
                 return a.HasPost && !a.Interacting ? a.PostPoint : _sites[a.Site].Stand;
             default:

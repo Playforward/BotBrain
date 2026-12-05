@@ -24,6 +24,19 @@ namespace BotBrain.Sandbox;
 ///   --objectives F   objectives worked by hand (InteractObjectives.cs), e.g. a Sabotage level's;
 ///                    the file's forward_spawns open with an objective (Sabotage's attacker drop
 ///                    zones open with C) and are parachuted into from their own height
+///   --gear F gear and loadouts (SandboxGear.cs), e.g. ; each bot
+///                    picks a loadout at every spawn and the brain uses what it carries.
+///                    Without it there is no gear (the baseline)
+///   --profile F      a game's numbers (SandboxProfile.cs): look and move, health and regen, respawn time,
+///                    body types and guns with their damage, range and spread. Each life a player
+///                    gets a body and a gun by share. Not with --gear. Without it the sandbox's own
+///                    (the baseline)
+///   --vehicles F     vehicles and fixed guns (SandboxVehicles.cs): bunkers, vehicle guns, seats.
+///                    Without it there are none (the baseline)
+///   --leaders        squads of eight with leaders the body appoints by the bots' leadership, and the
+///                    leaders' orders, tags and strikes (SandboxLeaders.cs). Without it none (the baseline)
+///   --appoint T:best|worst  with --leaders, team T's leaders are its best (or worst) by leadership,
+///                    not picked by weighted chance (comparing good and poor leadership)
 /// </summary>
 internal static class Program
 {
@@ -31,9 +44,10 @@ internal static class Program
     {
         int agents = 255, humans = 1, seconds = 60, mapSize = 512;
         ulong seed = 1;
-        bool allFull = false, realtime = false, humansSit = false;
+        bool allFull = false, realtime = false, humansSit = false, leaders = false;
         int humanTeam = -1;
-        string? brain = null, exportMap = null, mapFile = null, record = null, objectives = null;
+        List<string> appoint = [];
+        string? brain = null, exportMap = null, mapFile = null, record = null, objectives = null, gear = null, vehicles = null, profile = null;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -50,7 +64,12 @@ internal static class Program
                 case "--map-file": mapFile = args[++i]; break;
                 case "--record": record = args[++i]; break;
                 case "--objectives": objectives = args[++i]; break;
+                case "--gear": gear = args[++i]; break;
+                case "--profile": profile = args[++i]; break;
+                case "--vehicles": vehicles = args[++i]; break;
                 case "--humans-sit": humansSit = true; break;
+                case "--leaders": leaders = true; break;
+                case "--appoint": appoint.Add(args[++i]); break;
                 case "--human-team": humanTeam = int.Parse(args[++i]); break;
                 default:
                     Console.Error.WriteLine($"unknown option {args[i]}");
@@ -65,21 +84,50 @@ internal static class Program
             sim.Interacts = new InteractObjectives(objectives);
             sim.Waves = sim.Interacts.Waves;
         }
-        if (humanTeam is not (-1 or 0 or 1))
+        if (gear is not null && profile is not null)
         {
-            Console.Error.WriteLine("--human-team takes 0 or 1");
+            Console.Error.WriteLine("--profile and --gear cannot be used together yet");
             return 2;
         }
-        int[] onTeam = new int[2];
+        if (gear is not null)
+            sim.Gear = new SandboxGear(gear);
+        if (profile is not null)
+            sim.Profile = new SandboxProfile(profile);
+        if (vehicles is not null)
+            sim.Vehicles = new SandboxVehicles(vehicles, map, sim.Interacts?.Infos().ToList());
+        if (sim.Vehicles is { } fleet && sim.Interacts is { } objectivesPlayed)
+        {
+            // Carried vehicles (Acquisition's transports): shut until hacked, the hack undone when one is lost, retired once brought in.
+            objectivesPlayed.CarriedAt = fleet.Carried;
+            objectivesPlayed.Delivered = point => fleet.Retire(point, map);
+            fleet.Opened = (id, team) => objectivesPlayed.Holds(id, team);
+            fleet.Lost = objectivesPlayed.Lose;
+        }
+        if (leaders)
+        {
+            sim.Leaders = new SandboxLeaders(seed);
+            foreach (string a in appoint)
+            {
+                string[] parts = a.Split(':');
+                sim.Leaders.AppointBy[int.Parse(parts[0])] = parts[1];
+            }
+        }
+        int teams = sim.TeamCount;
+        if (humanTeam < -1 || humanTeam >= teams)
+        {
+            Console.Error.WriteLine($"--human-team takes 0 to {teams - 1}");
+            return 2;
+        }
+        int[] onTeam = new int[teams];
         for (int i = 0; i < humans; i++)
         {
-            byte team = (byte)(humanTeam >= 0 ? humanTeam : i % 2);
+            byte team = (byte)(humanTeam >= 0 ? humanTeam : i % teams);
             onTeam[team]++;
             sim.AddPlayer(PlayerKind.Human, team);
         }
         for (int i = 0; i < agents; i++)
         {
-            byte team = humanTeam >= 0 ? (byte)(onTeam[0] <= onTeam[1] ? 0 : 1) : (byte)((i + humans) % 2);
+            byte team = humanTeam >= 0 ? (byte)Array.IndexOf(onTeam, onTeam.Min()) : (byte)((i + humans) % teams);
             onTeam[team]++;
             sim.AddPlayer(PlayerKind.Bot, team);
         }
@@ -113,7 +161,7 @@ internal static class Program
 
         Console.WriteLine($"sandbox: {agents} bots, {humans} stand-in humans, {(mapFile is null ? $"{mapSize} m map" : map.Id)}, {seconds} s, "
             + (realtime ? "real time" : "lockstep") + (allFull ? ", all at full fidelity" : ""));
-        RunResult result = new BodyLink(host, port).Run(sim, seconds * Simulation.TickHz, lockstep: !realtime);
+        RunResult result = new BodyLink(host, port, server is null ? null : server.PartiesFor).Run(sim, seconds * Simulation.TickHz, lockstep: !realtime);
         if (result.Welcome is { } welcome)
         {
             if (!welcome.MapLoaded)

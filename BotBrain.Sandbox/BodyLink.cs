@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
+using BotBrain.Core;
 using BotBrain.Protocol;
 
 namespace BotBrain.Sandbox;
@@ -20,7 +21,7 @@ internal sealed class RunResult
 /// The sandbox's side of the attach protocol: a server-side body with one
 /// link carrying every bot.
 /// </summary>
-internal sealed class BodyLink(string host, int port)
+internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? parties = null)
 {
     private readonly Lock _gate = new();
     private readonly ManualResetEventSlim _answered = new(false);
@@ -54,10 +55,25 @@ internal sealed class BodyLink(string host, int port)
                     throw new InvalidOperationException("expected SEAT_TAKE");
                 SeatTake take = Json.Decode<SeatTake>(payload.Span);
                 sim.SetName(take.Slot, take.Name);
+                sim.SetLeadership(take.Slot, take.Leadership);
                 result.SeatsTaken++;
             }
         }
+        // Leaders (--leaders): squads and leaders appointed by the body, party mates together when the brain is in this process.
+        sim.Leaders?.Appoint(sim, parties?.Invoke(result.Welcome.WorldId)?.PartyOf);
         frames.WriteJson(MessageType.Objectives, sim.BuildObjectives());
+        // Gear: every bot picks a loadout before the match goes live, as a
+        // person does on the deploy screen; the answers come back in order.
+        sim.OfferFirstLoadouts();
+        int offered = sim.PendingChoices.Count;
+        SendChoices(frames, sim);
+        for (int i = 0; i < offered && result.Welcome.MapLoaded; i++)
+        {
+            if (!frames.Read(out type, out payload) || type != MessageType.ChoiceReply)
+                throw new InvalidOperationException("expected CHOICE_REPLY");
+            sim.ApplyChoice(Json.Decode<ChoiceReply>(payload.Span));
+        }
+        sim.EquipStanding();
         frames.WriteJson(MessageType.Phase, new PhaseMessage { Phase = "live" });
 
         Thread reader = new(() => ReadLoop(frames, sim)) { IsBackground = true, Name = "body-reader" };
@@ -90,6 +106,7 @@ internal sealed class BodyLink(string host, int port)
                 sim.Step();
                 sim.FillObserve(observe);
                 sim.FillEvents(events);
+                SendChoices(frames, sim);
             }
             simTicks += Stopwatch.GetTimestamp() - start;
 
@@ -129,6 +146,17 @@ internal sealed class BodyLink(string host, int port)
         return result;
     }
 
+    /// <summary>Loadout choices the match raised (bots that died), sent before the tick's observation.</summary>
+    private static void SendChoices(FrameStream frames, Simulation sim)
+    {
+        foreach (ChoiceMessage choice in sim.PendingChoices)
+            frames.WriteJson(MessageType.Choice, choice);
+        sim.PendingChoices.Clear();
+        foreach (PhaseMessage phase in sim.PendingPhases)
+            frames.WriteJson(MessageType.Phase, phase);
+        sim.PendingPhases.Clear();
+    }
+
     private void ReadLoop(FrameStream frames, Simulation sim)
     {
         ActFrame act = new();
@@ -136,6 +164,13 @@ internal sealed class BodyLink(string host, int port)
         {
             while (frames.Read(out MessageType type, out ReadOnlyMemory<byte> payload))
             {
+                if (type == MessageType.ChoiceReply)
+                {
+                    ChoiceReply reply = Json.Decode<ChoiceReply>(payload.Span);
+                    lock (_gate)
+                        sim.ApplyChoice(reply);
+                    continue;
+                }
                 if (type != MessageType.Act)
                     continue;
                 act.Decode(payload.Span);

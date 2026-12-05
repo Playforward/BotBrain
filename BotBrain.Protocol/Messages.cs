@@ -33,6 +33,12 @@ public sealed class Manifest
     public Dictionary<string, ControlModeSpec> ControlModes { get; set; } = [];
     public TeamsSpec Teams { get; set; } = new();
     public List<ItemSpec> Items { get; set; } = [];
+    /// <summary>Vehicle classes, guns on them and fixed guns (agreed 2026-11-29); empty for a game without.</summary>
+    public List<VehicleSpec> Vehicles { get; set; } = [];
+    /// <summary>A leader's abilities: orders, reveals and strikes (spec 6.5); empty for a game without.</summary>
+    public List<AbilitySpec> Abilities { get; set; } = [];
+    /// <summary>Seconds after any strike before the same team's leaders may call another (a game-wide shared cooldown); 0 for none.</summary>
+    public float StrikeSharedCooldownS { get; set; }
     public List<string> Objectives { get; set; } = [];
     public bool IdentityHidden { get; set; }
     public MapRef Map { get; set; } = new();
@@ -86,6 +92,213 @@ public sealed class ItemSpec
     public float[] RangeM { get; set; } = [];
     public float ProjectileMS { get; set; }
     public float BlastM { get; set; }
+
+    // Gear (equipment E0 vocabulary, agreed 2026-11-22). An
+    // item with a Use is gear the brain may decide to use; guns leave it null.
+    // The brain reasons only about Use and Effects and the numbers, never an
+    // item's name or a game's own ids.
+
+    /// <summary>How it is used: "throw", "aim_fire", "self", "ally", "place", "structure" or "passive"; null for a gun.</summary>
+    public string? Use { get; set; }
+    /// <summary>What it does: any of "blast", "smoke", "blind", "gas", "heal", "revive", "repair", "reveal", "jam".</summary>
+    public List<string>? Effects { get; set; }
+    /// <summary>Uses per life; 0 for no limit.</summary>
+    public int Count { get; set; }
+    /// <summary>Seconds after one use before the next.</summary>
+    public float CooldownS { get; set; }
+    /// <summary>Seconds the hands are busy using it (applying a heal, laying a mine).</summary>
+    public float UseS { get; set; }
+    /// <summary>Seconds the effect takes or lasts: a heal given over time, a cloud's life, a blinding.</summary>
+    public float EffectS { get; set; }
+    /// <summary>A thrown item's fuse, launch speed and the lift the game adds above the aim, degrees.</summary>
+    public float FuseS { get; set; }
+    public float ThrowMS { get; set; }
+    public float LoftDeg { get; set; }
+    /// <summary>Half-damage radius of a blast (<see cref="BlastM"/> is where it ends).</summary>
+    public float BlastHalfM { get; set; }
+    /// <summary>Radius of a cloud or other area the item leaves.</summary>
+    public float AreaM { get; set; }
+    /// <summary>How close the user must be to an ally, a structure or a spot to lay it.</summary>
+    public float ReachM { get; set; }
+    /// <summary>Share of full health one heal gives back, 0 to 1 (a revive's share is the body's: the seat's skills).</summary>
+    public float HealShare { get; set; }
+    /// <summary>What it is meant for: any of "person", "vehicle", "structure".</summary>
+    public List<string>? Targets { get; set; }
+    /// <summary>The most of these one player may have laid at once; 0 for no limit.</summary>
+    public int MaxPlaced { get; set; }
+}
+
+/// <summary>
+/// One vehicle class (agreed 2026-11-29). A vehicle in the match is an
+/// entity of kind <c>vehicle</c> whose <c>appearance</c> is this
+/// <see cref="Id"/>, with its team, health, facing and Alive flag. Whoever is
+/// aboard carries <c>parent</c> (the vehicle), <c>seat</c> and <c>in_seat</c>;
+/// a gunner's own record is the gun's eye (its position less the eye height)
+/// and the gun's yaw and pitch.
+/// </summary>
+public sealed class VehicleSpec
+{
+    public int Id { get; set; }
+    /// <summary>"emplacement", "wheeled", "tracked" or "air".</summary>
+    public string Class { get; set; } = "";
+    /// <summary>False for a gun that never moves (a bunker).</summary>
+    public bool Moves { get; set; } = true;
+    public float Health { get; set; }
+    /// <summary>How close a body must stand to the vehicle's position to get in, metres.</summary>
+    public float ReachM { get; set; } = 3;
+    public List<SeatSpec> Seats { get; set; } = [];
+    public List<GunSpec> Guns { get; set; } = [];
+    /// <summary>How it drives, for a vehicle with a <c>drive</c> seat (2026-11-30); null when the body gives no numbers (the brain then uses its own defaults).</summary>
+    public DriveSpec? Drive { get; set; }
+}
+
+/// <summary>
+/// A ground vehicle's handling, for the <c>drive</c> control mode
+/// (2026-11-30). In that mode ACT axis 0 is the steering (+ right, as the
+/// move stick's x) and axis 1 the pedals (+ throttle, − brake and then
+/// reverse once stopped, as a console's two triggers on one axis); axes 2 and
+/// 3 are the free look. The brain plans its speed and its turns from these;
+/// the vehicle itself is the body's (or its game's) to move.
+/// </summary>
+public sealed class DriveSpec
+{
+    /// <summary>The speed it cruises at with the throttle held, m/s.</summary>
+    public float TopSpeedMs { get; set; } = 15;
+    public float ReverseSpeedMs { get; set; } = 5;
+    /// <summary>How fast it gathers speed on full throttle, and sheds it on full brake, m/s².</summary>
+    public float AccelMs2 { get; set; } = 3;
+    public float BrakeMs2 { get; set; } = 6;
+    /// <summary>Its tightest turn at full lock, metres (radius of the path its middle follows).</summary>
+    public float TurnRadiusM { get; set; } = 8;
+    /// <summary>The fastest it turns, degrees a second, however fast it goes.</summary>
+    public float MaxYawDegS { get; set; } = 50;
+    /// <summary>The hull's length and width, metres: how much room it needs.</summary>
+    public float LengthM { get; set; } = 6.5f;
+    public float WidthM { get; set; } = 3f;
+}
+
+/// <summary>A seat, or <see cref="Count"/> alike in a row. Seat indexes count every one.</summary>
+public sealed class SeatSpec
+{
+    /// <summary>"driver", "gunner" or "passenger".</summary>
+    public string Role { get; set; } = "";
+    /// <summary>The control mode the seat gives: "drive", "turret" or "ride".</summary>
+    public string Mode { get; set; } = "";
+    /// <summary>Index into the vehicle's <see cref="VehicleSpec.Guns"/>; null for none, or a gun the body gives no aim numbers for (the brain does not take it).</summary>
+    public int? Gun { get; set; }
+    public int Count { get; set; } = 1;
+    /// <summary>
+    /// Inside armour: whoever sits here can't be seen or shot, as a
+    /// passenger can't; only the vehicle can be hurt. A passenger seat is
+    /// always so; this says it of a driver's or gunner's seat.
+    /// </summary>
+    public bool Shielded { get; set; }
+}
+
+/// <summary>
+/// A gun's arc and heat. Its weapons are ordinary <see cref="ItemSpec"/>s
+/// (rounds per second, range, projectile speed, blast). Heat: each shot adds
+/// 1/<see cref="ShotsToOverheat"/>; once the gun stops firing it drains from
+/// full to cold in <see cref="CoolS"/>; full heat locks the gun for
+/// <see cref="OverheatS"/>. (How a game cools is its body's business; the
+/// brain reads the heat the body reports.)
+/// </summary>
+public sealed class GunSpec
+{
+    /// <summary>Manifest item ids, the first in hand when mounting (<c>swap_weapon</c> changes it).</summary>
+    public List<int> Items { get; set; } = [];
+    /// <summary>Yaw arc, degrees, relative to the vehicle's facing (positive counter-clockwise); null all the way round.</summary>
+    public float[]? YawDeg { get; set; }
+    /// <summary>Pitch arc, degrees, positive up.</summary>
+    public float[] PitchDeg { get; set; } = [-60, 60];
+    public int ShotsToOverheat { get; set; }
+    public float CoolS { get; set; }
+    public float OverheatS { get; set; }
+}
+
+/// <summary>
+/// A leader's ability (spec 6.5). Using one is a <see cref="CommandRecord"/>
+/// whose Id is <see cref="Id"/> (the body picks ids that no item uses). The
+/// body applies the game's rules (rank, side, cooldowns) and silently refuses
+/// what they refuse; what it does arrives back as events: an <c>order</c>
+/// event for an order or a reveal, a <c>strike</c> event when a strike is
+/// called, and <c>explosion</c> or <c>damage</c> events where it lands.
+/// </summary>
+public sealed class AbilitySpec
+{
+    public int Id { get; set; }
+    /// <summary>"order" (send a unit to an objective or a target), "reveal" (mark an enemy for the unit) or "strike" (an attack at a point).</summary>
+    public string Effect { get; set; } = "";
+    /// <summary>"objective", "entity" or "point".</summary>
+    public string Target { get; set; } = "";
+    /// <summary>For "entity" targets: the kinds that can be named, any of "person", "vehicle".</summary>
+    public List<string>? Targets { get; set; }
+    /// <summary>The lowest rank that has it: 1 squad leader, 2 platoon leader, 3 commander (<see cref="Ranks"/>).</summary>
+    public int Rank { get; set; } = 1;
+    /// <summary>The teams that have it; null or empty for every team.</summary>
+    public List<int>? Teams { get; set; }
+    /// <summary>Seconds before the same leader can use it again.</summary>
+    public float CooldownS { get; set; }
+    /// <summary>A strike: seconds from the call to the first blast, and how long it goes on.</summary>
+    public float DelayS { get; set; }
+    public float DurationS { get; set; }
+    /// <summary>A strike's or a reveal's radius, metres: where it hurts, or what it shows.</summary>
+    public float RadiusM { get; set; }
+    /// <summary>A strike's damage at its centre, in the game's health units (a full person is 100); for judging, not exact.</summary>
+    public float Damage { get; set; }
+    /// <summary>A name for logs and the viewer only; the brain never reasons about it.</summary>
+    public string? Label { get; set; }
+}
+
+/// <summary>Ranks in a unit event's C and an ability's <see cref="AbilitySpec.Rank"/> (agreed 2026-11-29).</summary>
+public static class Ranks
+{
+    public const int Member = 0, SquadLeader = 1, PlatoonLeader = 2, Commander = 3;
+}
+
+/// <summary>
+/// An order's kind in an <c>order</c> event's Value, and the target forms an
+/// ability command and an order event use (agreed 2026-11-29). An objective
+/// is named as <see cref="ObjectiveFlag"/> | its id; anything else names an
+/// entity; 0 names nothing (a cancel).
+/// </summary>
+public static class OrderKinds
+{
+    public const int Cancel = 0, Objective = 1, Entity = 2, Point = 3;
+    public const uint ObjectiveFlag = 0x80000000;
+}
+
+/// <summary>
+/// A discrete decision outside real-time play (spec section 4): body to
+/// brain. Built so far: kind "loadout", offered for a seat whenever it is
+/// about to (re)spawn. The brain answers with <see cref="ChoiceReply"/>;
+/// a body that hears nothing keeps <see cref="Current"/>.
+/// </summary>
+public sealed class ChoiceMessage
+{
+    public int Slot { get; set; }
+    public string Kind { get; set; } = "";
+    public List<ChoiceOption> Options { get; set; } = [];
+    /// <summary>The option in force now (-1 for none yet).</summary>
+    public int Current { get; set; } = -1;
+}
+
+/// <summary>One option of a choice. For a loadout: the manifest item ids it carries.</summary>
+public sealed class ChoiceOption
+{
+    public List<int> Items { get; set; } = [];
+    /// <summary>Effects this seat cannot get from these items (a medkit's "revive" without the skill).</summary>
+    public List<string>? Without { get; set; }
+    /// <summary>A name for logs and the viewer only; the brain never reasons about it.</summary>
+    public string? Label { get; set; }
+}
+
+/// <summary>The brain's pick: brain to body.</summary>
+public sealed class ChoiceReply
+{
+    public int Slot { get; set; }
+    public string Kind { get; set; } = "";
+    public int Option { get; set; }
 }
 
 public sealed class MapRef
@@ -119,6 +332,8 @@ public sealed class SeatTake
     public int Slot { get; set; }
     public string Name { get; set; } = "";
     public string AccountId { get; set; } = "";
+    /// <summary>The bot's leadership standing, 0 to 1 (agreed 2026-11-29): a body that appoints leaders weighs its picks by it.</summary>
+    public float? Leadership { get; set; }
 }
 
 public sealed class SeatLeave
@@ -130,6 +345,12 @@ public sealed class PhaseMessage
 {
     public string Phase { get; set; } = "";
     public int? Slot { get; set; }
+    /// <summary>
+    /// With phase "downed" (give_up; agreed 2026-11-22):
+    /// seconds until the seat's team's next respawn wave, as it stands when
+    /// the seat went down; absent when the game has no waves.
+    /// </summary>
+    public float? RespawnInS { get; set; }
 }
 
 public sealed class ObjectivesMessage
@@ -152,4 +373,25 @@ public sealed class ObjectiveInfo
     public uint AttachedEntity { get; set; }
     /// <summary>Nobody can work it any more, whoever holds it (MAG locks Sabotage's uplinks once C opens). Added 2026-11-17; absent means false.</summary>
     public bool Locked { get; set; }
+    /// <summary>
+    /// Gear needed to work it (agreed 2026-11-22): "repair"
+    /// is a structure its owner team repairs by holding <c>use_item</c> with a
+    /// repair item; its <see cref="Progress"/> is then its integrity (1 whole,
+    /// 0 destroyed). Absent for an ordinary objective.
+    /// </summary>
+    public string? Tool { get; set; }
+    /// <summary>
+    /// What the structure is worth to its side, 0-1 (agreed 2026-12-03): how much
+    /// losing it costs, so repairs, charges and leaders' marks go to what matters
+    /// first. Absent (null) for an ordinary objective, and for a structure the
+    /// body has nothing to say about (weighed as 0.5).
+    /// </summary>
+    public float? Value { get; set; }
+    /// <summary>
+    /// The squads whose area it is (agreed 2026-12-04): the body's squad numbers,
+    /// as its unit events give them (<see cref="EventKind.Unit"/> B). A squad
+    /// with an area keeps to it: its leader marks and orders only there, its
+    /// members work and defend there first. Absent (null) for everyone's.
+    /// </summary>
+    public List<int>? Squads { get; set; }
 }

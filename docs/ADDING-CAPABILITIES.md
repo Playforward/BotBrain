@@ -36,13 +36,19 @@ the spec is a reserved name with a field on the wire and no code behind it.
 | `fire`, `sprint`, `reload` | Yes | Yes | Yes |
 | `interact` (held action) | Yes | Yes (`World.Objectives.cs`) | Yes, at Sabotage's objectives (`BotGame.Interact`) |
 | `jump`, `crouch`, `prone`, `aim`, `melee`, `swap_weapon` | Yes (any action name) | No | No |
+| Gear: "use item" (`CommandRecord`: item, target, point) | Yes | Self heal, heal and revive a teammate (goal Assist), repair (goal Repair, held `use_item`), throws (frag, smoke, flash, gas), mines; dodging, smoke and flash in perception (`World.Gear*.cs`, 2026-11-22). Not used: launchers (no targets reported), passive gear (needs hints) | Heal, revive, repair through the person's paths; throws only with `ReplicateProjectiles` (E0b); mines refused |
 | `throw`, abilities (aimed at a point or a player) | Yes (`CommandRecord`) | No: never filled | No |
 | `hold_zone` | Yes | Yes | Not sent |
 | `score_race` | Yes | Accepted, ignored | Sent (Suppression) |
-| `interact` objective | Yes | Yes: roles, choice, working it (ATTACH-PROTOCOL.md 14.8) | Sent for Sabotage only (`BotObjectives.cs`) |
-| `carry`, `eliminate`, `protect`, `checkpoints`, `survive` | Yes (any primitive name) | No | No |
-| `drive`, `turret` control modes | Yes (`AgentRecord.ControlMode`, `EntityRecord.Parent`, `.Seat`) | No: refuses a manifest without `foot_shooter`, drives nothing else | No |
-| Lobby choices (team, loadout, spawn point) | Named (`CHOICE`, `CHOICE_REPLY`) | Not acted on | No: the server picks |
+| `interact` objective | Yes | Yes: roles, choice, working it (ATTACH-PROTOCOL.md 14.8) | Sent for Sabotage, Interdiction, and since 2026-12-02 Domination (chains from the level's scripts), Acquisition (transport hacks) and Escalation (three teams) (`BotObjectives.cs`) |
+| `carry` (2026-12-02) | Yes (no new fields: `attached_entity` the vehicle, the objective's position the destination; ATTACH-PROTOCOL 6.3) | Yes: a carry is a site nobody works by hand; its vehicle is driven in only while the side can bring it (`World.Driving.cs` `Deliverable`) | Yes: Acquisition's arrivals, the transport as attached entity (`BotObjectives.Chains`); the server's own arrival check counts a bot's drive |
+| `eliminate`, `protect`, `checkpoints`, `survive` | Yes (any primitive name) | No | No |
+| `turret`, `ride` control modes, vehicles, seats (2026-11-29) | Yes (manifest `vehicles`; `AgentRecord.ControlMode`, heat in cooldown byte 0; `EntityRecord.Parent`, `.Seat`, `InSeat`; the seat command, item id 255; `seat_change`, `control_mode` events) | Yes (`World.Guns.cs`): who gets on a gun (`GunLove`, defenders by their objective, riding with a person who drives), the gun's own look curve and arc, heat by discipline, getting off (quiet, losing, flanked, a ride going nowhere) | Yes (`BotTurret.cs`, `BotGame.Seated`/`DoSeats`): mount and dismount by the person's rules, the turret's aim and rounds sent as a gunner's client reports them [guess at their meaning], the turret weapon's spread and damage, heat; built and unit-tested, not played |
+| `drive` control mode (2026-11-30) | Yes (axis 0 wheel, axis 1 pedals; manifest `vehicles[].drive` handling) | Yes (`World.Driving.cs`): who takes the wheel (`DriveLove`; a rider in a vehicle nobody drives, or a bot on foot near one), where to (the team's objective, vehicles spread over them), parking short of it out of its sight, pure-pursuit steering on a hull-fit route (`NavMap.VehicleRoute`), following, overtaking and giving way, backing off when stuck; out or onto the gun once parked | Yes (`BotDrive.cs`, `BotGame.Drive.cs`): the server moves a bot-driven vehicle on the mesh (`GroundVehicle`, shared with the sandbox), sends position, rotation and throttle as a driver's client does, run-overs through the person's rule; respawns prefer an APC driven forward. Built and unit-tested, not played |
+| Vehicles and structures fought over (2026-12-01) | No new fields: item `targets` (`vehicle`) on launchers and gun weapons; a `tool: "repair"` structure's owner while a charge runs on it (ATTACH-PROTOCOL 6.3) | Yes (`World.Armour.cs`): launchers at the other side's vehicles in sight, carriers hunt one their side has seen (`HuntReason.Vehicle`), guns laid on vehicles when no person within 70 m, repair kits on their side's damaged vehicles (goal Repair), charges set by a few saboteurs and pulled by the owners (goal `Charge`), leaders' strikes on the other side's structure | Yes (`MagGameComponent.Armour.cs`, `BotGame.Repair`/`Interact`, `BotObjectives`, `BotTurret`): vehicle repair for people and bots, a strike destroys the other side's battery [guess], battery down = that side's strikes off, interact at a battery arms or pulls a charge; built and unit-tested, not played |
+| Loadout choice at each spawn | Yes (`CHOICE` kind `loadout`, `CHOICE_REPLY`) | Yes: kept by habit, else weighted by gun class and gear habits (`World.Gear.cs`) | Yes: the soldier's five kits (three class kits, medic, engineer; `BotGear.cs`), medkit from level 3 |
+| Leaders: chain of command, orders, reveals, strikes | Yes (`SEAT_TAKE` leadership, manifest `abilities`, events `unit`, `order`, `strike`; 2026-11-29) | Yes: orders by reading the fight, heeded by Obedience, reveals, strikes on known clusters (`World.Leaders.cs`) | Yes: appointment, squad leader / mark / platoon FRAGO in the squad object, people's 0x217 read, strikes (`MagGameComponent.Leaders.cs`); the HUD side is unverified live |
+| Other lobby choices (team, spawn point) | Named (`CHOICE`, `CHOICE_REPLY`) | Not acted on | No: the server picks |
 | Upper floors, ladders, climbing | No: the map has one walkable layer | No | No |
 
 ## 2. A new held action (crouch, jump, aim, melee)
@@ -163,7 +169,7 @@ bunkers, AA and repairs) and Escalation (three teams, neutral objectives
 that belong to whoever takes them) each need their own look at the
 server's objective table before `BotObjectives` sends them. And most of
 MAG's objectives are indoors or on upper floors that the one-layer map
-does not have (14.8); that is task M11.
+did not have (14.8); the navigation mesh (since 2026-11-17) adds them.
 
 ## 5. Vehicles and mounted guns
 
@@ -177,27 +183,52 @@ an agent is in this tick. A vehicle is an entity of kind `Vehicle`. A
 rider's entity names it in `Parent` with a `Seat` number. `SeatChange` and
 `ControlMode` events exist. `enter_exit` is a named action.
 
-**Brain: not started.**
-- `World` reads only the `foot_shooter` entry of the manifest and throws
-  without one. It needs the look and move settings per mode, and to pick
-  skills and motor by `AgentRecord.ControlMode` each tick.
-- `drive` needs a driving skill (follow a route, brake for corners, avoid
-  others) and a steering model, which is not the thumb-on-a-look-stick
-  model in `RunMotor`.
-- `turret` is the nearest to what exists: `Engage` with no movement.
-- Deciding to get in, as driver or gunner or passenger, and when to get
-  out, goes in `Decide`.
-- The map has no roads. A vehicle needs its own walkable layer with its
-  own width and turning limits; the spec reserves a `drive` link type and
-  the map builder does not produce it.
+**What is built (2026-11-29 guns, 2026-11-30 driving).** The brain picks
+its skills and look curve per agent by `AgentRecord.ControlMode`
+(`World.Guns.cs`); `turret` and `ride` came first, `drive` last.
 
-**Body.** A real-client body gets vehicle physics for free from the game.
-A server-side body (MAG) has to move the vehicle itself, which means
-writing vehicle movement that looks right to every client. That is a
-large, separate piece of work and should be judged on its own.
+`drive` (`World.Driving.cs`):
+- **The wheel.** Axis 0 steers (+ right), axis 1 is the pedals (+ throttle,
+  − brake then reverse). The hands reach toward the wanted wheel and pedal
+  at the persona's speed, with a little tremor on the wheel; the motor
+  sends them as the move axes (`RunMotor`).
+- **Who drives.** A vehicle of its side that moves, with nobody at the
+  wheel, further than 110 m [guess] from every objective its team must
+  take: a rider in it climbs over (one roll per seat, `DriveLove`), or a
+  bot on foot within 25 m walks to it (`ConsiderGun`, the same walk as to a
+  gun). A claim on the wheel holds others off for 4 s.
+- **Where to.** The objectives the team must take or stop; only with none
+  of those, the ones it holds under threat. A team's vehicles spread over
+  them (a savvy driver more). The parking spot is on the way people walk
+  there, 30–75 m short (careful drivers further), out of the objective's
+  sight where possible, with room for the hull. Won on the way: on to the
+  next. Then out to fight, or onto the gun.
+- **The route.** `NavMap.VehicleRoute`: the walkers' mesh with drop links
+  off and openings narrower than the hull made expensive (150 m), points
+  every 2 m moved off walls. Pure pursuit on it, slowing for bends and the
+  stop, whiskers that nudge away from a hull edge running into something,
+  following a vehicle ahead, going round a standing one, giving way to one
+  crossing; stuck or stalled: back off and route again; in the end, give up.
+  Where a nose got stuck, the floor costs every later route of that width
+  as much as a narrow opening (`NavMap.MarkVehicleStuck`).
+- **Off the tick.** A route search on a big level takes tens to hundreds of
+  milliseconds (Valor), so plans are worked out on a worker thread from a
+  snapshot and taken up 1.5 s after asking (waited for only if not done),
+  which keeps a sandbox match the same each run.
 
-A reasonable order: `turret` first (mounted guns and vehicle gunner seats,
-small), passengers next, `drive` last.
+**Body.** A real-client body gets vehicle physics from the game. A
+server-side body moves the vehicle itself: `BotBrain.Maps/GroundVehicle.cs`
+is a kinematic vehicle on the mesh (speed, turning radius, top yaw rate,
+sliding along walls, stopping when its leading end meets the level's own
+geometry at bumper height or another hull; resting on, and tilting with, the
+collision ground, not the mesh's floor)
+that the sandbox and the MAG body both use, so what the sandbox shows is
+what the server does. The MAG body sends the vehicle's position, rotation
+and throttle as a driver's client does (`BotGame.Drive.cs`).
+
+**Not done.** Bots stepping out of a vehicle's way and treating vehicles as
+targets (V3); helicopters; a road graph. The mesh is the road: narrow
+openings are only discouraged, so a driver can still try one and back out.
 
 ## 6. Other things that are map work, not behaviour
 

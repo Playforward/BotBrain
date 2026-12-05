@@ -1,0 +1,669 @@
+using System.Numerics;
+using BotBrain.Protocol;
+
+namespace BotBrain.Core;
+
+/// <summary>
+/// Vehicles and structures fought over (2026-12-01, the owner: bots should
+/// fight over vehicles "the way people did": blow up the other side's
+/// vehicles and structures, repair their own). Nothing here names a game:
+/// <list type="bullet">
+/// <item>An enemy vehicle is a target for a launcher whose item lists
+/// <c>"vehicle"</c> in its <c>targets</c>, and for a mounted gun whose
+/// weapon does. Bots with such a launcher go after an enemy vehicle their
+/// team has seen (<see cref="HuntReason.Vehicle"/>).</item>
+/// <item>A damaged vehicle of its own side is repaired with a repair item,
+/// as a broken structure is (World.Gear.cs, Goal.Repair).</item>
+/// <item>A structure (an objective with <c>tool: "repair"</c>) of the other
+/// side is a thing to set a charge on: hold <c>interact</c> at it, as at any
+/// objective. While a charge runs, the body reports the structure's owner as
+/// the side that set it (integrity still 1); its own side pulls the charge
+/// by holding <c>interact</c> in turn. Destroyed, it is its own side's again
+/// with integrity 0, to repair (ATTACH-PROTOCOL 6.3).</item>
+/// <item>A leader's strike may go on the other side's standing structure.</item>
+/// </list>
+/// Every number is a [guess] unless marked.
+/// </summary>
+public sealed partial class World
+{
+    /// <summary>How far a team's eyes pick out an enemy vehicle, metres [guess: a vehicle is big and loud].</summary>
+    private const float VehicleSpotRange = 170f;
+    /// <summary>How long a vehicle sighting counts for the team, seconds.</summary>
+    private const double VehicleSpotLife = 20;
+    /// <summary>The furthest and nearest a launcher is fired at a vehicle, metres: the reach of an unguided rocket a person would try, and clear of its own blast.</summary>
+    private const float RocketVehicleReach = 120f, RocketVehicleMin = 12f;
+    /// <summary>How far a launcher carrier goes after a vehicle its team has seen, metres.</summary>
+    private const float VehicleHuntRange = 240f;
+    /// <summary>Within this a person in a gun's arc is shot before an enemy vehicle, metres (35 m halved the guns' kills in the first Sver run).</summary>
+    private const float GunPersonFirst = 70f;
+    /// <summary>A vehicle below this share of its health is worth a repair kit.</summary>
+    private const float VehicleRepairBelow = 0.95f;
+    /// <summary>How far a carrier of a repair item goes to its side's damaged vehicle, metres.</summary>
+    private const float VehicleRepairRange = 150f;
+    /// <summary>Repair-site numbers from here on name a vehicle (the rest a structure, World.Gear.cs).</summary>
+    private const int VehicleSiteBase = 1 << 20;
+    /// <summary>How far a bot goes to set a charge on an enemy structure, or to pull one from its own, metres.</summary>
+    private const float ChargeRange = 320f, DefuseRange = 140f;
+    /// <summary>The most of a side going to set a charge on one structure at once, and to pull one.</summary>
+    private const int ChargeCrew = 3, DefuseCrew = 4;
+    /// <summary>The share of a leader's strike thinks that consider the other side's structure (more for a good striker).</summary>
+    private const float StructureStrikeShare = 0.2f;
+    /// <summary>How long it holds interact at a structure with nothing happening before it gives up, seconds.</summary>
+    private const float ChargeGiveUpS = 12f;
+
+    /// <summary>Per vehicle (index into the world's vehicles), when each team last saw it, and where.</summary>
+    private double[][] _vehicleSpotted = [];
+    private Vector3[] _vehicleSpottedAt = [];
+    private double _nextVehicleSpotAt;
+    /// <summary>The most sight lines tried per vehicle and side in one look (the cost cap; each look starts at another agent, so it is not always the same few who look).</summary>
+    private const int SpotTries = 8;
+
+    /// <summary>The vehicle's health as a share, NaN when the body does not say (255).</summary>
+    private float VehicleHealth(VehicleState v)
+    {
+        byte h = _entities[v.EntityIndex].Health;
+        return h == 255 ? float.NaN : h / 254f;
+    }
+
+    /// <summary>Where a shot or a rocket at a vehicle goes: the middle of its hull.</summary>
+    private Vector3 VehicleAimPoint(VehicleState v) => VehicleAt(v) + new Vector3(0, 0, 1.2f);
+
+    /// <summary>Its half-length, for standing beside it and seeing round its bulk.</summary>
+    private static float HullHalf(VehicleState v) => v.Class.Spec.Drive is { } d ? 0.5f * d.LengthM : MathF.Max(1.5f, v.Class.Spec.ReachM * 0.6f);
+
+    private bool HostileTo(byte team, byte other) => _hostile[team * 256 + other];
+
+    /// <summary>
+    /// Every 0.75 s: which team's bots can see which enemy vehicle (in
+    /// range and in the open). A teammate's sighting is the team's: people
+    /// call out vehicles, and a vehicle is easy to make out.
+    /// </summary>
+    private void SpotVehicles()
+    {
+        if (_vehicleList.Count == 0 || _now < _nextVehicleSpotAt)
+            return;
+        _nextVehicleSpotAt = _now + 0.75;
+        if (_vehicleSpotted.Length < _vehicleList.Count)
+        {
+            int old = _vehicleSpotted.Length;
+            Array.Resize(ref _vehicleSpotted, _vehicleList.Count);
+            Array.Resize(ref _vehicleSpottedAt, _vehicleList.Count);
+            for (int i = old; i < _vehicleSpotted.Length; i++)
+            {
+                _vehicleSpotted[i] = new double[256];
+                Array.Fill(_vehicleSpotted[i], double.NegativeInfinity);
+            }
+        }
+        for (int k = 0; k < _vehicleList.Count; k++)
+        {
+            VehicleState v = _vehicleList[k];
+            if (!VehicleAlive(v))
+                continue;
+            Vector3 aim = VehicleAimPoint(v);
+            byte team = _entities[v.EntityIndex].Team;
+            Span<byte> tries = stackalloc byte[256];
+            int start = _agents.Count == 0 ? 0 : (int)(_tick % (uint)_agents.Count);
+            for (int n = 0; n < _agents.Count; n++)
+            {
+                Agent a = _agents[(start + n) % _agents.Count];
+                if (!a.Alive || a.EntityIndex < 0 || !HostileTo(a.Team, team) || _now - _vehicleSpotted[k][a.Team] < 0.6
+                    || tries[a.Team] >= SpotTries)
+                    continue;
+                Vector3 eye = Feet(a) + new Vector3(0, 0, EyeHeight);
+                if (Vector3.DistanceSquared(eye, aim) > VehicleSpotRange * VehicleSpotRange)
+                    continue;
+                tries[a.Team]++;
+                if (!_map.LineOfSight(eye, aim))
+                    continue;
+                _vehicleSpotted[k][a.Team] = _now;
+                _vehicleSpottedAt[k] = aim;
+            }
+        }
+    }
+
+    /// <summary>Whether this bot itself sees the vehicle: in range and nothing in the way.</summary>
+    private bool SeesVehicle(Agent a, VehicleState v, float range)
+    {
+        Vector3 eye = Feet(a) + new Vector3(0, 0, EyeHeight), aim = VehicleAimPoint(v);
+        return Vector3.DistanceSquared(eye, aim) <= range * range && _map.LineOfSight(eye, aim);
+    }
+
+    // ---- Launchers at vehicles ----
+
+    /// <summary>Whether a carried item is a launcher meant for vehicles (its targets list "vehicle").</summary>
+    private static bool AntiVehicle(ItemSpec spec) => spec.Targets is { } t && t.Contains("vehicle");
+
+    /// <summary>The first launcher for vehicles it carries with a round left, -1 none.</summary>
+    private static int VehicleLauncher(GearState g)
+    {
+        for (int i = 0; i < g.Carried.Count; i++)
+        {
+            CarriedGear c = g.Carried[i];
+            if (c.Item.Use == GearUse.AimFire && (c.Item.Effects & ~g.Without & GearEffect.Blast) != 0 && c.Left != 0 && AntiVehicle(c.Item.Spec))
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// The enemy vehicle to fire this launcher at, if one is in reach and in
+    /// sight with no teammate by it: the most hurt first (finish it off), then
+    /// the nearest. Its score beats any person's: a rocket is what a vehicle
+    /// is for, and people saved them for vehicles.
+    /// </summary>
+    private bool VehicleRocketTarget(Agent a, ItemSpec spec, Vector2 position, out uint entity, out Vector3 at, out float score)
+    {
+        entity = 0;
+        at = default;
+        score = 0;
+        float blast = MathF.Max(spec.BlastM, 1f);
+        float min = MathF.Max(RocketVehicleMin, 2.5f * blast);
+        foreach (VehicleState v in _vehicleList)
+        {
+            if (!VehicleAlive(v) || !HostileTo(a.Team, _entities[v.EntityIndex].Team))
+                continue;
+            Vector3 aim = VehicleAimPoint(v);
+            float d = Vector2.Distance(position, Flat(aim));
+            if (d < min || d > RocketVehicleReach || !SeesVehicle(a, v, RocketVehicleReach + 5f))
+                continue;
+            if (TeammateNear(a, Flat(aim), blast + HullHalf(v) + 2f))
+                continue;
+            float health = VehicleHealth(v);
+            float s = 2.2f + (float.IsNaN(health) ? 0 : 0.8f * (1f - health)) + (HasDriver(v) ? 0.3f : 0f) - 0.004f * d;
+            if (s > score)
+            {
+                score = s;
+                entity = v.Id;
+                at = aim;
+            }
+        }
+        return score > 0;
+    }
+
+    /// <summary>The chance a launcher carrier, seeing an enemy vehicle in reach, brings the launcher up this look: high, by habit.</summary>
+    private static float VehicleRocketChance(Agent a, GearState g) =>
+        Math.Clamp(0.5f + 0.35f * g.Habits.Thrower + (a.P.Style == "anchor" ? 0.1f : 0f) + 0.15f * (a.P.Aggression - 0.55f), 0.3f, 0.95f);
+
+    /// <summary>A raised launcher's aim on a vehicle follows the vehicle. False when the entity is no vehicle (a person's track is followed elsewhere).</summary>
+    private bool FollowRocketVehicle(GearState g)
+    {
+        if (!_vehicleOf.TryGetValue(g.RocketEntity, out int k))
+            return false;
+        VehicleState v = _vehicleList[k];
+        if (v.EntityIndex >= 0 && VehicleAlive(v))
+            g.RocketAt = VehicleAimPoint(v);
+        else
+            g.RocketUntil = Math.Min(g.RocketUntil, _now); // gone: put it away
+        return true;
+    }
+
+    // ---- Going after a vehicle with a launcher ----
+
+    /// <summary>
+    /// A launcher carrier with a round left and no fight on goes after an
+    /// enemy vehicle its team has seen lately, to a point short of it in
+    /// launcher reach: a hunt (Decide weighs it against the rest). The
+    /// keenest are the throwers and the bold; the nearer and the more hurt
+    /// the vehicle, the likelier.
+    /// </summary>
+    private void ConsiderVehicleHunt(Agent a, Vector2 position)
+    {
+        if (_vehicleList.Count == 0 || _now < a.NextVehicleHuntAt || a.Gear is not { Forgot: false } g || a.Hunt is HuntReason.Vehicle or HuntReason.Avenge)
+            return;
+        a.NextVehicleHuntAt = _now + a.Rng.Range(2f, 4f);
+        if (VehicleLauncher(g) < 0)
+            return;
+        int best = -1;
+        float bestScore = 0;
+        for (int k = 0; k < _vehicleList.Count && k < _vehicleSpotted.Length; k++)
+        {
+            VehicleState v = _vehicleList[k];
+            if (!VehicleAlive(v) || !HostileTo(a.Team, _entities[v.EntityIndex].Team) || _now - _vehicleSpotted[k][a.Team] > VehicleSpotLife)
+                continue;
+            float d = Vector2.Distance(position, PositionOf(v.EntityIndex));
+            if (d > VehicleHuntRange || d < RocketVehicleMin)
+                continue;
+            float health = VehicleHealth(v);
+            float s = (1f - d / (VehicleHuntRange * 1.2f)) * (1f + (float.IsNaN(health) ? 0 : 0.6f * (1f - health)));
+            if (s > bestScore)
+            {
+                bestScore = s;
+                best = k;
+            }
+        }
+        if (best < 0)
+            return;
+        float keen = 0.35f + 0.45f * g.Habits.Thrower + 0.25f * (a.P.Aggression - 0.55f) + (a.P.Style == "anchor" ? 0.1f : 0f);
+        if (a.Rng.NextFloat() >= keen * bestScore)
+            return;
+        VehicleState target = _vehicleList[best];
+        Vector3 at = VehicleAt(target);
+        Vector2 from = Flat(at);
+        Vector2 toMe = position - from;
+        float dist = toMe.Length();
+        // Stop in reach, short of it: far enough off its own blast and the gun's close sweep.
+        float stand = Math.Clamp(a.Rng.Range(35f, 75f), RocketVehicleMin + 5f, RocketVehicleReach - 20f);
+        Vector2 point = dist > stand ? from + toMe / dist * stand : position;
+        StartHunt(a, HuntReason.Vehicle, point, at.Z, a.Rng.Range(35f, 60f));
+        if (a.Hunt == HuntReason.Vehicle)
+            a.HuntVehicle = target.Id;
+    }
+
+    /// <summary>How much it wants to carry on after a vehicle: none once the vehicle is gone or the launcher is empty (the hunt ends).</summary>
+    private float VehicleHuntWant(Agent a)
+    {
+        if (!_vehicleOf.TryGetValue(a.HuntVehicle, out int k) || !VehicleAlive(_vehicleList[k]) || a.Gear is not { } g || VehicleLauncher(g) < 0)
+        {
+            a.Hunt = HuntReason.None;
+            a.HuntVehicle = 0;
+            return 0;
+        }
+        // A vehicle is worth more than a sound: above the gunfire hunt, below a visible enemy.
+        return 0.75f + 0.4f * (a.Gear?.Habits.Thrower ?? 0) + 0.2f * a.P.Rush;
+    }
+
+    // ---- Mounted guns at vehicles ----
+
+    /// <summary>Whether the gun's weapon is meant for vehicles too (its item's targets list "vehicle").</summary>
+    private bool GunHurtsVehicles(GunSpec? gun) =>
+        gun is { Items.Count: > 0 } && _gunItems.TryGetValue(gun.Items[0], out ItemSpec? item) && AntiVehicle(item);
+
+    /// <summary>The enemy vehicle in the gun's arc, reach and sight to lay it on (the nearest), -1 none.</summary>
+    private int GunVehicleTarget(Agent a, GunSpec gun, float reach, Vector2 position)
+    {
+        int best = -1;
+        float nearest = float.MaxValue;
+        for (int k = 0; k < _vehicleList.Count; k++)
+        {
+            VehicleState v = _vehicleList[k];
+            if (k == a.VehicleIndex || !VehicleAlive(v) || !HostileTo(a.Team, _entities[v.EntityIndex].Team))
+                continue;
+            Vector3 aim = VehicleAimPoint(v);
+            float d = Vector2.Distance(position, Flat(aim));
+            if (d > reach || d >= nearest || !InArc(a, gun, aim, 0.05f))
+                continue;
+            ref EntityRecord me = ref _entities[a.EntityIndex];
+            if (!_map.LineOfSight(new Vector3(me.X, me.Y, me.Z + EyeHeight), aim))
+                continue;
+            nearest = d;
+            best = k;
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The gun laid on an enemy vehicle: the aim through the gun's own hands
+    /// onto the middle of the hull, a held error that shrinks as it fires
+    /// (the person walks the rounds in), the trigger when the aim is on the
+    /// hull. Heat is the seated skill's (World.Guns.cs).
+    /// </summary>
+    private void GunAtVehicle(Agent a, ref EntityRecord me, Vector2 position, float dt)
+    {
+        if ((uint)a.GunVehicle >= (uint)_vehicleList.Count || _vehicleList[a.GunVehicle] is not { } v || !VehicleAlive(v))
+        {
+            a.GunVehicle = -1;
+            a.Goal = Goal.Gun;
+            return;
+        }
+        Stats.GunVehicleSeconds += dt;
+        Vector3 aim = VehicleAimPoint(v);
+        Vector3 eye = new(me.X, me.Y, me.Z + EyeHeight);
+        Vector3 d = aim - eye;
+        float range = MathF.Max(1f, d.Length());
+        // The error a person starts with and walks in: wider for the unsteady, smaller as the gun keeps firing [guess].
+        float settle = (float)Math.Clamp((_now - a.GunNearAt) / 3.0, 0, 1);
+        float wander = (0.6f + 2.5f * a.P.AimNoise) * (0.4f + 0.6f * settle);
+        float t = (float)_now * (0.7f + 0.3f * a.P.AimNoise);
+        Vector3 off = new(MathF.Sin(t * 1.3f + a.Slot), MathF.Cos(t * 0.9f + 2 * a.Slot), 0.5f * MathF.Sin(t * 1.7f));
+        a.Intent.HasLook = true;
+        a.Intent.LookPoint = aim + off * wander;
+        a.Intent.Move = default;
+        a.Intent.Speed = 0;
+        float yawError = MathF.Abs(WrapAngle(MathF.Atan2(d.Y, d.X) - me.Yaw));
+        float pitchError = MathF.Abs(MathF.Atan2(d.Z, MathF.Sqrt(d.X * d.X + d.Y * d.Y)) - me.Pitch);
+        // On the hull: inside its half-width and half-height as seen from here.
+        bool on = yawError < MathF.Atan2(1.5f, range) + 0.01f && pitchError < MathF.Atan2(1.1f, range) + 0.01f;
+        if (on)
+            a.GunNearAt = Math.Max(a.GunNearAt, _now - 0.05);
+        else if (_now - a.GunNearAt > 0.5)
+            a.GunNearAt = _now; // the walk-in starts again when the aim comes off
+        a.Intent.Fire = on;
+        a.GunBusyAt = _now;
+        if (on)
+            Stats.GunVehicleFireSeconds += dt;
+    }
+
+    // ---- Repairing a vehicle ----
+
+    /// <summary>
+    /// Whether to repair a damaged vehicle of its own side, and which, scored
+    /// as a structure's repair is (World.Gear.cs RepairScore): an engineer at
+    /// heart goes further; nobody starts the instant it is hit (a few seconds
+    /// to notice); not one that is moving. Returns the vehicle as a repair
+    /// site (<see cref="VehicleSiteBase"/> + its index).
+    /// </summary>
+    private float VehicleRepairScore(Agent a, GearState g, Vector2 position, out int site)
+    {
+        site = -1;
+        float notice = Persona.Constant(a.P.Seed, 51, 3f, 15f) * (1.3f - 0.6f * g.Habits.Engineer) * 0.5f;
+        float best = 0;
+        for (int k = 0; k < _vehicleList.Count; k++)
+        {
+            VehicleState v = _vehicleList[k];
+            if (!VehicleAlive(v) || _entities[v.EntityIndex].Team != a.Team || _now - v.HurtAt < notice && _now - v.HurtAt >= 0 && a.RepairSite != VehicleSiteBase + k)
+                continue;
+            float health = VehicleHealth(v);
+            bool job = a.Goal == Goal.Repair && a.RepairSite == VehicleSiteBase + k;
+            if (float.IsNaN(health) || health >= (job ? 0.999f : VehicleRepairBelow) || _now - v.MovingAt < 2 || k == a.VehicleIndex
+                || a.NoRouteSite == VehicleSiteBase + k && _now < a.NoRouteUntil)
+                continue;
+            float d = Vector2.Distance(position, PositionOf(v.EntityIndex));
+            if (d > VehicleRepairRange)
+                continue;
+            float score = (0.6f + 0.8f * g.Habits.Engineer) * (1.15f - 0.5f * health) * (1f - MathF.Pow(d / (VehicleRepairRange * 1.1f), 1.5f)) * g.Kit.Support;
+            if (Dangerous(a, PositionOf(v.EntityIndex)))
+                score *= g.Habits.UnderFire;
+            if (a.RepairSite == VehicleSiteBase + k && _now - a.JobAt < JobMemoryS)
+                score *= 1.8f;
+            if (a.Goal == Goal.Repair && a.RepairSite == VehicleSiteBase + k && _now - a.RepairWorkAt < 1)
+                score *= 3f;
+            if (score > best)
+            {
+                best = score;
+                site = VehicleSiteBase + k;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Where to stand to repair a vehicle: beside its hull, on the side it is coming from.</summary>
+    private bool VehicleStand(Agent a, VehicleState v, Vector2 position, out Vector2 stand, out float z)
+    {
+        Vector3 at = VehicleAt(v);
+        Vector2 from = Flat(at), side = position - from;
+        float len = side.Length();
+        side = len > 0.1f ? side / len : new Vector2(1, 0);
+        float off = 0.5f * (v.Class.Spec.Drive?.WidthM ?? 2.5f) + 0.9f;
+        if (_map.SnapToFloor(new Vector3(from + side * off, at.Z), out Vector3 floor))
+        {
+            stand = Flat(floor);
+            z = floor.Z;
+            return true;
+        }
+        stand = from;
+        z = at.Z;
+        return false;
+    }
+
+    private bool VehicleRepairSteer(Agent a, Vector2 position)
+    {
+        int k = a.RepairSite - VehicleSiteBase;
+        if ((uint)k >= (uint)_vehicleList.Count || !VehicleAlive(_vehicleList[k]))
+            return false;
+        if (VehicleStand(a, _vehicleList[k], position, out Vector2 stand, out float z) && RouteTo(a, position, stand, z))
+            return true;
+        a.NoRouteSite = a.RepairSite;
+        a.NoRouteUntil = _now + 10;
+        return false;
+    }
+
+    /// <summary>The repair skill on a vehicle: to its side, then the repair item held on it until it is whole, moves off or is gone.</summary>
+    private void VehicleRepairSkill(Agent a, ref EntityRecord me, Vector2 position)
+    {
+        int k = a.RepairSite - VehicleSiteBase;
+        if ((uint)k >= (uint)_vehicleList.Count || _vehicleList[k] is not { } v || !VehicleAlive(v)
+            || _entities[v.EntityIndex].Team != a.Team || VehicleHealth(v) is var h && (float.IsNaN(h) || h >= 0.999f) || _now - v.MovingAt < 1)
+        {
+            a.Goal = Goal.None;
+            a.RepairSite = -1;
+            a.NeedsDecision = true;
+            return;
+        }
+        Vector3 at = VehicleAt(v);
+        float reach = MathF.Max(2.5f, v.Class.Spec.ReachM);
+        float d = Vector2.Distance(position, Flat(at));
+        if (d > reach)
+        {
+            Travel(a, ref me, position);
+            if (d < 12f)
+            {
+                a.Intent.HasLook = true;
+                a.Intent.LookPoint = at + new Vector3(0, 0, 1f);
+                a.Intent.Sprint = false;
+            }
+            return;
+        }
+        if (RepairStalled(a, a.RepairSite, h))
+            return;
+        a.Intent.Move = default;
+        a.Intent.Speed = 0;
+        a.Intent.Sprint = false;
+        a.Intent.Fire = false;
+        a.Intent.HasLook = true;
+        a.Intent.LookPoint = at + new Vector3(0, 0, 1f);
+        a.Intent.UseItem = true;
+        a.RepairWorkAt = _now;
+        a.StuckReference = position;
+        a.StuckCheckAt = _now + 1;
+        Stats.VehicleRepairTicks++;
+    }
+
+    // ---- Charges on structures ----
+
+    /// <summary>A structure is armed: a charge set by the other side is running on it (its owner is not its own side, and it stands whole).</summary>
+    private static bool Armed(in RepairSiteState r) => r.Owner != r.Home && r.Integrity >= 1f;
+
+    private int ChargeCrewOn(Agent a, int site, bool defuse)
+    {
+        int n = 0;
+        foreach (Agent o in _agents)
+            if (o != a && o.Alive && o.Team == a.Team && o.Goal == Goal.Charge && o.ChargeSite == site && o.ChargeDefuse == defuse)
+                n++;
+        return n;
+    }
+
+    /// <summary>
+    /// Whether to go and set a charge on an enemy structure, or pull one off
+    /// its own, and which. Pulling a charge off its own is anyone's business
+    /// nearby, and urgent. Setting one is a few players' habit (the
+    /// saboteurs: engineers at heart, the objective-minded and the savvy), a
+    /// small crew at a time, as people went for the other side's battery
+    /// while the rest played the posts.
+    /// </summary>
+    private float ChargeScore(Agent a, Vector2 position, out int site, out bool defuse)
+    {
+        site = -1;
+        defuse = false;
+        if (_repairs.Length == 0)
+            return 0;
+        float best = 0;
+        float engineer = a.Gear?.Habits.Engineer ?? 0.3f;
+        // Who goes for the other side's structures at all: the scouts (World.Structures.cs, 15-20% of bots,
+        // the owner's share; a quarter until 2026-12-03), and anyone whose leader has marked one.
+        bool saboteurs = IsScout(a);
+        int marked = MarkedStructureFor(a);
+        float chargeReach = ChargeRange * (saboteurs ? ScoutReach : 1f);
+        for (int i = 0; i < _repairs.Length; i++)
+        {
+            ref RepairSiteState r = ref _repairs[i];
+            if (!r.Reachable || i == a.NoRouteSite && _now < a.NoRouteUntil)
+                continue;
+            float d = Vector2.Distance(position, r.Stand);
+            bool current = a.Goal == Goal.Charge && a.ChargeSite == i;
+            if (r.Home == a.Team && Armed(r))
+            {
+                float defuseReach = DefuseRange * (saboteurs ? ScoutReach : 1f);
+                if (d > defuseReach && i != marked || !current && ChargeCrewOn(a, i, true) >= DefuseCrew)
+                    continue;
+                float s = (1.1f + 0.4f * a.P.Nerve) * MathF.Max(0.15f, 1f - MathF.Pow(d / (defuseReach * 1.1f), 1.3f)) * ValueWeight(r.Value);
+                if (i == marked)
+                    s *= MarkedBoost;
+                // Its own structure, the one it holds: it is there to stop exactly this (World.Front.cs).
+                if (i == a.HoldSite)
+                    s *= HolderDefuse;
+                if (current && a.ChargeDefuse)
+                    s *= 1.6f;
+                if (s > best)
+                {
+                    best = s;
+                    site = i;
+                    defuse = true;
+                }
+            }
+            else if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f && (saboteurs || current || i == marked))
+            {
+                if (d > chargeReach && i != marked || !current && ChargeCrewOn(a, i, false) >= ChargeCrew)
+                    continue;
+                // What it is worth to them, and whether it is where the fight is (2026-12-03).
+                float s = (0.55f + 0.5f * engineer + 0.2f * a.P.Savvy) * MathF.Max(0.15f, 1f - MathF.Pow(d / (chargeReach * 1.1f), 1.5f))
+                    * ValueWeight(r.Value) * FrontWeight(a.Team, i) * LaneWeight(a, r.Squads);
+                if (i == marked)
+                    s *= MarkedBoost;
+                if (current && !a.ChargeDefuse)
+                    s *= 1.8f;
+                if (s > best)
+                {
+                    best = s;
+                    site = i;
+                    defuse = false;
+                }
+            }
+        }
+        return best;
+    }
+
+    private bool ChargeSteer(Agent a, Vector2 position)
+    {
+        if ((uint)a.ChargeSite >= (uint)_repairs.Length)
+            return false;
+        ref RepairSiteState r = ref _repairs[a.ChargeSite];
+        if (RouteTo(a, position, r.Stand, r.StandZ))
+            return true;
+        a.NoRouteSite = a.ChargeSite;
+        a.NoRouteUntil = _now + 10;
+        return false;
+    }
+
+    /// <summary>
+    /// The charge skill: to the structure, then interact held on it until the
+    /// charge is set (the owner turns to its side) or pulled (back to its
+    /// own); away again once done. Gives up when nothing happens.
+    /// </summary>
+    private void ChargeSkill(Agent a, ref EntityRecord me, Vector2 position)
+    {
+        if ((uint)a.ChargeSite >= (uint)_repairs.Length)
+        {
+            EndCharge(a);
+            return;
+        }
+        ref RepairSiteState r = ref _repairs[a.ChargeSite];
+        bool done = a.ChargeDefuse ? !Armed(r) || r.Integrity < 1f : r.Owner == a.Team || r.Integrity < 1f;
+        if (done)
+        {
+            EndCharge(a);
+            return;
+        }
+        float d = Vector2.Distance(position, r.Position);
+        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f)
+        {
+            a.ChargeWorkSince = double.NaN;
+            Travel(a, ref me, position);
+            if (d < 10f)
+            {
+                a.Intent.HasLook = true;
+                a.Intent.LookPoint = new Vector3(r.Position, r.Height + 1f);
+                a.Intent.Sprint = false;
+            }
+            return;
+        }
+        if (double.IsNaN(a.ChargeWorkSince))
+            a.ChargeWorkSince = _now;
+        else if (_now - a.ChargeWorkSince > ChargeGiveUpS)
+        {
+            // Nothing happened: the game will not have it. Leave it a while.
+            a.NoRouteSite = a.ChargeSite;
+            a.NoRouteUntil = _now + 30;
+            EndCharge(a);
+            return;
+        }
+        a.Intent.Move = Vector2.Distance(position, r.Position) > r.Radius * 0.5f ? Vector2.Normalize(r.Position - position) : default;
+        a.Intent.Speed = a.Intent.Move == default ? 0 : 0.3f;
+        a.Intent.Sprint = false;
+        a.Intent.Fire = false;
+        a.Intent.HasLook = true;
+        a.Intent.LookPoint = new Vector3(r.Position, r.Height + 0.8f);
+        a.Intent.Interact = true;
+        a.StuckReference = position;
+        a.StuckCheckAt = _now + 1;
+        Stats.ChargeTicks++;
+    }
+
+    private void EndCharge(Agent a)
+    {
+        a.Goal = Goal.None;
+        a.ChargeSite = -1;
+        a.ChargeWorkSince = double.NaN;
+        a.NeedsDecision = true;
+        a.NextChargeThinkAt = _now + a.Rng.Range(8f, 20f); // done or refused: back to the fight a while
+    }
+
+    /// <summary>Takes up a charge job Decide chose.</summary>
+    private void StartCharge(Agent a, int site, bool defuse)
+    {
+        if (a.Goal != Goal.Charge || a.ChargeSite != site || a.ChargeDefuse != defuse)
+        {
+            a.HasSteer = false;
+            a.Path.Clear();
+            a.HuntFlow = null;
+            a.ChargeWorkSince = double.NaN;
+            EndCamp(a);
+            if (defuse)
+                Stats.DefusesStarted++;
+            else
+                Stats.ChargesStarted++;
+        }
+        a.CompanyDrift = default;
+        a.ChargeSite = site;
+        a.ChargeDefuse = defuse;
+        a.Goal = Goal.Charge;
+    }
+
+    // ---- Strikes on structures ----
+
+    /// <summary>
+    /// A leader's strike target among the other side's standing structures:
+    /// one not already armed or down, by how sure the leader is of hitting
+    /// it (a good striker counts it as worth a big cluster; a poor one less,
+    /// and now and then forgets it). Null for none.
+    /// </summary>
+    /// <summary>[guess] Seconds into the match before a leader's strike may go onto a structure (a mortar battery).</summary>
+    private const float StructureStrikeAfterS = 240f;
+
+    private (Vector2 At, float Score)? StructureStrikeTarget(Agent a, float sense)
+    {
+        // Not every strike: a structure is one target among the fight's, and
+        // the first Valor run (every ready strike on it) kept one side's
+        // battery down 751 s of 900 [guess at the share].
+        if (_repairs.Length == 0 || a.LeadRng.NextFloat() >= StructureStrikeShare + 0.2f * sense)
+            return null;
+        // Not in the opening: the first strikes of a match went onto both batteries and
+        // took them down 12 s in (live, 2026-12-01), ending the mode's strikes for good.
+        // People struck what was in front of them first [guess at the wait].
+        if (_now - _startedAt < StructureStrikeAfterS)
+            return null;
+        (Vector2 At, float Score)? best = null;
+        for (int i = 0; i < _repairs.Length; i++)
+        {
+            ref RepairSiteState r = ref _repairs[i];
+            if (r.Home == NoTeam || !HostileTo(a.Team, (byte)r.Home) || r.Owner != r.Home || r.Integrity < 1f)
+                continue;
+            if (FriendsNear(a.Team, r.Position, 20f) > 0 && sense >= CarelessStriker)
+                continue;
+            // A good striker picks what is worth most (2026-12-03): the AA before a roadblock.
+            float score = (1.2f + 1.8f * sense + 0.4f * a.LeadRng.NextFloat()) * (1f + sense * (ValueWeight(r.Value) - 1f));
+            if (best is not { } b || score > b.Score)
+                best = (r.Position, score);
+        }
+        return best;
+    }
+}

@@ -6,3 +6,14 @@ iteration/cycles/**/recordings/
 iteration/sims/
 # Bench runs: per-frame analysis.json is ~36 MB a run and the bench reproduces it to the digit (bench.sh)
 iteration/cycles/**/bench/**/analysis.json
+
+# Private (the owner, 2026-11-29): the public repo shows only how to add to the
+# brain and how to make a body. The iteration loop, the owner's notes and
+# questions, playtests, research and the agents' working files stay local.
+iteration/
+docs/OWNER-QUESTIONS.md
+docs/MAG-PLAYER-DISCOURSE.md
+docs/PLAYTEST.md
+docs/M11-LAYERED-MAP.md
+AGENTS.md
+CLAUDE.md

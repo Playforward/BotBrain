@@ -48,14 +48,62 @@ public sealed partial class World
     internal const float SuppressionPerShot = 4f, SuppressionDrain = 2f, SuppressionMax = 10f, SuppressionPinned = 4f, SuppressionRecovered = 1f;
     /// <summary>The longest a bot stays in cover, seconds, however rattled it is.</summary>
     private const float CoverMaxSeconds = 6f;
-    /// <summary>Once settled, how long the peeks may take at most, seconds (cycle 05).</summary>
+    /// <summary>Once settled, how long the peeks may take at most, seconds.</summary>
     private const float CoverPeekMaxSeconds = 10f;
-    /// <summary>The shooter silent this long, seconds, and the bot leaves cover (cycle 05).</summary>
+    /// <summary>The shooter silent this long, seconds, and the bot leaves cover.</summary>
     private const float CoverQuietSeconds = 3f;
-    /// <summary>Cover further than this from where it was pinned, metres, is run to facing the run (cycle 05).</summary>
+    /// <summary>Cover further than this from where it was pinned, metres, is run to facing the run.</summary>
     private const float CoverTurnRun = 3f;
     /// <summary>A visible enemy closer than this, metres, gets fought, cover or not.</summary>
     private const float CoverBreakRange = 10f;
+    /// <summary>Under this Nerve a bot breaks for cover from a shooter it can see even when not losing [guess].</summary>
+    private const float LowNerve = 0.4f;
+    /// <summary>Teammates this close, metres, count as fighting beside it when it weighs whether it is outnumbered [guess].</summary>
+    private const float BesideRange = 15f;
+    /// <summary>How often a bot in cover checks that the enemies it sees cannot see it there, seconds.</summary>
+    private const float CoverExposedRecheck = 0.3f;
+
+    /// <summary>Two or more enemies in view for every one of its side fighting beside it, itself included [guess: 2 to 1].</summary>
+    private bool Outnumbered(Agent a)
+    {
+        int enemies = 0;
+        for (int t = 0; t < MaxTracks; t++)
+            if (a.Tracks[t].State == TrackState.Visible)
+                enemies++;
+        if (enemies < 2)
+            return false;
+        ref EntityRecord me = ref _entities[a.EntityIndex];
+        int side = 1;
+        for (int i = 0; i < _entityCount; i++)
+        {
+            ref EntityRecord e = ref _entities[i];
+            if (i == a.EntityIndex || e.Team != me.Team || (e.Flags & EntityFlags.Alive) == 0)
+                continue;
+            float dx = e.X - me.X, dy = e.Y - me.Y;
+            if (dx * dx + dy * dy < BesideRange * BesideRange)
+                side++;
+        }
+        return enemies >= 2 * side;
+    }
+
+    /// <summary>
+    /// Whether an enemy it can see could see its chest where it is (
+    /// item 2): cover that is not cover. Checked from each one's eyes.
+    /// </summary>
+    private bool Exposed(Agent a) => SeenFromAnyone(a, Feet(a) + new Vector3(0, 0, ChestHeight));
+
+    /// <summary>Whether any enemy it can see could see this point from their eyes.</summary>
+    private bool SeenFromAnyone(Agent a, Vector3 chest)
+    {
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            ref Track track = ref a.Tracks[t];
+            if (track.State == TrackState.Visible
+                && _map.LineOfSight(new Vector3(track.Position, track.Height + EyeHeight), chest))
+                return true;
+        }
+        return false;
+    }
 
     private readonly HashSet<ulong> _hitThisBatch = [];
 
@@ -188,7 +236,16 @@ public sealed partial class World
             RememberOpenMistake(a);
         if (a.HasCover || a.Interacting)
             return;
-        // The duck threshold (cycle 07 repair B) scales with the bot's stable
+        // (2026-11-24 review): a rusher on its drive does not duck
+        // for the fire it runs through — the drive is the point, the work
+        // order's "go straight back at the objective". Tried without this
+        // (h2-press-c, darien seed 1): fighting at objectives 2.3% and within
+        // 10 m 0.7% against 5.0%/1.7% with it — the pinned-cover it died in
+        // short of the ring is not a rusher's way of living, so the drive
+        // pushes through; the fire still rattles it.
+        if (RusherDriving(a, PositionOf(a.EntityIndex)))
+            return;
+        // The duck threshold scales with the bot's stable
         // propensity — except when it is already hurt: a bot losing the duel
         // ducks at the ordinary threshold whatever its temperament (the
         // temperament keeps showing in how often it goes and how soon it
@@ -213,7 +270,7 @@ public sealed partial class World
         // can, it mostly keeps shooting and ducks out when losing it (hurt)
         // [guess, both; with them bots spend 2-5% of a Suppression match in
         // cover and about 9% of a Sabotage one, 2026-11-18]. The leave chance
-        // below scales with the same propensity (cycle 07 repair B): bold
+        // below scales with the same propensity: bold
         // composed bots go less often once rattled; timid nervy ones duck at
         // the first serious rattle. The factor crosses 1.0 at CoverDrive 0.5.
         float leaveScale = 0.45f + 1.1f * a.CoverDrive;
@@ -225,18 +282,42 @@ public sealed partial class World
         leave *= MoodLeaveMult(a); // moods (World.Moods.cs): reckless ducks less, sulky hides more
         if (a.Rng.NextFloat() >= leave || _now < a.CoverSearchAt)
             return;
+        // Shoot back first: measured on before
+        // bench, 46-48% of deaths came while running for cover and 40% with
+        // an enemy in view and no shot fired. A player who can see who is
+        // shooting and has rounds in the gun answers; it breaks only when it
+        // is losing (hurt, or outnumbered two to one) or has little nerve
+        // [guess, both, until checked against the real game]. The
+        // cover itself is never more than a few steps off: FindCover looks
+        // 6.5 m out at most [guess: about 6 m].
+        if (sees && a.Ammo > 0 && !hurt && a.P.Nerve >= LowNerve && !Outnumbered(a))
+        {
+            Stats.CoverAnswered++;
+            return;
+        }
+        TakeCoverFrom(a, from, shooter);
+    }
+
+    /// <summary>
+    /// Hide from <paramref name="from"/> in the nearest spot that breaks its
+    /// line, and set up fighting from it. Extracted 2026-11-27 for the Holder
+    /// cast, which breaks off hurt on its own rather than waiting to be
+    /// pinned. False when no cover is in reach.
+    /// </summary>
+    private bool TakeCoverFrom(Agent a, Vector3 from, uint shooter)
+    {
         if (!FindCover(a, from, out Vector3 cover))
         {
             // Nothing to hide behind here: it fights on, and does not look again for a moment.
             a.CoverSearchAt = _now + 1.5;
             Stats.CoverNone++;
-            return;
+            return false;
         }
         a.HasCover = true;
         a.CoverPoint = cover;
         a.CoverMinUntil = _now + a.Rng.Range(1f, 2.5f);
         a.CoverUntil = _now + CoverMaxSeconds;
-        // Fighting from it (cycle 05 item 3): who, where it stood, how many peeks.
+        // Fighting from it: who, where it stood, how many peeks.
         Vector3 pinnedAt = Feet(a);
         a.CoverShooter = shooter;
         a.CoverPeekPoint = pinnedAt;
@@ -248,6 +329,25 @@ public sealed partial class World
             a.ThreatPoint = new Vector3(from.X, from.Y, from.Z - EyeHeight + ChestHeight);
         a.NeedsDecision = true;
         Stats.CoverTaken++;
+        return true;
+    }
+
+    /// <summary>
+    /// The Holder does not trade a
+    /// losing duel: hurt with an enemy in sight, it breaks to cover early.
+    /// Only the Holder cast, only defending.
+    /// </summary>
+    internal bool HolderBreakOff(Agent a, Vector3 from, uint shooter, float nearest)
+    {
+        if (a.P.Cast != CastKind.Holder || a.Role != Role.Defender || _now < a.CoverSearchAt)
+            return false;
+        byte health = _entities[a.EntityIndex].Health;
+        if (health == 255 || health >= 0.75f * 254f || nearest > 70f)
+            return false;
+        if (!TakeCoverFrom(a, from, shooter))
+            return false;
+        a.Goal = Goal.Cover;
+        return true;
     }
 
     /// <summary>
@@ -273,13 +373,18 @@ public sealed partial class World
                 if (Vector2.Dot(step, away) < -0.3f)
                     continue;
                 Vector2 at = me + step * ring;
-                // A spot a teammate holds or is running to is theirs (cycle 04 item 1).
+                // A spot a teammate holds or is running to is theirs.
                 if (CoverTaken(a, at))
                     continue;
                 Vector3 spot = new(at, _map.FloorHeight(at, feet.Z));
                 if (MathF.Abs(spot.Z - feet.Z) > 1.5f || !_map.OnFloor(spot))
                     continue;
                 if (_map.LineOfSight(from, spot + new Vector3(0, 0, ChestHeight)) || !_map.ClearPath(feet, spot))
+                    continue;
+                // Hidden from the others it can see as well, not just the one
+                // shooting: cover from one of four is a spot
+                // in the open, left again as soon as it is reached.
+                if (SeenFromAnyone(a, spot + new Vector3(0, 0, ChestHeight)))
                     continue;
                 cover = spot;
                 return true;
@@ -290,7 +395,7 @@ public sealed partial class World
 
     /// <summary>
     /// Whether a bot in cover stays there. Until it has settled it hides.
-    /// Then (cycle 05 item 3), instead of just leaving, it fights from it:
+    /// Then, instead of just leaving, it fights from it:
     /// 2 to 4 peeks, each a step back out to where it was pinned, and a duck
     /// back. It leaves once the peeks are spent, when the shooter has been
     /// quiet for <see cref="CoverQuietSeconds"/>, when someone is right on it,
@@ -309,6 +414,19 @@ public sealed partial class World
         }
         if (closeEnemy || _now >= a.CoverUntil)
             return LeaveCover(a);
+        // Got there and it is no cover from someone it can see (another
+        // shooter, or the spot was judged from the wrong place): nobody stands
+        // in the open waiting to be safe. It fights.
+        if (!a.CoverPeeking && _now >= a.CoverExposedCheckAt
+            && Vector2.DistanceSquared(PositionOf(a.EntityIndex), new Vector2(a.CoverPoint.X, a.CoverPoint.Y)) < 0.8f * 0.8f)
+        {
+            a.CoverExposedCheckAt = _now + CoverExposedRecheck;
+            if (Exposed(a))
+            {
+                Stats.CoverExposed++;
+                return LeaveCover(a);
+            }
+        }
         // A spot that is not working (the fire still arrives well after the
         // bot got down) is no place to cower: it fights back from it.
         bool failing = _now >= a.CoverMinUntil + 1.5 && _now - a.ShotAtAt < 1;
@@ -365,7 +483,7 @@ public sealed partial class World
 
     /// <summary>
     /// To the spot, then down behind it, eyes back toward the fire; then the
-    /// peeks (cycle 05 item 3): a step back out to where it was pinned, eyes
+    /// peeks: a step back out to where it was pinned, eyes
     /// on the fire (a shooter it sees there is fought, Decide), and back.
     /// A long run there is made facing the run: it turns first, taking only
     /// a short step while turning. A step or two is made facing the fire.

@@ -137,8 +137,39 @@ bots. If the game keeps those in separate render data, adding them to the
 sight mesh only (not the walking grid) is what would fix it; nothing does
 that yet.
 
-MAG's exporter is `RE-Work/farcry-lan/MAG/tools/re/collision.py soup`.
+MAG's exporter is GameDataTools' `mag/collision.py soup` (MAG's `mag/build_maps.py` runs the whole chain for every level).
+Gotham City Impostors' (LithTech Jupiter EX) is GameDataTools' `gci/wld.py soup`; it reads the
+level's own physics mesh, which is already in metres.
 Each engine needs its own.
+
+### 4.1 Try the level at the game's pace (sandbox profile)
+
+Before any body exists, the sandbox can play the level with the game's own
+numbers: a `--profile` file (`BotBrain.Sandbox/SandboxProfile.cs`) gives
+the look and move specs, respawn time, health regeneration, body types
+(health, speed) and guns (damage, head multiplier, pellets, magazine,
+reload, rate, burst, damage falloff, aimed spread). Each gun is offered to
+the brain as a loadout at every spawn, so the brain picks guns by
+personality as players do, and the summary reports lives, shots, hits and
+kills per gun and per body. Without `--profile` the sandbox is unchanged.
+
+```sh
+dotnet run --project BotBrain.Sandbox -c Release -- --map-file <level>.bbmap \
+    --profile <game>.json --agents 12 --humans 0 --seconds 300 --record <dir>
+```
+
+The map tool's `--max-drop` (default 4 m) is how far a body may step off a
+ledge; set it to the game's own (MAG: 5.5 m, where its fall damage starts),
+or spawns on higher platforms become places bots cannot leave.
+
+Write a game's profile from its own data, and say in its `note` which
+numbers are read and which are guesses. Gotham City Impostors' comes from
+its database: GameDataTools' `gci/sandboxprofile.py` (written to
+`iteration/profiles/gci-tdm.json`); MAG's from its scripts and the server
+plugin's tables: GameDataTools' `mag/sandboxprofile.py` (written
+to `iteration/profiles/mag-domination.json`). A profile tests the brain against a
+game's time-to-kill, ranges and speeds; it does not show that the game's
+own features work. That takes the real body.
 
 ## 5. Write the body
 
@@ -340,7 +371,7 @@ For orientation, MAG's:
 
 | Piece | Where | Size |
 |---|---|---|
-| Level export to triangles and spawn points | `RE-Work/farcry-lan/MAG/tools/re/collision.py` | 225 lines of Python, after working out the file format |
+| Level export to triangles and spawn points | GameDataTools' `mag/collision.py` | 225 lines of Python, after working out the file format |
 | Axis and angle conversions | `Battle/BotMath.cs` | 60 lines |
 | The link, the tick, movement, shooting, replication | `Battle/BotGame.cs` | 700 lines |
 | Seating, showing, removing and damaging bots in the game's own terms | `Battle/MagGameComponent.Bots.cs`, small edits in `MagGameComponent.cs` | 250 lines |

@@ -4,7 +4,7 @@ using BotBrain.Maps;
 namespace BotBrain.MapTool;
 
 /// <summary>
-/// The map tool's points, found on the navigation mesh (M11 stage 4): every
+/// The map tool's points, found on the navigation mesh: every
 /// floor counts, so a balcony or an upper storey can be a roam point or a
 /// camp spot. The same rules as the grid's (MeshMapBuilder: RouteBand,
 /// Spread, Vantages), on the mesh's places (its polygons), with each point's

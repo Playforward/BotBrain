@@ -12,20 +12,89 @@ public sealed class BrainStats
     public double IngestMs, PerceptionMs, DecisionMs, MotorMs, CodecMs, EventsMs, FlowFieldMs, RecordMs;
     public long Rays, PathRequests, PathFailures, NoRouteSteps, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
-    public readonly long[] Hunts = new long[4];
+    public readonly long[] Hunts = new long[5];
     public long Flanks, Camps, AgentsLeft;
     /// <summary>Agent updates that threw: the agent is reset and the world carries on (see World.Tick).</summary>
     public long Faults;
 
     /// <summary>Agent updates spent on each goal, and how many of those the agent was standing still.</summary>
-    public readonly long[] GoalTicks = new long[10], GoalStill = new long[10], GoalStuck = new long[10];
+    public readonly long[] GoalTicks = new long[GoalCount], GoalStill = new long[GoalCount], GoalStuck = new long[GoalCount];
+    private static readonly int GoalCount = Enum.GetValues<Goal>().Length;
 
     /// <summary>Roles given (index = Role: none, seeker, defender, attacker), objective changes heard, objectives switched (and of those, because the one played was lost or won), hands put to work, and refusals given up on.</summary>
     public readonly long[] Roles = new long[4];
     public long SiteChanges, SiteSwitches, SiteLosses, Interacts, Refusals;
+    /// <summary>2026-11-24: defending posts drawn per band (1 on, 2 off, 3 forward) and quiet drifts, for the bench log.</summary>
+    public readonly long[] BandDraws = new long[4];
+    public long DriftDraws;
     /// <summary>Being shot at (World.Suppression.cs): bullets past within the near-miss and miss distances, times pinned down and sent to cover, times pinned with no cover in reach.</summary>
     public long NearMisses, Misses, CoverTaken, CoverNone;
+    /// <summary>K3 (2026-11-29): veteran fight break-offs, pre-aim looks, rookie mistakes.</summary>
+    public long BreakOffs, PreAims, Mistakes;
+    /// <summary>pinned with the shooter in view, it shot back instead; and cover spots left because an enemy in view could see it there.</summary>
+    public long CoverAnswered, CoverExposed;
+    /// <summary>Diagnostic (World.Perception.cs CountCloseSight): perception ticks with an enemy within 15 m; of them, seeing someone; seeing no one with that enemy behind a wall; in the open but still being noticed.</summary>
+    public long CloseChecks, CloseSeeing, CloseWalled, CloseNoticing, CloseSmoked, CloseOutOfView;
+    /// <summary>ways in to an objective chosen by attackers coming from far off.</summary>
+    public long WaysIn;
+    /// <summary>2026-11-24: approach ways switched after repeated deaths (and of those, kept by the switcher on getting in alive), the hang-backs' holds drawn, and the funnel beats stood.</summary>
+    public long WayInSwitches, WayInKeeps, BackHolds, FunnelStands;
+    /// <summary>diagnostic: deaths while taking an objective, by manner (rush/middle/hang-back) and by how near the stand they fell (within 10 / 25 / 60 m, or out).</summary>
+    public readonly long[] MannerDeaths = new long[12];
+    /// <summary>Gear (World.Gear.cs): uses by kind ("self heal" and so on), loadout changes, lives the gear was forgotten, heals taken in the fight.</summary>
+    public readonly SortedDictionary<string, long> GearUses = [];
+    public long LoadoutChanges, GearForgottenLives, GearHealsInFight, CoverHeals;
+    /// <summary>Assists (item 2): set off to a teammate, revived one, healed one; and revives the agents got.</summary>
+    public long AssistsStarted, Revives, AllyHeals, RevivesReceived;
+    /// <summary>Repairs (item 3): set off to a structure, and agent updates spent holding the repair tool at one.</summary>
+    public long RepairsStarted, RepairTicks;
+    /// <summary>Vehicles and structures fought over (World.Armour.cs): repairs of vehicles set off and updates at work; rockets at vehicles; seconds a gun was laid on an enemy vehicle, and of those firing; charges set off for and pulled, and updates holding interact at one; strikes called on a structure.</summary>
+    public long RepairsStalled;
+    /// <summary>Front-line holding (World.Front.cs): structures picked to hold, and updates spent holding one.</summary>
+    public long HoldPicks, GuardTicks;
+    public long VehicleRepairsStarted, VehicleRepairTicks, RocketsAtVehicles, ChargesStarted, DefusesStarted, ChargeTicks, StructureStrikes;
+    public double GunVehicleSeconds, GunVehicleFireSeconds;
+    /// <summary>Items 4–8: agents blinded by a flash; times a bot decided to get clear of a grenade, gas or a mine, and the updates spent running that step.</summary>
+    public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, WaitedForMedic;
 
+    /// <summary>
+    /// Leadership (World.Leaders.cs): squad orders set (anyone's), of them
+    /// bots' own, followers' weighings (heeded or not), platoon and commander
+    /// thinks, tags, and strikes called, landed, and what was under them.
+    /// </summary>
+    public long Orders, BotOrders, OrdersHeeded, OrdersIgnored, PlatoonThinks, CommanderOrders, Tags;
+    /// <summary>Squad orders by bot leaders that marked a structure to repair or destroy (World.Structures.cs).</summary>
+    public long StructureMarks;
+    public long Strikes, StrikesLanded, StrikeEnemies, StrikeFriends, StrikesEmpty, StrikesOnOwn, StrikesOnObjectives, StrikeEscapeTicks;
+
+    /// <summary>Frag aims (2026-11-26): at a seen clump or a covered enemy (and of those, in an objective's area), at our own objective's area, at an objective the bot was taking.</summary>
+    public long FragsAtClump, FragsAtClumpNearObjective, FragsAtOurObjective, FragsAtPushObjective;
+
+    /// <summary>
+    /// Guns and seats (World.Guns.cs): walks to a gun set off, seat asks
+    /// sent, seats taken (gunner, passenger), agent-seconds at a gun and
+    /// riding, kills made from a gun, times a gun locked from overheating
+    /// while held, and getting off by reason (index = GunLeave).
+    /// </summary>
+    public long MountsStarted, SeatAsks, GunnerSeats, RideSeats, GunKills, GunOverheats;
+    /// <summary>Driving (World.Driving.cs): asks for the wheel (from a seat, from on foot), seats at the wheel, drives planned, parked where meant, stuck backing-offs, drives given up, got out after parking or moved to the gun.</summary>
+    public long WheelAsksRiding, WheelAsksOnFoot, DriverSeats, DrivesPlanned, DrivesParked, DriveStucks, DriveStalls, DrivesGivenUp, DriversOut, DriversToGun;
+    public double DriveSeconds, DriveMeters, ParkDistanceSum;
+    /// <summary>Time spent planning drives and at the wheel, all and the longest one call, ms.</summary>
+    public double DrivePlanMs, DrivePlanMsMax, DriveSkillMs, DriveSkillMsMax;
+    /// <summary>Updates at the wheel while driving, by the rule that set the speed wanted (World.Driving.cs Limit).</summary>
+    public readonly long[] DriveLimits = new long[8];
+    public double GunSeconds, RideSeconds, GunFightSeconds, GunFireSeconds;
+    public readonly long[] GunLeaves = new long[8];
+
+    internal void CountGearUse(GearUse use, GearEffect effects)
+    {
+        string key = $"{use.ToString().ToLowerInvariant()} {effects.ToString().ToLowerInvariant().Replace(", ", "+")}";
+        GearUses[key] = GearUses.GetValueOrDefault(key) + 1;
+    }
+
+    /// <summary>Drives asked for to bring a carried vehicle (a carry objective's) in.</summary>
+    public int CarryDrives;
     public int Ticks => _tickMs.Count;
 
     internal void AddTick(double ingest, double perception, double decision, double motor)
@@ -83,13 +152,47 @@ public sealed class BrainStats
         s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed, {NoRouteSteps} steps off a spot with no route; flow fields built in {FlowFieldMs:F0} ms");
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
-        s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend; {Flanks} of them round the side; {Camps} camps");
-        s.AppendLine($"  under fire {NearMisses} near misses, {Misses} misses; pinned down {CoverTaken + CoverNone} times, {CoverTaken} took cover, {CoverNone} had none in reach");
+        s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle; {Flanks} of them round the side; {Camps} camps");
+        if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)
+            s.AppendLine($"  armour     {RocketsAtVehicles} rockets at vehicles; guns on vehicles {GunVehicleSeconds:F0} s ({GunVehicleFireSeconds:F0} s firing); "
+                + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for, {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
+        s.AppendLine($"  K3         {BreakOffs} veteran break-offs, {PreAims} pre-aim looks, {Mistakes} rookie mistakes");
+        s.AppendLine($"  under fire {NearMisses} near misses, {Misses} misses; pinned down {CoverTaken + CoverNone} times, {CoverTaken} took cover, {CoverNone} had none in reach, {CoverAnswered} shot back instead; {CoverExposed} cover spots left as exposed");
+        if (CloseChecks > 0)
+            s.AppendLine($"  close up   enemy within 15 m in {CloseChecks} perception ticks: seeing someone {100.0 * CloseSeeing / CloseChecks:F1}%, no one with that enemy behind a wall {100.0 * CloseWalled / CloseChecks:F1}%, in the open but still being noticed {100.0 * CloseNoticing / CloseChecks:F1}%, in the open but smoke cuts it off {100.0 * CloseSmoked / CloseChecks:F1}%, out of the field of view {100.0 * CloseOutOfView / CloseChecks:F1}%, other {100.0 * (CloseChecks - CloseSeeing - CloseWalled - CloseNoticing - CloseSmoked - CloseOutOfView) / CloseChecks:F1}%");
         if (Roles.Sum() > 0)
-            s.AppendLine($"  objectives {Roles[1]} seekers, {Roles[2]} defenders, {Roles[3]} attackers; {SiteChanges} changes, {SiteSwitches} switches ({SiteLosses} after a loss or win), {Interacts} times at work, {Refusals} refused");
+            s.AppendLine($"  objectives {Roles[1]} seekers, {Roles[2]} defenders, {Roles[3]} attackers; {SiteChanges} changes, {SiteSwitches} switches ({SiteLosses} after a loss or win), {Interacts} times at work, {Refusals} refused"
+                + (BandDraws.Sum() > 0 ? $"; posts drawn on {BandDraws[1]}, just off {BandDraws[2]}, forward {BandDraws[3]}, drifts {DriftDraws}" : "")
+                + (WaysIn > 0 ? $"; ways in {WaysIn}, switched {WayInSwitches} (kept {WayInKeeps}), hang-back holds {BackHolds}, funnel stands {FunnelStands}" : "")
+                + (MannerDeaths.Any(c => c > 0) ? "; deaths taking an objective by manner (rush/middle/hang-back, <10/<25/<60m/out): "
+                    + string.Join("/", Enumerable.Range(0, 3).Select(m => $"{MannerDeaths[m * 4]}/{MannerDeaths[m * 4 + 1]}/{MannerDeaths[m * 4 + 2]}/{MannerDeaths[m * 4 + 3]}")) : ""));
+        if (GearUses.Count > 0 || LoadoutChanges > 0)
+            s.AppendLine($"  gear       {string.Join(", ", GearUses.Select(u => $"{u.Value} {u.Key}"))}; {LoadoutChanges} loadout picks, {GearForgottenLives} lives with the gear forgotten, {GearHealsInFight} heals in the fight, {CoverHeals} healed down in cover"
+                + (AssistsStarted > 0 || RevivesReceived > 0 ? $"; {AssistsStarted} assists set off, {Revives} revives and {AllyHeals} heals given, {RevivesReceived} revives received" : "")
+                + (RepairsStarted > 0 ? $"; {RepairsStarted} repairs set off, {RepairTicks} updates at work" : "")
+                + (Blinded > 0 || Dodges > 0 ? $"; {Blinded} blinded, {Dodges} times getting clear ({DodgeTicks} updates)" : "")
+                + (RocketsFired > 0 ? $"; {RocketsFired} rockets" : "")
+                + (FragsAtClump + FragsAtOurObjective + FragsAtPushObjective > 0
+                    ? $"; frag aims {FragsAtClump} clump ({FragsAtClumpNearObjective} in an objective's area), {FragsAtOurObjective} our objective, {FragsAtPushObjective} push objective" : "")
+                + (GaveUp + WaitedForMedic > 0 ? $"; downed: {GaveUp} gave up, {WaitedForMedic} waited for a medic" : ""));
+        if (GunnerSeats + RideSeats + MountsStarted > 0)
+            s.AppendLine($"  guns       {MountsStarted} walks to a gun, {SeatAsks} seat asks, {GunnerSeats} gunner and {RideSeats} passenger seats taken; "
+                + $"{GunSeconds:F0} s at guns ({GunFightSeconds:F0} s fighting, {GunFireSeconds:F0} s wanting to fire), {RideSeconds:F0} s riding (agent-seconds); {GunKills} kills from guns, {GunOverheats} overheats; left: "
+                + string.Join(", ", GunLeaves.Select((c, i) => c == 0 ? null : $"{c} {(GunLeave)i}".ToLowerInvariant()).Where(x => x is not null)));
+        if (DriverSeats + WheelAsksRiding + WheelAsksOnFoot > 0)
+            s.AppendLine($"  driving    {WheelAsksRiding} asks for the wheel from a seat and {WheelAsksOnFoot} from on foot, {DriverSeats} at the wheel; {DrivesPlanned} drives planned ({CarryDrives} to bring a vehicle in), "
+                + $"{DrivesParked} parked where meant (on average {(DrivesParked > 0 ? ParkDistanceSum / DrivesParked : 0):F0} m short of the objective), {DrivesGivenUp} given up; "
+                + $"{DriveSeconds:F0} s at the wheel, {DriveMeters / 1000:F1} km driven, {DriveStucks} backing-offs, {DriveStalls} stalls; after parking {DriversOut} got out, {DriversToGun} took the gun; "
+                + $"planning {DrivePlanMs:F0} ms (longest {DrivePlanMsMax:F1}), at the wheel {DriveSkillMs:F0} ms (longest {DriveSkillMsMax:F1}); speed set by "
+                + string.Join(", ", new[] { "cruise", "following", "going round", "turning about", "the wheel", "a bend", "the stop", "a teammate" }
+                    .Select((n, i) => $"{n} {100.0 * DriveLimits[i] / Math.Max(1, DriveLimits.Sum()):F0}%")));
+        if (Orders + Strikes + Tags > 0)
+            s.AppendLine($"  leaders    {Orders} squad orders set ({BotOrders} by bot leaders, {StructureMarks} marking a structure), followers heeded {OrdersHeeded} and ignored {OrdersIgnored}; "
+                + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called, {StrikesLanded} landed: "
+                + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
         if (Faults > 0)
             s.AppendLine($"  FAULTS     {Faults} agent updates threw and were reset (a bug: read the link log)");
-        string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover"];
+        string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge"];
         long all = Math.Max(1, GoalTicks.Sum());
         s.Append("  goals      " + string.Join("  ", goals.Select((g, i) => GoalTicks[i] == 0 ? null
             : $"{g} {100.0 * GoalTicks[i] / all:F0}% (still {100.0 * GoalStill[i] / GoalTicks[i]:F0}%)").Where(x => x is not null)));

@@ -83,8 +83,15 @@ public sealed class BrainServer(IMapStore maps, BrainOptions options) : IDisposa
                                 continue;
                             // No population director yet: every seat on offer is taken at once.
                             Persona persona = world.AddAgent(seat.Slot, seat.Team);
-                            frames.WriteJson(MessageType.SeatTake, new SeatTake { Slot = seat.Slot, Name = persona.Name, AccountId = BotIds.BotAccountId(persona.Seed) });
+                            frames.WriteJson(MessageType.SeatTake, new SeatTake { Slot = seat.Slot, Name = persona.Name, AccountId = BotIds.BotAccountId(persona.Seed), Leadership = persona.Leadership });
                         }
+                        break;
+                    case MessageType.Phase:
+                        world?.OnPhase(Json.Decode<PhaseMessage>(payload.Span));
+                        break;
+                    case MessageType.Choice:
+                        if (world?.OnChoice(Json.Decode<ChoiceMessage>(payload.Span)) is { } reply)
+                            frames.WriteJson(MessageType.ChoiceReply, reply);
                         break;
                     case MessageType.SeatLeave:
                         world?.RemoveAgent(Json.Decode<SeatLeave>(payload.Span).Slot);
@@ -160,9 +167,9 @@ public sealed class BrainServer(IMapStore maps, BrainOptions options) : IDisposa
     {
         Welcome welcome = new() { WorldId = Interlocked.Increment(ref _nextWorld) };
         foreach (string mode in manifest.ControlModes.Keys)
-            (mode == "foot_shooter" ? welcome.Accepted : welcome.Rejected).Add("control_mode:" + mode);
+            (mode is "foot_shooter" or "turret" or "ride" ? welcome.Accepted : welcome.Rejected).Add("control_mode:" + mode);
         foreach (string objective in manifest.Objectives)
-            (objective is "hold_zone" or "interact" or "score_race" ? welcome.Accepted : welcome.Rejected).Add("objective:" + objective);
+            (objective is "hold_zone" or "interact" or "carry" or "score_race" ? welcome.Accepted : welcome.Rejected).Add("objective:" + objective);
         foreach (string capability in manifest.Capabilities)
             welcome.Rejected.Add("capability:" + capability);
 
