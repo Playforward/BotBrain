@@ -69,7 +69,7 @@ public sealed class CoverChoiceTests
                 world.Tick(observe, act);
                 sim.ApplyAct(act);
                 // Broke for cover at this moment, with the shooter in view and rounds in the gun?
-                if (agent.HasCover && !covered && agent.Ammo > 0
+                if (agent.HasCover && !covered && agent.Ammo > 5
                     && agent.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == shooter.Id))
                     brokeWithShot = true;
                 covered |= agent.HasCover;

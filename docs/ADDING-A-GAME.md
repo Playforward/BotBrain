@@ -33,6 +33,7 @@ player's character is and whether its shots hit?**
 |---|---|---|---|
 | Each player's own client (the server relays and trusts it) | **Server-side.** A bot is a seat with no connection. | The server moves each bot, checks its shots against the level, and sends the clients what a real client would have sent. | MAG. Built. |
 | A dedicated server that simulates everyone from their inputs | **Server-side, lighter.** | Feed the bot's stick and buttons in where a client's input arrives. The game does the rest. | None yet. |
+| One console hosts the match (peer to peer, PS3 or RPCS3), and a small agent can be patched into the host's game | **In-host.** A bot is a seat the host's own server adds; the PC bridge walks it and sends the messages a real console would. | A C seat hook in `BotAgent/games/<game>/` (open a seat, deliver a message as from that seat) and an `IGameAdapter` in `BotAgent/bridge/Adapters/` (the game's actions, teams and message layouts). The bridge does the rest (section 5.8). | Gotham City Impostors. Built. |
 | One player's machine hosts, or it is peer to peer, on PC | **Real client.** One running copy of the game per bot, driven through a virtual pad by the shim. | Read the game's state from memory, write pad input. | None yet. Fits small-lobby PC titles. |
 | As above, but a game copy per bot is too heavy | **Headless client.** A program that speaks the game's network protocol as a player. | The game's whole client protocol, plus movement and shots. | None yet. The most work. |
 
@@ -177,6 +178,13 @@ In C# you can reference `BotBrain.Protocol` (framing, messages, records)
 and `BotBrain.Maps` (the map package, movement on it, rays). In any other
 language, implement the framing and records from the spec, sections 3 and
 7; they are small.
+
+In C#, start from `BotBrain.BodyKit` (ATTACH-PROTOCOL.md section 10): the
+link to the brain, the human-like foot motor on the map package, velocity
+estimates for people, coordinate conversion and the game's profile. With it,
+a server-side body is the game's own parts only: its manifest, filling
+OBSERVE from the game's players, and carrying out shots, items and verbs the
+game's way. MAG's body is built this way (`Plugin.MagGameServer/Battle/`).
 
 ### 5.1 The conversation
 
@@ -336,6 +344,33 @@ Things a person's client does that a bot's body must do for it:
   brain can serve several games at once.
 
 Either way the brain and the body must be given the same map package.
+
+### 5.8 An in-host body: a game adapter for BotAgent
+
+For a peer-to-peer console game, `BotAgent` already is the body; a game adds
+two small pieces:
+
+1. **The seat hook** (`BotAgent/games/<game>/`, C, built into an RPCS3 patch
+   by `tools/build.py`): `game.json` gives the hook, the world record's fields
+   (where each player's position, team, health and weapon are) and the
+   messages' writer methods; `seat.c` opens and closes a seat and delivers a
+   message to the host's server as if the seat's console sent it. The agent's
+   runtime and the relay (docs/RELAY-PROTOCOL.md: version 2 packs a tick's
+   messages into batches and resends one-offs until acked) are shared.
+2. **The adapter** (`BotAgent/bridge/Adapters/<Game>Adapter.cs`, an
+   `IGameAdapter`, registered in `GameAdapters.cs`): the foot_shooter actions
+   in bit order and the teams; what to send when a seat is taken, each tick a
+   seat has a record (loadout, weapon), for movement (the game's player
+   update, or false for the relay's plain seat moves) and for actions (shots,
+   reloads); flights the game has (jumps, launch pads); which one-offs are
+   reliable (`IBridgeHost.Send(bot, message, reliable: true)`).
+
+`Match` does everything else for every game: seats on the adapter's teams,
+walking on the map with the body kit's motor (crouch, prone and aim when the
+adapter declares them), OBSERVE, the shots, damage and deaths the brain hears,
+and the health line. `GciAdapter.cs` is the worked example. Test a new adapter
+offline first with `tools/fakeagent.py` (it speaks the relay, `--loss` drops
+packets) and a test like `BridgeAdapterTests`' fake three-team game.
 
 ## 6. Bring it up in this order
 

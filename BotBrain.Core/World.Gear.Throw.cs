@@ -224,7 +224,7 @@ public sealed partial class World
             g.DodgeEntity = 0;
             // A fixed look cadence by persona, not a draw: the gear stream
             // must not move for a check that comes up empty.
-            g.DodgeCheckAt = _now + Persona.Constant(a.P.Seed, 53, 0.25f, 0.4f);
+            g.DodgeCheckAt = _now + PersonaHash.Float(a.P.Seed, "dodge_check", 0.25f, 0.4f);
             return false;
         }
         uint id = _entities[nearest].Id;
@@ -250,7 +250,7 @@ public sealed partial class World
         // Inside the blast it keeps its eyes on the thing (a sharp step, re-read
         // often); out at the edge one committed step and a human cadence [guess].
         bool inside = nearestD <= nearestDanger - 1.5f;
-        g.DodgeUntil = _now + (inside ? 0.1f : Persona.Constant(a.P.Seed, 54, 0.3f, 0.45f));
+        g.DodgeUntil = _now + (inside ? 0.1f : PersonaHash.Float(a.P.Seed, "dodge_until", 0.3f, 0.45f));
         g.DodgeCheckAt = g.DodgeUntil;
         Stats.Dodges++;
         ApplyDodge(a, g, position, me.Z);
@@ -324,12 +324,13 @@ public sealed partial class World
             Vector3? target = null;
             BlastAim aim = BlastAim.None;
             float chance = 0;
+            bool nemesisBlast = false;
             if ((fx & GearEffect.Blast) != 0)
             {
                 // Never inside its own blast: a step beyond the edge (and no
                 // nearer than 8 m) [guess]. Catches the thrower itself too.
                 float minRange = MathF.Max(8f, c.Item.Spec.BlastM + 1.5f);
-                target = BlastTarget(a, g, feet, reach, c.Item.Spec.BlastM, minRange, objectiveAreas: true, out aim);
+                target = BlastTarget(a, g, feet, reach, c.Item.Spec.BlastM, minRange, objectiveAreas: true, out aim, out nemesisBlast);
                 chance = aim switch
                 {
                     BlastAim.Clump => ClumpChanceBase + ClumpChanceHabit * g.Habits.Thrower,
@@ -339,7 +340,7 @@ public sealed partial class World
             }
             else if ((fx & GearEffect.Blind) != 0)
             {
-                target = BlastTarget(a, g, feet, MathF.Min(reach, 22f), 4f, minRange: 6f, objectiveAreas: false, out aim);
+                target = BlastTarget(a, g, feet, MathF.Min(reach, 22f), 4f, minRange: 6f, objectiveAreas: false, out aim, out nemesisBlast);
                 // Chances of the other throwables are scaled to the faster
                 // look-in beat, so only the frag's rate changes (2026-11-26).
                 chance = 0.06f + 0.14f * g.Habits.Thrower;
@@ -354,11 +355,24 @@ public sealed partial class World
                 target = SmokeTarget(a, feet, reach, MathF.Max(1f, c.Item.Spec.AreaM));
                 chance = 0.08f + 0.19f * g.Habits.Smoker;
             }
-            if (target is not { } point || g.Rng.NextFloat() >= chance)
+            if (target is not { } point)
+                continue;
+            if (nemesisBlast && (a.P.Boldness >= 0f || a.Mood == Mood.Reckless))
+                chance = MathF.Min(0.95f, chance * 2.2f);
+            if ((fx & (GearEffect.Smoke | GearEffect.Blind)) != 0 && MaxTrackedEnemyRespect(a) >= StrongRespect)
+                chance = MathF.Min(0.95f, chance * 1.7f);
+            if ((fx & (GearEffect.Blast | GearEffect.Blind)) != 0
+                && (a.P.HasSignature("nade_opener") || a.P.Archetype == PlayArchetype.Menace || a.Mood == Mood.Reckless))
+            {
+                chance = MathF.Min(0.95f, chance * 1.8f);
+            }
+            if (IndivThrowMult(a) is float throwMult && throwMult != 1f)
+                chance = MathF.Min(0.95f, chance * throwMult); // explosives grinder, collapse chaos (World.Agendas.cs)
+            if (g.Rng.NextFloat() >= chance)
                 continue;
             // The hand is not exact: further and more rattled throws scatter more [guess at the sizes].
             float d = Vector2.Distance(position, Flat(point));
-            float sigma = d * (0.07f + 0.04f * MathF.Max(0, -a.P.Skill) + 0.02f * MathF.Min(a.Suppression, 5f));
+            float sigma = d * (0.07f + 0.04f * MathF.Max(0, -a.P.Skill) + 0.02f * MathF.Min(a.Suppression, 5f)) * IndivThrowScatter(a);
             Vector2 miss = new Vector2(g.Rng.Gaussian(), g.Rng.Gaussian()) * sigma;
             Vector3 throwAt = point + new Vector3(miss, 0);
             // A frag whose lane is blocked inside its own blast would drop at
@@ -391,9 +405,10 @@ public sealed partial class World
     /// is imperfect (see <see cref="BlastClear"/>); away from them it is
     /// strict. Null for none.
     /// </summary>
-    private Vector3? BlastTarget(Agent a, GearState g, Vector3 feet, float reach, float blast, float minRange, bool objectiveAreas, out BlastAim aim)
+    private Vector3? BlastTarget(Agent a, GearState g, Vector3 feet, float reach, float blast, float minRange, bool objectiveAreas, out BlastAim aim, out bool isNemesis)
     {
         aim = BlastAim.None;
+        isNemesis = false;
         Vector3? best = null;
         float bestScore = 0;
         for (int t = 0; t < MaxTracks; t++)
@@ -417,12 +432,14 @@ public sealed partial class World
                 continue;
             // A visible clump is a first-class target, not a rare habit: it
             // outranks a hidden single, and a hidden pair still ranks above.
-            float score = with > 0 ? (visible ? 1.2f : 0.95f) + 0.5f * with : 1f;
+            bool nemesis = hidden && EdgeOf(a, track.Entity, RelationKind.Anger) >= StrongAnger;
+            float score = (with > 0 ? (visible ? 1.2f : 0.95f) + 0.5f * with : 1f) * (nemesis ? 1.8f : 1f);
             if (score > bestScore)
             {
                 bestScore = score;
                 best = new Vector3(track.Position, track.Height);
                 aim = BlastAim.Clump;
+                isNemesis = nemesis;
             }
         }
         if (!objectiveAreas)
@@ -667,7 +684,7 @@ public sealed partial class World
         foreach ((int index, GearItem item) in Areas())
         {
             if ((item.Effects & GearEffect.Smoke) != 0
-                && Vector2.DistanceSquared(at, PositionOf(index)) < (area + MathF.Max(1f, item.Spec.AreaM)) * (area + MathF.Max(1f, item.Spec.AreaM)) * 0.36f)
+                && Vector2.DistanceSquared(at, PositionOf(index)) < (area + MathF.Max(1f, item.Spec.AreaM)) * (area + MathF.Max(1f, item.Spec.AreaM)) * 0.64f)
                 return true;
         }
         foreach (Agent other in _agents)
@@ -675,8 +692,90 @@ public sealed partial class World
             if (other == a || other.Team != a.Team || other.Gear is not { } og || og.ThrowItem < 0 || _now - og.ThrowAimUntil > 6
                 || og.ThrowItem >= og.Carried.Count || (og.Carried[og.ThrowItem].Item.Effects & GearEffect.Smoke) == 0)
                 continue;
-            if (Vector2.DistanceSquared(at, Flat(og.ThrowAt)) < area * area)
+            if (Vector2.DistanceSquared(at, Flat(og.ThrowAt)) < area * area * 2.56f)
                 return true;
+        }
+        return false;
+    }
+
+    // ---- anti-vehicle mines on the routes enemy vehicles use ----
+
+    /// <summary>Where each side has seen enemy vehicles driving lately: a point every so many metres along their tracks, and when.</summary>
+    private readonly Dictionary<byte, List<(Vector3 At, double When)>> _vehicleTrails = [];
+    /// <summary>Trail points closer than this are one; older than this are forgotten; at most this many per side [guess, all].</summary>
+    private const float TrailStepM = 12f, TrailLifeS = 240f;
+    private const int TrailCap = 64;
+    /// <summary>A mine goes down when the bot is this close to a trail point, metres [guess].</summary>
+    private const float TrailMineNearM = 5f;
+
+    /// <summary>A vehicle of the other side seen by this team, moving: a point on its route.</summary>
+    private void NoteVehicleTrail(byte team, int entityIndex)
+    {
+        ref EntityRecord e = ref _entities[entityIndex];
+        NoteVehicleTrail(team, new Vector3(e.X, e.Y, e.Z), new Vector2(e.Vx, e.Vy));
+    }
+
+    internal void NoteVehicleTrail(byte team, Vector3 at, Vector2 velocity)
+    {
+        if (velocity.LengthSquared() < 4f)
+            return; // parked: not a route
+        if (!_vehicleTrails.TryGetValue(team, out List<(Vector3 At, double When)>? trail))
+            _vehicleTrails[team] = trail = [];
+        trail.RemoveAll(p => _now - p.When > TrailLifeS);
+        for (int i = 0; i < trail.Count; i++)
+        {
+            if (Vector2.DistanceSquared(Flat(trail[i].At), Flat(at)) < TrailStepM * TrailStepM)
+            {
+                trail[i] = (trail[i].At, _now);
+                return;
+            }
+        }
+        if (trail.Count >= TrailCap)
+            trail.RemoveAt(0);
+        trail.Add((at, _now));
+    }
+
+    /// <summary>
+    /// An anti-vehicle mine (a placed blast whose targets are vehicles) laid
+    /// on a route its side has seen enemy vehicles use, when the bot's way
+    /// takes it across one and nobody is in sight: the engineer's and the
+    /// thrower's habit, a few minutes apart [guess at the rates].
+    /// </summary>
+    private bool PlanTrailMine(Agent a, GearState g, ref EntityRecord me, Vector2 position)
+    {
+        if (_now < a.NextTrailMineAt || !_vehicleTrails.TryGetValue(a.Team, out List<(Vector3 At, double When)>? trail) || trail.Count == 0 || SeesAnyone(a))
+            return false;
+        a.NextTrailMineAt = _now + 1.5;
+        for (int k = 0; k < g.Carried.Count; k++)
+        {
+            CarriedGear c = g.Carried[k];
+            if (c.Item.Use != GearUse.Place || c.Left == 0 || _now < c.ReadyAt || (c.Item.Effects & GearEffect.Blast) == 0
+                || c.Item.Spec.Targets is not { } targets || !targets.Contains("vehicle"))
+                continue;
+            int near = -1;
+            for (int i = 0; i < trail.Count; i++)
+            {
+                if (_now - trail[i].When <= TrailLifeS && Vector2.DistanceSquared(Flat(trail[i].At), position) < TrailMineNearM * TrailMineNearM
+                    && MathF.Abs(trail[i].At.Z - me.Z) < 2.5f)
+                {
+                    near = i;
+                    break;
+                }
+            }
+            if (near < 0)
+                return false;
+            a.NextTrailMineAt = _now + 25;
+            if (g.Rng.NextFloat() > 0.25f + 0.5f * MathF.Max(g.Habits.Engineer, g.Habits.Thrower))
+                return false;
+            // Laid within the item's reach (the body checks it), toward the route point.
+            Vector2 to = Flat(trail[near].At) - position;
+            float reach = MathF.Max(1f, c.Item.Spec.ReachM) * 0.8f;
+            Vector3 at = new(to.Length() > reach ? position + Vector2.Normalize(to) * reach : Flat(trail[near].At), me.Z);
+            if (!_map.OnFloor(at))
+                return false;
+            Use(a, g, k, 0, at);
+            Stats.TrailMines++;
+            return true;
         }
         return false;
     }
@@ -825,7 +924,10 @@ public sealed partial class World
                 at = new Vector3(track.Position, track.Height + (visible && with == 0 ? ChestHeight : 0.4f));
             }
         }
-        float rocketeer = 0.35f * g.Habits.Thrower + (a.P.Style == "anchor" ? 0.25f : 0f) + 0.15f * (a.P.Aggression - 0.55f);
+        float rocketeer = 0.35f * g.Habits.Thrower
+            + (a.P.Archetype is PlayArchetype.Menace or PlayArchetype.Gearhead or PlayArchetype.Breacher ? 0.25f : 0f)
+            + 0.15f * (a.P.Aggression - 0.55f)
+            + (a.Mood == Mood.Reckless ? 0.25f : 0f);
         if (bestScore <= 0 || g.Rng.NextFloat() >= bestScore * (0.06f + rocketeer))
             return false;
         RaiseLauncher(a, g, k, best, at);
@@ -842,7 +944,7 @@ public sealed partial class World
         g.RocketUntil = _now + 4;
         g.RocketFireUntil = 0;
         // Bring it up: the command names the item with no target and no point.
-        g.Command = new CommandRecord { Slot = (ushort)a.Slot, Id = (byte)g.Carried[k].Item.Id, X = float.NaN, Y = float.NaN, Z = float.NaN };
+        g.Command = new CommandRecord { Slot = (ushort)a.Slot, Kind = CommandKind.UseItem, Id = (ushort)g.Carried[k].Item.Id, X = float.NaN, Y = float.NaN, Z = float.NaN };
         g.HasCommand = true;
         RecordGear(a, "use", g.Carried[k].Item.Id, 0, null, null, null);
     }

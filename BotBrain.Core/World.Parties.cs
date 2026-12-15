@@ -1,4 +1,5 @@
 using System.Numerics;
+using BotBrain.Protocol;
 
 namespace BotBrain.Core;
 
@@ -74,25 +75,30 @@ public sealed partial class World
     /// back in; the far tail is the regroup's and the goals' business.
     /// </summary>
     private const float PartyDriftNear = 25f, PartyDriftFar = 70f;
-    /// <summary>
-    /// The lean reaches its full size once the mate is this much past the
-    /// near edge, and holds it to the far edge (so widening the band did
-    /// not thin the mid-band pull): 0.35 of the steer direction at full,
-    /// about 20° [guess]. A lean, not a retarget: it only bends the road,
-    /// so it loses to any real goal destination, and it closes a 45 m gap
-    /// over tens of seconds, not instantly.
-    /// </summary>
     private const float PartyDriftFull = 45f;
     private const float PartyDriftLean = 0.35f;
     /// <summary>How long a respawned member keeps its regroup offer open on its opening roam picks, seconds [guess].</summary>
     private const float PartyRegroupWindow = 60f;
 
-    private sealed class Party(byte team, int id, int target)
+    internal static readonly string[] ClanTagPool =
+    [
+        "KDR", "VEX", "OPS", "404", "RED", "FOX", "ACE", "WLF",
+        "GHO", "TKO", "777", "SWR", "MAG", "USA", "JPN", "EU",
+        "UK", "CAN", "AUS", "BR", "MX", "DE", "FR", "SAS",
+        "DEV", "PRO", "MLG", "GG", "EZ", "LAG", "BMB", "RSH",
+        "CMP", "SPC", "APX", "NVA", "ECH", "ZRO", "SIX", "UNT",
+        "CRE", "FRY", "IRN", "DRK", "CLD", "GRM", "WLD", "TEM",
+        "CRW", "PCK", "CLN", "SQD", "PLT", "CMD", "MED", "ENG",
+        "SNP", "FLK", "STK", "RAD", "VLT", "210", "K9", "XBL",
+    ];
+
+    private sealed class Party(byte team, int id, int target, string? clanTag)
     {
         public readonly byte Team = team;
         public readonly int Id = id;
-        /// <summary>The size it is recruiting to, 2 to 4.</summary>
+        /// <summary>The size it is recruiting to, 2 to 4 (3 to 6 for a clan stack).</summary>
         public readonly int Target = target;
+        public readonly string? ClanTag = clanTag;
         public readonly List<Agent> Members = [];
         public bool Closed;
         /// <summary>The party's own roam point, drawn like a squad's, and since when it stands.</summary>
@@ -100,6 +106,8 @@ public sealed partial class World
         public double RoamSince;
         /// <summary>When every living member was first within PartyGatheredReach of the anchor (0 = not gathered); the party lingers PartyDwell past it before moving on.</summary>
         public double GatheredAt;
+        /// <summary>A 3–6 player clan stack (World.Tells.cs): mates rescue each other harder.</summary>
+        public bool ClanStack;
     }
 
     private readonly List<Party> _parties = [];
@@ -148,6 +156,8 @@ public sealed partial class World
         {
             open.Members.Add(a);
             a.Party = open.Id;
+            a.ClanTag = open.ClanTag;
+            a.ClanStack = open.ClanStack;
             if (open.Members.Count == 2)
             {
                 // The first joiner confirms the opener — whose agent block
@@ -155,20 +165,77 @@ public sealed partial class World
                 // written again with the party id (readers take the last
                 // block per slot; the viewer does).
                 open.Members[0].Party = open.Id;
+                open.Members[0].ClanTag = open.ClanTag;
                 RecordAgent(open.Members[0]);
             }
             return;
         }
-        if (_partyRng.NextFloat() < PartyStartChance)
+        if (_partyRng.NextFloat() < _tuning.Social.PartyStartChance)
         {
-            Party party = new(a.Team, _nextPartyId++, 2 + _partyRng.NextInt(3));
+            int id = _nextPartyId++;
+            int target = 2 + _partyRng.NextInt(3);
+            string? clanTag = null;
+            Rng tagRng = new(_options.Seed ^ ((ulong)(id + 1) * 0xC1A47A61UL));
+            if (tagRng.NextFloat() < 0.65f)
+            {
+                int start = tagRng.NextInt(ClanTagPool.Length);
+                for (int k = 0; k < ClanTagPool.Length; k++)
+                {
+                    string candidate = ClanTagPool[(start + k) % ClanTagPool.Length];
+                    if (!_parties.Any(p => p.Team == a.Team && p.ClanTag == candidate))
+                    {
+                        clanTag = candidate;
+                        break;
+                    }
+                }
+                clanTag ??= ClanTagPool[start];
+            }
+            // A clan stack (individuality work order, layer 4): now and then a
+            // tagged party is a 3–6 strong clan, at most one a team. The draw is
+            // the tag's own stream, after the tag, so nothing older moves [guess].
+            bool stack = false;
+            if (clanTag is not null && IndividualityOn && !_parties.Any(p => p.Team == a.Team && p.ClanStack)
+                && tagRng.NextFloat() < _tuning.Individuality.Tells.ClanStackChance)
+            {
+                stack = true;
+                target = 3 + tagRng.NextInt(4);
+                Stats.ClanStacks++;
+            }
+            Party party = new(a.Team, id, target, clanTag) { ClanStack = stack };
             party.Members.Add(a);
+            a.ClanStack = stack;
             _parties.Add(party);
             return; // the opener's Party stays -1 until a mate confirms it
         }
         // Lone wolf: a temperament tie, read off the persona, never drawn —
         // the Obedience gate that squad following already uses.
-        a.LoneWolf = a.P.Obedience < LoneWolfObedience;
+        a.LoneWolf = a.P.Obedience < _tuning.Social.LoneWolfObedience;
+    }
+
+    private void AssignCliqueParty(Agent a, int cliqueId, string? clanTag)
+    {
+        int key = (a.Team << 20) ^ cliqueId;
+        if (!_cliquePartyByTeam.TryGetValue(key, out int partyId))
+        {
+            partyId = _nextPartyId++;
+            _cliquePartyByTeam[key] = partyId;
+            Party created = new(a.Team, partyId, 4, clanTag);
+            created.Members.Add(a);
+            _parties.Add(created);
+            return; // wait for a second clique mate before confirming PartyId
+        }
+        Party? party = _parties.Find(p => p.Id == partyId);
+        if (party is null)
+            return;
+        party.Members.Add(a);
+        a.Party = party.Id;
+        a.ClanTag = party.ClanTag;
+        if (party.Members.Count == 2)
+        {
+            party.Members[0].Party = party.Id;
+            party.Members[0].ClanTag = party.ClanTag;
+            RecordAgent(party.Members[0]);
+        }
     }
 
     /// <summary>Who the bot would obey on the squad layer: a lone wolf takes no orders. Its objective behaviour is unchanged.</summary>
@@ -228,18 +295,88 @@ public sealed partial class World
     /// objective's interact — those goals do not reach the callers, and the
     /// hunt's last stretch is gated there.
     /// </summary>
+    internal bool StrongBuddyPos(Agent a, Vector2 position, out Vector2 buddyPos, out float pull, out int buddySite)
+    {
+        buddyPos = default;
+        pull = 0f;
+        buddySite = -1;
+        if (a.LoneWolf)
+            return false;
+
+        int bestIdx = -1;
+        float bestPull = 0f;
+        float bestDistSq = float.MaxValue;
+
+        if (a.Party >= 0 && NearestPartyMate(a, position) is { } pm)
+        {
+            bestIdx = pm.EntityIndex;
+            bestPull = 1f;
+            bestDistSq = Vector2.DistanceSquared(PositionOf(pm.EntityIndex), position);
+        }
+
+        for (int e = 0; e < a.EdgeCount; e++)
+        {
+            ref RelationEdge edge = ref a.Edges[e];
+            if ((edge.Friend < 0.50f && edge.Respect < 0.35f) || !_entityIndex.TryGetValue(edge.Entity, out int ei))
+                continue;
+            ref EntityRecord rec = ref _entities[ei];
+            if (_entitySeenTick[ei] != _tick || (rec.Flags & EntityFlags.Alive) == 0 || rec.Team != a.Team || ei == a.EntityIndex)
+                continue;
+            bool isHuman = (rec.Flags & EntityFlags.Human) != 0;
+            float friendMin = isHuman ? 0.50f : 0.72f;
+            float respectMin = isHuman ? 0.35f : 0.45f;
+            float p = edge.Friend >= friendMin ? edge.Friend
+                : edge.Respect >= respectMin ? 0.55f * edge.Respect
+                : 0f;
+            if (p <= 0f)
+                continue;
+            float d2 = Vector2.DistanceSquared(new Vector2(rec.X, rec.Y), position);
+            if (edge.Friend < friendMin && d2 > 35f * 35f)
+                continue; // Respect rally only applies within 35 m
+            if (p > bestPull + 0.05f || (MathF.Abs(p - bestPull) <= 0.05f && d2 < bestDistSq))
+            {
+                bestIdx = ei;
+                bestPull = p;
+                bestDistSq = d2;
+            }
+        }
+
+        if (bestIdx < 0)
+            return false;
+        buddyPos = PositionOf(bestIdx);
+        pull = bestPull;
+        if (_agentOfEntity[bestIdx] >= 0)
+        {
+            int s = _agents[_agentOfEntity[bestIdx]].Site;
+            if ((uint)s < (uint)_sites.Length)
+                buddySite = s;
+        }
+        else if (_sites.Length > 0)
+        {
+            float nearSiteD2 = 25f * 25f;
+            for (int s = 0; s < _sites.Length; s++)
+            {
+                float d2 = Vector2.DistanceSquared(buddyPos, _sites[s].Position);
+                if (d2 < nearSiteD2)
+                {
+                    nearSiteD2 = d2;
+                    buddySite = s;
+                }
+            }
+        }
+        return true;
+    }
+
     private Vector2 PartyDrift(Agent a, Vector2 position)
     {
-        if (a.Party < 0 || a.LoneWolf)
+        if (a.LoneWolf || !StrongBuddyPos(a, position, out Vector2 buddyPos, out float pull, out _))
             return default;
-        if (NearestPartyMate(a, position) is not { } mate)
-            return default;
-        Vector2 to = PositionOf(mate.EntityIndex) - position;
+        Vector2 to = buddyPos - position;
         float distance = to.Length();
         if (distance <= PartyDriftNear || distance >= PartyDriftFar)
             return default;
-        return to / distance
-            * (PartyDriftLean * (distance - PartyDriftNear) / (PartyDriftFar - PartyDriftNear));
+        float ramp = Math.Clamp((distance - PartyDriftNear) / (PartyDriftFar - PartyDriftNear), 0f, 1f);
+        return to / distance * (PartyDriftLean * pull * ramp);
     }
 
     /// <summary>
@@ -318,10 +455,9 @@ public sealed partial class World
             float chance = mate
                 ? Math.Clamp(m.P.Grudge + AvengeBonus + AvengeBoldness * m.P.Boldness, 0f, 0.95f)
                 : friend < AvengeFriendFloor ? 0f : Math.Clamp(AvengeFriendWeight * friend, 0f, 0.95f);
-            // Party mates roll on the party stream as always; the friend's
-            // roll and scatter draw on the web's own stream (RelateRng), so
-            // the party stream keeps its sequence.
-            ref Rng draws = ref (mate ? ref m.PartyRng : ref m.RelateRng);
+            // Party mates roll on _partyRng so paired no-party controls keep
+            // each agent's SimRng synchronized; friends roll on m.SimRng.
+            ref Rng draws = ref (mate ? ref _partyRng : ref m.SimRng);
             if (chance <= 0 || draws.NextFloat() >= chance)
                 continue;
             // Avenging a death bonds the avenger to the fallen — both
@@ -374,18 +510,29 @@ public sealed partial class World
     /// <see cref="_partyGate"/> — the only lock the party layer takes, and
     /// never on a hot path (once per match, not per tick).
     /// </summary>
+    internal (int Party, bool LoneWolf, string? ClanTag) PartyOfSlot(int slot)
+    {
+        lock (_partyGate)
+        {
+            Agent? a = (uint)slot < (uint)_agentBySlot.Length ? _agentBySlot[slot] : null;
+            return a is null ? (-1, false, null) : (a.Party, a.LoneWolf, a.ClanTag);
+        }
+    }
+
     internal WorldParties PartySnapshot()
     {
         lock (_partyGate)
         {
             Dictionary<int, int> parties = new(_agents.Count);
             Dictionary<int, bool> lone = new(_agents.Count);
+            Dictionary<int, string?> tags = new(_agents.Count);
             foreach (Agent a in _agents)
             {
                 parties[a.Slot] = a.Party;
                 lone[a.Slot] = a.LoneWolf;
+                tags[a.Slot] = a.ClanTag;
             }
-            return new WorldParties(parties, lone);
+            return new WorldParties(parties, lone, tags);
         }
     }
 }
@@ -393,9 +540,13 @@ public sealed partial class World
 /// <summary>
 /// A copy of one world's party roster, handed to its body in process
 /// (<see cref="BrainServer.PartiesFor"/>, over no wire):
-/// <see cref="PartyOf"/> is slot → party id (−1 for a solo) and
-/// <see cref="LoneWolf"/> is slot → lone wolf, both as seated. Neither
+/// <see cref="PartyOf"/> is slot → party id (−1 for a solo),
+/// <see cref="LoneWolf"/> is slot → lone wolf, and
+/// <see cref="ClanTagOf"/> is slot → optional party clan tag, all as seated. Neither
 /// lives in the persona, so the body cannot derive it from the seat's
 /// account id — this copy is the only way it learns.
 /// </summary>
-public sealed record WorldParties(IReadOnlyDictionary<int, int> PartyOf, IReadOnlyDictionary<int, bool> LoneWolf);
+public sealed record WorldParties(
+    IReadOnlyDictionary<int, int> PartyOf,
+    IReadOnlyDictionary<int, bool> LoneWolf,
+    IReadOnlyDictionary<int, string?>? ClanTagOf = null);

@@ -24,6 +24,8 @@ namespace BotBrain.Sandbox;
 ///   --objectives F   objectives worked by hand (InteractObjectives.cs), e.g. a Sabotage level's;
 ///                    the file's forward_spawns open with an objective (Sabotage's attacker drop
 ///                    zones open with C) and are parachuted into from their own height
+///   --supply         resupply points by each team's spawns (SimSupply.cs): pickups that refill ammunition
+///   --spawn-choice   offer bots a spawn_point CHOICE when forward spawns are open (SimSupply.cs)
 ///   --gear F gear and loadouts (SandboxGear.cs), e.g. ; each bot
 ///                    picks a loadout at every spawn and the brain uses what it carries.
 ///                    Without it there is no gear (the baseline)
@@ -37,17 +39,29 @@ namespace BotBrain.Sandbox;
 ///                    leaders' orders, tags and strikes (SandboxLeaders.cs). Without it none (the baseline)
 ///   --appoint T:best|worst  with --leaders, team T's leaders are its best (or worst) by leadership,
 ///                    not picked by weighted chance (comparing good and poor leadership)
+///   --roster PATH    shared SQLite roster database (persistent personas, stats, levels, relationships)
+///   --reset-roster   reset progression in --roster back to Level 1 while keeping bot identities
+///   --title NAME     title recorded in Manifest and --roster progression (default: sandbox; e.g. mag)
+///   --matches N      number of simulated matches to run against --roster (default: 1)
+///   --loadout-demo G custom loadouts only, no match: personas of every archetype shop and build on a
+///                    stand-in game server for --matches matches (SandboxLoadouts.cs); G is pool34, class
+///                    or pick10
+///   --inspect [PORT] watch the match live at http://127.0.0.1:PORT/ (default 24801; brain in this
+///                    process only). Pair with --realtime, or the match is over before the page loads
 /// </summary>
 internal static class Program
 {
     private static int Main(string[] args)
     {
-        int agents = 255, humans = 1, seconds = 60, mapSize = 512;
+        int agents = 255, humans = 1, seconds = 60, mapSize = 512, matches = 1;
         ulong seed = 1;
-        bool allFull = false, realtime = false, humansSit = false, leaders = false;
+        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, resetRoster = false, supply = false, spawnChoice = false;
         int humanTeam = -1;
+        int? inspect = null;
         List<string> appoint = [];
-        string? brain = null, exportMap = null, mapFile = null, record = null, objectives = null, gear = null, vehicles = null, profile = null;
+        string title = "sandbox";
+        string? loadoutDemo = null;
+        string? brain = null, exportMap = null, mapFile = null, record = null, objectives = null, gear = null, vehicles = null, profile = null, tuning = null, roster = null;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -65,74 +79,117 @@ internal static class Program
                 case "--record": record = args[++i]; break;
                 case "--objectives": objectives = args[++i]; break;
                 case "--gear": gear = args[++i]; break;
+                case "--supply": supply = true; break;
+                case "--spawn-choice": spawnChoice = true; break;
                 case "--profile": profile = args[++i]; break;
                 case "--vehicles": vehicles = args[++i]; break;
                 case "--humans-sit": humansSit = true; break;
                 case "--leaders": leaders = true; break;
                 case "--appoint": appoint.Add(args[++i]); break;
                 case "--human-team": humanTeam = int.Parse(args[++i]); break;
+                case "--tuning": tuning = args[++i]; break;
+                case "--roster": roster = args[++i]; break;
+                case "--reset-roster": resetRoster = true; break;
+                case "--title": title = args[++i]; break;
+                case "--matches": matches = int.Parse(args[++i]); break;
+                case "--verbs": extendedVerbs = true; break;
+                case "--loadout-demo": loadoutDemo = args[++i]; break;
+                case "--inspect":
+                    inspect = 24801;
+                    if (i + 1 < args.Length && int.TryParse(args[i + 1], out int inspectPort))
+                    {
+                        inspect = inspectPort;
+                        i++;
+                    }
+                    break;
                 default:
                     Console.Error.WriteLine($"unknown option {args[i]}");
                     return 2;
             }
         }
-
-        GridMap map = mapFile is null ? MapGenerator.Generate(seed, mapSize) : GridMap.Deserialize(File.ReadAllBytes(mapFile));
-        Simulation sim = new(map, seed) { HumansSit = humansSit };
-        if (objectives is not null)
+        if (matches < 1)
         {
-            sim.Interacts = new InteractObjectives(objectives);
-            sim.Waves = sim.Interacts.Waves;
+            Console.Error.WriteLine("--matches must be at least 1");
+            return 2;
         }
+        if (loadoutDemo is not null)
+            return SandboxLoadouts.Demo(loadoutDemo, matches, seed);
         if (gear is not null && profile is not null)
         {
             Console.Error.WriteLine("--profile and --gear cannot be used together yet");
             return 2;
         }
-        if (gear is not null)
-            sim.Gear = new SandboxGear(gear);
-        if (profile is not null)
-            sim.Profile = new SandboxProfile(profile);
-        if (vehicles is not null)
-            sim.Vehicles = new SandboxVehicles(vehicles, map, sim.Interacts?.Infos().ToList());
-        if (sim.Vehicles is { } fleet && sim.Interacts is { } objectivesPlayed)
-        {
-            // Carried vehicles (Acquisition's transports): shut until hacked, the hack undone when one is lost, retired once brought in.
-            objectivesPlayed.CarriedAt = fleet.Carried;
-            objectivesPlayed.Delivered = point => fleet.Retire(point, map);
-            fleet.Opened = (id, team) => objectivesPlayed.Holds(id, team);
-            fleet.Lost = objectivesPlayed.Lose;
-        }
-        if (leaders)
-        {
-            sim.Leaders = new SandboxLeaders(seed);
-            foreach (string a in appoint)
-            {
-                string[] parts = a.Split(':');
-                sim.Leaders.AppointBy[int.Parse(parts[0])] = parts[1];
-            }
-        }
-        int teams = sim.TeamCount;
-        if (humanTeam < -1 || humanTeam >= teams)
-        {
-            Console.Error.WriteLine($"--human-team takes 0 to {teams - 1}");
-            return 2;
-        }
-        int[] onTeam = new int[teams];
-        for (int i = 0; i < humans; i++)
-        {
-            byte team = (byte)(humanTeam >= 0 ? humanTeam : i % teams);
-            onTeam[team]++;
-            sim.AddPlayer(PlayerKind.Human, team);
-        }
-        for (int i = 0; i < agents; i++)
-        {
-            byte team = humanTeam >= 0 ? (byte)Array.IndexOf(onTeam, onTeam.Min()) : (byte)((i + humans) % teams);
-            onTeam[team]++;
-            sim.AddPlayer(PlayerKind.Bot, team);
-        }
+
+        GridMap map = mapFile is null ? MapGenerator.Generate(seed, mapSize) : GridMap.Deserialize(File.ReadAllBytes(mapFile));
         if (exportMap is not null)
             Console.WriteLine($"map package written to {new DirectoryMapStore(exportMap).Save(map)}");
+
+        Simulation BuildSimulation(ulong matchSeed)
+        {
+            Simulation sim = new(map, matchSeed)
+            {
+                Title = title,
+                HumansSit = humansSit,
+                ExtendedVerbs = extendedVerbs,
+                SupplyOn = supply,
+                SpawnChoiceOn = spawnChoice,
+            };
+            if (objectives is not null)
+            {
+                sim.Interacts = new InteractObjectives(objectives);
+                sim.Waves = sim.Interacts.Waves;
+            }
+            if (gear is not null)
+                sim.Gear = new SandboxGear(gear);
+            if (profile is not null)
+                sim.Profile = new SandboxProfile(profile);
+            if (vehicles is not null)
+                sim.Vehicles = new SandboxVehicles(vehicles, map, sim.Interacts?.Infos().ToList());
+            if (sim.Vehicles is { } fleet && sim.Interacts is { } objectivesPlayed)
+            {
+                // Carried vehicles (Acquisition's transports): shut until hacked, the hack undone when one is lost, retired once brought in.
+                objectivesPlayed.CarriedAt = fleet.Carried;
+                objectivesPlayed.Delivered = point => fleet.Retire(point, map);
+                fleet.Opened = (id, team) => objectivesPlayed.Holds(id, team);
+                fleet.Lost = objectivesPlayed.Lose;
+            }
+            if (leaders)
+            {
+                sim.Leaders = new SandboxLeaders(matchSeed);
+                foreach (string a in appoint)
+                {
+                    string[] parts = a.Split(':');
+                    sim.Leaders.AppointBy[int.Parse(parts[0])] = parts[1];
+                }
+            }
+            int teams = sim.TeamCount;
+            if (humanTeam < -1 || humanTeam >= teams)
+                throw new ArgumentOutOfRangeException(nameof(humanTeam), $"--human-team takes 0 to {teams - 1}");
+            int[] onTeam = new int[teams];
+            for (int i = 0; i < humans; i++)
+            {
+                byte team = (byte)(humanTeam >= 0 ? humanTeam : i % teams);
+                onTeam[team]++;
+                sim.AddPlayer(PlayerKind.Human, team);
+            }
+            for (int i = 0; i < agents; i++)
+            {
+                byte team = humanTeam >= 0 ? (byte)Array.IndexOf(onTeam, onTeam.Min()) : (byte)((i + humans) % teams);
+                onTeam[team]++;
+                sim.AddPlayer(PlayerKind.Bot, team);
+            }
+            return sim;
+        }
+
+        try
+        {
+            BuildSimulation(seed);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 2;
+        }
 
         string host = "127.0.0.1";
         int port;
@@ -143,7 +200,16 @@ internal static class Program
         {
             MemoryMapStore store = new();
             store.Add(map);
-            server = new BrainServer(store, new BrainOptions { ForceFullFidelity = allFull, Seed = seed, RecordDirectory = record });
+            server = new BrainServer(store, new BrainOptions
+            {
+                ForceFullFidelity = allFull,
+                Seed = seed,
+                RecordDirectory = record,
+                TuningPath = tuning,
+                RosterPath = roster,
+                ResetRosterProgression = resetRoster,
+                InspectPort = inspect,
+            });
             server.Log += Console.WriteLine;
             server.WorldClosed += world =>
             {
@@ -159,28 +225,49 @@ internal static class Program
             port = int.Parse(parts[1]);
         }
 
-        Console.WriteLine($"sandbox: {agents} bots, {humans} stand-in humans, {(mapFile is null ? $"{mapSize} m map" : map.Id)}, {seconds} s, "
+        string matchLabel = matches == 1 ? "" : $", {matches} matches";
+        Console.WriteLine($"sandbox: {agents} bots, {humans} stand-in humans, {(mapFile is null ? $"{mapSize} m map" : map.Id)}, {seconds} s{matchLabel}, title '{title}', "
             + (realtime ? "real time" : "lockstep") + (allFull ? ", all at full fidelity" : ""));
-        RunResult result = new BodyLink(host, port, server is null ? null : server.PartiesFor).Run(sim, seconds * Simulation.TickHz, lockstep: !realtime);
-        if (result.Welcome is { } welcome)
+        for (int match = 0; match < matches; match++)
         {
-            if (!welcome.MapLoaded)
-                Console.WriteLine("the brain has no package for this map, so it drove nothing");
-            if (welcome.Rejected.Count > 0)
-                Console.WriteLine("not supported by this brain: " + string.Join(", ", welcome.Rejected));
-        }
+            ulong matchSeed = unchecked(seed + (ulong)match * 0x9E3779B97F4A7C15UL);
+            Simulation sim = BuildSimulation(matchSeed);
+            done.Reset();
+            closed = null;
+            RunResult result = new BodyLink(host, port, server is null ? null : server.PartiesFor).Run(sim, seconds * Simulation.TickHz, lockstep: !realtime);
+            if (result.Welcome is { } welcome)
+            {
+                if (!welcome.MapLoaded)
+                    Console.WriteLine("the brain has no package for this map, so it drove nothing");
+                if (welcome.Rejected.Count > 0)
+                    Console.WriteLine("not supported by this brain: " + string.Join(", ", welcome.Rejected));
+            }
 
-        Console.WriteLine();
-        Console.WriteLine(sim.Summary());
-        Console.WriteLine($"  body       {result.SimMsPerTick:F3} ms per tick for the sandbox's own simulation; {result.Ticks} ticks in {result.WallSeconds:F1} s of wall time");
-        if (realtime)
-            Console.WriteLine($"  lateness   {result.LateTicks} of {result.Ticks} ticks had a living bot whose controls were more than 4 ticks old"
-                + (result.LateTicks > 0 ? $" (first at tick {result.FirstLateTick}, last at tick {result.LastLateTick})" : ""));
+            if (matches == 1 || match == matches - 1)
+            {
+                Console.WriteLine();
+                if (matches > 1)
+                    Console.WriteLine($"[match {match + 1}/{matches}]");
+                Console.WriteLine(sim.Summary());
+                Console.WriteLine($"  body       {result.SimMsPerTick:F3} ms per tick for the sandbox's own simulation; {result.Ticks} ticks in {result.WallSeconds:F1} s of wall time");
+                if (realtime)
+                    Console.WriteLine($"  lateness   {result.LateTicks} of {result.Ticks} ticks had a living bot whose controls were more than 4 ticks old"
+                        + (result.LateTicks > 0 ? $" (first at tick {result.FirstLateTick}, last at tick {result.LastLateTick})" : ""));
+            }
+            if (server is not null)
+            {
+                done.Wait(5000);
+                if (matches == 1 || match == matches - 1)
+                {
+                    Console.WriteLine();
+                    Console.WriteLine(closed is null ? "the brain did not report" : closed.Stats.Report(closed.AgentCount, Simulation.TickHz));
+                }
+            }
+        }
         if (server is not null)
         {
-            done.Wait(5000);
-            Console.WriteLine();
-            Console.WriteLine(closed is null ? "the brain did not report" : closed.Stats.Report(closed.AgentCount, Simulation.TickHz));
+            if (server.RosterSummaryFor(title) is { } summary)
+                Console.WriteLine($"  roster     {summary.Players} bots in '{title}': max level {summary.MaxLevel}, avg level {summary.AvgLevel:F1}, {summary.TotalMatches} bot-match entries");
             server.Dispose();
         }
         return 0;

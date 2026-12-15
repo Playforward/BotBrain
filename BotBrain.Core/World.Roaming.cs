@@ -390,7 +390,7 @@ public sealed partial class World
         // came back for.
         if (pick < 0 && a.P.Has("favourite_spot") && a.FavouriteRoam >= 0 && a.FavouriteRoam != previous
             && (own || _zones.Length == 0)
-            && a.QuirkRng.NextFloat() < (own ? 0.85f : 0.7f))
+            && a.SimRng.NextFloat() < (own ? 0.85f : 0.7f))
         {
             float d = _roamFlow![a.FavouriteRoam].DistanceFrom(feet);
             if (!float.IsInfinity(d) && d > 12f)
@@ -409,14 +409,14 @@ public sealed partial class World
         // roll the bot loses leaves the squad order and its own habits
         // standing. Arrivals at one point still spread — the SpaceKeep band
         // and personal space stand (company means near, not on top). The
-        // draws are this bot's own PartyRng, never a stream an older skill
-        // reads.
+        // draws use the world's own _partyRng, never an agent stream that
+        // paired controls keep synchronized.
         Agent? partyMate = a.Party >= 0 ? NearestPartyMate(a, position) : null;
         if (pick < 0 && partyMate is not null && partyMate.Goal == Goal.Engage
             && Vector2.DistanceSquared(position, PositionOf(partyMate.EntityIndex)) < PartyCalloutReach * PartyCalloutReach
-            && a.PartyRng.NextFloat() < Math.Clamp(a.P.Obedience + PartyCalloutExtra, 0f, 0.9f))
+            && _partyRng.NextFloat() < Math.Clamp(a.P.Obedience + PartyCalloutExtra, 0f, 0.9f))
         { pick = NearestRoamPoint(PositionOf(partyMate.EntityIndex), feet, previous); }
-        else if (pick < 0 && a.Party >= 0 && a.PartyRng.NextFloat() < PartyFollowChance)
+        else if (pick < 0 && a.Party >= 0 && _partyRng.NextFloat() < PartyFollowChance)
         {
             // The party's own roam point, drawn the way a squad's is (world
             // stream, no origin): the shared anchor the members keep loose
@@ -482,7 +482,14 @@ public sealed partial class World
                 pick = party.RoamTarget;
             }
         }
-        if (pick < 0 && !own && squad.RoamTarget >= 0 && squad.RoamTarget != previous && a.Rng.NextFloat() < ObeyOrder(a)
+        if (pick < 0 && a.Party < 0 && !a.LoneWolf
+            && StrongBuddyPos(a, position, out Vector2 friendPos, out float friendPull, out _)
+            && friendPull >= 0.65f && Vector2.Distance(position, friendPos) <= 55f
+            && a.SimRng.NextFloat() < 0.50f)
+        {
+            pick = NearestRoamPoint(friendPos, feet, previous);
+        }
+        if (pick < 0 && !own && squad.RoamTarget >= 0 && squad.RoamTarget != previous && a.SimRng.NextFloat() < ObeyOrder(a)
             && a.Mood != Mood.Bored) // bored (World.Moods.cs): the one push is the bot's own; the squad's stale order sits this pick out
         {
             float distance = _roamFlow![squad.RoamTarget].DistanceFrom(feet);
@@ -503,13 +510,13 @@ public sealed partial class World
             // (never closer than the offset puts it). Per-life draws from
             // LifeRng, never Rng.
             if (a.P.Has("follows_mate") && a.Role is Role.None or Role.Seeker
-                && a.LifeRng.NextFloat() < 0.6f)
+                && a.SimRng.NextFloat() < 0.6f)
             {
                 int mate = NearestLivingMate(a, position);
                 if (mate >= 0)
                 {
-                    float angle = a.LifeRng.Range(0f, 2 * MathF.PI);
-                    float distance = a.LifeRng.Range(8f, 15f);
+                    float angle = a.SimRng.Range(0f, 2 * MathF.PI);
+                    float distance = a.SimRng.Range(8f, 15f);
                     Vector2 spot = PositionOf(mate)
                         + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * distance;
                     int nearest = -1;
@@ -534,14 +541,14 @@ public sealed partial class World
             }
             if (pick < 0)
             {
-                pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.Rng, feet, previous,
+                pick = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.SimRng, feet, previous,
                     a.LifeNoiseSeed, a.LifeNoiseSigma, a.P.Seed, a.P.LaneSigma, face, a.P.RouteTilt,
                     a.P.Has("favourite_spot") ? a.FavouriteRoam : -1,
                     a.P.Has("high_ground") ? RoamPerched() : null,
                     // Lone wolves take odd routes too: a mild
                     // curiosity-style odd-point weight, under the wanderer
                     // style's full one.
-                    MathF.Max(a.LoneWolf ? 0.5f : 0f, a.P.Style == "wanderer" ? 1f : 0f),
+                    MathF.Max(a.LoneWolf ? 0.5f : 0f, a.P.Archetype == PlayArchetype.Flanker ? 1f : 0f),
                     boredPush: a.Mood == Mood.Bored,
                     memory: a,
                     antiCompany: a.LoneWolf);
@@ -554,7 +561,7 @@ public sealed partial class World
                 a.FavouriteRoam = pick;
         }
         if (pick < 0)
-            pick = a.Rng.NextInt(_roamPoints.Length);
+            pick = a.SimRng.NextInt(_roamPoints.Length);
         a.RoamTarget = pick;
         // Boredom spends itself in this one pick (World.Moods.cs): the pull
         // above was the spend, whether or not it won against the squad's
@@ -649,7 +656,9 @@ public sealed partial class World
         Vector2 position = PositionOf(a.EntityIndex);
         // Per-bot destination scatter: two players going to
         // the same sound do not arrive at the same metre.
-        target += new Vector2(a.LifeRng.Gaussian(), a.LifeRng.Gaussian()) * a.P.HuntScatter;
+        // A spawn push (World.Pushes.cs) spreads along the edge itself, never into the spawn.
+        if (reason != HuntReason.SpawnPress)
+            target += new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * a.P.HuntScatter;
         // Parties (World.Parties.cs): a heard fight leans a
         // little toward where the party is — the bot still goes to the
         // sound, it goes there the way a friend would. Revenge and
@@ -669,7 +678,9 @@ public sealed partial class World
         a.Path.Clear();
         a.HasSteer = false;
         a.StuckRun = 0;
-        a.HasHuntVia = a.Rng.NextFloat() < a.P.Flank && FlankPoint(a, position, target, out a.HuntVia, out a.HuntViaZ);
+        float targetRespect = reason == HuntReason.Revenge ? EdgeOf(a, a.RevengeEntity, RelationKind.Respect) : MaxTrackedEnemyRespect(a);
+        float flankChance = Math.Clamp((a.P.Flank + (targetRespect >= 0.35f ? 0.35f * targetRespect : 0f)) * FlankLean(a), 0f, 0.95f);
+        a.HasHuntVia = a.SimRng.NextFloat() < flankChance && FlankPoint(a, position, target, out a.HuntVia, out a.HuntViaZ);
         a.NeedsDecision = true;
         Stats.Hunts[(int)reason]++;
         if (a.HasHuntVia)
@@ -692,7 +703,7 @@ public sealed partial class World
             return false;
         Vector2 forward = to / distance, side = new(-forward.Y, forward.X);
         float reach = Math.Clamp(distance * 0.45f, 20f, 45f);
-        float first = a.Rng.NextFloat() < 0.5f ? -1 : 1;
+        float first = a.SimRng.NextFloat() < 0.5f ? -1 : 1;
         for (int attempt = 0; attempt < 2; attempt++)
         {
             float s = attempt == 0 ? first : -first;
@@ -733,8 +744,10 @@ public sealed partial class World
             HuntReason.Revenge => 0.4f + 0.6f * EdgeOf(a, a.RevengeEntity, RelationKind.Anger),
             HuntReason.Avenge => 0.7f + 0.3f * a.P.Grudge + 0.2f * EdgeOf(a, a.VengeanceEntity, RelationKind.Friend),
             HuntReason.Vehicle => VehicleHuntWant(a), // World.Armour.cs
+            HuntReason.Flock => 0.85f + 0.3f * a.P.Rush, // World.Pushes.cs
+            HuntReason.SpawnPress => 0.6f + 0.4f * a.P.Rush,
             _ => 0.5f + 0.4f * a.P.Rush,
-        } * MoodHuntMult(a);
+        } * (a.Hunt == HuntReason.Revenge ? MathF.Max(1f, MoodHuntMult(a)) : MoodHuntMult(a));
         // A supporter seeks fights less; a brawler more; a marksman still
         // picks at what it sees.
         float kit = a.Gear?.Kit.Hunt ?? 1f;
@@ -776,10 +789,10 @@ public sealed partial class World
             {
                 // Got there and nobody is here: look round the place first
                 // (a player searches the area, it does not stand on the spot).
-                if (_now < a.HuntUntil - 3 && a.LifeRng.NextFloat() < 0.85f
+                if (_now < a.HuntUntil - 3 && a.SimRng.NextFloat() < 0.85f
                     && DrawArsPoint(a, position))
                 {
-                    a.HuntArsUntil = _now + a.LifeRng.Range(1.5f, 3.5f);
+                    a.HuntArsUntil = _now + a.SimRng.Range(1.5f, 3.5f);
                     a.HasSteer = false;
                     return true;
                 }
@@ -814,13 +827,13 @@ public sealed partial class World
         float z = _entities[a.EntityIndex].Z;
         for (int attempt = 0; attempt < 4; attempt++)
         {
-            float turn = a.LifeRng.Range(0.5f, 1.7f) * (a.LifeRng.NextFloat() < 0.5f ? -1f : 1f);
+            float turn = a.SimRng.Range(0.5f, 1.7f) * (a.SimRng.NextFloat() < 0.5f ? -1f : 1f);
             float angle = heading + turn;
-            Vector2 candidate = position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * a.LifeRng.Range(8f, 18f);
+            Vector2 candidate = position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * a.SimRng.Range(8f, 18f);
             if (!_map.Standable(new Vector3(candidate, z)))
                 continue;
             a.ArsPoint = candidate;
-            a.ArsNextAt = _now + a.LifeRng.Range(0.7f, 1.4f);
+            a.ArsNextAt = _now + a.SimRng.Range(0.7f, 1.4f);
             return true;
         }
         return false;
@@ -893,6 +906,23 @@ public sealed partial class World
     /// </summary>
     private void OnAgentDied(Agent a)
     {
+        a.RageQuitDeaths++;
+        // A night that started tilted (World.Session.cs) quits sooner [guess].
+        bool tiltedNight = IndividualityOn && a.Session == SessionCondition.AlreadyTilted;
+        bool left = false;
+        if (_canBrainSeatLeave && _options.EnableRageQuits
+            && a.P.Composure < (tiltedNight ? -0.1f : -0.4f) && a.RageQuitDeaths >= (tiltedNight ? 4 : 6) && _now - a.LastKillOrStartAt >= 30.0
+            && (!_lastTeamRageQuitAt.TryGetValue(a.Team, out double lastLeave) || _now - lastLeave >= 90.0)
+            && a.SimRng.NextFloat() < 0.12f)
+        {
+            _lastTeamRageQuitAt[a.Team] = _now;
+            RequestBrainLeave(a.Slot, "rage_quit");
+            _options.Sessions?.LoggedOff(a.AccountId);
+            left = true;
+        }
+        // Logging off tired, or quitting a lost cause (World.Session.cs, World.Agendas.cs).
+        if (!left && !SessionDeath(a))
+            CollapseDeath(a);
         MoodDeath(a); // moods (World.Moods.cs): confidence ends here, quick deaths tilt
         RememberDeath(a); // memory (World.Memory.cs): the place joins the death list
         NoteWayDeath(a); // objectives (World.Objectives.cs): the switcher's count of deaths on one approach way
@@ -915,10 +945,11 @@ public sealed partial class World
         // timid one avoids the area instead (NemesisFactor).
         CallTheParty(a, killer, at);
         RelateDeath(a, killer, at);
+        AgendaDeath(a, killer, at); // a grudge hunter's lock (World.Agendas.cs)
         if (!a.RevengePending)
             return;
         a.RevengePending = true;
-        a.RevengePoint = at + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * 4f;
+        a.RevengePoint = at + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * 4f;
         a.RevengeZ = _entities[killer].Z;
     }
 
@@ -929,23 +960,23 @@ public sealed partial class World
         // heavy-tailed draw, not a uniform wait. The beat holds back only
         // self-chosen wandering (Decide): a fight, a chase, a hunt, an
         // objective or a camp is not kept waiting.
-        double ready = a.LifeRng.NextFloat() < 0.85f
-            ? _now + a.LifeRng.Range(0.03f, 0.25f)
-            : _now + Math.Clamp(a.LifeRng.LogNormal(8f, 0.35f), 4f, 16f);
+        double ready = a.SimRng.NextFloat() < 0.85f
+            ? _now + a.SimRng.Range(0.03f, 0.25f)
+            : _now + Math.Clamp(a.SimRng.LogNormal(8f, 0.35f), 4f, 16f);
         // A Rusher leaves at once every life (
         // ): the drive is the point, the dawdle is not [guess].
         if (a.P.Cast == CastKind.Rusher)
-            ready = _now + a.LifeRng.Range(0.03f, 0.15f);
+            ready = _now + a.SimRng.Range(0.03f, 0.15f);
         // This life's execution noise on roam choices: a strong lean, so two
         // lives of the same bot take different lanes.
-        a.LifeNoiseSeed = a.LifeRng.NextU64();
-        a.LifeNoiseSigma = a.LifeRng.Range(0.8f, 1.5f);
+        a.LifeNoiseSeed = a.SimRng.NextU64();
+        a.LifeNoiseSigma = a.SimRng.Range(0.8f, 1.5f);
         // A moment at spawn: every life, whatever it is
         // headed for, starts with a beat of getting oriented — feet still,
         // eyes about, then a turn to the way out. The bolder are off sooner.
         // Drawn after the draws so they keep their values for a seed;
         // the dawdlers' longer wait still wins where it is drawn.
-        a.SpawnBeat = Math.Clamp(a.LifeRng.LogNormal(0.6f + 0.8f * (1f - a.P.Aggression), 0.5f), 0.4f, 2.5f);
+        a.SpawnBeat = Math.Clamp(a.SimRng.LogNormal(0.6f + 0.8f * (1f - a.P.Aggression), 0.5f), 0.4f, 2.5f);
         if (a.P.Cast == CastKind.Rusher)
             a.SpawnBeat = Math.Min(a.SpawnBeat, 0.35f);
         a.SpawnBeatUntil = _now + a.SpawnBeat;
@@ -954,13 +985,17 @@ public sealed partial class World
         a.SpawnLastZ = body.Z;
         a.FallingUpdates = 0;
         // The first look behind comes after a while on the move, not at once.
-        a.NextLookBackAt = _now + a.LifeRng.Range(8f, 20f) / (0.5f + a.P.ScanHabit);
+        a.NextLookBackAt = _now + a.SimRng.Range(8f, 20f) / (0.5f + a.P.ScanHabit);
         // Signature quirks: another whole life lived, and the two
         // quiet-time cadences start — checks_behind's look round, and
         // map_gazer's first stop-and-stare some way into the life.
         a.Lives++;
         MoodSpawned(a); // moods (World.Moods.cs): the quiet clock, the warm-up beat, a mood keeps running
+        AgendaSpawned(a); // a grudge's lives (World.Agendas.cs)
+        a.OrientSite = -1; // a new life looks about at each objective again (World.Tells.cs)
         RelatePartySeed(a); // relationship web (World.Relations.cs): the party's friendship is seeded once both mates have entity ids
+        SeedPersistedRelationsFor(a);
+        FriendTagAlong(a); // a human friend from past matches (World.Tells.cs)
         // Regroup after death (World.Parties.cs): a member that
         // respawns with living mates opens its next roam toward the party —
         // the standing anchor when one is live, else the living centroid —
@@ -972,8 +1007,8 @@ public sealed partial class World
         // offer so it cannot fire a stray pick half a match later.
         if (a.Party >= 0 && !a.LoneWolf && PartyCentroid(a) is not null)
             a.RegroupUntil = _now + PartyRegroupWindow;
-        a.NextQuirkLookBackAt = _now + Persona.Constant(a.P.Seed, 1, 3f, 7f);
-        a.NextGazerAt = _now + Persona.Constant(a.P.Seed, 4, 30f, 70f);
+        a.NextQuirkLookBackAt = _now + PersonaHash.Float(a.P.Seed, "quirk_look_back", 3f, 7f);
+        a.NextGazerAt = _now + PersonaHash.Float(a.P.Seed, "quirk_gazer", 30f, 70f);
         a.SprintSince = 0;
         a.SprintRestUntil = 0;
         a.CornerAhead = false;
@@ -982,7 +1017,14 @@ public sealed partial class World
         // exactly as before (a change there reshuffles every later draw).
         a.SpawnYaw = a.SpawnLookYaw = body.Yaw;
         a.SpawnLookPitch = a.P.EyeLine;
-        a.SpawnLookUntil = _now + a.LifeRng.Range(0.3f, 0.8f);
+        a.SpawnLookUntil = _now + a.SimRng.Range(0.3f, 0.8f);
+        a.LifeKills = 0;
+        a.LastReviverEntity = 0;
+        if (a.P.HasSignature("spawn_hopper"))
+        {
+            a.SpawnHopsLeft = 2 + a.SimRng.NextInt(2);
+            a.SpawnHopNextAt = _now + a.SimRng.Range(0.7f, 1.3f);
+        }
         if (!a.RevengePending && !a.VengeancePending)
         {
             ConsiderCamping(a, PositionOf(a.EntityIndex));
@@ -998,7 +1040,7 @@ public sealed partial class World
             if (_entityIndex.TryGetValue(a.RevengeEntity, out int nemesis)
                 && (_entities[nemesis].Flags & EntityFlags.Alive) != 0)
             {
-                StartHunt(a, HuntReason.Revenge, a.RevengePoint, a.RevengeZ, a.Rng.Range(60f, 100f));
+                StartHunt(a, HuntReason.Revenge, a.RevengePoint, a.RevengeZ, a.SimRng.Range(60f, 100f));
                 return;
             }
         }
@@ -1006,7 +1048,7 @@ public sealed partial class World
         // known killer while this bot was dead — it goes back for them
         // instead of camping, like its own revenge would.
         a.VengeancePending = false;
-        StartHunt(a, HuntReason.Avenge, a.VengeancePoint, a.VengeanceZ, a.PartyRng.Range(45f, 80f));
+        StartHunt(a, HuntReason.Avenge, a.VengeancePoint, a.VengeanceZ, a.SimRng.Range(45f, 80f));
     }
 
     /// <summary>
@@ -1027,7 +1069,7 @@ public sealed partial class World
                 continue;
             a.NextHearAt = _now + 2;
             // K3: rookies often miss distant fire; veterans keep the direction and turn their eyes to it.
-            if (!_k3Off && a.SavvyRng.NextFloat() > 0.45f + 0.5f * a.P.Savvy)
+            if (!_k3Off && a.SimRng.NextFloat() > 0.45f + 0.5f * a.P.Savvy)
                 continue;
             // moods (World.Moods.cs): fire HEARD (this near) is company, the
             // quiet is over — far gunfire only makes a team contact, and a
@@ -1039,13 +1081,13 @@ public sealed partial class World
             if (distance < 25f)
                 continue; // close enough that the near-hearing alert handles it
             // Heard, roughly: the further away, the worse the guess of where.
-            Vector2 guess = source + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * (3f + 0.08f * distance);
+            Vector2 guess = source + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (3f + 0.08f * distance);
             AddContact(a.Team, guess, seen: false, fire: _k3Off ? 0f : 0.5f);
             a.HeardPoint = new Vector3(guess, sourceZ + ChestHeight);
             a.HeardAt = _now;
             // Rookies run toward the noise; veterans mostly do not (x1.8 to x0.3) [guess].
-            if (a.Rng.NextFloat() < a.P.Rush * 0.5f * (_k3Off ? 1f : 1.8f - 1.5f * a.P.Savvy))
-                StartHunt(a, HuntReason.Gunfire, guess, sourceZ, a.Rng.Range(30f, 50f));
+            if (a.SimRng.NextFloat() < a.P.Rush * 0.5f * (_k3Off ? 1f : 1.8f - 1.5f * a.P.Savvy))
+                StartHunt(a, HuntReason.Gunfire, guess, sourceZ, a.SimRng.Range(30f, 50f));
         }
     }
 }

@@ -66,11 +66,12 @@ public sealed partial class World
         // A shooter who likes the spot (patient, a camper) sits; the other
         // repositions. Both are the research's snipers [guess].
         bool sitting = a.P.Camper >= 0.5f || a.P.Patience >= 0.6f;
-        bool breacher = a.P.Style is "objective" or "anchor" || a.P.Cast == CastKind.Holder
-            || a.P.Follows > 0.6f || a.P.Obedience > 0.75f;
+        bool breacher = a.P.Archetype is PlayArchetype.Breacher or PlayArchetype.Medic or PlayArchetype.Gearhead
+            || a.P.Cast == CastKind.Holder || a.P.Follows > 0.6f || a.P.Obedience > 0.75f;
         bool atHome = longRange
-            ? a.P.Style is "overwatch" or "anchor" || a.P.Cast == CastKind.Holder
-            : !closeRange || a.P.Style is "slayer" || a.P.Cast is CastKind.Rusher or CastKind.StatPadder;
+            ? a.P.Archetype is PlayArchetype.Camper or PlayArchetype.Menace || a.P.Cast == CastKind.Holder
+            : !closeRange || a.P.Archetype is PlayArchetype.Rusher or PlayArchetype.Duelist or PlayArchetype.Flanker or PlayArchetype.Breacher
+                || a.P.Cast is CastKind.Rusher or CastKind.StatPadder;
         float fit = atHome ? 1f : 0.65f;
 
         KitRole role;
@@ -126,6 +127,8 @@ public sealed partial class World
     /// </summary>
     public ChoiceReply? OnChoice(ChoiceMessage choice)
     {
+        if (choice.Kind == "spawn_point")
+            return OnSpawnChoice(choice); // World.SpawnChoice.cs
         if (choice.Kind != "loadout" || choice.Options.Count == 0)
             return null;
         Agent? a = choice.Slot >= 0 && choice.Slot < _agentBySlot.Length ? _agentBySlot[choice.Slot] : null;
@@ -134,7 +137,14 @@ public sealed partial class World
         GearState g = a.Gear ??= NewGear(a);
         g.Offered = choice.Options;
         int pick;
-        if (g.Loadout >= 0 && g.Loadout < choice.Options.Count && g.Rng.NextFloat() < g.Habits.LoadoutLoyalty)
+        float loyalty = a.Mood is Mood.Reckless or Mood.Sulky ? g.Habits.LoadoutLoyalty * 0.25f : g.Habits.LoadoutLoyalty;
+        bool counterAdapting = a.NemesisCounterEntity != 0
+            && (a.NemesisLongRangeKills >= 2 || a.NemesisVehicleKills >= 2)
+            && EdgeOf(a, a.NemesisCounterEntity, RelationKind.Anger) >= StrongAnger
+            && (a.P.Skill >= 0f || a.Mood == Mood.Reckless);
+        if (counterAdapting)
+            loyalty = 0f;
+        if (g.Loadout >= 0 && g.Loadout < choice.Options.Count && g.Rng.NextFloat() < loyalty)
             pick = g.Loadout;
         else
         {
@@ -173,7 +183,7 @@ public sealed partial class World
     {
         float w = 1f;
         GearHabits h = g.Habits;
-        string style = a.P.Style;
+        PlayArchetype arch = a.P.Archetype;
         GearEffect without = Without(option);
         bool heals = false;
         foreach (int id in option.Items)
@@ -182,10 +192,15 @@ public sealed partial class World
             {
                 w *= gun switch
                 {
-                    "sniper" => style == "overwatch" ? 4f : 0.3f + 0.6f * a.P.Camper,
-                    "lmg" => style == "anchor" ? 4f : 0.5f,
-                    _ => style is "overwatch" or "anchor" ? 0.6f : 1.5f,
+                    "sniper" => arch == PlayArchetype.Camper ? 5.0f : arch is PlayArchetype.Rusher or PlayArchetype.Breacher ? 0.15f : 0.3f + 0.6f * a.P.Camper,
+                    "lmg" => arch == PlayArchetype.Menace ? 4.5f : arch == PlayArchetype.Gearhead ? 2.0f : 0.5f,
+                    "shotgun" or "smg" => arch == PlayArchetype.Rusher ? 3.5f : arch == PlayArchetype.Breacher ? 2.5f : arch == PlayArchetype.Camper ? 0.2f : 1.0f,
+                    _ => arch == PlayArchetype.Camper ? 0.5f : 1.5f,
                 };
+                if (a.Mood == Mood.Reckless)
+                    w *= gun is "shotgun" or "smg" ? 3.0f : gun == "launcher" ? 2.5f : gun == "sniper" ? 0.2f : 1.0f;
+                else if (a.Mood == Mood.Sulky)
+                    w *= gun == "sniper" ? 3.5f : gun == "lmg" ? 2.0f : gun is "shotgun" or "smg" ? 0.3f : 1.0f;
                 continue;
             }
             if (!_gear.TryGetValue(id, out GearItem? item))
@@ -194,11 +209,15 @@ public sealed partial class World
             if ((effects & GearEffect.Heal) != 0 && item.Use is GearUse.Self or GearUse.Ally)
                 heals = true;
             if (item.Use == GearUse.Ally && (effects & (GearEffect.Heal | GearEffect.Revive)) != 0)
-                w *= 0.15f + 1.8f * h.Medic * h.Medic * ((effects & GearEffect.Revive) != 0 ? 1f : 0.6f);
+                w *= (0.15f + 1.8f * h.Medic * h.Medic * ((effects & GearEffect.Revive) != 0 ? 1f : 0.6f))
+                    * (arch == PlayArchetype.Medic ? 3.0f : 1f);
             else if ((effects & GearEffect.Repair) != 0)
-                w *= (0.3f + 2f * h.Engineer * (HasRepairWork() ? 1f : 0.35f)) * RepairKitPull(a);
+                w *= (0.3f + 2f * h.Engineer * (HasRepairWork() ? 1f : 0.35f)) * RepairKitPull(a)
+                    * (arch == PlayArchetype.Gearhead ? 3.0f : 1f);
             else if (item.Use == GearUse.Throw && (effects & GearEffect.Blast) != 0)
-                w *= 0.6f + h.Thrower;
+                w *= (0.6f + h.Thrower) * (a.Mood == Mood.Reckless || arch == PlayArchetype.Menace ? 2.5f : 1f);
+            else if (item.Use == GearUse.AimFire && (effects & GearEffect.Blast) != 0)
+                w *= a.Mood == Mood.Reckless ? 2.5f : arch == PlayArchetype.Menace ? 1.8f : 1f;
             else if ((effects & GearEffect.Smoke) != 0)
                 w *= 0.7f + 0.6f * h.Smoker;
             else if (item.Use == GearUse.Self && (effects & GearEffect.Heal) != 0)
@@ -209,6 +228,26 @@ public sealed partial class World
         // a veteran at Savvy 0.6 weighs a healing kit about twice a kit without].
         if (heals && !_k3Off)
             w *= 1f + 1.6f * a.P.Savvy;
+        if (a.NemesisCounterEntity != 0 && EdgeOf(a, a.NemesisCounterEntity, RelationKind.Anger) >= StrongAnger
+            && (a.P.Skill >= 0f || a.Mood == Mood.Reckless))
+        {
+            if (a.NemesisLongRangeKills >= 2)
+            {
+                bool hasCounter = option.Items.Any(id =>
+                    (_gunClass.TryGetValue(id, out string? gcls) && gcls == "sniper")
+                    || (_gear.TryGetValue(id, out GearItem? it) && (it.Effects & ~without & GearEffect.Smoke) != 0));
+                if (hasCounter)
+                    w *= 2.2f;
+            }
+            if (a.NemesisVehicleKills >= 2)
+            {
+                bool hasAv = option.Items.Any(id =>
+                    (_gunClass.TryGetValue(id, out string? gcls) && gcls == "launcher")
+                    || (_gear.TryGetValue(id, out GearItem? it) && (it.Effects & ~without & GearEffect.Blast) != 0 && it.Use is GearUse.AimFire or GearUse.Throw));
+                if (hasAv)
+                    w *= 2.5f;
+            }
+        }
         return MathF.Max(w, 0.01f);
     }
 
@@ -285,7 +324,7 @@ public sealed partial class World
     /// walk at most); otherwise it decides whether this is the moment to use
     /// something. Item 1: patch itself up when hurt and it feels safe enough.
     /// </summary>
-    private void RunGear(Agent a, ref EntityRecord me, Vector2 position)
+    internal void RunGear(Agent a, ref EntityRecord me, Vector2 position)
     {
         if (a.Gear is not { } g)
             return;
@@ -298,17 +337,24 @@ public sealed partial class World
             a.Intent.Speed = MathF.Min(a.Intent.Speed, BusyWalk);
             a.StuckReference = position;
             a.StuckCheckAt = _now + 1;
+            a.LastMoveSource = MoveSource.GearBusy;
             return;
         }
         // Getting clear of a grenade, gas or a mine comes first, gear or none.
         if (GetClear(a, ref me, position))
+        {
+            a.LastMoveSource = MoveSource.GrenadeDodge;
             return;
+        }
         if (g.Forgot || g.Carried.Count == 0)
             return;
         if (RunThrow(a, g, ref me, position) || RunRocket(a, g, ref me, position))
+        {
+            a.LastGazeSource = GazeSource.GearAction;
             return;
+        }
         SelfHeal(a, g, ref me);
-        if (!g.HasCommand && !PlanMine(a, g, ref me, position) && !PlanRocket(a, g, ref me, position))
+        if (!g.HasCommand && !PlanMine(a, g, ref me, position) && !PlanTrailMine(a, g, ref me, position) && !PlanRocket(a, g, ref me, position))
             PlanThrow(a, g, ref me, position);
     }
 
@@ -400,7 +446,8 @@ public sealed partial class World
         g.Command = new CommandRecord
         {
             Slot = (ushort)a.Slot,
-            Id = (byte)c.Item.Id,
+            Kind = CommandKind.UseItem,
+            Id = (ushort)c.Item.Id,
             TargetEntity = target,
             X = at?.X ?? float.NaN,
             Y = at?.Y ?? float.NaN,
@@ -473,7 +520,7 @@ public sealed partial class World
             if (downed && canRevive)
             {
                 bool squadmate = _agentOfEntity[i] >= 0 && _agents[_agentOfEntity[i]].Squad == a.Squad;
-                if (d > (squadmate ? SquadDownedKnownM : DownedKnownM))
+                if (d > (squadmate ? _tuning.Gear.SquadDownedKnownM : _tuning.Gear.DownedKnownM))
                     continue;
                 urgency = 1f;
             }
@@ -486,12 +533,27 @@ public sealed partial class World
             else
                 continue;
             // Anyone with a kit helps a teammate right beside them; going far for one is a medic's habit.
+            float friend = EdgeOf(a, e.Id, RelationKind.Friend);
+            if (_agentOfEntity[i] >= 0 && a.Party >= 0 && _agents[_agentOfEntity[i]].Party == a.Party)
+                friend = MathF.Max(friend, a.ClanStack && IndividualityOn ? _tuning.Individuality.Tells.ClanStackFriend : PartySeedFriend);
             float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * (1f - MathF.Pow(d / 90f, 1.5f))
-                * g.Kit.Support;
+                * g.Kit.Support * (a.P.Archetype == PlayArchetype.Medic ? 1.65f : 1f) * (1f + 1.8f * friend) * GrindAssistMult(a);
             if (Dangerous(a, new Vector2(e.X, e.Y)))
-                score *= g.Habits.UnderFire;
+                score *= friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
+            if (downed)
+            {
+                // Kill first, near not deep (MAG's medics): an enemy it knows is standing over the
+                // body is dealt with before the revive, and a body out among several enemies is left.
+                // Only the reckless medic goes in anyway, and both often die [guess at the shares].
+                Vector2 body = new(e.X, e.Y);
+                float reckless = g.Habits.UnderFire;
+                if (BelievedEnemies(a, body, OverBodyM, 3f) > 0)
+                    score *= reckless * reckless;
+                if (BelievedEnemies(a, body, DeepM, 8f) >= 2)
+                    score *= 0.6f * reckless;
+            }
             // A job begun is kept: a fight on the way interrupts it, it does not cancel it.
-            if (a.AssistEntity == e.Id && _now - a.JobAt < JobMemoryS)
+            if (a.AssistEntity == e.Id && _now - a.JobAt < _tuning.Gear.JobMemoryS)
                 score *= 1.8f;
             if (score > best)
             {
@@ -518,7 +580,31 @@ public sealed partial class World
         if ((e.Flags & EntityFlags.Downed) == 0)
             return false;
         float d = Vector2.Distance(position, new Vector2(e.X, e.Y));
-        return d <= 4f && nearestVisible >= 10f;
+        return d <= 4f && nearestVisible >= 10f && BelievedEnemies(a, new Vector2(e.X, e.Y), OverBodyM, 3f) == 0;
+    }
+
+    /// <summary>An enemy this close to a downed body is "standing over it", metres; several this close put the body deep in their ground [guess, both].</summary>
+    private const float OverBodyM = 10f, DeepM = 25f;
+
+    /// <summary>
+    /// How many enemies this agent believes are within <paramref name="reach"/>
+    /// of a place: seen now, or seen no longer than <paramref name="fresh"/>
+    /// seconds ago, from where it last saw them.
+    /// </summary>
+    private int BelievedEnemies(Agent a, Vector2 at, float reach, float fresh)
+    {
+        int count = 0;
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            ref Track track = ref a.Tracks[t];
+            if (track.State is not (TrackState.Visible or TrackState.Lost) || Finishing(a, track))
+                continue;
+            if (track.State == TrackState.Lost && _now - track.SeenAt >= fresh)
+                continue;
+            if (Vector2.DistanceSquared(track.Position, at) < reach * reach)
+                count++;
+        }
+        return count;
     }
 
     /// <summary>Gunfire from the other side near a place lately, as heard: the shooting that downed someone may still be going on.</summary>
@@ -588,14 +674,14 @@ public sealed partial class World
     /// kit on them. A revive or heal through a wall is not possible: the
     /// game wants sight [wiki], and so does this.
     /// </summary>
-    private void Assist(Agent a, ref EntityRecord me, Vector2 position)
+    internal void Assist(Agent a, ref EntityRecord me, Vector2 position)
     {
         int i = PatientIndex(a);
         GearState? g = a.Gear;
         int k = g is null ? -1 : AllyKit(g, ready: false);
         if (i < 0 || g is null || k < 0)
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.NeedsDecision = true;
             return;
         }
@@ -634,13 +720,22 @@ public sealed partial class World
         if (downed)
             Stats.Revives++;
         else
+        {
             Stats.AllyHeals++;
-        a.Goal = Goal.None;
+            Relate(a, patient.Id, AllyHealFriend, 0, 0, default, 0);
+            if (_agentOfEntity[i] >= 0)
+            {
+                Agent healedAgent = _agents[_agentOfEntity[i]];
+                Relate(healedAgent, a.EntityId, AllyHealFriend, 0, 0, default, 0);
+                TriggerThankYou(healedAgent, a.EntityId);
+            }
+        }
+        SetGoal(a, Goal.None);
         a.NeedsDecision = true;
     }
 
-    /// <summary>A revive builds friendship both ways, as people remember who picked them up [guess at the size: one and a half times an assist's].</summary>
-    private const float ReviveFriend = 0.18f;
+    /// <summary>A revive/heal builds friendship both ways [guess].</summary>
+    private const float ReviveFriend = 0.20f, AllyHealFriend = 0.20f;
 
     /// <summary>A revive event (A patient, B medic): the patient's next coming back to life (Ingest) is a revive, not a spawn; and the two like each other a bit more.</summary>
     private void OnRevive(ref EventRecord e)
@@ -650,11 +745,13 @@ public sealed partial class World
         if (patient is not null)
         {
             patient.RevivePending = true;
+            patient.LastReviverEntity = e.B;
             if (e.B != 0)
                 Relate(patient, e.B, ReviveFriend, 0, 0, default, 0);
         }
         if (medic is not null && e.A != 0)
             Relate(medic, e.A, ReviveFriend, 0, 0, default, 0);
+        TrackReviveStats(e.B);
     }
 
     /// <summary>
@@ -664,6 +761,8 @@ public sealed partial class World
     /// </summary>
     private void OnAgentRevived(Agent a)
     {
+        uint reviver = a.LastReviverEntity;
+        a.LastReviverEntity = 0;
         a.RevivePending = false;
         Stats.RevivesReceived++;
         a.SpawnBeatUntil = _now + Math.Clamp(0.7 + 0.15 * a.P.Patience, 0.3, 1.5);
@@ -677,6 +776,7 @@ public sealed partial class World
             g.BusyUntil = 0;
             g.HealWantSince = double.NaN;
         }
+        TriggerThankYou(a, reviver);
     }
 
     // ---- Item 3: repair  ----
@@ -753,7 +853,7 @@ public sealed partial class World
         structure = -1;
         if (_repairs.Length == 0 && _vehicleList.Count == 0 || a.Gear is not { Forgot: false } g || ToolIndex(g, GearEffect.Repair) < 0)
             return 0;
-        float notice = Persona.Constant(a.P.Seed, 51, 3f, 15f) * (1.3f - 0.6f * g.Habits.Engineer);
+        float notice = PersonaHash.Float(a.P.Seed, "repair_notice", 3f, 15f) * (1.3f - 0.6f * g.Habits.Engineer);
         float best = 0;
         // A scout goes further for its side's downed structures, and into the fight (World.Structures.cs).
         bool scout = IsScout(a);
@@ -770,7 +870,7 @@ public sealed partial class World
                 continue;
             // Anyone carrying a kit fixes their side's thing nearby; going far for it is an engineer's habit.
             float score = (0.55f + 0.8f * g.Habits.Engineer) * (1.1f - 0.4f * r.Integrity) * MathF.Max(0.15f, 1f - MathF.Pow(d / (reach * 1.1f), 1.5f))
-                * g.Kit.Support;
+                * g.Kit.Support * (a.P.Archetype == PlayArchetype.Gearhead ? 1.65f : 1f);
             // What it is worth, and whether it is where the fight is (2026-12-03).
             score *= ValueWeight(r.Value) * FrontWeight(a.Team, i);
             // Its own squad's area first (World.Lanes.cs).
@@ -785,8 +885,9 @@ public sealed partial class World
             // and with spawns 120-200 m off nobody chose it again for 45 minutes [guess at the rate].
             if (!double.IsNaN(r.BrokeAt))
                 score *= 1f + Math.Clamp((float)(_now - r.BrokeAt - StructureDownS) / StructureDownS / 2f, 0f, StructureUrgencyMax - 1f);
-            if (a.RepairSite == i && _now - a.JobAt < JobMemoryS)
+            if (a.RepairSite == i && _now - a.JobAt < _tuning.Gear.JobMemoryS)
                 score *= 1.8f;
+            score *= GrindRepairMult(a); // a repair grinder (World.Agendas.cs)
             // At it already: a repair begun is finished (only a fight, above Decide's choices, breaks it off).
             if (a.Goal == Goal.Repair && a.RepairSite == i && _now - a.RepairWorkAt < 1)
                 score *= 3f;
@@ -834,7 +935,7 @@ public sealed partial class World
     /// down meanwhile (the hands are on the tool), as a person repairing is
     /// "highly vulnerable" [wiki].
     /// </summary>
-    private void RepairSkill(Agent a, ref EntityRecord me, Vector2 position)
+    internal void RepairSkill(Agent a, ref EntityRecord me, Vector2 position)
     {
         if (a.RepairSite >= VehicleSiteBase && a.Gear is { } kit && ToolIndex(kit, GearEffect.Repair) >= 0)
         {
@@ -843,14 +944,14 @@ public sealed partial class World
         }
         if (a.RepairSite < 0 || a.RepairSite >= _repairs.Length || a.Gear is null || ToolIndex(a.Gear, GearEffect.Repair) < 0)
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.NeedsDecision = true;
             return;
         }
         ref RepairSiteState r = ref _repairs[a.RepairSite];
         if (r.Integrity >= 1 || r.Owner != a.Team)
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.RepairSite = -1;
             a.NeedsDecision = true;
             return;
@@ -876,6 +977,8 @@ public sealed partial class World
         a.Intent.HasLook = true;
         a.Intent.LookPoint = new Vector3(r.Position, r.Height + 1f);
         a.Intent.UseItem = true;
+        if (_bitCrouch != 0)
+            a.Intent.Crouch = true;
         a.RepairWorkAt = _now;
         a.StuckReference = position;
         a.StuckCheckAt = _now + 1;
@@ -908,7 +1011,7 @@ public sealed partial class World
         a.NoRouteSite = site;
         a.NoRouteUntil = _now + RepairStallLeaveS;
         a.RepairWatchSite = -1;
-        a.Goal = Goal.None;
+        SetGoal(a, Goal.None);
         a.RepairSite = -1;
         a.NeedsDecision = true;
         Stats.RepairsStalled++;
@@ -928,7 +1031,7 @@ public sealed partial class World
         a.DownedAt = _now;
         a.WaveAt = phase.RespawnInS is float s ? _now + s : double.NaN;
         a.GaveUp = false;
-        a.DownedThinkAt = _now + Persona.Constant(a.P.Seed, 52, 1f, 3f);
+        a.DownedThinkAt = _now + PersonaHash.Float(a.P.Seed, "downed_think", 1f, 3f);
     }
 
     /// <summary>
@@ -945,7 +1048,7 @@ public sealed partial class World
         {
             // Never told (a body without the downed phase): think from now, wave unknown.
             a.DownedAt = _now;
-            a.DownedThinkAt = _now + Persona.Constant(a.P.Seed, 52, 1f, 3f);
+            a.DownedThinkAt = _now + PersonaHash.Float(a.P.Seed, "downed_think", 1f, 3f);
         }
         if (!a.GaveUp && _now >= a.DownedThinkAt)
         {

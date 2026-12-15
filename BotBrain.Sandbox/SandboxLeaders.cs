@@ -171,12 +171,12 @@ internal sealed class SandboxLeaders
                 });
     }
 
-    public bool Handles(byte id) => Abilities.Any(a => a.Id == id);
+    public bool Handles(ushort id) => Abilities.Any(a => a.Id == id);
 
     /// <summary>A leader's ability, by the game's rules: rank, cooldown, the shared strike cooldown. Refused silently otherwise.</summary>
     public void Use(Simulation sim, SimPlayer p, in CommandRecord c, float now)
     {
-        byte id = c.Id;
+        ushort id = c.Id;
         AbilitySpec? spec = Abilities.FirstOrDefault(a => a.Id == id);
         if (spec is null || !_places.TryGetValue(p.Id, out Place? place) || place.Rank < spec.Rank)
             return;

@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../BotBrain.BodyKit/BotBrain.BodyKit.csproj" />
     <ProjectReference Include="../BotBrain.Core/BotBrain.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -47,25 +47,256 @@ public enum CastKind : byte
 }
 
 /// <summary>
+/// How a player likes to look (custom-loadouts work order, 2026-12-11): what
+/// they wear, which emblem and calling card they show, whether they flaunt a
+/// fresh award. Drawn from the persona's own keyed hash (<see cref="Persona.Aesthetic"/>),
+/// so no older trait moves. Shares are a [guess].
+/// </summary>
+public enum AestheticStyle : byte
+{
+    /// <summary>Grounded, soldierly gear, dark camouflage, nothing loud.</summary>
+    Tactical,
+    /// <summary>Wears the rarest, highest-tier things they have and shows every new medal.</summary>
+    ShowOff,
+    /// <summary>Skulls, masks, dark themes: the 2010 lobby's edgelord.</summary>
+    Edgy2010,
+    /// <summary>Odd hats, loud colours, a joke callsign.</summary>
+    Goofy,
+    /// <summary>Keeps the starter face, icon and calling card on purpose.</summary>
+    DefaultPurist,
+}
+
+/// <summary>
+/// How a player's thumbs work the pad (individuality work order, layer 1):
+/// drawn from the persona's own keyed hash (<see cref="Persona.AimHandOf"/>),
+/// so no older trait moves. Shares are a [guess] (HandsTuning.Shares).
+/// </summary>
+public enum AimHandStyle : byte
+{
+    /// <summary>Steady thumb, classic console burst control: the brain's aim as it always was.</summary>
+    MeasuredTracker,
+    /// <summary>Lets the right stick go soft near the target and drags the crosshair across with strafing.</summary>
+    LeftStickAimer,
+    /// <summary>High sensitivity: a fast whip that carries past the target and comes back.</summary>
+    HighSensOverflicker,
+    /// <summary>Fine when calm; ambushed up close, holds the trigger down and sprays.</summary>
+    PanicSprayer,
+}
+
+/// <summary>
+/// Phase 3 Play-Personas: 10 sharp behavioral corners replacing the old gray Gaussian styles.
+/// </summary>
+public enum PlayArchetype : byte
+{
+    Rusher,
+    Duelist,
+    Camper,
+    Flanker,
+    Medic,
+    Breacher,
+    Gearhead,
+    Menace,
+    Casual,
+    Wildcard,
+}
+
+/// <summary>
 /// A persistent bot identity: who it is and how it plays. Everything here is
 /// game-independent; the same persona can be seated in any title.
 /// </summary>
 public sealed class Persona
 {
-    private static readonly string[] First =
+    internal Persona WithName(string name)
+    {
+        Persona copy = (Persona)MemberwiseClone();
+        copy.Name = name;
+        return copy;
+    }
+
+    internal Persona WithSkillOffset(float delta)
+    {
+        if (MathF.Abs(delta) < 1e-6f)
+            return this;
+        Persona copy = (Persona)MemberwiseClone();
+        copy.Skill = Math.Clamp(Skill + delta, -SkillClamp, SkillClamp);
+        return copy;
+    }
+
+    private static readonly string[] ClassicAdjectives =
     [
-        "Shadow", "Toxic", "Silent", "Dark", "Mad", "Lucky", "Cyber", "Rogue", "Iron", "Ghost", "Frosty", "Crazy",
+        "Shadow", "Toxic", "Silent", "Dark", "Mad", "Lucky", "Cyber", "Rogue", "Iron", "Ghost", "Frost", "Crazy",
         "Sneaky", "Lazy", "Angry", "Salty", "Epic", "Rusty", "Turbo", "Grim", "Neon", "Hyper", "Dusty", "Lone",
+        "Apex", "Cold", "Swift", "Steel", "Crimson", "Cobalt", "Wild", "Slick", "Sharp", "Hollow", "Fierce", "Rapid",
+        "Delta", "Static", "Zero", "Red", "Blue", "Black", "Silver", "Golden", "Prime", "Phantom", "Storm", "Night",
     ];
 
-    private static readonly string[] Second =
+    private static readonly string[] ClassicNouns =
     [
         "Sniper", "Wolf", "Reaper", "Ninja", "Panda", "Killer", "Hawk", "Viper", "Pirate", "Wizard", "Tiger",
-        "Bandit", "Noob", "Legend", "Camper", "Monkey", "Raptor", "Soldier", "Dragon", "Taco", "Hunter", "Mango",
+        "Bandit", "Scout", "Legend", "Hunter", "Raptor", "Soldier", "Dragon", "Falcon", "Ranger", "Fox", "Raven",
+        "Cobra", "Spartan", "Knight", "Valkyrie", "Spectre", "Jackal", "Outlaw", "Raider", "Merc", "Warden",
+        "Trooper", "Striker", "Gunner", "Drifter", "Pilot", "Viking", "Ghost", "Blade", "Trigger", "Bullet",
+        "Comet", "Titan", "Lynx", "Jaguar", "Panther", "Bear",
     ];
 
+    private static readonly string[] EverydayNames =
+    [
+        "mike", "danny", "chris", "alex", "tyler", "kevin", "josh", "brandon", "ryan", "matt", "sarah", "lauren",
+        "emily", "jason", "eric", "nick", "david", "sam", "nate", "sean", "cody", "derek", "travis", "jordan",
+        "kyle", "adam", "zach", "ben", "luke", "jake", "ashley", "megan", "jess", "hannah", "chloe", "rachel",
+        "bryan", "shane", "brett", "cole", "evan", "owen", "ian", "liam", "noah", "troy", "grant", "wade",
+        "craig", "scott", "greg", "paul", "mark", "carl", "tony", "vince", "omar", "tariq", "devon", "marcus",
+        "connor", "austin", "dylan", "ethan", "justin", "trevor", "logan", "blake", "chase", "gavin", "mason", "nolan",
+        "katie", "kelly", "nicole", "amanda", "natalie", "brooke", "taylor", "paige", "jenna", "amber", "claire", "grace",
+        "carlos", "luis", "diego", "mateo", "andres", "gabriel", "rafael", "hector", "ivan", "victor", "stuart", "keith",
+    ];
+
+    private static readonly string[] EverydaySuffixes =
+    [
+        "tx", "ny", "ca", "fl", "oh", "az", "pa", "wa", "il", "ga", "nc", "va",
+        "uk", "j", "k", "m", "b", "d", "dog", "man", "fox", "guy", "boy", "kid", "pro", "2k", "hd", "ops",
+    ];
+
+    private static readonly string[] IntlRoots =
+    [
+        "kazu", "ryu", "takumi", "kenji", "haruto", "ren", "sora", "yuto", "daiki", "kenta", "sho", "hiro",
+        "yuki", "akira", "tatsuya", "masato", "naoki", "shin", "kota", "ryota", "mika", "yui", "hana", "rei",
+        "haru", "jun", "taro", "sota", "kai", "jin", "kou", "ritsu",
+        "lukas", "felix", "max", "tobi", "jan", "timo", "hugo", "theo", "enzo", "leo", "pierre", "lucas",
+        "mateo", "diego", "carlos", "javi", "pablo", "miguel", "marco", "luca", "matteo", "piotr", "kuba", "marek",
+        "sven", "erik", "lars", "anders", "thiago", "rafa", "bruno", "joao", "seb", "callum", "fin", "declan",
+        "lachlan", "hamish", "niklas", "henrik", "mikkel", "patrik", "andre", "tomas", "antoine", "bastien", "niko", "emil",
+        "alvaro", "sergio", "ruben", "oscar", "davide", "simone", "kieran", "ciaran", "milo", "jules", "soren", "filip",
+    ];
+
+    private static readonly string[] IntlTags =
+    [
+        "_jp", "_de", "_fr", "_es", "_mx", "_it", "_pl", "_se", "_no", "_nl", "_br", "_au", "_nz", "_uk", "_be", "_ch",
+        "_eu", "_ca", "_kr", "_tw", "_fi", "_dk", "_at", "_pt", "_ar", "_cl", "_ie", "_sg",
+    ];
+
+    private static readonly string[] CasualPrefixes =
+    [
+        "Taco", "Toast", "Waffle", "Biscuit", "Noodle", "Pickle", "Muffin", "Nacho", "Potato", "Bacon",
+        "Coffee", "Pizza", "Donut", "Pretzel", "Cheese", "Couch", "Lag", "Ping", "Respawn", "Camping",
+        "NoScope", "Bunker", "Frag", "Flank", "Pixel", "Glitch", "Soggy", "Grumpy", "Sleepy", "Clumsy",
+        "Dizzy", "Spicy", "Crispy", "Funky", "Chunky", "Wobbly", "Sneaky", "Pebble", "Mango", "Burrito",
+    ];
+
+    private static readonly string[] CasualNouns =
+    [
+        "Bandit", "King", "Boi", "Guy", "Dude", "Chief", "Boss", "Rat", "Goat", "Duck",
+        "Cat", "Dog", "Bear", "Moose", "Fox", "Crab", "Medic", "Pilot", "Scout", "Ops",
+        "Goblin", "Gremlin", "Machine", "Master", "Lord", "Jr", "Kid", "Pro", "Dad", "Squad",
+        "Crew", "Cart", "Soup", "Sauce", "Box", "Duckling", "Sloth", "Otter", "Badger", "Llama",
+    ];
+
+    private static readonly string[] Callsigns =
+    [
+        "Kestrel", "Vexil", "Riptide", "Kodiak", "Stryker", "Cinder", "Maverick", "Drifter", "Skylark", "Zephyr",
+        "Banshee", "Cobalt", "Onyx", "Halcyon", "Valkyrie", "Nomad", "Spectre", "Corsair", "Warden", "Vanguard",
+        "Bulwark", "Tempest", "Aegis", "Talon", "Mirage", "Apex", "Vertex", "Vector", "Pulse", "Nova",
+        "Quasar", "Orion", "Helios", "Atlas", "Titan", "Prowler", "Jackal", "Lynx", "Falcon", "Osprey",
+        "Condor", "Harrier", "Sabre", "Lancer", "Paladin", "Sentinel", "Ranger", "Stalker", "Wraith", "Revenant",
+        "Cipher", "Echo", "Delta", "Sigma", "Omega", "Kilo", "Bravo", "Tango", "Sierra", "Zulu",
+    ];
+
+    private static readonly string[] ClassicNumbers =
+    [
+        "01", "07", "08", "09", "10", "13", "21", "24", "42", "64", "77", "86", "88", "89", "91", "93", "94", "95", "99", "101", "210", "360", "404", "777",
+    ];
+
+    /// <summary>Generates a realistic global 2010 PSN/XBL style handle without touching temperament RNG.</summary>
+    public static string GenerateName(ulong seed, int attempt = 0)
+    {
+        Rng r = new(seed ^ 0x4E414D452010UL ^ ((ulong)attempt * 0x9E3779B97F4A7C15UL));
+        float roll = r.NextFloat();
+        string raw;
+        if (roll < 0.05f)
+        {
+            // ~5% classic 2010 clan-kid xX...Xx / oO...Oo / iTz_... handle
+            string root = r.NextFloat() < 0.5f
+                ? ClassicAdjectives[r.NextInt(ClassicAdjectives.Length)] + ClassicNouns[r.NextInt(ClassicNouns.Length)]
+                : Callsigns[r.NextInt(Callsigns.Length)] + ClassicNumbers[r.NextInt(ClassicNumbers.Length)];
+            if (root.Length > 12)
+                root = root[..12];
+            raw = r.NextInt(3) switch
+            {
+                0 => $"xX{root}Xx",
+                1 => $"oO{root}Oo",
+                _ => $"iTz_{root}",
+            };
+        }
+        else if (roll < 0.33f)
+        {
+            // Classic two-word / compound handle (~28%)
+            string a = ClassicAdjectives[r.NextInt(ClassicAdjectives.Length)];
+            string b = ClassicNouns[r.NextInt(ClassicNouns.Length)];
+            string sep = r.NextInt(4) switch { 0 => "_", 1 => "-", _ => "" };
+            string num = r.NextFloat() < 0.45f ? ClassicNumbers[r.NextInt(ClassicNumbers.Length)] : "";
+            raw = a + sep + b + num;
+        }
+        else if (roll < 0.57f)
+        {
+            // Everyday first-name / nickname + suffix (~24%)
+            string baseName = EverydayNames[r.NextInt(EverydayNames.Length)];
+            if (r.NextFloat() < 0.35f)
+                baseName = char.ToUpperInvariant(baseName[0]) + baseName[1..];
+            string suffix = EverydaySuffixes[r.NextInt(EverydaySuffixes.Length)];
+            string sep = r.NextFloat() < 0.35f ? "_" : "";
+            string num = r.NextFloat() < 0.78f ? r.NextInt(1000).ToString() : "";
+            raw = r.NextFloat() < 0.55f ? $"{baseName}{sep}{suffix}{num}" : $"{baseName}{sep}{r.NextInt(10000)}";
+        }
+        else if (roll < 0.77f)
+        {
+            // International 2010 lobby handles (~20%)
+            string root = IntlRoots[r.NextInt(IntlRoots.Length)];
+            if (r.NextFloat() < 0.40f)
+                root = char.ToUpperInvariant(root[0]) + root[1..];
+            string tag = IntlTags[r.NextInt(IntlTags.Length)];
+            string num = r.NextFloat() < 0.70f ? r.NextInt(1000).ToString() : "";
+            raw = r.NextFloat() < 0.45f ? $"{root}{num}{tag}" : $"{root}{tag}{num}";
+        }
+        else if (roll < 0.92f)
+        {
+            // Casual / playful everyday noun handles (~15%)
+            string a = CasualPrefixes[r.NextInt(CasualPrefixes.Length)];
+            string b = CasualNouns[r.NextInt(CasualNouns.Length)];
+            string sep = r.NextInt(3) switch { 0 => "_", 1 => "", _ => "" };
+            string num = r.NextFloat() < 0.55f ? r.NextInt(1000).ToString() : "";
+            raw = a + sep + b + num;
+        }
+        else
+        {
+            // Crisp callsign / single-word handles (~8%)
+            string call = Callsigns[r.NextInt(Callsigns.Length)];
+            raw = r.NextInt(5) switch
+            {
+                0 => call + r.NextInt(10000),
+                1 => call + "_" + r.NextInt(1000),
+                2 => call + "-" + r.NextInt(100),
+                3 => call + "V" + (1 + r.NextInt(9)),
+                _ => call + (r.NextFloat() < 0.5f ? "" : ClassicNumbers[r.NextInt(ClassicNumbers.Length)]),
+            };
+        }
+        if (raw.Length > 16)
+            raw = raw[..16].TrimEnd('_', '-');
+        return raw.Length >= 3 ? raw : $"Player{r.NextInt(900) + 100}";
+    }
+
+    internal static string GenerateUniqueName(ulong seed, ISet<string> used)
+    {
+        for (int attempt = 0; attempt < 128; attempt++)
+        {
+            string candidate = GenerateName(seed, attempt);
+            if (!used.Contains(candidate))
+                return candidate;
+        }
+        return $"P{(seed % 90000) + 10000}";
+    }
+
     public ulong Seed { get; private init; }
-    public string Name { get; private init; } = "";
+    public string Name { get; private set; } = "";
 
     /// <summary>
     /// the play style the bot drew before its temperament —
@@ -74,6 +305,77 @@ public sealed class Persona
     /// fingerprint tool read it).
     /// </summary>
     public string Style { get; private init; } = "";
+
+    /// <summary>Phase 3 sharp archetype corner corresponding to <see cref="Style"/>.</summary>
+    public PlayArchetype Archetype { get; private init; }
+
+    /// <summary>
+    /// How the player likes to look (<see cref="AestheticStyle"/>), from a keyed
+    /// hash of the seed leaning on the archetype [guess at every share]:
+    /// campers lean edgy, casuals and wildcards goofy or purist. Not part of
+    /// the persona's JSON, so recordings are unchanged.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AestheticStyle Aesthetic => AestheticOf(Seed, Archetype);
+
+    internal static AestheticStyle AestheticOf(ulong seed, PlayArchetype archetype)
+    {
+        // Tactical, ShowOff, Edgy2010, Goofy, DefaultPurist [guess: about 35/20/15/12/18 overall].
+        Span<float> w = [0.35f, 0.20f, 0.15f, 0.12f, 0.18f];
+        switch (archetype)
+        {
+            case PlayArchetype.Camper: w[2] += 0.15f; w[0] += 0.05f; break;
+            case PlayArchetype.Casual: w[4] += 0.15f; w[3] += 0.08f; break;
+            case PlayArchetype.Wildcard: w[3] += 0.20f; break;
+            case PlayArchetype.Duelist: w[1] += 0.12f; break;
+            case PlayArchetype.Menace: w[2] += 0.08f; w[1] += 0.06f; break;
+            case PlayArchetype.Medic or PlayArchetype.Gearhead: w[0] += 0.12f; break;
+        }
+        float total = 0;
+        foreach (float x in w)
+            total += x;
+        float roll = PersonaHash.Unit(seed, "aesthetic_style") * total;
+        for (int i = 0; i < w.Length; i++)
+        {
+            if (roll < w[i])
+                return (AestheticStyle)i;
+            roll -= w[i];
+        }
+        return AestheticStyle.Tactical;
+    }
+
+    /// <summary>
+    /// How its thumbs work the pad (<see cref="AimHandStyle"/>), at the default
+    /// shares. The world draws it with the tuning's shares
+    /// (<see cref="AimHandOf"/>). Not part of the persona's JSON.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AimHandStyle AimHand => AimHandOf(Seed, null);
+
+    internal static AimHandStyle AimHandOf(ulong seed, float[]? shares)
+    {
+        ReadOnlySpan<float> w = shares is { Length: >= 4 } ? shares : [0.55f, 0.15f, 0.18f, 0.12f];
+        float total = 0;
+        for (int i = 0; i < 4; i++)
+            total += MathF.Max(0f, w[i]);
+        if (total <= 0)
+            return AimHandStyle.MeasuredTracker;
+        float roll = PersonaHash.Unit(seed, "aim_hand_style") * total;
+        for (int i = 0; i < 4; i++)
+        {
+            float x = MathF.Max(0f, w[i]);
+            if (roll < x)
+                return (AimHandStyle)i;
+            roll -= x;
+        }
+        return AimHandStyle.MeasuredTracker;
+    }
+
+    /// <summary>1–2 unmistakable combat/movement signatures drawn from archetype-weighted habits.</summary>
+    public string[] Signatures { get; private init; } = [];
+
+    /// <summary>Whether this persona carries a named combat/movement signature.</summary>
+    public bool HasSignature(string signature) => Array.IndexOf(Signatures, signature) >= 0;
 
     /// <summary>
     /// The cast lean. Drawn on its own
@@ -99,7 +401,7 @@ public sealed class Persona
     /// 2026-11-26: N(0, 1) clamped at ±2.6,
     /// so about 1% sit beyond ±2.33 at each end [guess].
     /// </summary>
-    public float Skill { get; private init; }
+    public float Skill { get; private set; }
 
     /// <summary>Latent temperament: how willing it is to run at danger. Hidden; the visible traits derive from it.</summary>
     public float Boldness { get; private init; }
@@ -417,6 +719,7 @@ public sealed class Persona
     /// pattern of <see cref="Affinity"/> . Callers use distinct
     /// indices, so one quirk's constants never shift another's.
     /// </summary>
+    [Obsolete("Use PersonaHash.Float with a descriptive name instead.")]
     public static float Constant(ulong seed, int index, float lo, float hi)
     {
         Rng r = new(seed ^ ((ulong)index + 1) * 0x9E3779B97F4A7C15UL ^ 0x5157A1E5UL);
@@ -459,50 +762,93 @@ public sealed class Persona
         float Skill, float Boldness, float Patience, float Discipline, float Curiosity, float Composure);
 
     /// <summary>
-    /// the six play styles, drawn before the temperament. Share is
-    /// the population share; the five latents are each dimension's centre for
-    /// the style; RangeLo/Hi are the metres the style likes to fight at
-    /// (PreferredRange draws uniformly between them). The centres are weighted
-    /// so every latent's population mean stays near 0 (see the style test).
+    /// Phase 3 (Part B): 10 sharp archetype-corner Play-Personas with tight intra-archetype
+    /// spread (~0.40) so individuals occupy clear extremes instead of a gray Gaussian cloud.
     /// </summary>
-    private static readonly (string Name, float Share, float Boldness, float Patience, float Discipline,
-        float Curiosity, float Composure, float Skill, float RangeLo, float RangeHi)[] Styles =
+    private static readonly (string Name, PlayArchetype Archetype, float Share, float Boldness, float Patience, float Discipline,
+        float Curiosity, float Composure, float Skill, float RangeLo, float RangeHi)[] Archetypes =
     [
-        ("all-rounder", 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 12f, 35f),
-        // K1 (2026-11-26): the style's Skill centre is a small tilt only —
-        // slayer +0.15, wanderer −0.30 [guess] — so skill is mostly its own
-        // axis and every style has rookies and veterans. It was +0.3/−0.8.
-        ("slayer", 0.15f, 1.1f, -0.8f, -0.3f, 0.5f, 0.2f, 0.15f, 8f, 18f),
-        ("overwatch", 0.15f, -0.7f, 1.0f, 0.3f, -0.4f, 0.4f, 0.0f, 22f, 45f),
-        ("anchor", 0.15f, 0.0f, 0.4f, 1.0f, -0.2f, 0.0f, 0.0f, 14f, 32f),
-        ("objective", 0.10f, -0.2f, 0.1f, 0.8f, -0.3f, 0.0f, 0.0f, 12f, 30f),
-        ("wanderer", 0.10f, -0.2f, -0.4f, -0.3f, 1.2f, 0.0f, -0.30f, 12f, 35f),
+        ("rusher",   PlayArchetype.Rusher,   0.12f, +1.55f, -1.35f, -0.65f, +0.45f, -0.65f, +0.05f,  5f, 14f),
+        ("duelist",  PlayArchetype.Duelist,  0.08f, +0.85f, -0.25f, +0.65f, +0.25f, +0.85f, +1.15f, 10f, 26f),
+        ("camper",   PlayArchetype.Camper,   0.12f, -1.20f, +1.60f, +0.35f, -1.10f, +0.80f, +0.15f, 26f, 52f),
+        ("flanker",  PlayArchetype.Flanker,  0.10f, +0.35f, +0.15f, -0.45f, +1.70f, +0.20f, +0.25f, 10f, 22f),
+        ("medic",    PlayArchetype.Medic,    0.10f, -0.35f, +0.55f, +1.05f, -0.25f, +0.70f, -0.05f, 12f, 28f),
+        ("breacher", PlayArchetype.Breacher, 0.14f, +0.55f, -0.30f, +1.35f, -0.30f, +0.10f, +0.05f,  8f, 20f),
+        ("gearhead", PlayArchetype.Gearhead, 0.08f, -0.15f, +0.65f, +0.80f, +0.15f, +0.35f,  0.00f, 16f, 36f),
+        ("menace",   PlayArchetype.Menace,   0.06f, +0.80f, -0.45f, -0.50f, +0.10f, -0.95f, -0.10f, 14f, 32f),
+        ("casual",   PlayArchetype.Casual,   0.12f, -0.65f, -0.35f, -0.95f, +0.55f, -0.85f, -1.05f, 12f, 34f),
+        ("wildcard", PlayArchetype.Wildcard, 0.08f,  0.00f,  0.00f,  0.00f, +0.25f,  0.00f, +0.05f, 12f, 32f),
     ];
 
-    /// <summary>
-    /// How much of its own noise a style adds to each latent. The work
-    /// order's ~0.85, raised to 0.95 (2026-11-18): with the styles' centres
-    /// mixed in, 0.85 left Composure's population sd at 0.86 and this test's
-    /// 400 seeds landed under the 0.85–1.15 band, while 0.95 puts every
-    /// latent at a population sd of about 1 — which the 60/40 trait
-    /// derivations and "population ~N(0,1)" assume.
-    /// </summary>
-    private const float StyleSpread = 0.95f;
+    /// <summary>[guess] Tight intra-archetype spread so behavioral corners stay sharp.</summary>
+    private const float StyleSpread = 0.40f;
 
-    /// <summary>
-    /// K1 (2026-11-26): Skill is N(0, 1) around its style tilt, clamped at
-    /// ±2.6 (about 1% beyond ±2.33 at each end [guess]). The other latents
-    /// keep <see cref="StyleSpread"/>; this is the one axis the order asked
-    /// to widen.
-    /// </summary>
-    private const float SkillSpread = 1f, SkillClamp = 2.6f;
+    /// <summary>Skill spread inside each archetype (~0.85 around the archetype's Skill center, clamped ±2.6).</summary>
+    private const float SkillSpread = 0.85f, SkillClamp = 2.6f;
 
-    /// <summary>
-    /// K2 (2026-11-26): one hand or eye number through the three points the
-    /// plan sets — its value at Skill −2.3, 0 and +2.3 — with the
-    /// piecewise slope continuing a little beyond ±2.3 for the 1% tails.
-    /// Every point is a [guess] until K5 calibrates them.
-    /// </summary>
+    private static readonly string[] SignatureNames =
+    [
+        "spawn_hopper",
+        "drop_shotter",
+        "jump_peeker",
+        "corner_suppressor",
+        "nade_opener",
+        "pistol_swapper",
+        "wingman_waiter",
+    ];
+
+    private static string[] DrawSignatures(ulong seed, PlayArchetype archetype)
+    {
+        Rng r = new(seed ^ 0x5167A702E001UL);
+        // [guess] Signature weights per archetype in SignatureNames order:
+        // spawn_hopper, drop_shotter, jump_peeker, corner_suppressor, nade_opener, pistol_swapper, wingman_waiter
+        ReadOnlySpan<float> w = archetype switch
+        {
+            PlayArchetype.Rusher   => [3.5f, 2.5f, 3.2f, 0.4f, 1.0f, 1.2f, 0.2f],
+            PlayArchetype.Duelist  => [1.2f, 3.4f, 2.6f, 1.0f, 0.4f, 3.2f, 0.4f],
+            PlayArchetype.Camper   => [0.2f, 1.2f, 0.2f, 3.2f, 0.4f, 2.2f, 0.5f],
+            PlayArchetype.Flanker  => [1.5f, 2.2f, 1.5f, 0.6f, 2.2f, 2.8f, 0.3f],
+            PlayArchetype.Medic    => [0.8f, 0.5f, 0.4f, 0.6f, 0.8f, 1.8f, 3.8f],
+            PlayArchetype.Breacher => [1.0f, 0.8f, 2.4f, 1.2f, 4.0f, 1.4f, 2.2f],
+            PlayArchetype.Gearhead => [0.5f, 0.4f, 0.4f, 2.4f, 1.2f, 1.4f, 2.8f],
+            PlayArchetype.Menace   => [0.6f, 0.4f, 0.6f, 5.0f, 4.2f, 0.6f, 0.4f],
+            PlayArchetype.Casual   => [2.2f, 0.3f, 0.4f, 0.8f, 0.5f, 0.3f, 2.6f],
+            _                      => [1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f],
+        };
+        int count = archetype == PlayArchetype.Casual ? 1 : r.NextFloat() < 0.45f ? 2 : 1;
+        string[] picked = new string[count];
+        int have = 0;
+        if (archetype == PlayArchetype.Menace)
+            picked[have++] = "corner_suppressor";
+        else if (archetype == PlayArchetype.Breacher && r.NextFloat() < 0.65f)
+            picked[have++] = "nade_opener";
+
+        while (have < count)
+        {
+            float total = 0f;
+            for (int i = 0; i < SignatureNames.Length; i++)
+            {
+                if (Array.IndexOf(picked, SignatureNames[i], 0, have) < 0)
+                    total += w[i];
+            }
+            float pick = r.NextFloat() * total;
+            string chosen = SignatureNames[^1];
+            for (int i = 0; i < SignatureNames.Length; i++)
+            {
+                if (Array.IndexOf(picked, SignatureNames[i], 0, have) >= 0)
+                    continue;
+                pick -= w[i];
+                if (pick <= 0f)
+                {
+                    chosen = SignatureNames[i];
+                    break;
+                }
+            }
+            picked[have++] = chosen;
+        }
+        return picked;
+    }
+
     private static float BySkill(float skill, float atMinus, float atZero, float atPlus)
     {
         const float at = 2.3f;
@@ -511,67 +857,65 @@ public sealed class Persona
             : atZero + (atPlus - atZero) * (skill / at);
     }
 
-    private static Temperament DrawTemperament(ref Rng rng, out int styleIndex)
+    private static Temperament DrawTemperament(ref Rng rng, ArchetypeTuning? tuning, out int styleIndex)
     {
-        // 2026-11-18: the style comes first — one draw against the
-        // cumulative shares — then the six latents are drawn around that
-        // style's centre, each with its own Gaussian noise. K1 (2026-11-26):
-        // Skill is N(0, 1) and clamped at ±2.6; the rest keep StyleSpread 0.95
-        // and the phase-1a ±2.5 clamp.
-        float roll = rng.NextFloat();
-        styleIndex = Styles.Length - 1;
-        float upto = 0;
-        for (int i = 0; i < Styles.Length; i++)
+        Span<float> weights = stackalloc float[Archetypes.Length];
+        float total = 0f;
+        Dictionary<string, float>? custom = tuning?.Shares;
+        bool hasPositiveCustom = custom is { Count: > 0 } && custom.Values.Any(v => v > 0f);
+        for (int i = 0; i < Archetypes.Length; i++)
         {
-            if (roll < (upto += Styles[i].Share))
+            float w = hasPositiveCustom
+                ? (custom!.TryGetValue(Archetypes[i].Name, out float v) && v > 0f ? v : 0f)
+                : Archetypes[i].Share;
+            weights[i] = w;
+            total += w;
+        }
+        if (total <= 0f)
+        {
+            for (int i = 0; i < Archetypes.Length; i++)
+            {
+                weights[i] = Archetypes[i].Share;
+                total += weights[i];
+            }
+        }
+        float roll = rng.NextFloat() * total;
+        styleIndex = Archetypes.Length - 1;
+        for (int i = 0; i < Archetypes.Length; i++)
+        {
+            roll -= weights[i];
+            if (roll <= 0f && weights[i] > 0f)
             {
                 styleIndex = i;
                 break;
             }
         }
+        float spread = tuning is { StyleSpread: > 0.05f } ? tuning.StyleSpread : StyleSpread;
+        if (Archetypes[styleIndex].Archetype == PlayArchetype.Wildcard)
+            spread = MathF.Max(spread, 0.70f);
         (float skill, float boldness, float patience, float discipline, float curiosity, float composure) =
-            (Styles[styleIndex].Skill, Styles[styleIndex].Boldness, Styles[styleIndex].Patience,
-                Styles[styleIndex].Discipline, Styles[styleIndex].Curiosity, Styles[styleIndex].Composure);
+            (Archetypes[styleIndex].Skill, Archetypes[styleIndex].Boldness, Archetypes[styleIndex].Patience,
+                Archetypes[styleIndex].Discipline, Archetypes[styleIndex].Curiosity, Archetypes[styleIndex].Composure);
         skill = Math.Clamp(skill + SkillSpread * rng.Gaussian(), -SkillClamp, SkillClamp);
-        boldness = Math.Clamp(boldness + StyleSpread * rng.Gaussian(), -2.5f, 2.5f);
-        patience = Math.Clamp(patience + StyleSpread * rng.Gaussian(), -2.5f, 2.5f);
-        discipline = Math.Clamp(discipline + StyleSpread * rng.Gaussian(), -2.5f, 2.5f);
-        curiosity = Math.Clamp(curiosity + StyleSpread * rng.Gaussian(), -2.5f, 2.5f);
-        composure = Math.Clamp(composure + StyleSpread * rng.Gaussian(), -2.5f, 2.5f);
+        boldness = Math.Clamp(boldness + spread * rng.Gaussian(), -2.5f, 2.5f);
+        patience = Math.Clamp(patience + spread * rng.Gaussian(), -2.5f, 2.5f);
+        discipline = Math.Clamp(discipline + spread * rng.Gaussian(), -2.5f, 2.5f);
+        curiosity = Math.Clamp(curiosity + spread * rng.Gaussian(), -2.5f, 2.5f);
+        composure = Math.Clamp(composure + spread * rng.Gaussian(), -2.5f, 2.5f);
         return new Temperament(skill, boldness, patience, discipline, curiosity, composure);
     }
 
-    public static Persona Generate(ulong seed)
+    public static Persona Generate(ulong seed, ArchetypeTuning? tuning = null)
     {
-        // Draw order (2026-11-18; styles added the same
-        // day): the play style first, then the six latent dimensions around
-        // the style's centre, then the name, then the visible traits. Every
-        // re-derived trait is about 60% its latent temperament plus 40% its
-        // own noise, so a bot is a character, not a bag of independent rolls.
-        // The styles re-rolled every seed's persona again on 2026-11-18 (a new
-        // baseline was taken).
         Rng rng = new(seed);
-        Temperament t = DrawTemperament(ref rng, out int styleIndex);
-        string styleName = Styles[styleIndex].Name;
-        string name = First[rng.NextInt(First.Length)] + Second[rng.NextInt(Second.Length)];
-        name = rng.NextInt(3) switch
-        {
-            0 => name + rng.NextInt(100),
-            1 => "xX" + name + "Xx",
-            _ => name,
-        };
-        // The second stream keeps the texture traits that stay independent
-        // (their own noise, no temperament) and the bimodal levels.
+        Temperament t = DrawTemperament(ref rng, tuning, out int styleIndex);
+        string styleName = Archetypes[styleIndex].Name;
+        PlayArchetype archetype = Archetypes[styleIndex].Archetype;
+        string name = GenerateName(seed);
         Rng style = new(seed ^ 0x5157A1E5UL);
 
-        // Re-derived traits, drawn from the primary stream in this fixed
-        // order. Each comment shows the split: weight × latent carries about
-        // 60% of the trait's spread, its own Gaussian noise about 40%.
         float aggression = Math.Clamp(0.55f + 0.157f * t.Boldness + 0.128f * rng.Gaussian(), 0.2f, 0.9f);
         float obedience = Math.Clamp(0.65f + 0.157f * t.Discipline + 0.128f * rng.Gaussian(), 0.3f, 1f);
-        // K2 (2026-11-26): burst control follows Skill first (the order's
-        // "worst sprays the whole magazine, middle bursts, best taps"), with
-        // Discipline and its own noise keeping some identity [guess].
         float burstDiscipline = Math.Clamp(0.5f + 0.30f * t.Skill + 0.10f * t.Discipline + 0.08f * rng.Gaussian(), 0f, 1f);
         float scanHabit = Math.Clamp(0.65f + 0.157f * t.Curiosity + 0.128f * rng.Gaussian(), 0.3f, 1f);
         float memorySeconds = Math.Clamp(10f + 1.79f * t.Composure + 1.46f * rng.Gaussian(), 6f, 14f);
@@ -580,60 +924,25 @@ public sealed class Persona
         float routeTilt = Math.Clamp(0.5f + 0.2f * t.Discipline + 0.165f * rng.Gaussian(), 0.05f, 0.95f);
         float laneSigma = Math.Clamp(0.85f + 0.112f * t.Curiosity + 0.091f * rng.Gaussian(), 0.6f, 1.1f);
         float huntScatter = Math.Clamp(6f + 1.79f * t.Curiosity + 1.46f * rng.Gaussian(), 2f, 10f);
-        //  heavy tail, restored (2026-11-18): the
-        // re-derivation had left Wander a symmetric Gaussian; it is lognormal
-        // again around a Curiosity-scaled median (σ 0.7), so a few bots weave
-        // hard and most barely drift. Draw order: it keeps its place in the
-        // re-derived block, after huntScatter and before reloadHabit.
         float wander = Math.Clamp(rng.LogNormal(0.15f + 0.06f * t.Curiosity, 0.7f), 0.05f, 0.6f);
         float reloadHabit = Math.Clamp(0.5f + 0.224f * t.Patience + 0.183f * rng.Gaussian(), 0f, 1f);
-        // Two latents meet here: bold bots rest too little, patient ones too long.
         float restLength = Math.Clamp(1.15f + 0.19f * t.Patience - 0.19f * t.Boldness + 0.22f * rng.Gaussian(), 0.5f, 2.5f);
-        //  texture (2026-11-18): how much more or less often than the
-        // average player it stops at a roam arrival at all — a multiplier on
-        // the roam-pause chance (World.Skills.cs), not on the pauses' length
-        // (RestLength's job). Drawn in the Persona.Constant pattern (index
-        // 11, distinct from the quirks' and CoverDrive's), Patience raising
-        // it and Boldness lowering it, so it serializes with the persona and
-        // never reshuffles another draw. Mean 1: the population's stops/min
-        // median holds while the spread across bots widens.
         float restRate = Math.Clamp(1f + 0.18f * t.Patience - 0.18f * t.Boldness
-            + 0.35f * Persona.Constant(seed, 11, -1f, 1f), 0.6f, 1.6f);
+            + 0.35f * PersonaHash.Float(seed, "rest_rate", -1f, 1f), 0.6f, 1.6f);
         float spaceKeep = Math.Clamp(1f + 0.09f * t.Discipline + 0.075f * rng.Gaussian(), 0.6f, 1.4f);
-        // Curiosity raises the flanker roll; the levels keep their old draws.
         float flank = rng.NextFloat() < Math.Clamp(0.3f + 0.08f * t.Curiosity, 0.05f, 0.55f)
             ? style.Range(0.5f, 0.9f) : style.Range(0f, 0.2f);
-        // Patience raises the camper roll, boldness lowers it a little; the
-        // share stays about one in four. Patient campers sit tighter.
         float camper = rng.NextFloat() < Math.Clamp(0.25f + 0.12f * t.Patience - 0.05f * t.Boldness, 0.03f, 0.6f)
             ? Math.Clamp(0.775f + 0.05f * t.Patience + 0.065f * rng.Gaussian(), 0.6f, 0.95f)
             : style.Range(0f, 0.1f);
-        // ~60% Boldness + 40% own noise, with −0.5 × Flank kept: flankers
-        // rarely run straight at gunfire (the base carries the flank term's
-        // −0.14 so the population mean stays 0.43).
         float rush = Math.Clamp(0.57f + 0.15f * t.Boldness + 0.12f * rng.Gaussian() - 0.5f * flank, 0f, 1f);
-        // Nerve is shared: Boldness and Composure carry it together, and
-        // suppression reaches it only through Nerve (no second path).
         float nerve = Math.Clamp(0.52f + 0.09f * (t.Boldness + t.Composure) + 0.104f * rng.Gaussian(), 0.05f, 0.95f);
 
-        // The four initializer draws that come from the primary stream,
-        // hoisted here so the quirk draw (below) stays the last primary draw
-        // of the whole generation — the initializer itself only reads the
-        // second stream after this point. Same draws, same order, same
-        // values for every seed.
         float strafeHabit = Math.Clamp(rng.Range(0.3f, 1f) + 0.1f * t.Skill, 0f, 1f);
-        // What the screen shows plus a little: people do not notice much at its edges anyway.
         float fovHalfAngle = 0.7f + rng.Range(-0.08f, 0.08f);
-        // the style's fighting distance, plus its own noise —
-        // the overall range is now 8 to 45 m (CHANGING-BEHAVIOUR 2.1).
-        float preferredRange = rng.Range(Styles[styleIndex].RangeLo, Styles[styleIndex].RangeHi);
+        float preferredRange = rng.Range(Archetypes[styleIndex].RangeLo, Archetypes[styleIndex].RangeHi);
         float frontLine = Math.Clamp(0.52f + 0.072f * t.Boldness + 0.059f * rng.Gaussian(), 0.2f, 0.8f);
 
-        // 2026-11-18: signature quirks, drawn last on the primary
-        // stream so no earlier trait is re-rolled for any seed. Count: 0
-        // quirks 45%, 1 quirk 40%, 2 quirks 15% [guess at the spread]; each
-        // quirk uniform over the nine, never twice on one bot. Expected share
-        // per quirk ≈ (0.40 + 2×0.15) / 9 ≈ 7.8%.
         string[] quirks = [];
         float quirkRoll = rng.NextFloat();
         int quirkCount = quirkRoll < 0.45f ? 0 : quirkRoll < 0.85f ? 1 : 2;
@@ -653,28 +962,43 @@ public sealed class Persona
             quirks = picked;
         }
 
-        // The cast is its own stream:
-        // adding it must not re-roll a single older trait, and the six styles
-        // stay exactly the six. Shares and the Follows axis are [guess] until
-        // the population audit has real MAG data.
-        //
-        // 2026-11-27 (review of the first pass): the lean is no longer
-        // an independent roll — a cautious anchor must not come out a Rusher,
-        // and an objective player must not come out a Stat-padder. The same
-        // one uniform draw is now read against trait-weighted pulls, so the
-        // stream still advances exactly as before and Follows keeps its old
-        // value. Holder is pulled by Patience and low Boldness, Rusher by
-        // Boldness and Aggression, and the Stat-padder is banned outright for
-        // the objective style (a hard design rule). The pull centres divide
-        // out the population's average pull, so weighting the person does not
-        // by itself inflate the cast; all coefficients and centres are [guess]
-        // until the audit has several seeds. The Stat-padder's mild
-        // low-Boldness lean is beyond the named design rules [guess].
+        // Sharp archetype shaping on visible traits [guess].
+        float campSector = style.Range(0.4f, 1f);
+        float speedMult = Math.Clamp(style.LogNormal(1f, 0.16f), 0.76f, 1.02f);
+        switch (archetype)
+        {
+            case PlayArchetype.Camper:
+                camper = MathF.Max(camper, style.Range(0.75f, 0.96f));
+                campSector = style.Range(0.75f, 1.25f);
+                rush = MathF.Min(rush, 0.15f);
+                break;
+            case PlayArchetype.Flanker:
+                flank = MathF.Max(flank, style.Range(0.72f, 0.89f));
+                routeTilt = MathF.Max(routeTilt, 0.65f);
+                camper = MathF.Min(camper, 0.12f);
+                break;
+            case PlayArchetype.Rusher:
+                rush = MathF.Max(rush, style.Range(0.75f, 0.98f));
+                camper = MathF.Min(camper, 0.08f);
+                speedMult = MathF.Max(speedMult, 0.96f);
+                break;
+            case PlayArchetype.Duelist:
+                strafeHabit = MathF.Max(strafeHabit, 0.75f);
+                camper = MathF.Min(camper, 0.15f);
+                break;
+            case PlayArchetype.Menace:
+                burstDiscipline = MathF.Min(burstDiscipline, 0.25f);
+                break;
+            case PlayArchetype.Casual:
+                burstDiscipline = MathF.Min(burstDiscipline, 0.35f);
+                break;
+        }
+
         Rng castRng = new(seed ^ 0xCA57F0110A11BEEFUL);
         float castRoll = castRng.NextFloat();
         float holderPull = 0.19f * MathF.Exp(1.2f * t.Patience - 1.5f * t.Boldness - 1.836f);
         float rusherPull = 0.16f * MathF.Exp(1.0f * t.Boldness + 3.0f * (aggression - 0.55f) - 1.195f);
-        float statPadderPull = styleName == "objective" ? 0f
+        float statPadderPull = archetype is PlayArchetype.Breacher or PlayArchetype.Medic ? 0f
             : 0.10f * MathF.Exp(-0.4f * t.Boldness - 0.067f);
         float castTotal = holderPull + rusherPull + statPadderPull + 0.68f;
         float castPick = castRoll * castTotal;
@@ -684,44 +1008,57 @@ public sealed class Persona
             : CastKind.Regular;
         float follows = castRng.NextFloat();
 
-        // K3 (2026-11-29): the decision-side skill. Its own stream, as the
-        // cast's: nothing older is re-rolled.
         Rng savvyRng = new(seed ^ 0x5A77C0DE4B1D0001UL);
         float savvy = 1f / (1f + MathF.Exp(-1.7f * (t.Skill + 0.45f * savvyRng.Gaussian() - 0.9f)));
         float mistakeMult = MathF.Exp(0.45f * savvyRng.Gaussian());
 
-        // Guns (2026-11-29): its own stream, as the cast's and K3's.
         Rng gunRng = new(seed ^ 0x6A7E70FF1CE0D00DUL);
-        float styleLean = styleName is "overwatch" or "anchor" ? 0.15f : styleName is "slayer" ? -0.05f : 0f;
+        float styleLean = archetype is PlayArchetype.Gearhead ? 0.35f
+            : archetype is PlayArchetype.Camper or PlayArchetype.Menace ? 0.15f
+            : archetype is PlayArchetype.Rusher ? -0.10f : 0f;
         float castLean = castKind == CastKind.Holder ? 0.1f : castKind == CastKind.Rusher ? -0.2f : 0f;
         float gunLove = Math.Clamp(0.4f + styleLean + castLean + 0.08f * t.Patience - 0.08f * t.Boldness + 0.2f * gunRng.Gaussian(), 0f, 1f);
+        if (archetype == PlayArchetype.Gearhead)
+            gunLove = MathF.Max(gunLove, 0.72f);
 
-        // Driving (2026-11-30): its own stream, as the guns' and the leaders'.
         Rng driveRng = new(seed ^ 0xD21FE5C0A7B0A7EDUL);
-        float driveLove = Math.Clamp(0.4f + 0.1f * t.Boldness + (styleName == "objective" ? 0.1f : 0f) - 0.25f * (gunLove - 0.4f)
+        float driveLean = archetype == PlayArchetype.Gearhead ? 0.35f
+            : archetype == PlayArchetype.Rusher ? -0.10f
+            : archetype == PlayArchetype.Breacher ? 0.1f : 0f;
+        float driveLove = Math.Clamp(0.4f + 0.1f * t.Boldness + driveLean - 0.25f * (gunLove - 0.4f)
             - (castKind == CastKind.Holder ? 0.1f : 0f) + 0.2f * driveRng.Gaussian(), 0f, 1f);
+        if (archetype == PlayArchetype.Gearhead)
+            driveLove = MathF.Max(driveLove, 0.78f);
         float driveCare = Math.Clamp(0.5f + 0.1f * t.Patience + 0.08f * t.Discipline - 0.12f * t.Boldness + 0.18f * driveRng.Gaussian(), 0f, 1f);
 
-        // Leadership (2026-11-29): its own stream, as the cast's, K3's and the
-        // guns'. Savvy carries a little of it, Discipline and Composure a
-        // little; most of it is the player's own [guess throughout].
         Rng leadRng = new(seed ^ 0x1EAD5C0FFEE0B055UL);
         float leadership = Math.Clamp(0.4f + 0.3f * (savvy - 0.3f) + 0.05f * t.Discipline + 0.04f * t.Composure
             + 0.2f * leadRng.Gaussian(), 0f, 1f);
         float readsFight = Math.Clamp(0.55f * savvy + 0.4f * leadership + 0.1f * leadRng.Gaussian(), 0f, 1f);
-        // Many real leaders never set an order: a third or so sit near zero.
         float initiativeRoll = leadRng.NextFloat();
         float initiative = initiativeRoll < 0.2f + 0.25f * (1f - leadership)
             ? 0.05f * leadRng.NextFloat()
             : Math.Clamp(0.25f + 0.6f * leadership + 0.1f * t.Boldness + 0.15f * leadRng.Gaussian(), 0.1f, 1f);
         float strikeSense = Math.Clamp(0.45f * savvy + 0.45f * leadership + 0.15f * leadRng.Gaussian(), 0f, 1f);
 
+        // [guess] Causal crosshair height & turn sensitivity: rookies carry crosshair lower and turn slower.
+        float eyeLineDeg = archetype == PlayArchetype.Casual
+            ? style.Range(-4.5f, -1.5f)
+            : Math.Clamp(BySkill(t.Skill, -3.5f, -1.2f, -0.1f) + style.Range(-0.6f, 0.6f), -5f, 0.8f);
+        float sensitivity = archetype == PlayArchetype.Casual
+            ? Math.Clamp(BySkill(t.Skill, 0.48f, 0.66f, 0.80f), 0.45f, 0.72f)
+            : Math.Clamp(BySkill(t.Skill, 0.52f, 0.78f, 0.96f) + style.Range(-0.08f, 0.08f), 0.48f, 1.0f);
+
+        string[] signatures = DrawSignatures(seed, archetype);
+
         return new Persona
         {
             Seed = seed,
             Name = name,
             Style = styleName,
+            Archetype = archetype,
             Quirks = quirks,
+            Signatures = signatures,
             Cast = castKind,
             Follows = follows,
             Skill = t.Skill,
@@ -730,19 +1067,14 @@ public sealed class Persona
             Discipline = t.Discipline,
             Curiosity = t.Curiosity,
             Composure = t.Composure,
-            // K2 (2026-11-26): the order's hands table. At Skill −2.3 / 0 /
-            // +2.3: reaction 0.55 / 0.30 / 0.18 s, aim noise 3× / 1× / ⅓,
-            // settle time 2× / 1× / 0.5×. The other motor knobs widen in the
-            // same direction; their end points are [guess] until K5. The
-            // clamps only catch the 1% tails beyond ±2.3.
-            Reaction = BySkill(t.Skill, 0.55f, 0.30f, 0.18f),
+            Reaction = BySkill(t.Skill, 0.50f, 0.28f, 0.16f),
             PlanInterval = Math.Clamp(BySkill(t.Skill, 0.22f, 0.12f, 0.07f), 0.04f, 0.30f),
             AimTimeConstant = Math.Clamp(BySkill(t.Skill, 0.40f, 0.20f, 0.10f), 0.05f, 0.60f),
             AimNoise = Math.Clamp(BySkill(t.Skill, 0.54f, 0.18f, 0.06f), 0.02f, 0.70f),
-            AimJitter = Math.Clamp(BySkill(t.Skill, 0.007f, 0.004f, 0.0015f), 0.0008f, 0.009f),
+            AimJitter = Math.Clamp(BySkill(t.Skill, 0.011f, 0.004f, 0.0015f), 0.0008f, 0.013f),
             Tremor = Math.Clamp(BySkill(t.Skill, 0.045f, 0.015f, 0.005f), 0.001f, 0.06f),
             ThumbSpeed = Math.Clamp(BySkill(t.Skill, 15f, 26f, 38f), 10f, 44f),
-            Pursuit = Math.Clamp(BySkill(t.Skill, 0.35f, 0.60f, 0.85f), 0.15f, 0.95f),
+            Pursuit = Math.Clamp(BySkill(t.Skill, 0.25f, 0.60f, 0.90f), 0.15f, 0.95f),
             TriggerSlop = Math.Clamp(BySkill(t.Skill, 2.6f, 1.6f, 0.6f), 0.35f, 2.8f),
             Aggression = aggression,
             Obedience = obedience,
@@ -758,7 +1090,7 @@ public sealed class Persona
             FrontLine = frontLine,
             SpotDistance = Math.Clamp(BySkill(t.Skill, 28f, 45f, 62f) + style.Range(-7f, 7f), 20f, 70f),
             Camper = camper,
-            AimBias = Math.Clamp(BySkill(t.Skill, 0.012f, 0.007f, 0.003f) + style.Range(-0.0012f, 0.0012f), 0.0015f, 0.014f),
+            AimBias = Math.Clamp(BySkill(t.Skill, 0.018f, 0.007f, 0.0025f) + style.Range(-0.0012f, 0.0012f), 0.0015f, 0.022f),
             TriggerFloor = Math.Clamp(BySkill(t.Skill, 0.018f, 0.012f, 0.006f) + style.Range(-0.002f, 0.002f), 0.004f, 0.020f),
             HoldFireRange = holdFireRange,
             Rotate = rotate,
@@ -766,14 +1098,14 @@ public sealed class Persona
             LaneSigma = laneSigma,
             RouteTilt = routeTilt,
             HuntScatter = huntScatter,
-            CampSector = style.Range(0.4f, 1f),
-            SpeedMult = Math.Clamp(style.LogNormal(1f, 0.16f), 0.76f, 1.02f),
+            CampSector = campSector,
+            SpeedMult = speedMult,
             PassingSide = style.NextFloat() < 0.65f ? 1f : style.NextFloat() < 0.86f ? -1f : 0f,
             RepathTau = style.Range(0.25f, 0.8f),
             HeadingNoise = Math.Clamp(style.LogNormal(0.04f, 0.9f), 0.005f, 0.3f),
             Wander = wander,
-            EyeLine = style.Range(-2.5f, 0.5f) * MathF.PI / 180f,
-            Sensitivity = style.Range(0.6f, 1f),
+            EyeLine = eyeLineDeg * MathF.PI / 180f,
+            Sensitivity = sensitivity,
             Savvy = savvy,
             GunLove = gunLove,
             DriveLove = driveLove,

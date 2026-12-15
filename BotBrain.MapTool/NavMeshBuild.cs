@@ -28,6 +28,39 @@ internal static class NavMeshBuild
 
     public static NavMap Build(TriangleMesh mesh, NavMap.Body body, out double seconds) => Build(mesh, body, [], out seconds);
 
+    /// <summary>
+    /// A game's jump, for one-way jump links (<see cref="AddJumps"/>): the speed up a jump starts with (m/s), the
+    /// game's gravity (m/s2), and how a body steers across in the air from a standstill (acceleration m/s2, top speed
+    /// m/s). The game's numbers, given by its map build (map tool --jump); the body flies the same arc.
+    /// </summary>
+    public sealed record JumpSpec(float SpeedUp, float Gravity, float AirAccel, float AirMax)
+    {
+        /// <summary>How high the arc's top is above the take-off.</summary>
+        public float Top => SpeedUp * SpeedUp / (2 * Gravity);
+
+        /// <summary>Seconds until the arc comes down through <paramref name="rise"/> m above the take-off (NaN: never that high).</summary>
+        public float TimeTo(float rise)
+        {
+            float disc = SpeedUp * SpeedUp - 2 * Gravity * rise;
+            return disc < 0 ? float.NaN : (SpeedUp + MathF.Sqrt(disc)) / Gravity;
+        }
+
+        /// <summary>How far across a body gets in <paramref name="t"/> s from a standstill.</summary>
+        public float Across(float t)
+        {
+            float toTop = AirMax / AirAccel;
+            return t <= toTop ? 0.5f * AirAccel * t * t : 0.5f * AirAccel * toTop * toTop + AirMax * (t - toTop);
+        }
+
+        /// <summary>Height above the take-off after <paramref name="t"/> s.</summary>
+        public float Height(float t) => SpeedUp * t - 0.5f * Gravity * t * t;
+    }
+
+    /// <summary>The jump the next builds look for links with (null: none).</summary>
+    public static JumpSpec? Jump;
+    /// <summary>How many jump links the last build added.</summary>
+    public static int Jumps;
+
     /// <summary>As <see cref="Build(TriangleMesh, NavMap.Body, out double)"/>, with one-way links of the caller's
     /// besides the drops (<see cref="NavMap.WaysOff"/>: the way off a floor bodies land on from the air).</summary>
     public static NavMap Build(TriangleMesh mesh, NavMap.Body body, IReadOnlyList<(Vector3 From, Vector3 To)> links, out double seconds)
@@ -76,6 +109,7 @@ internal static class NavMeshBuild
         };
         NavMeshBuildResult first = new TileNavMeshBuilder().Build(geometry, settings);
         Drops = AddDrops(first.NavMesh, mesh, geometry, body);
+        Jumps = Jump is { } jump ? AddJumps(first.NavMesh, mesh, geometry, body, jump) : 0;
         foreach ((Vector3 from, Vector3 to) in links)
             geometry.AddOffMeshConnection(NavMap.ToRecast(from), NavMap.ToRecast(to), 0.3f, false, 5, 8);
         NavMeshBuildResult second = new TileNavMeshBuilder().Build(geometry, settings);
@@ -197,5 +231,132 @@ internal static class NavMeshBuild
             }
         }
         return added;
+    }
+
+    /// <summary>
+    /// One-way jump links: along every outer edge of the floors (as <see cref="AddDrops"/>), a floor out to 3 m that a
+    /// jump from a standstill at the edge reaches, by the game's <see cref="JumpSpec"/>: up onto a ledge (0.45 m up
+    /// to 0.25 m under the arc's top), across a gap at about the same height, or down over something a body cannot
+    /// step off past (a railing: the straight way out blocked at knee height, which <see cref="AddDrops"/> refuses).
+    /// The arc, sampled every 0.1 s at the feet + 0.3 m and the head (1.7 m), must be clear, and the landing must
+    /// have the body's height of room. One link per half metre of edge: the highest landing found there.
+    /// Like drops, a jump whose two ends are in different tiles is left out (DotRecast overflows on those).
+    /// </summary>
+    private static int AddJumps(DtNavMesh nav, TriangleMesh mesh, RcSampleInputGeomProvider geometry, NavMap.Body body, JumpSpec jump)
+    {
+        DtNavMeshQuery query = new(nav);
+        DtQueryDefaultFilter filter = new();
+        HashSet<long> taken = [];
+        float[] reach = [0.5f, 0.8f, 1.2f, 1.6f, 2.0f, 2.5f, 3.0f];
+        float topRise = jump.Top - 0.25f;
+        int added = 0;
+        for (int t = 0; t < nav.GetMaxTiles(); t++)
+        {
+            if (nav.GetTile(t)?.data is not { header: not null } data)
+                continue;
+            for (int p = 0; p < data.header.polyCount; p++)
+            {
+                DtPoly poly = data.polys[p];
+                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
+                    continue;
+                Vector3 Vert(int k) => NavMap.FromRecast(new RcVec3f(data.verts[poly.verts[k] * 3], data.verts[poly.verts[k] * 3 + 1], data.verts[poly.verts[k] * 3 + 2]));
+                Vector3 centre = default;
+                for (int k = 0; k < poly.vertCount; k++)
+                    centre += Vert(k) / poly.vertCount;
+                for (int k = 0; k < poly.vertCount; k++)
+                {
+                    if (poly.neis[k] != 0)
+                        continue;
+                    Vector3 a = Vert(k), b = Vert((k + 1) % poly.vertCount);
+                    Vector2 along = new(b.X - a.X, b.Y - a.Y);
+                    float length = along.Length();
+                    if (length < 0.3f)
+                        continue;
+                    along /= length;
+                    Vector2 outward = new(along.Y, -along.X);
+                    Vector2 mid = new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+                    if (Vector2.Dot(outward, mid - new Vector2(centre.X, centre.Y)) < 0)
+                        outward = -outward;
+                    for (float s = Math.Min(0.25f, length / 2); s <= length - 0.1f; s += 0.5f)
+                    {
+                        Vector3 edge = Vector3.Lerp(a, b, s / length) - new Vector3(outward * 0.05f, 0);
+                        long key = ((long)MathF.Floor(edge.X * 2) << 40) ^ ((long)MathF.Floor(edge.Y * 2) << 20) ^ (long)MathF.Floor(edge.Z * 2);
+                        if (taken.Contains(key))
+                            continue;
+                        bool blockedLow = !mesh.LineOfSight(edge + new Vector3(0, 0, 0.5f), new Vector3(new Vector2(edge.X, edge.Y) + outward * 0.8f, edge.Z + 0.5f));
+                        Vector3? best = null;
+                        foreach (float d in reach)
+                        {
+                            Vector2 out2 = new Vector2(edge.X, edge.Y) + outward * d;
+                            // Floors out there, from the highest a jump reaches down to the drop limit, in 0.5 m bands.
+                            for (float rise = topRise; rise >= -body.MaxDrop; rise -= 0.5f)
+                            {
+                                query.FindNearestPoly(NavMap.ToRecast(new Vector3(out2, edge.Z + rise)), new RcVec3f(0.15f, 0.26f, 0.15f),
+                                    filter, out long landRef, out RcVec3f landR, out bool over);
+                                if (landRef == 0 || !over)
+                                    continue;
+                                Vector3 land = NavMap.FromRecast(landR);
+                                float dz = land.Z - edge.Z;
+                                if (dz > topRise || dz < -body.MaxDrop)
+                                    continue;
+                                // Up: worth a jump past a step. Level: a gap (d past the edge). Down: only over something (else it is a drop).
+                                bool up = dz >= body.Climb, level = MathF.Abs(dz) < body.Climb && d >= 0.8f, down = dz <= -body.Climb && blockedLow;
+                                if (!up && !level && !down)
+                                    continue;
+                                float time = jump.TimeTo(dz);
+                                if (float.IsNaN(time) || jump.Across(time) < d)
+                                    continue;
+                                if (best is { } bb && bb.Z >= land.Z)
+                                    continue;
+                                if (!Clear(mesh, edge, land, jump, time, body.Height))
+                                    continue;
+                                nav.CalcTileLoc(NavMap.ToRecast(edge), out int etx, out int ety);
+                                nav.CalcTileLoc(NavMap.ToRecast(land), out int ltx, out int lty);
+                                if (etx != ltx || ety != lty)
+                                    continue;
+                                best = land;
+                            }
+                        }
+                        if (best is { } to && taken.Add(key))
+                        {
+                            geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(to), 0.3f, false, NavMap.JumpArea, 8);
+                            added++;
+                        }
+                    }
+                }
+            }
+        }
+        return added;
+    }
+
+    /// <summary>The jump's arc from <paramref name="from"/> to <paramref name="to"/> in <paramref name="time"/> s is
+    /// clear at the feet + 0.3 m and the head, and the landing has <paramref name="height"/> of room.</summary>
+    private static bool Clear(TriangleMesh mesh, Vector3 from, Vector3 to, JumpSpec jump, float time, float height)
+    {
+        Vector2 a = new(from.X, from.Y), b = new(to.X, to.Y);
+        float total = jump.Across(time);
+        Vector3 last = from;
+        int steps = Math.Max(2, (int)MathF.Ceiling(time / 0.1f));
+        for (int i = 1; i <= steps; i++)
+        {
+            float t = time * i / steps;
+            float f = total > 1e-4f ? MathF.Min(1f, jump.Across(t) / total) : 1f;
+            Vector3 now = new(Vector2.Lerp(a, b, f), i == steps ? to.Z : from.Z + jump.Height(t));
+            foreach (float h in (ReadOnlySpan<float>)[0.3f, 1.7f])
+                if (!mesh.LineOfSight(last + new Vector3(0, 0, h), now + new Vector3(0, 0, h)))
+                    return false;
+            last = now;
+        }
+        // The landing is the first floor under the arc there (a body comes down onto the first floor it meets: a
+        // floor under another, e.g. a basement below the street, is not reachable by jumping down onto it).
+        // Checked around the landing too: a body that comes down beside a higher floor's rim lands on the rim.
+        float top = MathF.Max(from.Z, to.Z) + jump.Top;
+        foreach (Vector2 off in (ReadOnlySpan<Vector2>)[Vector2.Zero, new(0.45f, 0), new(-0.45f, 0), new(0, 0.45f), new(0, -0.45f)])
+        {
+            float down = mesh.Raycast(new Vector3(b + off, top), -Vector3.UnitZ, top - to.Z + 1f);
+            if (top - down > to.Z + 0.35f)
+                return false;
+        }
+        return mesh.LineOfSight(to + new Vector3(0, 0, 0.1f), to + new Vector3(0, 0, height));
     }
 }

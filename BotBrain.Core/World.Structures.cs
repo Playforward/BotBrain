@@ -68,13 +68,14 @@ public sealed partial class World
     /// </summary>
     internal static bool IsScout(Agent a) => IsScout(a.P);
 
-    internal static bool IsScout(Persona p) => Persona.Constant(p.Seed, 56, 0f, 1f) < ScoutChance(p);
+    internal static bool IsScout(Persona p) => PersonaHash.Float(p.Seed, "scout_roll", 0f, 1f) < ScoutChance(p);
 
     internal static float ScoutChance(Persona p) =>
-        0.07f + 0.2f * GearHabits.Of(p, p.Savvy).Engineer + 0.06f * p.Savvy + (p.Style == "objective" ? 0.06f : 0f);
+        0.055f + 0.16f * GearHabits.Of(p, p.Savvy).Engineer + 0.05f * p.Savvy
+        + (p.Archetype == PlayArchetype.Flanker ? 0.06f : p.Archetype == PlayArchetype.Breacher ? 0.03f : 0f);
 
     /// <summary>How much a structure must need doing before a squad leader marks it instead of the objective.</summary>
-    private const float MarkNeed = 0.9f;
+    private const float MarkNeed = 0.65f;
     /// <summary>Distance over which a structure's pull on a leader halves (m).</summary>
     private const float MarkReach = 250f;
 
@@ -107,7 +108,11 @@ public sealed partial class World
             else if (r.Home == a.Team && r.Owner == a.Team && r.Integrity < 1f)
                 need = 1f + 0.5f * Math.Clamp((float)(_now - r.BrokeAt) / 120f, 0f, 1f);
             else if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f)
-                need = 1f;
+            {
+                need = r.Value >= 0.85f ? 1.25f : 1f;
+                if (FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockRadius))
+                    need *= 1.8f;
+            }
             else
                 continue;
             need *= 1f + reads * (ValueWeight(r.Value) * FrontWeight(a.Team, i) - 1f);
@@ -161,7 +166,7 @@ public sealed partial class World
         {
             if (a.Team != team || !a.Alive)
                 continue;
-            double at = _now + Persona.Constant(a.P.Seed, 57, 0.3f, 1.5f);
+            double at = _now + PersonaHash.Float(a.P.Seed, "structure_react", 0.3f, 1.5f);
             if (at < a.NextChargeThinkAt)
                 a.NextChargeThinkAt = at;
         }

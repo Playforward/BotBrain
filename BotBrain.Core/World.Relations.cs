@@ -30,7 +30,7 @@ namespace BotBrain.Core;
 /// minute, never a snapshot. Readers skip unknown block kinds, so tools
 /// built before this stay readable. The web's own draws (only the
 /// non-party friend's avenge roll needs one) run on a dedicated
-/// <see cref="Agent.RelateRng"/> stream, in the MoodRng/PartyRng pattern, so
+/// <see cref="Agent.SimRng"/> stream so the match runs the same way.
 /// no older stream's sequence moves.</para>
 /// <para>What an edge changes in play:
 /// 1. the NEMESIS — the strongest anger edge: the plain grudge roll of the
@@ -81,6 +81,25 @@ public sealed partial class World
         Respect,
     }
 
+    private struct EntityPerf
+    {
+        public int Kills, Deaths, Streak;
+    }
+
+    private sealed class HumanMatchCounter
+    {
+        public string AccountId = "";
+        public string Name = "";
+        public byte Team;
+        public int Kills, Deaths, Assists, Revives, Objectives;
+    }
+
+    private readonly Dictionary<uint, EntityPerf> _entityPerf = [];
+    private readonly Dictionary<string, HumanMatchCounter> _humanStats = new(StringComparer.Ordinal);
+    private readonly Dictionary<byte, float> _teamScores = [];
+    private readonly List<MatchPlayerDelta> _departedDeltas = [];
+    private readonly List<PersistedRelation> _departedRelations = [];
+
     // ---- Sizes. All [guess], under the moods' "small but real" note. ----
     /// <summary>Edges kept per bot, top by strength [guess: the plan's ~6; "2–3 friends, 2–3 enemies" is the shape the eviction lands near].</summary>
     internal const int MaxEdges = 6;
@@ -94,7 +113,7 @@ public sealed partial class World
     private const float FriendlyFireFriend = 0.15f;
     /// <summary>Anger at a first kill, and what each repeat kill adds on top (stacking, capped by the 0–1 clamp) [guess].</summary>
     private const float AngerBase = 0.3f, AngerGrudge = 0.4f, AngerRepeat = 0.25f;
-    /// <summary>Respect for being beaten: by a bot, by its persona Skill (−2 to +2); by a person, whose skill is not known, a small flat gain [guess].</summary>
+    /// <summary>Respect for being beaten: by a bot, by its persona Skill (−2 to +2); by a person or high-performing player [guess].</summary>
     private const float RespectBot = 0.1f, RespectBotSkill = 0.08f, RespectHuman = 0.1f;
     /// <summary>Fighting side by side, an assist, a taken objective together: friendship gains [guess].</summary>
     private const float SideBySideFriend = 0.08f, AssistFriend = 0.12f, ObjectiveWinFriend = 0.12f;
@@ -108,6 +127,13 @@ public sealed partial class World
     private const float AssistWindow = 5f;
     /// <summary>How near a fighting teammate must stand to a kill to have fought it side by side, metres [guess].</summary>
     private const float SideBySideReach = 25f;
+    /// <summary>Phase 4 relationship triggers: savior bonus, vehicle repair/crew bonds, human gesture bond, vehicle steal friction [guess].</summary>
+    private const double SaviorWindow = 2.5, RepairBondCooldown = 15.0, CrewBondMinSeatS = 10.0, CrewBondCooldown = 20.0;
+    private const float SaviorFriend = 0.25f, SaviorLowHpFriend = 0.30f, SaviorRespect = 0.15f;
+    private const float RepairBondFriend = 0.20f, CrewBondFriend = 0.15f, GestureBondFriend = 0.15f;
+    private const float VehicleStealFriend = 0.15f, VehicleStealAnger = 0.12f;
+    private const float NemesisLongRangeM = 55f;
+    private const float StrongRespect = 0.35f;
 
     // ---- Decay: an edge fades with time apart; strong ones fade slower. ----
     /// <summary>The decay never runs while the pair is this near — time APART fades an edge, metres [guess].</summary>
@@ -259,7 +285,7 @@ public sealed partial class World
             // A composed bot forgives faster: its anger fades harder [guess].
             float forgive = 1f + 0.4f * Math.Clamp(a.P.Composure, 0f, 2.5f);
             float angerBefore = edge.Anger;
-            edge.Anger = MathF.Max(0f, edge.Anger - seconds / (FadeAnger * forgive) * (1.35f - edge.Anger));
+            edge.Anger = MathF.Max(0f, edge.Anger - (seconds * forgive) / FadeAnger * (1.35f - edge.Anger));
             float respectBefore = edge.Respect;
             edge.Respect = MathF.Max(0f, edge.Respect - seconds / FadeRespect * (1.35f - edge.Respect));
             if (MathF.Abs(before - edge.Friend) >= RecordStep || MathF.Abs(angerBefore - edge.Anger) >= RecordStep
@@ -294,16 +320,22 @@ public sealed partial class World
             recent += a.EdgeRecordedAt[i] > 0 && _now - a.EdgeRecordedAt[i] < RecordWindow ? 1 : 0;
         if (recent >= RecordSlots)
             return;
-        a.EdgeRecordedAt[a.EdgeRecordIndex++ % RecordSlots] = _now;
         if (friendMoved)
-            RecordJson(BlockEdge, new { tick = _tick, slot = a.Slot, about = edge.Entity, kind = "friend", value = Round3(edge.Friend) });
+            TryRecordEdgeComponent(a, edge.Entity, "friend", edge.Friend, ref edge.RecordedFriend, ref recent);
         if (angerMoved)
-            RecordJson(BlockEdge, new { tick = _tick, slot = a.Slot, about = edge.Entity, kind = "anger", value = Round3(edge.Anger) });
+            TryRecordEdgeComponent(a, edge.Entity, "anger", edge.Anger, ref edge.RecordedAnger, ref recent);
         if (respectMoved)
-            RecordJson(BlockEdge, new { tick = _tick, slot = a.Slot, about = edge.Entity, kind = "respect", value = Round3(edge.Respect) });
-        edge.RecordedFriend = edge.Friend;
-        edge.RecordedAnger = edge.Anger;
-        edge.RecordedRespect = edge.Respect;
+            TryRecordEdgeComponent(a, edge.Entity, "respect", edge.Respect, ref edge.RecordedRespect, ref recent);
+    }
+
+    private void TryRecordEdgeComponent(Agent a, uint about, string kind, float value, ref float recorded, ref int recent)
+    {
+        if (recent >= RecordSlots)
+            return;
+        a.EdgeRecordedAt[a.EdgeRecordIndex++ % RecordSlots] = _now;
+        recent++;
+        RecordJson(BlockEdge, new { tick = _tick, slot = a.Slot, about, kind, value = Round3(value) });
+        recorded = value;
     }
 
     private static float Round3(float v) => MathF.Round(v, 3);
@@ -386,31 +418,115 @@ public sealed partial class World
         }
     }
 
+    private void RecordEntityKill(uint killerEntity, uint victimEntity)
+    {
+        if (killerEntity != 0)
+        {
+            _entityPerf.TryGetValue(killerEntity, out EntityPerf kp);
+            kp.Kills++;
+            kp.Streak++;
+            _entityPerf[killerEntity] = kp;
+        }
+        if (victimEntity != 0)
+        {
+            _entityPerf.TryGetValue(victimEntity, out EntityPerf vp);
+            vp.Deaths++;
+            vp.Streak = 0;
+            _entityPerf[victimEntity] = vp;
+        }
+    }
+
+    private float PerfRespect(uint entity, bool isBot)
+    {
+        if (!_entityPerf.TryGetValue(entity, out EntityPerf p) || p.Kills < 2)
+            return isBot ? -1f : RespectHuman;
+        float kd = p.Kills / MathF.Max(1f, p.Deaths);
+        return Math.Clamp(0.08f + 0.04f * p.Streak + 0.05f * MathF.Min(kd, 4f), RespectHuman, 0.45f);
+    }
+
+    private bool InVehicle(int entityIndex)
+    {
+        foreach (VehicleState v in _vehicleList)
+        {
+            if (v.EntityIndex < 0)
+                continue;
+            foreach (int occ in v.Occupant)
+            {
+                if (occ == entityIndex)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private void RelateSavior(uint killerEntity, int killerIndex, int victimIndex, byte killerTeam)
+    {
+        uint victimEntity = _entities[victimIndex].Id;
+        Vector2 killerPos = PositionOf(killerIndex);
+        float killerZ = _entities[killerIndex].Z;
+        foreach (Agent m in _agents)
+        {
+            if (!m.Alive || m.EntityIndex < 0 || m.Team != killerTeam || m.EntityId == killerEntity)
+                continue;
+            if (m.LastAttacker != victimEntity || _now - m.LastAttackedAt > SaviorWindow)
+                continue;
+            ref EntityRecord me = ref _entities[m.EntityIndex];
+            bool lowHp = me.Health != 255 && me.Health < 127;
+            Relate(m, killerEntity, lowHp ? SaviorLowHpFriend : SaviorFriend, 0, SaviorRespect, killerPos, killerZ);
+            TriggerThankYou(m, killerEntity);
+        }
+    }
+
+    private void RelateVehicleCrew(Agent a, VehicleState v)
+    {
+        if (a.SeatedAt <= 0 || _now - a.SeatedAt < CrewBondMinSeatS || _now - a.LastCrewBondAt < CrewBondCooldown)
+            return;
+        a.LastCrewBondAt = _now;
+        foreach (int occ in v.Occupant)
+        {
+            if (occ < 0 || occ == a.EntityIndex)
+                continue;
+            ref EntityRecord mate = ref _entities[occ];
+            if ((mate.Flags & EntityFlags.Alive) == 0 || mate.Team != a.Team)
+                continue;
+            Relate(a, mate.Id, CrewBondFriend, 0, 0, default, 0);
+        }
+    }
+
     /// <summary>
     /// A death (World.Roaming.cs <c>OnAgentDied</c>): the anger edge to the
     /// killer jumps — more for repeat killers, scaled by the victim's
-    /// <c>Grudge</c> — and respect rises for being beaten by a skilled
-    /// enemy (a person's skill is not known: a small flat gain). This is
-    /// where the plain grudge roll of the old revenge flow is replaced: the
-    /// respawn hunt reads the edge instead — a bold bot with a strong anger
-    /// edge at the killer marks it as the nemesis and hunts its last-known
-    /// position after respawning; a timid one only avoids the area (the
-    /// factor in <see cref="NemesisFactor"/>).
+    /// <c>Grudge</c> — and respect rises for being beaten by a skilled or
+    /// dominating opponent. Tracks long-range and vehicle nemesis deaths for
+    /// counter-loadout adaptation.
     /// </summary>
     private void RelateDeath(Agent a, int killer, Vector2 at)
     {
         uint killerEntity = _entities[killer].Id;
         int i = EdgeIndex(a, killerEntity);
         int repeats = i >= 0 ? Math.Min(a.Edges[i].KilledMe, 3) : 0;
-        if (i >= 0)
-            a.Edges[i].KilledMe++;
         bool killerIsBot = _agentOfEntity[killer] >= 0;
+        float perfRespect = PerfRespect(killerEntity, killerIsBot);
         float respect = killerIsBot
-            ? RespectBot + RespectBotSkill * _agents[_agentOfEntity[killer]].P.Skill
-            : RespectHuman;
+            ? MathF.Max(RespectBot + RespectBotSkill * _agents[_agentOfEntity[killer]].P.Skill, perfRespect)
+            : perfRespect;
         Relate(a, killerEntity, 0,
             AngerBase + AngerGrudge * a.P.Grudge + AngerRepeat * repeats,
             respect, at, _entities[killer].Z);
+        if (a.NemesisCounterEntity != killerEntity)
+        {
+            a.NemesisCounterEntity = killerEntity;
+            a.NemesisLongRangeKills = 0;
+            a.NemesisVehicleKills = 0;
+        }
+        float deathDist = Vector2.Distance(PositionOf(a.EntityIndex), at);
+        if (deathDist > NemesisLongRangeM)
+            a.NemesisLongRangeKills++;
+        if (InVehicle(killer))
+            a.NemesisVehicleKills++;
+        int after = EdgeIndex(a, killerEntity);
+        if (after >= 0)
+            a.Edges[after].KilledMe++;
         // The nemesis: the strongest anger edge, strong enough to act on, and
         // it must be the killer's — a fresh death points at a fresh place; an
         // older, stronger grudge has no fresh position to hunt or avoid.
@@ -420,9 +536,9 @@ public sealed partial class World
         ref RelationEdge edge = ref a.Edges[nemesis];
         a.RevengeEntity = edge.Entity;
         // The old plain revenge's 4 m scatter around where the killer stood.
-        a.RevengePoint = edge.LastKnown + new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * 4f;
+        a.RevengePoint = edge.LastKnown + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * 4f;
         a.RevengeZ = edge.LastKnownZ;
-        a.RevengePending = a.P.Boldness >= 0;
+        a.RevengePending = a.P.Boldness >= 0 || (a.Mood == Mood.Reckless && a.P.Boldness > -0.5f && a.SimRng.NextFloat() < 0.90f);
     }
 
     /// <summary>
@@ -478,5 +594,245 @@ public sealed partial class World
     {
         float respect = EdgeOf(a, entity, RelationKind.Respect);
         return respect <= 0 ? 1f : 1f - RespectCaution * respect;
+    }
+
+    internal static float MaxTrackedEnemyRespect(Agent a)
+    {
+        float best = 0f;
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            if (a.Tracks[t].State is TrackState.Visible or TrackState.Lost)
+                best = MathF.Max(best, EdgeOf(a, a.Tracks[t].Entity, RelationKind.Respect));
+        }
+        return best;
+    }
+
+    private string? ResolveAccountId(uint entityId)
+    {
+        if (entityId == 0 || !_entityIndex.TryGetValue(entityId, out int idx))
+            return null;
+        if (_agentOfEntity[idx] >= 0)
+            return _agents[_agentOfEntity[idx]].AccountId;
+        return _players.TryGetValue(entityId, out PlayerIdentity p) && !string.IsNullOrEmpty(p.AccountId) ? p.AccountId : null;
+    }
+
+    private void SeedEdge(Agent a, uint targetEntity, float friend, float anger, float respect)
+    {
+        if (targetEntity == 0 || MathF.Max(friend, MathF.Max(anger, respect)) < 0.05f)
+            return;
+        int i = EdgeIndex(a, targetEntity);
+        if (i < 0)
+        {
+            if (a.EdgeCount >= MaxEdges)
+                EvictEdge(a);
+            i = EdgeIndex(a, targetEntity);
+            if (i < 0)
+            {
+                i = a.EdgeCount++;
+                a.Edges[i] = default;
+                a.Edges[i].Entity = targetEntity;
+                a.Edges[i].Touched = a.Edges[i].Faded = _now;
+            }
+        }
+        ref RelationEdge edge = ref a.Edges[i];
+        edge.Friend = Math.Clamp(MathF.Max(edge.Friend, friend), 0f, 1f);
+        edge.Anger = Math.Clamp(MathF.Max(edge.Anger, anger), 0f, 1f);
+        edge.Respect = Math.Clamp(MathF.Max(edge.Respect, respect), 0f, 1f);
+        edge.Touched = _now;
+        RecordEdge(ref edge, a);
+    }
+
+    internal void SeedPersistedRelationsFor(Agent a)
+    {
+        if (_roster is null || string.IsNullOrEmpty(a.AccountId) || a.EntityIndex < 0)
+            return;
+        Dictionary<string, uint> targetMap = new(StringComparer.Ordinal);
+        foreach (Agent m in _agents)
+        {
+            if (m == a || m.EntityIndex < 0 || string.IsNullOrEmpty(m.AccountId) || a.SeededEntities.Contains(m.EntityId))
+                continue;
+            targetMap.TryAdd(m.AccountId, m.EntityId);
+        }
+        foreach ((uint entityId, PlayerIdentity p) in _players)
+        {
+            if (entityId == 0 || string.IsNullOrEmpty(p.AccountId) || a.SeededEntities.Contains(entityId))
+                continue;
+            targetMap.TryAdd(p.AccountId, entityId);
+        }
+        if (targetMap.Count == 0)
+            return;
+        foreach (PersistedRelation r in _roster.LoadRelations(a.AccountId, targetMap.Keys))
+        {
+            if (targetMap.TryGetValue(r.ToAccount, out uint targetEntity) && a.SeededEntities.Add(targetEntity))
+                SeedEdge(a, targetEntity, r.Friend * 0.75f, r.Anger * 0.75f, r.Respect * 0.75f);
+        }
+    }
+
+    private void SeedPersistedRelationsForTarget(uint targetEntity, string targetAccountId)
+    {
+        if (_roster is null || targetEntity == 0 || string.IsNullOrEmpty(targetAccountId))
+            return;
+        string[] single = [targetAccountId];
+        foreach (Agent a in _agents)
+        {
+            if (string.IsNullOrEmpty(a.AccountId) || a.AccountId == targetAccountId || !a.SeededEntities.Add(targetEntity))
+                continue;
+            foreach (PersistedRelation r in _roster.LoadRelations(a.AccountId, single))
+                SeedEdge(a, targetEntity, r.Friend * 0.75f, r.Anger * 0.75f, r.Respect * 0.75f);
+        }
+    }
+
+    private HumanMatchCounter? EnsureHumanCounter(uint entityId)
+    {
+        if (!_players.TryGetValue(entityId, out PlayerIdentity p) || string.IsNullOrEmpty(p.AccountId))
+            return null;
+        if (!_humanStats.TryGetValue(p.AccountId, out HumanMatchCounter? c))
+        {
+            c = new HumanMatchCounter { AccountId = p.AccountId, Name = string.IsNullOrEmpty(p.Name) ? p.AccountId : p.Name };
+            _humanStats[p.AccountId] = c;
+        }
+        if (!string.IsNullOrEmpty(p.Name))
+            c.Name = p.Name;
+        if (p.Team is int team)
+            c.Team = (byte)team;
+        else if (_entityIndex.TryGetValue(entityId, out int idx))
+            c.Team = _entities[idx].Team;
+        return c;
+    }
+
+    internal void TrackKillStats(uint killerEntity, uint victimEntity, int killerIndex, int victimIndex)
+    {
+        if (_roster is null)
+            return;
+        if (_agentOfEntity[killerIndex] >= 0)
+            _agents[_agentOfEntity[killerIndex]].MatchKills++;
+        else if (EnsureHumanCounter(killerEntity) is { } hk)
+            hk.Kills++;
+
+        if (_agentOfEntity[victimIndex] >= 0)
+        {
+            Agent vAgent = _agents[_agentOfEntity[victimIndex]];
+            vAgent.MatchDeaths++;
+            byte kTeam = _entities[killerIndex].Team;
+            for (int i = 0; i < RecentDamageSlots; i++)
+            {
+                (uint entity, double at2) = vAgent.RecentDamage[i];
+                if (entity == 0 || entity == killerEntity || entity == victimEntity || _now - at2 > AssistWindow)
+                    continue;
+                if (!_entityIndex.TryGetValue(entity, out int helper) || _entities[helper].Team != kTeam)
+                    continue;
+                if (_agentOfEntity[helper] >= 0)
+                    _agents[_agentOfEntity[helper]].MatchAssists++;
+                else if (EnsureHumanCounter(entity) is { } ha)
+                    ha.Assists++;
+            }
+        }
+        else if (EnsureHumanCounter(victimEntity) is { } hv)
+            hv.Deaths++;
+    }
+
+    internal void TrackReviveStats(uint medicEntity)
+    {
+        if (_roster is null || medicEntity == 0 || !_entityIndex.TryGetValue(medicEntity, out int mIdx))
+            return;
+        if (_agentOfEntity[mIdx] >= 0)
+            _agents[_agentOfEntity[mIdx]].MatchRevives++;
+        else if (EnsureHumanCounter(medicEntity) is { } hm)
+            hm.Revives++;
+    }
+
+    internal void TrackObjectiveWinStats(int site, byte team)
+    {
+        if (_roster is null)
+            return;
+        foreach (Agent m in _agents)
+        {
+            if (m.Team == team && m.Site == site && m.EntityIndex >= 0)
+                m.MatchObjectives++;
+        }
+        Vector2 sPos = _sites[site].Position;
+        foreach ((uint entityId, _) in _players)
+        {
+            if (!_entityIndex.TryGetValue(entityId, out int idx) || _entities[idx].Team != team || (_entities[idx].Flags & EntityFlags.Alive) == 0)
+                continue;
+            if (Vector2.DistanceSquared(PositionOf(idx), sPos) <= 25f * 25f && EnsureHumanCounter(entityId) is { } ho)
+                ho.Objectives++;
+        }
+    }
+
+    private void ArchiveLeavingAgent(Agent a)
+    {
+        if (_roster is null || string.IsNullOrEmpty(a.AccountId))
+            return;
+        _departedDeltas.Add(new MatchPlayerDelta(
+            a.AccountId, true, a.P.Name,
+            a.MatchKills, a.MatchDeaths, a.MatchAssists, a.MatchRevives, a.MatchObjectives,
+            false, a.P.Style));
+        for (int i = 0; i < a.EdgeCount; i++)
+        {
+            ref RelationEdge e = ref a.Edges[i];
+            if (ResolveAccountId(e.Entity) is { } targetAcc)
+                _departedRelations.Add(new PersistedRelation(a.AccountId, targetAcc, e.Friend, e.Anger, e.Respect, 0));
+        }
+    }
+
+    private void FlushRoster()
+    {
+        if (_roster is null)
+            return;
+        byte? winningTeam = null;
+        if (_teamScores.Count >= 2)
+        {
+            float bestScore = float.MinValue;
+            bool tied = false;
+            foreach ((byte team, float sc) in _teamScores)
+            {
+                if (sc > bestScore)
+                {
+                    bestScore = sc;
+                    winningTeam = team;
+                    tied = false;
+                }
+                else if (MathF.Abs(sc - bestScore) < 1e-4f)
+                    tied = true;
+            }
+            if (tied)
+                winningTeam = null;
+        }
+
+        List<MatchPlayerDelta> deltas = new(_agents.Count + _humanStats.Count + _departedDeltas.Count);
+        deltas.AddRange(_departedDeltas);
+        foreach (Agent a in _agents)
+        {
+            if (string.IsNullOrEmpty(a.AccountId))
+                continue;
+            deltas.Add(new MatchPlayerDelta(
+                a.AccountId, true, a.P.Name,
+                a.MatchKills, a.MatchDeaths, a.MatchAssists, a.MatchRevives, a.MatchObjectives,
+                winningTeam is byte wt && a.Team == wt, a.P.Style));
+        }
+        foreach (HumanMatchCounter h in _humanStats.Values)
+        {
+            deltas.Add(new MatchPlayerDelta(
+                h.AccountId, false, h.Name,
+                h.Kills, h.Deaths, h.Assists, h.Revives, h.Objectives,
+                winningTeam is byte wt && h.Team == wt, null));
+        }
+
+        List<PersistedRelation> rels = new(_departedRelations.Count + _agents.Count * MaxEdges);
+        rels.AddRange(_departedRelations);
+        foreach (Agent a in _agents)
+        {
+            if (string.IsNullOrEmpty(a.AccountId))
+                continue;
+            for (int i = 0; i < a.EdgeCount; i++)
+            {
+                ref RelationEdge e = ref a.Edges[i];
+                if (ResolveAccountId(e.Entity) is { } targetAcc)
+                    rels.Add(new PersistedRelation(a.AccountId, targetAcc, e.Friend, e.Anger, e.Respect, 0));
+            }
+        }
+        if (deltas.Count > 0 || rels.Count > 0)
+            _roster.RecordMatchSummary(_title, deltas, rels);
     }
 }

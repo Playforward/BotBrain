@@ -91,7 +91,7 @@ body                                   brain
 | `HELLO` | body → brain | Protocol version and the manifest (section 5). |
 | `WELCOME` | brain → body | World id. Lists which manifest entries the brain accepted and which it does not support, so the body knows what will be ignored. |
 | `SEATS` | body → brain | Slots available now, with team and any restrictions. Re-sent when it changes. |
-| `SEAT_TAKE` | brain → body | Bind a persona to a slot: display name, account id, cosmetic preferences, and (since 2026-11-29) `leadership`, the bot's leadership standing 0 to 1, which a body that appoints leaders weighs its picks by. The body makes that player appear. |
+| `SEAT_TAKE` | brain → body | Bind a persona to a slot: display name, account id, cosmetic preferences, (since 2026-11-29) `leadership` (0 to 1), optional `party_id` / `lone_wolf` so out-of-process bodies get party squads and spawns over the wire, optional `clan_tag` (2–4 chars shared by confirmed party members; absent/null for solos or untagged parties), and optional playstyle hints (`archetype`, `skill`, `affinities` 0–1) so decoupled game servers can build matching human-equivalent soldiers without linking `BotBrain.Core`. The body makes that player appear. |
 | `SEAT_LEAVE` | brain → body | Remove the bot. The body makes it leave the way a player leaves. |
 | `SEAT_LEAVE` | body → brain | The body took the seat back (added 2026-11-16, same payload: a person needed the seat). The brain forgets the bot; the body does not reuse the slot. More bots later come as a new `SEATS` offer, which the brain answers at any time. |
 | `PHASE` | body → brain | Where the match is, per world or per agent: `lobby`, `loading`, `spawn_select`, `live`, `dead`, `killcam`, `scoreboard`, `post_match`. |
@@ -101,8 +101,11 @@ body                                   brain
 | `ACT` | brain → body | Controls for every agent on this link (section 7.2). |
 | `EVENT` | body → brain | Things that happen at an instant (section 6.7). |
 | `RATE` | brain → body | Ask for a lower observation rate or a different fidelity tier for some agents (section 8). |
-| `BYE` | either | Orderly close. |
+| `BYE` | either | Orderly close. The brain sends it to each body when it shuts down (`BrainServer.Shutdown`, since 2026-12-14), then closes the link. |
 | `OBJECTIVES` | body → brain | The live objectives in full, when the match goes live. Changes after that arrive as `objective` events. |
+| `PLAYERS` | body → brain | Non-bot player metadata (`entity`, `name`, `account_id`, `team`) sent on join or change, upserted by entity id and recorded as block 14. |
+| `LOADOUT_STATE` (16) | body → brain | One seat's soldier as the game server keeps it (section 5.4): level, currency, skill points, owned ids, awards, recent unlocks, current profile and custom loadouts. Sent when the seat is taken (2026-12-11). |
+| `LOADOUT_UPDATE` (17) | brain → body | The player's answer (section 5.4): purchases in order, upgrades, profile picks and custom loadouts. The body applies what its rules accept and skips the rest. |
 
 If a link drops, the body sets its agents' controls to neutral and may remove
 them. People disconnect too, so this needs no special handling in the game.
@@ -122,7 +125,7 @@ in `HELLO`.
 | `body_kind` | `server_side`, `headless` or `real_client`. Informational. |
 | `tick_hz` | Rate at which the body can send `OBSERVE` (30 recommended, 10 minimum). |
 | `truth` | `full` if this link sees the whole match, `partial` if it only sees what one client was told. |
-| `control_modes` | Which modes exist in this title and, for each, its axes, actions and tuning (section 6.1, 6.2). The look tuning gives the stick response: `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone` and `curve_exponent`, where turn rate = max × ((deflection − deadzone) / (1 − deadzone)) ^ exponent. |
+| `control_modes` | Which modes exist in this title and, for each, its axes, actions and tuning (section 6.1, 6.2). The look tuning gives the stick response: `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone`, `curve_exponent` (where turn rate = max × ((deflection − deadzone) / (1 − deadzone)) ^ exponent), and optional `aim_scale` (multiplier while aiming down sights, default 1). |
 | `look_output` | `stick`: the brain sends stick deflection and the game turns the view. `angles`: the brain integrates the declared turn curve itself and sends yaw and pitch. |
 | `teams` | Team ids and, per mode, which teams are hostile to which. Not assumed to be two. |
 | `items` | Weapons and tools as data (section 6.4). |
@@ -131,7 +134,7 @@ in `HELLO`.
 | `objectives` | Which objective primitives this mode uses (section 6.3). The live objects arrive in `OBSERVE`. |
 | `identity_hidden` | True when players cannot be told from non-player characters by looking (section 6.6). |
 | `map` | Map id and content hash. The brain loads the matching map package (section 9) or reports that it has none. |
-| `capabilities` | Optional things this body can do: `coarse_move`, `abstract_combat`, `los_hint`, `spawn_choice`, `mid_match_join`. |
+| `capabilities` | Optional things this body can do: `coarse_move`, `abstract_combat`, `los_hint`, `spawn_choice`, `mid_match_join`, `brain_seat_leave`, `staggered_joins`. |
 
 Example, trimmed (values are illustrative, not measured):
 
@@ -159,6 +162,67 @@ Example, trimmed (values are illustrative, not measured):
   "capabilities": ["los_hint"]
 }
 ```
+
+### 5.4 Custom loadouts, unlocks and looks (agreed 2026-12-11)
+
+Optional, for a game whose players build their own kits (WO 2026-12-09
+universal loadouts). Without `loadout_rules` nothing here happens and the
+brain only answers `CHOICE` kind `loadout` as before.
+
+**Who owns what.** The body (the game server) owns every player's record —
+bots' exactly as people's (Rule 10): level, currency, skill points, what is
+owned, stats, awards and the saved loadouts. It is the only judge of what is
+legal. The brain is the player's mind: it is told what exists and what this
+soldier has, and answers with what it would buy, build and wear. Nothing of
+a game's progression is stored in the brain.
+
+**`manifest.loadout_rules`**: `slot_count` (custom slots a player keeps),
+`budget` (a point pool every loadout must fit, null for none),
+`allow_mid_match_edit`, `currency_name` (display only), `categories` and
+`catalog`.
+
+- A **category**: `id` (the body's key), `role` (fixed vocabulary: combat
+  `primary`, `secondary`, `heavy`, `equipment`, `armor`, `perk`, `attachment`;
+  `skill` — owned, never carried; looks `head`, `voice`, `outfit`, `headgear`,
+  `facewear`, `emblem`, `calling_card`, `title`, `icon`, `weapon_camo`,
+  `medal_showcase`, `cosmetic`), `is_profile_slot` (account-wide, not per
+  loadout), `parent_category` and `attach_slot` (for children: attachments,
+  an outfit over armour), `min` (0 lets a player drop it), `max`, `unique`.
+  A child category's `min` applies only when its parent holds something.
+- A **catalog item**: `id` (opaque), `categories`, `teams` (null for all),
+  `manifest_item_id` (its `items[]` entry in play), `budget_cost`,
+  `unlock_level`, `price`, `skill_point_cost`, `purchase_group` (buying one
+  owns the group), `prereq_ids`, `unlock_usage` (`{target_id, metric:
+  kills|uses|xp|time_s, threshold}`), `upgrade_tiers`, `required_awards`,
+  `compatible_parents` (parents that take this child), `required_children`
+  (child category → the item that must fill it unless another compatible one
+  does: iron sights), `exclusive_group`, `power_tier` (0 starter .. 1 top),
+  `tags` (fixed vocabulary, `LoadoutTags`: what it is for — `assault`, `smg`,
+  `sniper`, `shotgun`, `lmg`, `sidearm`, `launcher`, `heal_self`, `medkit`,
+  `revive`, `repair`, `frag`, `smoke`, `flash`, `gas`, `mine_ap`, `mine_at`,
+  `sensor`, `jammer`, `optic_short|mid|long`, `suppressor`, `foregrip`,
+  `bipod`, `ext_mag`, `underbarrel_gl`, `armor_light|med|heavy`, `perk_*` —
+  and how it looks — `tactical`, `flashy`, `edgy`, `goofy`, `prestige`,
+  `rare`, `camo_dark`, `camo_bright`, `default_starter`), `label` (logs only).
+- An item is **usable** when owned, or free (no price, no skill points) with
+  its level, prerequisites, awards and usage met. It is **buyable** when not
+  usable, priced, every gate met and affordable.
+
+**`LOADOUT_STATE`** (body → brain, JSON): `slot`, `level`, `currency`,
+`skill_points`, `budget_override` (a level's own budget), `owned_ids`,
+`item_tiers`, `item_usage` (`{kills, uses, xp, time_s}` by id),
+`unlocked_awards`, `recent_unlocks` (new since the last match: what a player
+shows off), `career_summary` (flavour only), `current_profile_slots`,
+`current_loadouts` (`{index, slots: {category: [ids]}, valid}`).
+
+**`LOADOUT_UPDATE`** (brain → body, JSON): `slot`, `buy_ids` (in order; the
+body skips what it refuses; buying something already owned is a no-op),
+`upgrades` (`{item_id, target_tier}`), `profile_slots`, `loadouts` (only the
+slots the brain rebuilt; a slot left out keeps what it has), `preferred_slot`.
+
+**When.** At a seat's join, and with `allow_mid_match_edit` after a mid-match
+unlock. The brain answers on the link's thread off the 30 Hz tick; the body
+re-offers the loadout `CHOICE` from the saved loadouts.
 
 ## 6. Vocabularies
 
@@ -192,6 +256,15 @@ and the body maps them to pad buttons or applies them directly.
 Each tick an action is either held or not. The brain produces the press and
 release timing. An action that needs a target (an ability aimed at an entity
 or a point) is sent as a targeted command beside the held set.
+
+Optional `foot_shooter` verbs (all gracefully omitted when absent from
+`control_modes.foot_shooter.actions`):
+- `aim`: ADS beyond hipfire range, while peeking cover, or camping (motor scales turn/pitch ceilings by `look.aim_scale`).
+- `crouch`: behind cover, while interacting/repairing, or crouched while braced/camping.
+- `prone`: long-range stationary camps or marksman holds (falls back to `crouch` if `prone` is absent).
+- `jump`: obstacle-clear / stuck recovery steps.
+- `melee`: point-blank strike inside ~2.4 m or when the magazine runs dry up close.
+- `swap_weapon`: switch to sidearm under close fire with an empty primary magazine, then back when clear.
 
 ### 6.3 Objective primitives
 
@@ -298,14 +371,16 @@ Items are described by class and numbers so the brain can reason about any
 weapon without knowing its name: class (`rifle`, `smg`, `shotgun`, `sniper`,
 `lmg`, `pistol`, `launcher`, `melee`, `thrown`, `heal_tool`, `repair_tool`,
 `deployable`), fire mode, magazine size, reload time, useful range band,
-projectile speed (0 for instant), blast radius.
+projectile speed (0 for instant), blast radius, and optional recoil feedback
+(`recoil_pitch_deg`, `recoil_yaw_deg`, `recoil_recover_s`; default 0 for none).
 
 **Gear (2026-11-22).** An item
 with a `use` is gear. `use` is how it is operated: `throw`, `aim_fire`
 (raised by a "use item" command, then fired with `fire`), `self`, `ally`,
 `place`, `structure` (held `use_item` at an objective marked `tool`) or
 `passive`. `effects` is what it does: any of `blast`, `smoke`, `blind`,
-`gas`, `heal`, `revive`, `repair`, `reveal`, `jam`. The numbers: `count`
+`gas`, `heal`, `revive`, `repair`, `reveal`, `jam`, and (2026-12-10)
+`resupply`. The numbers: `count`
 (per life, 0 unlimited), `cooldown_s`, `use_s` (hands busy), `effect_s`
 (a heal's time, a cloud's life, a blinding), `fuse_s`, `throw_ms`,
 `loft_deg`, `blast_m`, `blast_half_m`, `area_m`, `reach_m`, `heal_share`,
@@ -319,7 +394,20 @@ only a manifest. Using an item is one targeted command (section 7.2):
 the item id, a target entity (the user itself for a self heal) and a
 point. The loadout is a `CHOICE` of kind `loadout` at every spawn; each
 option lists item ids and, in `without`, effects this seat cannot get
-(a medkit's `revive` without the skill). `AgentRecord.Cooldowns` byte i
+(a medkit's `revive` without the skill). Since 2026-12-10 there is also a
+`CHOICE` of kind `spawn_point`, offered when the bot is about to respawn:
+each option carries `position` (x, y, z in the brain's frame; a parachute
+drop's height is in the air) and `current` is the spawn the body would
+pick; the brain answers like a loadout, and the body uses the pick if the
+spawn is still open. **Passive gear** (`use: passive`) is the brain's
+alone: an item with `reveal` puts enemies moving or firing within its
+`reach_m` of the carrier on its side's picture (an item whose `targets`
+leave out `person` shows mines only), an item with `jam` hides its side
+within its `reach_m` from the other side's reveal gear. **Resupply
+points** (2026-12-10) are `pickup` entities: the entity's `held_item` is
+an item with the effect `resupply` (no `use`), its `area_m` is how far
+from the point a body refills, and the entity's team is the side that may
+use it (255: anyone); the body does the refilling. `AgentRecord.Cooldowns` byte i
 is the i-th gear item of the loadout (255: none left). `explosion`
 events name the thrower (A) and the item (C); `revive` names the patient
 (A) and the medic (B).
@@ -382,12 +470,13 @@ players and arrives at them as an event.
   has it: 1 squad leader, 2 platoon leader, 3 commander), `teams` (empty: all),
   `cooldown_s`, `delay_s` and `duration_s` (a strike's wait and length),
   `radius_m` and `damage` (for judging; the body does the harm), `label` (logs only).
-- **Using one** is a targeted command (`CommandRecord`) whose `Id` is the
-  ability's. The target entity names an objective as `0x80000000 | its id`,
-  or an entity by its id; 0 is a cancel. For `order`, X is the squad
-  addressed (the body's squad number; NaN for the issuer's own squad) and Y,
-  Z are NaN; for `strike`, XYZ is the point. The body applies the game's
-  rules (rank, side, cooldowns) and silently refuses what they refuse.
+- **Using one** is a targeted command (`CommandRecord`) whose `Kind` is
+  `CommandKind.Ability` and whose `Id` (`u16`) is the ability's. The target
+  entity names an objective as `0x80000000 | its id`, or an entity by its id;
+  0 is a cancel. For `order`, X is the squad addressed (the body's squad number;
+  NaN for the issuer's own squad) and Y, Z are NaN; for `strike`, XYZ is the
+  point. The body applies the game's rules (rank, side, cooldowns) and silently
+  refuses what they refuse.
 - **What comes back:** the body echoes an order or a reveal as an `order`
   event, announces a strike with a `strike` event, and reports its landing as
   `explosion` and `damage` events.
@@ -411,7 +500,10 @@ Two things the brain must be able to *not* know:
 ### 6.7 Events
 
 `damage` (victim, attacker if known, direction, amount), `death` (victim,
-killer, item), `shot` (entity, position), `explosion` (position, radius),
+killer, item), `shot` (entity, position; since 2026-12-11 Value, when above
+0 and below 1, is how far a suppressed shot carries as a share of a plain
+one: heard only that far, never from afar, never on a minimap — 0 or absent
+is a plain shot), `explosion` (position, radius),
 `objective` (id, new state, progress, owning team, flags: locked), `score` (team, value),
 `order` (issuer, objective or point), `hint` (section 6.6), `revive`,
 `seat_change`, `control_mode` (agent, new mode, new controlled entity).
@@ -493,7 +585,7 @@ last record.
 | from_tick | u32 | The observation this was computed from. |
 | axes | 4 × i16 | Meaning depends on control mode. Normalised to ±32767. With `look_output: angles`, the look axes carry absolute yaw and pitch instead. |
 | held | u32 | Bit set of held actions, in the order the manifest listed them for the mode. |
-| command | optional | Ability or action id plus a target entity or point. |
+| `command` | optional | 21-byte `CommandRecord`: `slot` (`u16`), `kind` (`u8`: `UseItem = 1`, `Ability = 2`, `Seat = 3`), `id` (`u16`: manifest item or ability id, `0` for `Seat`), `target_entity` (`u32`), `x y z` (`3 × f32`). |
 
 The body applies the newest record it has. If none arrives for 250 ms it
 sets axes to neutral and releases all actions.
@@ -570,6 +662,17 @@ client gets from the game for free:
 These go in one shared library that reads the same map package as the brain,
 so each such body only has to translate between the kit and its game's wire
 format. The kit is not part of the brain and makes no decisions.
+
+**Built: `BotBrain.BodyKit`** (no game in it; MAG's body and BotAgent's bridge
+both use it):
+
+| Piece | What it does |
+|---|---|
+| `AttachClient` | The body's end of this protocol: `Connect(host, port, manifest)` → `Welcome`; `SendSeats`, `SendObserve`, `SendEvents`, `SendPlayers`, `SendChoice`, `SendPhase`, `SendObjectives`, `SendSeatLeave`, `SendBye`; events `SeatTaken`, `SeatLeft`, `ChoiceReplied`, `ActReceived`, `Disconnected`; `TryGetControl` / `GetControlOrNeutral` give a slot's latest sticks and buttons, neutral after `StaleControlMs` (250) without a fresh ACT. Since 2026-12-14, optional `Reconnect` (`ReconnectPolicy`): a link the brain drops is retried in the background with backoff; `Reconnected(Welcome)` fires when it is back, and the body offers its seats again because the brain's world is new; `ReconnectFailed` and `ReconnectGaveUp` report failures; a `BYE` the body sent itself is never retried. Off by default. |
+| `FootBodyMotor`, `FootMotorConfig` | A player on foot: `StepLook` (the manifest's look curve), `ComputeWantedVelocity` (walk, sprint, crouch, prone, aimed speeds; side speeds), `StepVelocity`, `WalkOnMesh` / `WalkOnGrid` (stays on the map package's floors, steps, drop links, gravity, a jump as a negative fall speed), `StepJump`. `FootMotorConfig.FromSpecs(move, look)` from the manifest's own specs. |
+| `VelocityEstimator`, `TrappedTracker` | People's velocity from their positions (teleports and respawns cut off), and spawn points or bodies with no way off the mesh. |
+| `CoordSpace` | A game's axes, handedness, units and yaw/pitch conventions to and from the brain's (metres, z up, yaw from +x counter-clockwise). |
+| `GameProfile`, `MapPackageResolver` | A game's numbers in the sandbox profile format (look, move, guns), and finding a level's map package in a folder or a resource. |
 
 ## 11. Paper check against five titles
 
@@ -899,26 +1002,36 @@ second, for sight and for steering.
 
 | Area | State |
 |---|---|
-| Framing, `HELLO`, `WELCOME`, `SEATS`, `SEAT_TAKE`, `OBJECTIVES`, `OBSERVE`, `ACT`, `EVENT`, `BYE` | Implemented. |
-| `SEAT_LEAVE` | Body → brain acted on (the bot is removed). Brain → body never sent. |
+| Framing, `HELLO`, `WELCOME`, `SEATS`, `SEAT_TAKE`, `OBJECTIVES`, `PLAYERS`, `OBSERVE`, `ACT`, `EVENT`, `BYE` | Implemented (including `SEAT_TAKE.party_id`/`lone_wolf`/`archetype`/`skill`/`affinities`, `PLAYERS` human metadata -> recording block 14, explicit `CommandKind` + `ushort Id` on 21-byte `CommandRecord`, and strict binary framing/trailer checks; `ProtocolVersion` remains `0` pre-alpha). |
+| `SEAT_LEAVE` | Body → brain acted on (`World.RemoveAgent`). Brain → body (with optional `reason`, e.g. `"rage_quit"`) sent when body advertises `"brain_seat_leave"` capability (wired in MAG `BotGame.cs`, `ProtocolVersion = 0`). |
 | `CHOICE` kind `loadout`, `CHOICE_REPLY`, the "use item" targeted command | Implemented 2026-11-22: loadout picks at every spawn; item uses: heals, revives, repair, throws and mines (section 6.4). |
-| Other `CHOICE` kinds, `RATE`, `PHASE` handling | Defined, not acted on. |
-| Control modes | `foot_shooter`; `turret` and `ride` since 2026-11-29 (section 6.4: mounted guns, seats, the seat command; brain `World.Guns.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotTurret.cs`); `drive` since 2026-11-30 (6.1, 6.4: brain `World.Driving.cs`, the kinematic vehicle `BotBrain.Maps/GroundVehicle.cs` and hull-fit routes `NavMap.Vehicles.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotDrive.cs`/`BotGame.Drive.cs`). |
+| `CHOICE` kind `spawn_point` | Implemented 2026-12-10 (`ChoiceOption.position`; brain `World.SpawnChoice.cs`, sandbox `--spawn-choice`, MAG body `BotSupply.cs`): the offered spawn is liked; one where the bot died soon after spawning twice or more lately is avoided, by persona. |
+| Other `CHOICE` kinds (`ready`, `team`, `vote`, `rematch`), `RATE`, `PHASE` handling | Defined, not acted on (`PHASE` `downed` is: give up). |
+| Control modes | `foot_shooter`; `turret` and `ride` since 2026-11-29 (section 6.4: mounted guns, seats, the seat command; brain `World.Guns.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotTurret.cs`); `drive` since 2026-11-30 (6.1, 6.4: brain `World.Driving.cs`, the kinematic vehicle `BotBrain.Maps/GroundVehicle.cs` and hull-fit routes `NavMap.Vehicles.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotDrive.cs`/`BotGame.Drive.cs`). Since 2026-12-08 `BrainServer.Open()` accepts `"drive"` and opens a world when any supported control mode is present. |
 | Objective primitives | `hold_zone`; `interact` with roles (section 14.8); `carry` since 2026-12-02 (6.3: a vehicle driven into the objective; MAG's Acquisition); `score_race` is accepted and ignored. Three teams play the same objectives (MAG's Escalation, 2026-12-02). |
-| Perception | Field of view (about 80 degrees), line of sight against the collision mesh only (bushes and the like do not hide anyone), reaction delay that grows with distance, angle off centre and stillness, four tracked enemies, memory that fades, alerts from being hit and from nearby gunfire, distant gunfire out to 160 m, a team's shared memory of where it met the enemy (contacts). |
+| Perception | Field of view (about 80 degrees), line of sight against the collision mesh only (bushes and the like do not hide anyone), continuous `Awareness` accumulator (`0..1`) recomputed each perception beat on foot and in turrets with a close-threat reflex within 8 m (`[guess]`) and smooth decay on brief occlusion (`1.5 s` half-life on LOS occlusion inside FOV, `0.25 s` out of FOV `[guess]`), reaction delay that grows with distance, angle off centre and stillness, four tracked enemies, memory that fades, alerts from being hit and from nearby gunfire, distant gunfire out to 160 m, a team's shared memory of where it met the enemy (contacts). |
 | Decisions | Fight, chase a remembered enemy, hunt (back to its killer, toward distant gunfire, by persona, some round the side), camp at a vantage point (by persona), go to a zone, hold a zone, roam toward the fight when there is no objective. Squads of eight spread over zones once a second. With `interact` objectives: a role per bot (seeker, defender, attacker), an objective per bot, working it (holding `interact`), guarding a teammate at work, keeping a post round a defended one (14.8). |
 | Motor | Aim re-planned from a noisy error estimate, thumb as a damped spring, tremor, anticipation of moving targets, trigger delay, bursts. Outside fights the look's pitch follows the ground and the bot's crosshair habit, with glances up at high places. Each persona's own top turn rate (sensitivity), flicks that overshoot and come back, strafers read a beat late. |
 | Bodies among bodies | Personal space: give way within 1.5 m, pass on a persona side, shuffle off when crowded, no sprinting up a teammate's back; posts and cover spots never shared. Every life starts with a 0.4–2.5 s beat at spawn. Slowing and looking round blind corners, looks behind, sprinting in bursts; fighting from cover with peeks. Standing eyes rest on lanes, doorways and the last contact and drift; reload habits per persona, giving ground when caught empty; hearing a sprinting enemy within 15 m. |
-| Personas | Generated from a seed: a play style (all-rounder / slayer / overwatch / anchor / objective / wanderer) drawn first, six latent temperament dimensions drawn around its centre, every visible trait derived ~60% latent + 40% own noise, and 0–2 signature quirks per bot (2026-11-19). No persistence across matches (by design: a fresh crowd every server start), but within a match each bot has moods (warm-up, confidence, tilt reckless or sulky by Composure, boredom — recorded as block 10), earned memories (death spots, good places, learned mistakes) and, with parties, friends and grudges. |
-| Relationships | Within a match, each bot keeps at most six directed edges (friend / anger / respect, 0–1) to other players, moved by events (kills, friendly fire, side-by-side fights, assists, avenging, party membership) and fading with time apart; the strongest anger edge is the nemesis (bold bots hunt its last-known place, timid ones avoid it), strong friends are avenged, respected enemies are kept at a touch more range. Recorded as block 11 for the viewer's Relationships overlay (2026-11-19). |
+| Personas | Generated from a seed: 10 `PlayArchetype` corners (`rusher` .. `wildcard`), combat/movement signatures, moods (`WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire` — block 10), earned memories, and optional `RosterStore` SQLite persistence (shared across titles with per-title Level-1-start XP/career stats for bots + humans, `ResetProgression`, recurring friend cliques with shared `ClanTag`, and `PopulationDirector` staggered bursts / solo-first yielding). |
+| Relationships | Within a match, each bot keeps at most six directed edges (`Friend` / `Anger` / `Respect`, 0–1) fed by kills, assists, savior rescues, ally heals, vehicle repairs, ≥10 s crew time, human crouch/jump greetings, dynamic K/D respect, and vehicle-steal friction. Wired into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue urgency, buddy/party site cohesion, vehicle boarding waits, and nemesis payback closure; recorded as block 11 and persisted across matches/titles with time decay when `RosterStore` is configured. |
 | Fidelity | Full and Reduced. No Coarse. |
 | Worlds | One link per world. Merging several partial links into one world is not built. |
 | Maps | Grid package with heights, one-way links and a triangle mesh for sight (section 9.1). One walkable layer. Built from a triangle soup by `BotBrain.MapTool`. |
 | Bodies | The sandbox, and MAG 2.12 inside its game server (section 14.4). Since 2026-12-04 the sandbox can play at a game's own pace with `--profile` (`SandboxProfile.cs`: look, move, respawn, regen, body types, guns with damage, falloff, pellets, bursts and aimed spread; each gun a loadout the brain picks). Gotham City Impostors' profile is written from its database (ADDING-A-GAME.md 4.1). |
-| Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6), each camp (14.7), each bot's style / temperament / quirks / party in its agent block, its mood changes (block 10) and its relationship edges (block 11), all drawn by the viewer. |
-| Vehicles | Guns and seats (2026-11-29): bots get on a free gun of their side, aim and fire it through its own curve, arc and heat, ride and get out. Driving since 2026-11-30. Since 2026-12-01 vehicles and structures are fought over (`World.Armour.cs`): launchers and anti-vehicle guns at the other side's vehicles (by item `targets`), launcher carriers go after a vehicle their side has seen, repair kits on their side's damaged vehicles, charges set on and pulled off structures, leaders' strikes on the other side's structure (6.3, 6.4). |
+| Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6), each camp (14.7), each bot's style / temperament / quirks / party in its agent block, its mood changes (block 10), its relationship edges (block 11) and since 2026-12-10 what it is thinking twice a second (block 15: why it chose its goal, its options' scores, its planned route; 14.5.1), all drawn by the viewer. |
+| Live inspector | Since 2026-12-10 (`LiveInspector.cs`, `BrainOptions.InspectPort`, `--inspect`): every match the brain plays can be watched in the viewer while it is played, with what each bot is thinking (block 15, live only). Section 14.5.1. |
+| Vehicles | Guns and seats (2026-11-29): bots get on a free gun of their side, aim and fire it through its own curve, arc and heat, ride and get out. Driving since 2026-11-30; since 2026-12-08 background driving jobs are cooperatively cancelled on `World.Close()` and collected non-blockingly on the tick thread. Since 2026-12-01 vehicles and structures are fought over (`World.Armour.cs`): launchers and anti-vehicle guns at the other side's vehicles (by item `targets`), launcher carriers go after a vehicle their side has seen, repair kits on their side's damaged vehicles, charges set on and pulled off structures, leaders' strikes on the other side's structure (6.3, 6.4). |
+| World hygiene | Expired non-player transient entities not seen for 5 s (`EntityEvictSeconds [guess]`) are periodically compacted out of the entity table (`World.cs`), and `Outnumbered()` (`World.Suppression.cs`) counts only live players seen on the current tick. |
 | Leadership | Since 2026-11-29 (brain `World.Leaders.cs`, sandbox `SandboxLeaders.cs` with `--leaders`, MAG body `MagGameComponent.Leaders.cs` and `BotGame.Leaders.cs`): the body appoints squad, platoon and commander leaders (unit events); bot leaders order their squads to objectives (or, with none, to places), platoon leaders order squads, a commander points platoons (inside the brain only); leaders reveal seen enemies and call strikes; followers take an order by Obedience (lone wolves and seekers never). Persona traits `Leadership`, `ReadsFight`, `Initiative`, `StrikeSense`. Recorded as block 13. |
-| Hidden identity, hints, other abilities, lobby choices | Not built. |
+| Habits (2026-12-10) | Finishing off a downed enemy in view by persona (`World.Finishing.cs`); parachutists taken as targets with a much wider aim error, the long shot taken by marksmen and campers; a medic deals with an enemy standing over the body before the revive and leaves a body deep among enemies; attackers push in behind a teammate's grenade into their objective, a few teammates flock to their side's objective under attack, a winning side's bold bots push up to the losing side's spawn edge (`World.Pushes.cs`); resupply (`World.Supply.cs`, goal `Resupply`); passive gear (`World.Gear.Passive.cs`); anti-vehicle mines laid where the side has seen enemy vehicles drive (`World.Gear.Throw.cs`). Built and unit-tested; MAG not played. |
+| Extended on-foot verbs in MAG (2026-12-10) | `aim`, `crouch`, `prone`, `jump`, `melee`, `swap_weapon` declared as foot_shooter bits 6–11 and carried out in `Battle/BotStance.cs`: stance speeds and turn rates, the jump, the stance's and aim's gun cone, crouched/prone body and eye heights for bullets and sight [guess at the heights], knife hits, a swap that keeps each gun's rounds. The other consoles see posture (NetCharacterState's top 2 bits: 1 crouched, 2 prone [log]) and Jumpfall; aiming down sights is not replicated by MAG; the knife's swing is not sent [unknown]. People's crouch and prone now reach the brain from the same bits (the earlier `Arg1 == 1` reading was wrong). MAG has no clan tag field, so `SeatTake.ClanTag` is not shown there. |
+| Game adapters in BotAgent's bridge (2026-12-10) | `IGameAdapter` (`BotAgent/bridge/IGameAdapter.cs`): `Match` seats, walks and observes bots for any game; the adapter declares actions and teams and writes the game's movement and action messages. `Adapters/GciAdapter.cs` holds all of Gotham City Impostors' part (player info, equip, shots, reloads, the player update, jumps and launch pads), unchanged in behaviour (offline runs before and after match). Chosen by `--adapter` or game.json bridge "adapter" (default: the game folder's name). |
+| BotAgent relay version 2 (2026-12-10) | The bridge packs a tick's seat messages into batches that fit the agent's buffer (relay type 11; 32 GCI bots in about 6 packets, not 32), and resends one-offs (loadout, weapon change, reload, seat close) until the agent acks them (type 12), once each and in order per seat, movement never waiting. Pooled send buffer (under 512 bytes allocated a tick in a test), `--track FILE` opt-in (no CSV by default), a health line every 30 s (bots, batching, resends, controls held neutral, world age). `BotAgent/docs/RELAY-PROTOCOL.md`. Not yet run on the console: the agent patch needs installing. |
+| Custom loadouts, shopping, unlocks, looks (2026-12-11) | Implemented (section 5.4): `BotBrain.Core/Loadouts/` (`LoadoutMind`, `PurchasePlanner`, `LoadoutPlanner`, `ProfileCosmeticPlanner`, `LoadoutValidator`, `LoadoutScorer`), `World.Loadouts.cs`, `Persona.Aesthetic`, tuning `loadouts`; `AttachClient.SendLoadoutState` / `LoadoutUpdateReceived`; sandbox `--loadout-demo pool34|class|pick10` and `SandboxLoadouts.StandInServer` (a stand-in game server owning records). MAG body: `BotLoadoutCatalog.cs`, `MagLoadoutValidator.cs`, `BotSoldierRules.cs`, `BotCharacterStore.cs`, `MagGameComponent.BotSoldiers.cs`. Tests only; not played. |
+| Suppressed shots (2026-12-11) | `shot` Value (6.7) honoured in `OnShot`; MAG sends it for bots and people with a suppressor fitted. |
+| Human individuality, 4 layers (2026-12-11) | Implemented, no wire change (section 14.10): tonight's `SessionCondition` per account carried across a server's matches (`SessionState.cs`, `World.Session.cs`; tired log-offs `"logged_off_tired"` with `brain_seat_leave`), a per-match `MatchAgenda`, the late-match scoreboard collapse and leader cadence (`World.Agendas.cs`), `AimHandStyle` in the motor and per-bot map familiarity, the friendly-corner startle, rubbernecking, fidgets, clan stacks of 3–6 and friend tag-alongs (`World.Tells.cs`); tuning `individuality`; blocks 15 and 16. Unit-tested and sandbox-run; not played. |
+| Hidden identity, hints, abilities other than leaders' strikes, lobby choices other than loadout and spawn point | Not built. |
 
 ### 14.4 First real level and first real body (2026-11-15)
 
@@ -954,8 +1067,8 @@ until it is: whether the real client accepts characters that have no
 client behind them, whether pitch is the right way up, and whether the
 held-weapon fields are enough for other players to see a bot firing.
 
-**What the MAG body does not do:** grenades, vehicles, reviving, crouching
-or going prone, colliding with other characters, capturing objectives
+**What the MAG body does not do:** grenades, vehicles, reviving (all three
+since done: see the table in 14.3), colliding with other characters, capturing objectives
 (Suppression has none). Bots hear a person's gun only when a shot of
 theirs hits something the server is told about. Bot weapons fire ten
 rounds a second from a 30-round magazine whatever the gun.
@@ -1008,6 +1121,92 @@ the chart's "measured over" setting smooths that.
 **First thing it showed.** In the sandbox, a bot acquiring a target goes
 from no turn to the body's top turn rate and stays pinned there until it
 arrives. Nothing has been changed in response yet.
+
+### 14.5.1 Watching a match live (2026-12-10)
+
+A recording answers "what happened" after the match. To ask "why are six
+bots standing beside that bunker" while it happens, the brain can serve
+the viewer itself and stream each match into it.
+
+**Turning it on.** `BrainOptions.InspectPort` (`--inspect [PORT]` on
+`BotBrain.Host` and `BotBrain.Sandbox`, default port 24801; for MAG's
+in-process brain the `Bots.InspectPort` setting). The brain logs the
+address; open it in a browser. It listens on loopback unless
+`InspectAddress` (`--inspect-bind any`) says otherwise: the stream shows
+every player's position, so only open it to a network you trust. It needs
+no file recording: with or without `RecordDirectory`, the same blocks go
+to both, so a recording replayed later shows the same thoughts.
+
+**What it serves** (`BotBrain.Core/LiveInspector.cs`, plain HTTP and one
+WebSocket, nothing to install):
+
+| Path | What |
+|---|---|
+| `/` | `viewer/index.html`, built into `BotBrain.Core.dll` (a viewer change needs a rebuild to show here) |
+| `/worlds` | JSON: `{inspector: 1, window_s, worlds: [{id, title, build, map, started_utc, viewers}]}` |
+| `/live?world=N` | WebSocket. The match in the `.bbrec` format, uncompressed: the recording's start (magic, version, header, map from above, floors), then whole blocks as the brain writes them. No `world` means the newest match. The socket closes with "match ended" when the body goes away. |
+
+A viewer that joins late first gets the recording's start, every block
+that describes the match (agents, objectives, players, contacts, hunts,
+camps, roles, moods, edges, gear, orders), every objective event, and the
+last `InspectWindowSeconds` (120) of frames, events and thoughts, so it can
+rewind that far. The brain's tick never waits on a viewer: blocks are
+copied into each viewer's queue, and a viewer more than 32 MB behind is
+dropped ("too far behind").
+
+**Block 15, thought** (written twice a second into the recording file and
+to live viewers; skipped only when there is neither): for each living bot, its goal; `why`, the
+rule that settled its last decision ("enemy in sight", "pinned, staying in
+cover", "weighed its options"...) and `decided_s` ago; `scores`, each
+option's score when it weighed them; `tracks`, what it believes about each
+player it tracks (state, awareness while noticing, seconds since seen);
+`path`, the rest of its planned route as points, with `via` path, flow or
+none (a flow field has no points to draw); its stuck count, suppression
+(on the scale the block carries: `suppression_max`, pinned at
+`suppression_pinned`),
+mood, role and objective, hunt, which part of the brain is steering its
+eyes and its feet (`gaze`, `move`), ammo and seat. Since 2026-12-11 (the
+individuality work order, 14.10): `session`, how it feels tonight
+(`SessionCondition`: `Steady`, `LockedIn`, `Tired`, `AlreadyTilted`,
+`Distracted`, `Chilling`); `agenda`, what it wants this match
+(`MatchAgenda`: `PlayToWin`, `ChallengeGrinder`, `LostNewbie`,
+`GrudgeHunter`, `BacklineDuelist`, `VehicleDevotee`, `StatProtector`,
+`JustVibing`); `hand` (`AimHandStyle`); and, only while one runs,
+`session_note` ("distracted pause", "checking the scoreboard": standing
+still on purpose, not stuck) and `agenda_note` ("grudge: hunting its
+killer", "late-match collapse: desperate push" / "pulling back to save its
+ratio" / "reckless chaos"). All absent when the layers are off
+(`individuality.enabled` false in the tuning). The viewer's Thinking panel
+shows Tonight, Agenda and Hands next to Mood, the notes in amber, and the
+map rings a bot in a distracted pause with an amber dashed circle and "…".
+
+**Block 16, individual** (since 2026-12-11; readers that do not know it
+skip it): JSON `tick, slot, what, value, note` for each individuality
+event — `seated` (value the session; note the night's length, the agenda,
+the hands, the map familiarity), `pause` / `pause_end`, `startle` (value the
+teammate's entity), `panic`, `grudge` / `grudge_end`, `collapse` (value the
+response), `left` (value the reason: `logged_off_tired`, `rage_quit`). The
+agent block (1) also carries `session`, `session_matches`, `agenda`,
+`grind`, `hand`, `familiarity`, `cadence` and `clan_stack` as seated.
+
+**What the viewer does with it.** Served by an inspector (or opened with
+`?inspect=host:port`) it shows a match picker and connects to the newest
+match. It keeps the window itself and re-reads it a few times a second
+with the same reader it uses for files, so every overlay, chart and table
+works live; the table's numbers cover the window. It plays a second behind
+the newest frame; pausing or scrubbing leaves the live edge, `● Live` (or
+`l`) goes back. A selected bot gets a "Thinking (live)" panel and its
+planned route on the map; a recording file opened later shows the same
+"Thinking" panel and route. When a match ends the viewer waits for the next
+one and opens it.
+
+**Cost.** Without a viewer: the recording work (as with a file; 32 players
+measured about 0.05 ms a tick) and up to the window's frames in memory, about
+13 MB for 32 players at 30 frames a second. With a viewer or a file: the thought
+block twice a second (in a file about 15% more: a 3-minute sandbox match
+of 32 players went from 5.2 to 6.0 MB). In the browser, re-reading a full two-minute window of 32
+players took about 125 ms, so the view refreshes about once a second at
+worst.
 
 ### 14.6 Roaming toward the fight, and hunting (2026-11-16)
 
@@ -1374,3 +1573,68 @@ client also sends NetMessageHit for bullets that strike walls or ground.
 The message carries the shooter's position and the impact point, and
 the server already reads a non-character target, but every sample so
 far is a hit on a character.
+
+### 14.10 Human individuality: four layers (2026-12-11)
+
+Work order `iteration/work-orders/WO-2026-12-10-human-individuality-4layer.md`.
+No wire change (`Manifest.ProtocolVersion` stays 0); every number is a
+[guess] in the tuning's `individuality` section (`TuningProfile.cs`), and
+`individuality.enabled: false` turns every layer off. New draws use a keyed
+hash (`World.IndivFloat`), never `PersonaRng`/`SimRng`.
+
+1. **Who they are** (layer 1). `Persona.AimHandOf` draws an `AimHandStyle`
+   (shares 55/15/18/12%): `MeasuredTracker` is the motor as before;
+   `LeftStickAimer` lets the right stick go soft within 0.06 rad of the
+   target (gain 0.6) and strafes toward it, dragging the crosshair;
+   `HighSensOverflicker` latches an aim point 12% past a big flick (over
+   0.35 rad) and whips to it 25% faster, then comes back — capped at the
+   game's top turn rate; `PanicSprayer` holds the trigger 1–2 s when an enemy
+   it has just seen is under 8 m, with a 1.6× looser aim. Map familiarity
+   (0..1, from skill and the roster's career matches for the title, or a keyed
+   draw without a roster): under 0.3 keeps to the main ways (side ways ×0.5),
+   slows round blind corners, leans toward teammates ahead and takes a beat at
+   an objective; over 0.7 takes the side way more (×1.3) and camps more.
+2. **How they feel tonight** (layer 2). `SessionDirector` on `BrainServer`
+   keeps each account's night across matches (45 min idle timeout), drawn by
+   persona (casual and wildcard chill and get distracted more, low composure
+   arrives tilted, high skill locks in) and by how long the night has run.
+   After each match a night may drift; past four matches tiredness creeps in.
+   Tired: +80–160 ms to notice, a 1.2× looser aim, chases and hunts less, may
+   log off at a death. Locked in: notices 10% sooner, tighter aim, more
+   objective. Already tilted: tilts after one quick death, rage quits sooner.
+   Distracted: a 4–12 s still stand, eyes down, shortly after a spawn or at a
+   stop on a quiet way, never in a fight, under fire or lately hit; ended at
+   once by danger; never counted as stuck. Chilling: stops more, less
+   objective. Anyone may take a 2–3 s scoreboard look at a quiet stop.
+3. **What they want this match** (layer 3). One `MatchAgenda` per bot from
+   persona, session and what its team already has: weights on the options
+   Decide weighs (grudge hunters hunt ×1.9 while a grudge runs, lost newbies
+   hunt and camp less, backline duelists camp ×1.8 and close in less, stat
+   protectors break off a fight when hurt under 40%, vibing players ignore
+   orders more). A grudge hunter killed by someone it did not see goes back
+   for them for 3–5 lives. The scoreboard collapse: after 8 minutes, a side
+   trailing by 35% (whole-match kills, the body's team scores, or objective
+   ownership, whichever is worst) splits — play-to-win veterans and the
+   locked-in push desperately, ratio protectors pull back, the wild and the
+   chilling go to chaos, and a tilted player may quit. Leaders have a
+   cadence (hyperactive ×0.6 between orders, distracted ×1.8).
+4. **Split-second tells** (layer 4). A teammate who was out of sight or out
+   of view half a second ago and now comes within 6 m, closing fast, in
+   view: a 150–240 ms aim snap to them, by composure and tonight. Never a
+   shot: no manifest field says a game blocks friendly fire, so warning
+   shots are not built. A look at an ally's death or a blast within 40 m;
+   an aim-button tap on a quiet leg (with the `aim` action); shakier throws
+   for the low-composure or tired; 3–6 player clan stacks (a tagged party,
+   35%, one a team) rescue each other harder; a bot whose human teammate is
+   a good friend from past matches may tag along with them.
+
+Sandbox (`--agents 31 --humans 1 --seconds 180`, sver), layers off → on
+(off reproduces the old baseline exactly): seed 1 kills 83 → 80, hit rate
+34.0% → 34.5%, standing still 14% → 17%, stuck recoveries 41 → 28, path
+failures 38 → 34, brain time per tick unchanged. Over seeds 1–3: kills
+230 → 220, enemies noticed −16% (tired and distracted players notice later),
+stuck recoveries 100 → 97, path failures 88 → 112 (seed 2 alone 27 → 55: to
+watch). Party mates share a night and lean to one agenda (65% [guess]), so a
+party stays a party. Tests:
+`Phase5IndividualityTests.cs`, and the live inspector test checks block 15's
+`session` and `agenda` live and in the file.

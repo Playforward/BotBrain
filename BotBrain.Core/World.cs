@@ -34,7 +34,69 @@ public sealed class BrainOptions
 
     /// <summary>Record one tick in this many. 0 chooses: every tick up to 64 players, every third above.</summary>
     public int RecordEveryTicks { get; set; }
+
+    /// <summary>
+    /// Port for the live inspector (<see cref="LiveInspector"/>): watch each match in
+    /// <c>viewer/index.html</c> while it is played. Null for none, 0 for any free port.
+    /// Only a <see cref="BrainServer"/> reads it.
+    /// </summary>
+    public int? InspectPort { get; set; }
+
+    /// <summary>Address the live inspector listens on. Loopback by default: it shows every player's position.</summary>
+    public System.Net.IPAddress InspectAddress { get; set; } = System.Net.IPAddress.Loopback;
+
+    /// <summary>Seconds of frames the live inspector keeps for a viewer that joins late (and can rewind through).</summary>
+    public double InspectWindowSeconds { get; set; } = 120;
+
+    /// <summary>The world's live stream, set by the server for each world it opens.</summary>
+    internal LiveFeed? Live { get; set; }
+
+    /// <summary>Optional path to a JSON <see cref="TuningProfile"/> file (M6).</summary>
+    public string? TuningPath { get; set; }
+
+    /// <summary>Optional in-memory <see cref="TuningProfile"/> (takes precedence over <see cref="TuningPath"/>).</summary>
+    public TuningProfile? Tuning { get; set; }
+
+    /// <summary>Optional shared cross-title SQLite roster path (null/empty keeps matches stateless).</summary>
+    public string? RosterPath { get; set; }
+
+    /// <summary>Target bot pool size when initializing a new SQLite <see cref="RosterStore"/>.</summary>
+    public int RosterSize { get; set; } = 600;
+
+    /// <summary>Seed for initializing a new SQLite <see cref="RosterStore"/>.</summary>
+    public ulong RosterSeed { get; set; } = 2010;
+
+    /// <summary>If true, resets all bot and human progression back to Level 1 when opening the roster.</summary>
+    public bool ResetRosterProgression { get; set; }
+
+    /// <summary>Optional caller-owned shared <see cref="RosterStore"/> instance (takes precedence over <see cref="RosterPath"/>).</summary>
+    public RosterStore? SharedRoster { get; set; }
+
+    /// <summary>Enable clique-aware seating and lobby continuity when a roster store is configured.</summary>
+    public bool UsePopulationDirector { get; set; } = true;
+
+    /// <summary>Release offered seats in natural 2–4 player bursts over time (or when body advertises "staggered_joins").</summary>
+    public bool StaggeredJoins { get; set; }
+
+    /// <summary>Allow rare rage-quit <see cref="SeatLeave"/> emissions when the body advertises "brain_seat_leave".</summary>
+    public bool EnableRageQuits { get; set; } = true;
+
+    /// <summary>The brain server's nights (SessionState.cs), so a player's tiredness carries across matches; null in a bare world.</summary>
+    internal SessionDirector? Sessions { get; set; }
+
+    internal BrainOptions CloneForServerWorld(RosterStore? sharedRoster, SessionDirector? sessions = null)
+    {
+        BrainOptions copy = (BrainOptions)MemberwiseClone();
+        copy.SharedRoster = sharedRoster;
+        copy.Sessions = sessions;
+        copy.Live = null;
+        copy.ResetRosterProgression = false;
+        return copy;
+    }
 }
+
+/// <summary>Player metadata reported by the body (M5): display name and stable account id for non-bot players.</summary>
+public readonly record struct PlayerIdentity(uint Entity, string Name, string AccountId, int? Team);
 
 /// <summary>
 /// One live match. Everything the brain knows and decides about it happens
@@ -48,32 +110,60 @@ public sealed partial class World
 
     private readonly GridMap _map;
     private readonly BrainOptions _options;
+    internal readonly TuningProfile _tuning;
+    public string TuningHash { get; }
+    private readonly int _squadSize;
+    private readonly float _minimapRange;
+    private readonly float _footstepRange;
     /// <summary>True when the world runs without K3's decision skill (<see cref="BrainOptions.DecisionSkill"/> off).</summary>
     private bool _k3Off => !_options.DecisionSkill;
     private readonly int _tickHz;
 
-    // Entities, as last reported.
-    private EntityRecord[] _entities = new EntityRecord[512];
-    private uint[] _entitySeenTick = new uint[512];
-    private int[] _agentOfEntity = new int[512];
-    /// <summary>When each entity last fired, as far as the brain heard.</summary>
-    private double[] _shotAt = new double[512];
-    private int _entityCount;
-    private readonly Dictionary<uint, int> _entityIndex = [];
+    internal bool LeadershipActive => _abilities.Length > 0 || _chainKnown;
+    internal bool FrontLineActive => _repairs.Length > 0;
+    internal bool VehiclesActive => _vehicleClasses.Count > 0;
 
-    // Uniform grid over living players, rebuilt every tick.
-    private readonly int _bucketsX, _bucketsY;
-    private readonly int[] _bucketStart;
-    private int[] _bucketItems = new int[512];
-    private int[] _near = new int[512];
+    /// <summary>[guess] Non-player transient entities not seen for this many seconds are evicted from the entity table.</summary>
+    internal const float EntityEvictSeconds = 5f;
+    /// <summary>[guess] How often expired transient entities are compacted out of the entity table, seconds.</summary>
+    private const double EntityEvictInterval = 1.0;
+
+    private readonly EntityStore _entityStore;
+    private readonly PerceptionSystem _perception = new();
+    private readonly SocialSystem _social = new();
+    private readonly GoalExecutor _goalExecutor = new();
+    private readonly HumanMotor _motor = new();
+    private readonly MatchRecorder _recorder = new();
+
+    private EntityRecord[] _entities => _entityStore.Entities;
+    private uint[] _entitySeenTick => _entityStore.SeenTick;
+    private double[] _entitySeenAt => _entityStore.SeenAt;
+    private int[] _agentOfEntity => _entityStore.AgentOfEntity;
+    /// <summary>When each entity last fired, as far as the brain heard.</summary>
+    private double[] _shotAt => _entityStore.ShotAt;
+    private int _entityCount => _entityStore.Count;
+    private Dictionary<uint, int> _entityIndex => _entityStore.Index;
+    private int[] _near => _entityStore.Near;
 
     private readonly List<Agent> _agents = [];
     private Agent?[] _agentBySlot = new Agent?[1024];
-    private ObserverRecord[] _observers = new ObserverRecord[8];
-    private int _observerCount;
+    private readonly Dictionary<uint, PlayerIdentity> _players = [];
+    private readonly string _title;
+    private readonly RosterStore? _roster;
+    private readonly bool _ownsRoster;
+    private readonly bool _canBrainSeatLeave;
+    private readonly bool _canStaggerJoins;
+    private readonly HashSet<string> _activeAccounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, int> _cliquePartyByTeam = [];
+    private readonly Queue<(int Slot, string Reason)> _pendingBrainLeaves = new();
+    private readonly Dictionary<byte, double> _lastTeamRageQuitAt = [];
+    private ObserverRecord[] _observers => _entityStore.Observers;
+    private int _observerCount => _entityStore.ObserverCount;
     private readonly bool[] _hostile = new bool[256 * 256];
 
     private readonly uint _bitFire, _bitSprint, _bitReload, _bitInteract, _bitUseItem, _bitGiveUp;
+    private readonly uint _bitAim, _bitCrouch, _bitProne, _bitJump, _bitMelee, _bitSwapWeapon;
+    private readonly HashSet<string> _usedNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly float _maxTurn, _maxPitch, _deadzone, _inverseExponent, _sprintHeard;
 
     private double _now;
@@ -81,35 +171,105 @@ public sealed partial class World
     private uint _tick;
     private bool _started;
     private int _pathBudget;
+    private readonly CancellationTokenSource _cts = new();
+    private bool _closed;
 
     public int Id { get; }
     public BrainStats Stats { get; } = new();
     public int AgentCount => _agents.Count;
+    internal int EntityCount => _entityCount;
     internal IReadOnlyList<Agent> Agents => _agents;
+    internal double Now => _now;
+    internal TuningProfile Tuning => _tuning;
+    internal bool HasJumpBit => _bitJump != 0;
+    internal bool HasCrouchBit => _bitCrouch != 0;
+    internal bool HasProneBit => _bitProne != 0;
+    internal bool HasSwapWeaponBit => _bitSwapWeapon != 0;
+    internal float MaxTurnRate => _maxTurn;
+    internal EntityStore Entities => _entityStore;
+    internal HumanMotor Motor => _motor;
+    internal SocialSystem Social => _social;
+    internal RosterStore? Roster => _roster;
+    internal IReadOnlySet<string> ActiveAccounts => _activeAccounts;
+    internal bool CanBrainSeatLeave => _canBrainSeatLeave;
+    internal bool CanStaggerJoins => _canStaggerJoins;
+    public IReadOnlyDictionary<uint, PlayerIdentity> Players => _players;
+    public bool TryGetPlayer(uint entityId, out PlayerIdentity player) => _players.TryGetValue(entityId, out player);
+
+    public void SetPlayers(PlayersMessage message)
+    {
+        foreach (PlayerInfo p in message.Players)
+        {
+            if (p.Entity == 0)
+                continue;
+            string name = (p.Name ?? "").Trim();
+            string accountId = (p.AccountId ?? "").Trim();
+            PlayerIdentity identity = new(p.Entity, name, accountId, p.Team);
+            if (_players.TryGetValue(p.Entity, out PlayerIdentity existing) && existing == identity)
+                continue;
+            _players[p.Entity] = identity;
+            RecordPlayer(identity);
+            if (_roster is not null && !string.IsNullOrEmpty(identity.AccountId))
+                SeedPersistedRelationsForTarget(p.Entity, identity.AccountId);
+        }
+    }
 
     public World(int id, Manifest manifest, GridMap map, BrainOptions options)
     {
-        if (!manifest.ControlModes.TryGetValue("foot_shooter", out ControlModeSpec? mode))
-            throw new ArgumentException("this build of the brain only drives the foot_shooter control mode");
+        if (!manifest.ControlModes.Keys.Any(BrainServer.IsSupportedControlMode))
+            throw new ArgumentException("this build of the brain does not support any control mode in the manifest");
+        manifest.ControlModes.TryGetValue("foot_shooter", out ControlModeSpec? mode);
         Id = id;
+        _title = string.IsNullOrWhiteSpace(manifest.Title) ? "unknown" : manifest.Title;
+        _manifestItems = manifest.Items;
+        _loadoutRules = manifest.LoadoutRules;
         _map = map;
         _options = options;
+        _canBrainSeatLeave = manifest.Capabilities.Contains("brain_seat_leave");
+        _canStaggerJoins = options.StaggeredJoins || manifest.Capabilities.Contains("staggered_joins");
+        if (options.SharedRoster is not null)
+        {
+            _roster = options.SharedRoster;
+            _ownsRoster = false;
+        }
+        else if (!string.IsNullOrWhiteSpace(options.RosterPath))
+        {
+            _roster = new RosterStore(options.RosterPath, options.RosterSize, options.RosterSeed);
+            _ownsRoster = true;
+        }
+        if (options.ResetRosterProgression)
+            _roster?.ResetProgression();
+        _tuning = options.Tuning ?? TuningProfile.Load(options.TuningPath, manifest.Title);
+        TuningHash = _tuning.ComputeHash();
+        _motor.Hands = _tuning.Individuality.Enabled ? _tuning.Individuality.Hands : null;
+        _squadSize = manifest.Teams.SquadSize is > 0 ? manifest.Teams.SquadSize.Value : Math.Max(1, _tuning.Objectives.SquadSize);
+        _minimapRange = manifest.MinimapRangeM is > 0 ? manifest.MinimapRangeM.Value : _tuning.Perception.MinimapRange;
+        _footstepRange = manifest.FootstepRangeM is > 0 ? manifest.FootstepRangeM.Value : _tuning.Perception.FootstepRange;
         _tickHz = Math.Max(1, manifest.TickHz);
-        _bitFire = BitOf(mode, "fire");
-        _bitSprint = BitOf(mode, "sprint");
-        _bitReload = BitOf(mode, "reload");
-        _bitInteract = BitOf(mode, "interact");
-        _bitUseItem = BitOf(mode, "use_item");
-        _bitGiveUp = BitOf(mode, "give_up");
+        _bitFire = mode is not null ? BitOf(mode, "fire") : 0;
+        _bitSprint = mode is not null ? BitOf(mode, "sprint") : 0;
+        _bitReload = mode is not null ? BitOf(mode, "reload") : 0;
+        _bitInteract = mode is not null ? BitOf(mode, "interact") : 0;
+        _bitUseItem = mode is not null ? BitOf(mode, "use_item") : 0;
+        _bitGiveUp = mode is not null ? BitOf(mode, "give_up") : 0;
+        _bitAim = mode is not null ? BitOf(mode, "aim") : 0;
+        _bitCrouch = mode is not null ? BitOf(mode, "crouch") : 0;
+        _bitProne = mode is not null ? BitOf(mode, "prone") : 0;
+        _bitJump = mode is not null ? BitOf(mode, "jump") : 0;
+        _bitMelee = mode is not null ? BitOf(mode, "melee") : 0;
+        _bitSwapWeapon = mode is not null ? BitOf(mode, "swap_weapon") : 0;
         foreach (int team in manifest.Teams.Ids)
             _teamIds.Add((byte)team);
-        _maxTurn = mode.Look.MaxTurnDegS * MathF.PI / 180f;
+        ControlModeSpec? lookMode = mode ?? (manifest.ControlModes.TryGetValue("turret", out ControlModeSpec? turretMode) ? turretMode : null);
+        LookSpec look = lookMode?.Look ?? new LookSpec();
+        MoveSpec move = mode?.Move ?? new MoveSpec();
+        _maxTurn = look.MaxTurnDegS * MathF.PI / 180f;
         // Faster than halfway between the game's walk and sprint is a sprint,
         // heard as footsteps: for bodies that flag only some sprinters.
-        _sprintHeard = (mode.Move.WalkMS + mode.Move.SprintMS) / 2f;
-        _maxPitch = mode.Look.MaxPitchDegS * MathF.PI / 180f;
-        _deadzone = mode.Look.Deadzone;
-        _inverseExponent = 1f / MathF.Max(0.1f, mode.Look.CurveExponent);
+        _sprintHeard = (move.WalkMS + move.SprintMS) / 2f;
+        _maxPitch = look.MaxPitchDegS * MathF.PI / 180f;
+        _deadzone = look.Deadzone;
+        _inverseExponent = 1f / MathF.Max(0.1f, look.CurveExponent);
         foreach (int[] pair in manifest.Teams.Hostile)
         {
             if (pair.Length != 2)
@@ -117,9 +277,7 @@ public sealed partial class World
             _hostile[(byte)pair[0] * 256 + (byte)pair[1]] = true;
             _hostile[(byte)pair[1] * 256 + (byte)pair[0]] = true;
         }
-        _bucketsX = Math.Max(1, (int)MathF.Ceiling(map.WorldWidth / BucketSize));
-        _bucketsY = Math.Max(1, (int)MathF.Ceiling(map.WorldHeight / BucketSize));
-        _bucketStart = new int[_bucketsX * _bucketsY + 1];
+        _entityStore = new EntityStore(map.Origin.X, map.Origin.Y, map.WorldWidth, map.WorldHeight);
         // Parties (World.Parties.cs): their own seeded stream, in
         // the _roleRng pattern (World.Objectives.cs) — a seed seats the
         // same parties however the match plays out.
@@ -142,35 +300,60 @@ public sealed partial class World
     private static Vector2 Flat(Vector3 p) => new(p.X, p.Y);
 
     /// <summary>Seats a new persona in a slot and returns it.</summary>
-    public Persona AddAgent(int slot, int team)
+    public Persona AddAgent(int slot, int team) => AddAgent(slot, team, null);
+
+    public Persona AddAgent(int slot, int team, RosterEntry? regular)
     {
-        Persona persona = Persona.Generate(_options.Seed * 1000003UL + (ulong)slot * 7919UL + 17);
+        if (regular is null && _roster is not null)
+        {
+            List<RosterEntry> picked = _roster.SelectRegulars(1, _activeAccounts, _options.Seed ^ ((ulong)slot * 7919UL + 17));
+            if (picked.Count > 0)
+                regular = picked[0];
+        }
+
+        Persona persona;
+        if (regular is not null)
+        {
+            persona = Persona.Generate(regular.Seed, _tuning.Archetypes)
+                .WithName(_usedNames.Contains(regular.Name) ? Persona.GenerateUniqueName(regular.Seed, _usedNames) : regular.Name)
+                .WithSkillOffset(regular.SkillOffset);
+            _activeAccounts.Add(regular.AccountId);
+        }
+        else
+        {
+            persona = Persona.Generate(_options.Seed * 1000003UL + (ulong)slot * 7919UL + 17, _tuning.Archetypes);
+            if (_usedNames.Contains(persona.Name))
+                persona = persona.WithName(Persona.GenerateUniqueName(persona.Seed, _usedNames));
+        }
+        _usedNames.Add(persona.Name);
         if (!_options.DecisionSkill)
             persona = persona.WithoutDecisionSkill();
-        Agent agent = new(slot, (byte)team, persona);
-        // Stable per-bot constant (2026-11-18), in the
-        // Persona.Constant pattern so the draw does not reshuffle the
-        // persona's own stream: how readily it gives ground under fire
-        // (suppression, World.Suppression.cs). Mean about 0.5, and strongly
-        // tied to temperament — nervous and timid bots low (they duck early
-        // and often), bold composed ones high (they stand and fight from
-        // the open).
-        agent.CoverDrive = Math.Clamp(0.25f + 0.5f * Persona.Constant(persona.Seed, 10, 0f, 1f)
+        Agent agent = new(slot, (byte)team, persona)
+        {
+            AccountId = regular?.AccountId ?? BotIds.BotAccountId(persona.Seed),
+            CliqueId = regular?.CliqueId,
+        };
+        agent.CoverDrive = Math.Clamp(_tuning.Archetypes.CoverDriveBase + 0.5f * PersonaHash.Float(persona.Seed, "cover_drive", 0f, 1f)
             + 0.9f * (0.5f - persona.Nerve) - 0.3f * persona.Boldness, 0.05f, 0.95f);
-        // Cast lean: a Holder ducks
-        // early and often, a Rusher barely at all [guess].
-        if (persona.Cast == CastKind.Holder)
-            agent.CoverDrive = MathF.Max(agent.CoverDrive, 0.78f);
-        else if (persona.Cast == CastKind.Rusher)
-            agent.CoverDrive = MathF.Min(agent.CoverDrive, 0.2f);
-        // Parties and lone wolves (World.Parties.cs): drawn before
-        // the squad is assigned, so party members can share one.
-        DrawParty(agent);
+        if (persona.Cast == CastKind.Holder || persona.Archetype == PlayArchetype.Camper)
+            agent.CoverDrive = MathF.Max(agent.CoverDrive, persona.Cast == CastKind.Holder ? 0.78f : 0.72f);
+        else if (persona.Cast == CastKind.Rusher || persona.Archetype == PlayArchetype.Rusher)
+            agent.CoverDrive = MathF.Min(agent.CoverDrive, persona.Archetype == PlayArchetype.Rusher ? 0.15f : 0.2f);
+        else if (persona.Archetype == PlayArchetype.Duelist)
+            agent.CoverDrive = Math.Clamp(agent.CoverDrive, 0.35f, 0.65f);
+        // Parties and lone wolves (World.Parties.cs): persistent cliques map directly to confirmed parties.
+        if (regular is { CliqueId: int cid })
+            AssignCliqueParty(agent, cid, regular.ClanTag);
+        else if (regular is not null)
+            agent.LoneWolf = agent.P.Obedience < _tuning.Social.LoneWolfObedience;
+        else
+            DrawParty(agent);
         if (slot >= _agentBySlot.Length)
             Array.Resize(ref _agentBySlot, Math.Max(slot + 1, _agentBySlot.Length * 2));
         _agentBySlot[slot] = agent;
         _agents.Add(agent);
         AssignSquad(agent);
+        SeatIndividuality(agent); // the individuality layers (World.Session.cs): tonight, this match's agenda, hands, the map
         RecordAgent(agent);
         return persona;
     }
@@ -191,7 +374,7 @@ public sealed partial class World
     {
         Stats.Faults++;
         LastFault = $"{phase} slot {a.Slot} goal {a.Goal} camp {a.CampSpot} hunt {a.Hunt}: {e}";
-        a.Goal = Goal.None;
+        SetGoal(a, Goal.None);
         a.Hunt = HuntReason.None;
         a.HasSteer = false;
         a.Path.Clear();
@@ -204,6 +387,10 @@ public sealed partial class World
         if (agent is null)
             return;
         EndCamp(agent);
+        ArchiveLeavingAgent(agent);
+        if (!string.IsNullOrEmpty(agent.AccountId))
+            _activeAccounts.Remove(agent.AccountId);
+        _usedNames.Remove(agent.P.Name);
         _agentBySlot[slot] = null;
         _agents.Remove(agent);
         foreach (Squad squad in _squads)
@@ -221,11 +408,16 @@ public sealed partial class World
                 {
                     party.Closed = true;
                     foreach (Agent m in party.Members)
+                    {
                         m.Party = -1;
+                        m.ClanTag = null;
+                        m.ClanStack = false;
+                    }
                 }
             }
             agent.Party = -1;
         }
+        agent.ClanTag = null;
         // Agents are found from entities by their place in the list, which has just shifted.
         Array.Fill(_agentOfEntity, -1, 0, _entityCount);
         for (int i = 0; i < _agents.Count; i++)
@@ -234,6 +426,46 @@ public sealed partial class World
                 _agentOfEntity[_agents[i].EntityIndex] = i;
         }
         Stats.AgentsLeft++;
+    }
+
+    internal void RequestBrainLeave(int slot, string reason) => _pendingBrainLeaves.Enqueue((slot, reason));
+
+    internal bool TryDequeueBrainLeave(out int slot, out string reason)
+    {
+        while (_pendingBrainLeaves.TryDequeue(out (int Slot, string Reason) item))
+        {
+            if (item.Slot >= 0 && item.Slot < _agentBySlot.Length && _agentBySlot[item.Slot] is not null)
+            {
+                slot = item.Slot;
+                reason = item.Reason;
+                return true;
+            }
+        }
+        slot = -1;
+        reason = "";
+        return false;
+    }
+
+    /// <summary>
+    /// Picks which bot on <paramref name="team"/> should yield when a human takes a seat:
+    /// dead solo → living solo → dead party mate → living party mate, avoiding breaking parties.
+    /// </summary>
+    public int PickYieldSlot(int team)
+    {
+        Agent? best = null;
+        int bestRank = int.MaxValue;
+        foreach (Agent a in _agents)
+        {
+            if (a.Team != team)
+                continue;
+            int rank = ((a.Party >= 0 ? 2 : 0) + (a.Alive ? 1 : 0));
+            if (rank < bestRank || (rank == bestRank && a.Slot > best!.Slot))
+            {
+                bestRank = rank;
+                best = a;
+            }
+        }
+        return best?.Slot ?? -1;
     }
 
     /// <summary>Runs one tick: takes in ground truth, updates every agent, and fills the controls to send back.</summary>
@@ -257,28 +489,21 @@ public sealed partial class World
         Ingest(frame);
         if (_tick % (uint)_tickHz == 0)
         {
-            UpdateLeaders();
+            if (LeadershipActive)
+                UpdateLeaders();
             UpdateSquads();
             UpdateContacts();
+            SweepSensors(); // passive gear (World.Gear.Passive.cs)
+            UpdateScoreboard(); // the late-match collapse (World.Agendas.cs)
         }
         if (_tick % 15 == 0)
+        {
             UpdateFidelity();
+            SnapshotPositions(); // where everyone stood, for the startle (World.Tells.cs)
+        }
         long t1 = Stopwatch.GetTimestamp();
 
-        // Who perceives this tick, then their sight rays on every core (each into its own slot,
-        // World.Perception.cs Look), then the rest one agent at a time in slot order as before.
-        _perceivers.Clear();
-        foreach (Agent a in _agents)
-            if (a.Alive && (_tick + (uint)a.Slot) % (a.Tier == Tier.Full ? 3u : 6u) == 0)
-                _perceivers.Add(a);
-        LookAll();
-        for (int k = 0; k < _perceivers.Count; k++)
-        {
-            Agent a = _perceivers[k];
-            Perceive(a, _sightings[k].AsSpan(0, _sightingCounts[k]));
-            UpdateBodySpace(a);
-            HearFootsteps(a, (a.Tier == Tier.Full ? 3u : 6u) * dt);
-        }
+        _perception.RunTick(this, _tick, dt, _agents);
         long t2 = Stopwatch.GetTimestamp();
 
         foreach (Agent a in _agents)
@@ -334,7 +559,7 @@ public sealed partial class World
                 Stats.GoalStill[(int)a.Goal]++;
             try
             {
-                RunSkill(a, step);
+                _goalExecutor.Execute(this, a, ref body, step);
                 RunMotor(a, step, act);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
@@ -342,9 +567,11 @@ public sealed partial class World
                 Fault(a, "skill", e);
             }
         }
-        EmitLeadCommands(act);
+        if (LeadershipActive)
+            EmitLeadCommands(act);
         long t4 = Stopwatch.GetTimestamp();
         RecordFrame(frame);
+        RecordThoughts();
         Stats.RecordMs += Stopwatch.GetElapsedTime(t4).TotalMilliseconds;
 
         Stats.Rays += _map.RaysCast + (_map.Mesh?.RaysCast ?? 0) - raysBefore;
@@ -357,30 +584,11 @@ public sealed partial class World
 
     private void Ingest(ObserveFrame frame)
     {
-        for (int i = 0; i < frame.EntityCount; i++)
-        {
-            ref EntityRecord record = ref frame.Entities[i];
-            if (!_entityIndex.TryGetValue(record.Id, out int index))
-            {
-                index = _entityCount++;
-                if (index == _entities.Length)
-                {
-                    Array.Resize(ref _entities, index * 2);
-                    Array.Resize(ref _entitySeenTick, index * 2);
-                    Array.Resize(ref _agentOfEntity, index * 2);
-                    Array.Resize(ref _shotAt, index * 2);
-                    Array.Resize(ref _bucketItems, index * 2);
-                    Array.Resize(ref _near, index * 2);
-                }
-                _entityIndex[record.Id] = index;
-                _agentOfEntity[index] = -1;
-                _shotAt[index] = double.NegativeInfinity;
-            }
-            _entities[index] = record;
-            _entitySeenTick[index] = frame.Tick;
-        }
+        _entityStore.IngestEntities(frame, _now);
+        _entityStore.EvictIfDue(this, _tick, _now, _tuning.Social.EntityEvictInterval, _tuning.Social.EntityEvictSeconds);
         IngestVehicles();
-        SpotVehicles(); // which enemy vehicles each side has in view (World.Armour.cs)
+        if (VehiclesActive)
+            SpotVehicles(); // which enemy vehicles each side has in view (World.Armour.cs)
 
         for (int i = 0; i < frame.AgentCount; i++)
         {
@@ -400,7 +608,10 @@ public sealed partial class World
             agent.Reserve = record.AmmoReserve;
             bool alive = (_entities[index].Flags & EntityFlags.Alive) != 0;
             if (!alive && agent.Alive)
+            {
+                NoteSpawnDeath(agent); // a quick death counts against the spawn (World.SpawnChoice.cs)
                 OnAgentDied(agent);
+            }
             if (alive && !agent.Alive)
             {
                 agent.ResetForSpawn();
@@ -413,6 +624,7 @@ public sealed partial class World
                 {
                     OnAgentSpawned(agent);
                     GearSpawned(agent);
+                    NoteSpawn(agent);
                 }
             }
             // In the turret mode the cooldown bytes are the gun's heat (World.Guns.cs), not the gear's.
@@ -420,72 +632,50 @@ public sealed partial class World
                 ReadCooldowns(gear, record.Cooldowns, _now);
             UpdateSeat(agent, ref record, alive);
             agent.Alive = alive;
+            if (alive)
+                NoteFullReserve(agent); // what a full reserve is, for resupply (World.Supply.cs)
         }
 
-        if (_observers.Length < frame.ObserverCount)
-            _observers = new ObserverRecord[frame.ObserverCount];
-        Array.Copy(frame.Observers, _observers, frame.ObserverCount);
-        _observerCount = frame.ObserverCount;
-
-        // Counting sort of living players into buckets.
-        Array.Clear(_bucketStart);
-        for (int i = 0; i < _entityCount; i++)
-        {
-            if (IsLivePlayer(i))
-                _bucketStart[BucketOf(_entities[i].X, _entities[i].Y) + 1]++;
-        }
-        for (int b = 1; b < _bucketStart.Length; b++)
-            _bucketStart[b] += _bucketStart[b - 1];
-        Span<int> cursor = _bucketStart.Length <= 1024 ? stackalloc int[_bucketStart.Length] : new int[_bucketStart.Length];
-        _bucketStart.CopyTo(cursor);
-        for (int i = 0; i < _entityCount; i++)
-        {
-            if (IsLivePlayer(i))
-                _bucketItems[cursor[BucketOf(_entities[i].X, _entities[i].Y)]++] = i;
-        }
+        _entityStore.SetObservers(frame);
+        _entityStore.RebuildSpatialHash(this);
     }
 
-    private bool IsLivePlayer(int index) =>
+    internal bool IsLivePlayer(int index) =>
         _entitySeenTick[index] == _tick
         && _entities[index].Kind == EntityKind.Player
         && (_entities[index].Flags & EntityFlags.Alive) != 0
         && ((_entities[index].Flags & EntityFlags.InSeat) == 0 || !Riding(index));
 
-    private int BucketOf(float x, float y)
+    internal bool IsVehicleEntity(uint id) => _vehicleOf.ContainsKey(id);
+
+    internal void OnEntityCompacted(uint movedId, int movedAgent, int oldIndex, int newIndex)
     {
-        int bx = Math.Clamp((int)((x - _map.Origin.X) / BucketSize), 0, _bucketsX - 1);
-        int by = Math.Clamp((int)((y - _map.Origin.Y) / BucketSize), 0, _bucketsY - 1);
-        return by * _bucketsX + bx;
+        if (movedAgent >= 0)
+            _agents[movedAgent].EntityIndex = newIndex;
+        if (_vehicleOf.TryGetValue(movedId, out int vk) && _vehicleList[vk].EntityIndex == oldIndex)
+            _vehicleList[vk].EntityIndex = newIndex;
     }
 
-    /// <summary>Indices of living players within a radius, written to <see cref="_near"/>.</summary>
-    private int QueryNear(Vector2 position, float radius) => QueryNear(position, radius, _near);
-
-    /// <summary>The same into a caller's buffer (one per thread in the parallel sight pass); reads only.</summary>
-    private int QueryNear(Vector2 position, float radius, int[] _near)
+    internal bool IsEntityTracked(uint entityId)
     {
-        int x0 = Math.Clamp((int)((position.X - radius - _map.Origin.X) / BucketSize), 0, _bucketsX - 1);
-        int x1 = Math.Clamp((int)((position.X + radius - _map.Origin.X) / BucketSize), 0, _bucketsX - 1);
-        int y0 = Math.Clamp((int)((position.Y - radius - _map.Origin.Y) / BucketSize), 0, _bucketsY - 1);
-        int y1 = Math.Clamp((int)((position.Y + radius - _map.Origin.Y) / BucketSize), 0, _bucketsY - 1);
-        float r2 = radius * radius;
-        int count = 0;
-        for (int by = y0; by <= y1; by++)
+        foreach (Agent a in _agents)
         {
-            for (int bx = x0; bx <= x1; bx++)
+            for (int t = 0; t < MaxTracks; t++)
             {
-                int bucket = by * _bucketsX + bx;
-                for (int k = _bucketStart[bucket]; k < _bucketStart[bucket + 1]; k++)
-                {
-                    int index = _bucketItems[k];
-                    float dx = _entities[index].X - position.X, dy = _entities[index].Y - position.Y;
-                    if (dx * dx + dy * dy <= r2)
-                        _near[count++] = index;
-                }
+                if (a.Tracks[t].State != TrackState.Free && a.Tracks[t].Entity == entityId)
+                    return true;
             }
         }
-        return count;
+        return false;
     }
+
+    private int BucketOf(float x, float y) => _entityStore.BucketOf(x, y);
+
+    /// <summary>Indices of living players within a radius, written to <see cref="_near"/>.</summary>
+    private int QueryNear(Vector2 position, float radius) => _entityStore.QueryNear(position, radius);
+
+    /// <summary>The same into a caller's buffer (one per thread in the parallel sight pass); reads only.</summary>
+    private int QueryNear(Vector2 position, float radius, int[] near) => _entityStore.QueryNear(position, radius, near);
 
     /// <summary>
     /// Full fidelity for any agent a human could be looking at within a couple
@@ -523,7 +713,7 @@ public sealed partial class World
         }
     }
 
-    private Vector2 PositionOf(int entityIndex) => new(_entities[entityIndex].X, _entities[entityIndex].Y);
+    private Vector2 PositionOf(int entityIndex) => _entityStore.PositionOf(entityIndex);
 
     internal static float WrapAngle(float a)
     {

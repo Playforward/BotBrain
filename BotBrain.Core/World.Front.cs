@@ -47,14 +47,14 @@ public sealed partial class World
     private readonly Dictionary<byte, (double At, bool[] Front)> _frontLines = [];
 
     /// <summary>A defender's duty for the match, by persona (one draw per persona; holders lean to the front, anchors and objective players back).</summary>
-    private static byte DutyOf(Persona p)
+    private byte DutyOf(Persona p)
     {
-        float u = Persona.Constant(p.Seed, 63, 0f, 1f);
-        if (p.Cast == CastKind.Holder)
+        float u = PersonaHash.Float(p.Seed, "front_duty", 0f, 1f);
+        if (p.Cast == CastKind.Holder || p.Archetype == PlayArchetype.Gearhead)
             u *= 0.5f;
-        else if (p.Style is "anchor" or "objective")
-            u = 0.5f + 0.5f * u;
-        return u < FrontShare ? DutyFront : u < FrontShare + GuardShare ? DutyGuard : DutyObjective;
+        else if (p.Archetype == PlayArchetype.Medic)
+            u = 0.45f + 0.55f * u;
+        return u < _tuning.Objectives.FrontShare ? DutyFront : u < _tuning.Objectives.FrontShare + _tuning.Objectives.GuardShare ? DutyGuard : DutyObjective;
     }
 
     /// <summary>Whether a structure stands for its own side: theirs, not down, not under the other side's charge.</summary>
@@ -79,7 +79,7 @@ public sealed partial class World
         string Lane(int i) => _repairs[i].Squads is { } s ? string.Join(",", s) : "";
         for (int i = 0; i < _repairs.Length; i++)
         {
-            if (!Standing(_repairs[i], team) || _repairs[i].Value < FrontMinValue)
+            if (!Standing(_repairs[i], team) || _repairs[i].Value < _tuning.Objectives.FrontMinValue)
                 continue;
             float d = Out(i);
             string lane = Lane(i);
@@ -87,8 +87,8 @@ public sealed partial class World
                 outermost[lane] = d;
         }
         for (int i = 0; i < _repairs.Length; i++)
-            if (Standing(_repairs[i], team) && _repairs[i].Value >= FrontMinValue && outermost.TryGetValue(Lane(i), out float n)
-                && Out(i) >= n - FrontDepth)
+            if (Standing(_repairs[i], team) && _repairs[i].Value >= _tuning.Objectives.FrontMinValue && outermost.TryGetValue(Lane(i), out float n)
+                && Out(i) >= n - _tuning.Objectives.FrontDepth)
                 front[i] = true;
         _frontLines[team] = (_now, front);
         return front;
@@ -117,7 +117,7 @@ public sealed partial class World
         {
             int before = a.HoldSite;
             a.HoldSite = PickHold(a, front);
-            a.HoldReviewAt = _now + (a.HoldSite >= 0 ? a.Rng.Range(25f, 50f) : 10f);
+            a.HoldReviewAt = _now + (a.HoldSite >= 0 ? a.SimRng.Range(25f, 50f) : 10f);
             if (a.HoldSite != before)
             {
                 a.HasPost = false;
@@ -132,6 +132,20 @@ public sealed partial class World
     /// <summary>The structure to hold: a front one (its own squad's area first), or another worth keeping; spread over holders, nearer ones likelier.</summary>
     private int PickHold(Agent a, bool[] front)
     {
+        bool hasNonFront = false;
+        if (a.HoldDuty == DutyGuard)
+        {
+            for (int i = 0; i < _repairs.Length; i++)
+            {
+                ref RepairSiteState r = ref _repairs[i];
+                if (Standing(r, a.Team) && !front[i] && r.Value >= _tuning.Objectives.GuardMinValue
+                    && !(i == a.NoRouteSite && _now < a.NoRouteUntil))
+                {
+                    hasNonFront = true;
+                    break;
+                }
+            }
+        }
         Vector2 from = Flat(Feet(a));
         int best = -1;
         float bestScore = 0;
@@ -140,7 +154,7 @@ public sealed partial class World
             ref RepairSiteState r = ref _repairs[i];
             if (!Standing(r, a.Team) || i == a.NoRouteSite && _now < a.NoRouteUntil)
                 continue;
-            bool wanted = a.HoldDuty == DutyFront ? front[i] : !front[i] && r.Value >= GuardMinValue;
+            bool wanted = (a.HoldDuty == DutyFront || !hasNonFront) ? front[i] : !front[i] && r.Value >= _tuning.Objectives.GuardMinValue;
             if (!wanted)
                 continue;
             int holders = 0;
@@ -148,7 +162,7 @@ public sealed partial class World
                 if (o != a && o.Alive && o.Team == a.Team && o.HoldSite == i)
                     holders++;
             float score = (a.HoldDuty == DutyFront ? 1f : ValueWeight(r.Value)) * LaneWeight(a, r.Squads)
-                / (1f + holders) / (1f + Vector2.Distance(from, r.Stand) / 200f) * a.Rng.Range(0.8f, 1.2f);
+                / (1f + holders) / (1f + Vector2.Distance(from, r.Stand) / 200f) * a.SimRng.Range(0.8f, 1.2f);
             if (i == a.HoldSite)
                 score *= 1.5f; // keeps what it holds unless something is clearly better
             if (score > bestScore)
@@ -165,13 +179,13 @@ public sealed partial class World
     /// (a fresh one every 8-20 s), then standing it, eyes on the way the enemy
     /// comes. A fight, a charge to pull or a repair is decided above this.
     /// </summary>
-    private void GuardSkill(Agent a, ref EntityRecord me, Vector2 position)
+    internal void GuardSkill(Agent a, ref EntityRecord me, Vector2 position)
     {
         if ((uint)a.HoldSite >= (uint)_repairs.Length || !Standing(_repairs[a.HoldSite], a.Team))
         {
             a.HoldSite = -1;
             a.HasPost = false;
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.NeedsDecision = true;
             return;
         }
@@ -187,8 +201,8 @@ public sealed partial class World
             bool fromStand = centre == r.Stand;
             for (int attempt = 0; attempt < 20 && !a.HasPost; attempt++)
             {
-                float yaw = toward + a.Rng.Gaussian() * 0.9f;
-                Vector2 candidate = centre + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * a.Rng.Range(fromStand ? HoldInner : HoldInner + 4f, HoldOuter + (fromStand ? 0f : 4f));
+                float yaw = toward + a.SimRng.Gaussian() * 0.9f;
+                Vector2 candidate = centre + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * a.SimRng.Range(fromStand ? _tuning.Objectives.HoldInner : _tuning.Objectives.HoldInner + 4f, _tuning.Objectives.HoldOuter + (fromStand ? 0f : 4f));
                 if (!_map.SnapToFloor(new Vector3(candidate, r.StandZ + 1f), out Vector3 floor) || MathF.Abs(floor.Z - r.StandZ) > 3f
                     || !_map.Standable(floor) || PostTaken(a, candidate) || !Connected(floor)
                     || fromStand && !_map.ClearPath(new Vector3(r.Stand, r.StandZ), floor))
@@ -206,11 +220,11 @@ public sealed partial class World
                 a.NoRouteUntil = _now + 30;
                 a.HoldReviewAt = _now + 10;
                 a.HoldSite = -1;
-                a.Goal = Goal.None;
+                SetGoal(a, Goal.None);
                 a.NeedsDecision = true;
                 return;
             }
-            a.PostUntil = _now + a.Rng.Range(8f, 20f);
+            a.PostUntil = _now + a.SimRng.Range(8f, 20f);
             a.HasSteer = false;
         }
         if (Vector2.Distance(position, a.PostPoint) > 1.2f)
@@ -233,9 +247,9 @@ public sealed partial class World
         a.Intent.Sprint = false;
         if (_now >= a.ScanUntil)
         {
-            a.ScanYaw = WrapAngle(a.PostLook + Math.Clamp(a.Rng.Gaussian() * 0.6f * a.P.ScanHabit, -1.4f, 1.4f));
-            a.ScanUntil = _now + a.Rng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
-            if (a.LifeRng.NextFloat() < 0.25f)
+            a.ScanYaw = WrapAngle(a.PostLook + Math.Clamp(a.SimRng.Gaussian() * 0.6f * a.P.ScanHabit, -1.4f, 1.4f));
+            a.ScanUntil = _now + a.SimRng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
+            if (a.SimRng.NextFloat() < 0.25f)
                 a.ScanYaw = PickWatch(a, ref me, position, a.ScanYaw);
             NewScanPitch(a, position, me.Z, 20f);
         }

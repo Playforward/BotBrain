@@ -229,7 +229,7 @@ internal sealed class SandboxGear
     /// </summary>
     public void Use(SimPlayer p, in CommandRecord command, float now, IReadOnlyList<SimPlayer> players, List<EventRecord> events, BotBrain.Maps.GridMap map)
     {
-        byte id = command.Id;
+        ushort id = command.Id;
         int k = p.Gear.FindIndex(g => g.Spec.Id == id);
         if (!p.Alive || k < 0 || p.Gear[k].Left == 0 || now < p.Gear[k].ReadyAt || now < p.BusyUntil)
         {

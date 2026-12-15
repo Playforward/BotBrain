@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Net.Sockets;
+using BotBrain.BodyKit;
 using BotBrain.Core;
 using BotBrain.Protocol;
 
@@ -10,7 +10,6 @@ internal sealed class RunResult
     public int Ticks;
     public double SimMsPerTick;
     public double WallSeconds;
-    /// <summary>Ticks where the controls applied were older than the previous tick's (real-time mode only).</summary>
     public int LateTicks;
     public int FirstLateTick = -1, LastLateTick = -1;
     public int SeatsTaken;
@@ -18,66 +17,88 @@ internal sealed class RunResult
 }
 
 /// <summary>
-/// The sandbox's side of the attach protocol: a server-side body with one
-/// link carrying every bot.
+/// Connects a simulation as a game body over BotBrain.BodyKit.AttachClient.
+/// Event-driven seat lifecycle in real-time mode; lockstep wait for fast
+/// deterministic test runs.
 /// </summary>
 internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? parties = null)
 {
     private readonly Lock _gate = new();
-    private readonly ManualResetEventSlim _answered = new(false);
-    private uint _answeredTick = uint.MaxValue;
+    private readonly Dictionary<int, int> _wireParties = [];
     private volatile bool _closed;
 
-    /// <param name="lockstep">
-    /// Wait for the brain's answer to each tick before simulating the next.
-    /// Repeatable and as fast as both sides can go. A real game never does
-    /// this (spec rule 4); with it off the sandbox runs at 30 Hz by the clock
-    /// and uses whatever controls have arrived.
-    /// </param>
     public RunResult Run(Simulation sim, int ticks, bool lockstep)
     {
-        using TcpClient client = new() { NoDelay = true };
-        client.Connect(host, port);
-        using FrameStream frames = new(client.GetStream());
+        using AttachClient client = new();
         RunResult result = new();
+        int seatsTaken = 0;
 
-        frames.WriteJson(MessageType.Hello, sim.BuildManifest());
-        if (!frames.Read(out MessageType type, out ReadOnlyMemory<byte> payload) || type != MessageType.Welcome)
-            throw new InvalidOperationException("the brain did not answer HELLO with WELCOME");
-        result.Welcome = Json.Decode<Welcome>(payload.Span);
+        client.SeatTaken += take =>
+        {
+            lock (_gate)
+            {
+                sim.SetName(take.Slot, take.Name);
+                sim.SetClanTag(take.Slot, take.ClanTag);
+                sim.SetLeadership(take.Slot, take.Leadership);
+                if (take.PartyId is { } partyId && partyId >= 0)
+                    _wireParties[take.Slot] = partyId;
+                Interlocked.Increment(ref seatsTaken);
+            }
+        };
+        client.SeatLeft += leave =>
+        {
+            lock (_gate)
+                sim.HandleSeatLeave(leave.Slot, leave.Reason);
+        };
+        client.ChoiceReplied += reply =>
+        {
+            lock (_gate)
+                sim.ApplyChoice(reply);
+        };
+        client.ActReceived += act =>
+        {
+            lock (_gate)
+                sim.ApplyAct(act);
+        };
+        client.Disconnected += _ => _closed = true;
 
-        frames.WriteJson(MessageType.Seats, sim.BuildSeats());
+        result.Welcome = client.Connect(host, port, sim.BuildManifest());
+        client.SendSeats(sim.BuildSeats());
+
         if (result.Welcome.MapLoaded)
         {
-            for (int i = 0; i < sim.BotCount; i++)
+            if (lockstep)
             {
-                if (!frames.Read(out type, out payload) || type != MessageType.SeatTake)
+                if (!client.WaitForSeats(sim.BotCount, 10_000))
                     throw new InvalidOperationException("expected SEAT_TAKE");
-                SeatTake take = Json.Decode<SeatTake>(payload.Span);
-                sim.SetName(take.Slot, take.Name);
-                sim.SetLeadership(take.Slot, take.Leadership);
-                result.SeatsTaken++;
+            }
+            else
+            {
+                client.WaitForSeats(sim.BotCount, 500);
             }
         }
-        // Leaders (--leaders): squads and leaders appointed by the body, party mates together when the brain is in this process.
-        sim.Leaders?.Appoint(sim, parties?.Invoke(result.Welcome.WorldId)?.PartyOf);
-        frames.WriteJson(MessageType.Objectives, sim.BuildObjectives());
-        // Gear: every bot picks a loadout before the match goes live, as a
-        // person does on the deploy screen; the answers come back in order.
+        result.SeatsTaken = Volatile.Read(ref seatsTaken);
+
+        Dictionary<int, int> wirePartiesSnapshot;
+        lock (_gate)
+            wirePartiesSnapshot = new Dictionary<int, int>(_wireParties);
+        sim.Leaders?.Appoint(sim, wirePartiesSnapshot.Count > 0 ? wirePartiesSnapshot : parties?.Invoke(result.Welcome.WorldId)?.PartyOf);
+        client.SendObjectives(sim.BuildObjectives());
+        PlayersMessage humanPlayers = sim.BuildPlayers();
+        if (humanPlayers.Players.Count > 0)
+            client.SendPlayers(humanPlayers);
+
         sim.OfferFirstLoadouts();
         int offered = sim.PendingChoices.Count;
-        SendChoices(frames, sim);
-        for (int i = 0; i < offered && result.Welcome.MapLoaded; i++)
+        SendChoices(client, sim);
+        if (result.Welcome.MapLoaded && offered > 0)
         {
-            if (!frames.Read(out type, out payload) || type != MessageType.ChoiceReply)
+            if (!client.WaitForChoiceReplies(offered, lockstep ? 10_000 : 1000))
                 throw new InvalidOperationException("expected CHOICE_REPLY");
-            sim.ApplyChoice(Json.Decode<ChoiceReply>(payload.Span));
         }
-        sim.EquipStanding();
-        frames.WriteJson(MessageType.Phase, new PhaseMessage { Phase = "live" });
-
-        Thread reader = new(() => ReadLoop(frames, sim)) { IsBackground = true, Name = "body-reader" };
-        reader.Start();
+        lock (_gate)
+            sim.EquipStanding();
+        client.SendPhase(new PhaseMessage { Phase = "live" });
 
         ObserveFrame observe = new();
         EventBatch events = new();
@@ -106,28 +127,19 @@ internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? 
                 sim.Step();
                 sim.FillObserve(observe);
                 sim.FillEvents(events);
-                SendChoices(frames, sim);
+                SendChoices(client, sim);
             }
             simTicks += Stopwatch.GetTimestamp() - start;
 
-            // Encode first: it may replace the buffer with a larger one.
-            if (events.Count > 0)
-            {
-                int eventLength = events.Encode(ref buffer);
-                frames.Write(MessageType.Event, buffer.AsSpan(0, eventLength));
-            }
-            _answered.Reset();
-            int observeLength = observe.Encode(ref buffer);
-            frames.Write(MessageType.Observe, buffer.AsSpan(0, observeLength));
+            client.SendEvents(events, ref buffer);
+            if (lockstep)
+                client.PrepareActWait();
+            client.SendObserve(observe, ref buffer);
 
             if (lockstep)
             {
-                while (Volatile.Read(ref _answeredTick) != observe.Tick)
-                {
-                    if (!_answered.Wait(10000) || _closed)
-                        throw new TimeoutException($"no ACT for tick {observe.Tick}");
-                    _answered.Reset();
-                }
+                if (!client.WaitForActTick(observe.Tick, 10_000) || _closed)
+                    throw new TimeoutException($"no ACT for tick {observe.Tick}");
             }
             else
             {
@@ -140,53 +152,21 @@ internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? 
         }
         result.WallSeconds = wall.Elapsed.TotalSeconds;
         result.SimMsPerTick = Stopwatch.GetElapsedTime(0, simTicks).TotalMilliseconds / Math.Max(1, result.Ticks);
-        frames.Write(MessageType.Bye, []);
-        client.Client.Shutdown(SocketShutdown.Send);
-        reader.Join(2000);
+        result.SeatsTaken = Volatile.Read(ref seatsTaken);
+        lock (_gate)
+            sim.FillFinalScoreEvents(events);
+        client.SendEvents(events, ref buffer);
         return result;
     }
 
-    /// <summary>Loadout choices the match raised (bots that died), sent before the tick's observation.</summary>
-    private static void SendChoices(FrameStream frames, Simulation sim)
+    /// <summary>Loadout choices and phases the match raised, sent before the tick's observation.</summary>
+    private static void SendChoices(AttachClient client, Simulation sim)
     {
         foreach (ChoiceMessage choice in sim.PendingChoices)
-            frames.WriteJson(MessageType.Choice, choice);
+            client.SendChoice(choice);
         sim.PendingChoices.Clear();
         foreach (PhaseMessage phase in sim.PendingPhases)
-            frames.WriteJson(MessageType.Phase, phase);
+            client.SendPhase(phase);
         sim.PendingPhases.Clear();
-    }
-
-    private void ReadLoop(FrameStream frames, Simulation sim)
-    {
-        ActFrame act = new();
-        try
-        {
-            while (frames.Read(out MessageType type, out ReadOnlyMemory<byte> payload))
-            {
-                if (type == MessageType.ChoiceReply)
-                {
-                    ChoiceReply reply = Json.Decode<ChoiceReply>(payload.Span);
-                    lock (_gate)
-                        sim.ApplyChoice(reply);
-                    continue;
-                }
-                if (type != MessageType.Act)
-                    continue;
-                act.Decode(payload.Span);
-                lock (_gate)
-                    sim.ApplyAct(act);
-                Volatile.Write(ref _answeredTick, act.Tick);
-                _answered.Set();
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-        _closed = true;
-        _answered.Set();
     }
 }

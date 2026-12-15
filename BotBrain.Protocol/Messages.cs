@@ -41,8 +41,17 @@ public sealed class Manifest
     public float StrikeSharedCooldownS { get; set; }
     public List<string> Objectives { get; set; } = [];
     public bool IdentityHidden { get; set; }
+    public float? MinimapRangeM { get; set; }
+    public float? FootstepRangeM { get; set; }
     public MapRef Map { get; set; } = new();
     public List<string> Capabilities { get; set; } = [];
+    /// <summary>
+    /// Custom loadouts, unlocks and profile cosmetics the game offers (agreed
+    /// 2026-12-11, spec 5.4); null for a game whose bots only pick among the
+    /// body's own kits. With it, the body may send <see cref="LoadoutStateMessage"/>
+    /// for a seat and the brain answers with <see cref="LoadoutUpdateMessage"/>.
+    /// </summary>
+    public LoadoutRulesSpec? LoadoutRules { get; set; }
 }
 
 public sealed class ControlModeSpec
@@ -79,6 +88,8 @@ public sealed class TeamsSpec
     public List<int> Ids { get; set; } = [];
     /// <summary>Pairs of team ids that are hostile to each other.</summary>
     public List<int[]> Hostile { get; set; } = [];
+    /// <summary>Squad size for grouping teams; absent/null defaults to 8 (or <c>objectives.squad_size</c> in tuning).</summary>
+    public int? SquadSize { get; set; }
 }
 
 public sealed class ItemSpec
@@ -100,7 +111,11 @@ public sealed class ItemSpec
 
     /// <summary>How it is used: "throw", "aim_fire", "self", "ally", "place", "structure" or "passive"; null for a gun.</summary>
     public string? Use { get; set; }
-    /// <summary>What it does: any of "blast", "smoke", "blind", "gas", "heal", "revive", "repair", "reveal", "jam".</summary>
+    /// <summary>
+    /// What it does: any of "blast", "smoke", "blind", "gas", "heal", "revive", "repair", "reveal", "jam", or
+    /// (agreed 2026-12-10) "resupply": not carried, but the item of a <c>pickup</c> entity that refills the
+    /// ammunition of whoever stands within its <see cref="AreaM"/>; the pickup's team may use it (255 anyone).
+    /// </summary>
     public List<string>? Effects { get; set; }
     /// <summary>Uses per life; 0 for no limit.</summary>
     public int Count { get; set; }
@@ -126,6 +141,13 @@ public sealed class ItemSpec
     public List<string>? Targets { get; set; }
     /// <summary>The most of these one player may have laid at once; 0 for no limit.</summary>
     public int MaxPlaced { get; set; }
+
+    /// <summary>Optional vertical muzzle kick per shot, degrees (0 = unspecified / none).</summary>
+    public float RecoilPitchDeg { get; set; }
+    /// <summary>Optional horizontal muzzle kick sigma per shot, degrees (0 = unspecified / none).</summary>
+    public float RecoilYawDeg { get; set; }
+    /// <summary>Optional recoil recovery time constant, seconds (0 = default 0.25 s).</summary>
+    public float RecoilRecoverS { get; set; }
 }
 
 /// <summary>
@@ -218,7 +240,8 @@ public sealed class GunSpec
 
 /// <summary>
 /// A leader's ability (spec 6.5). Using one is a <see cref="CommandRecord"/>
-/// whose Id is <see cref="Id"/> (the body picks ids that no item uses). The
+/// whose <see cref="CommandRecord.Kind"/> is <see cref="CommandKind.Ability"/>
+/// and whose <see cref="CommandRecord.Id"/> is <see cref="Id"/>. The
 /// body applies the game's rules (rank, side, cooldowns) and silently refuses
 /// what they refuse; what it does arrives back as events: an <c>order</c>
 /// event for an order or a reveal, a <c>strike</c> event when a strike is
@@ -271,7 +294,8 @@ public static class OrderKinds
 /// <summary>
 /// A discrete decision outside real-time play (spec section 4): body to
 /// brain. Built so far: kind "loadout", offered for a seat whenever it is
-/// about to (re)spawn. The brain answers with <see cref="ChoiceReply"/>;
+/// about to (re)spawn, and (2026-12-10) kind "spawn_point", the spawn points
+/// the seat may use next, each with its <see cref="ChoiceOption.Position"/>. The brain answers with <see cref="ChoiceReply"/>;
 /// a body that hears nothing keeps <see cref="Current"/>.
 /// </summary>
 public sealed class ChoiceMessage
@@ -283,10 +307,16 @@ public sealed class ChoiceMessage
     public int Current { get; set; } = -1;
 }
 
-/// <summary>One option of a choice. For a loadout: the manifest item ids it carries.</summary>
+/// <summary>One option of a choice. For a loadout: the manifest item ids it carries. For a spawn point: where it is.</summary>
 public sealed class ChoiceOption
 {
     public List<int> Items { get; set; } = [];
+    /// <summary>
+    /// For a <c>spawn_point</c> choice (agreed 2026-12-10): where the spawn
+    /// is, x, y, z in the brain's frame (a parachute drop zone's height is
+    /// in the air). Optional; absent (null) for every other kind.
+    /// </summary>
+    public float[]? Position { get; set; }
     /// <summary>Effects this seat cannot get from these items (a medkit's "revive" without the skill).</summary>
     public List<string>? Without { get; set; }
     /// <summary>A name for logs and the viewer only; the brain never reasons about it.</summary>
@@ -334,11 +364,43 @@ public sealed class SeatTake
     public string AccountId { get; set; } = "";
     /// <summary>The bot's leadership standing, 0 to 1 (agreed 2026-11-29): a body that appoints leaders weighs its picks by it.</summary>
     public float? Leadership { get; set; }
+    /// <summary>Party id shared by bots that queued together (absent/null for solo), so out-of-process bodies can group squads and spawns over the wire.</summary>
+    public int? PartyId { get; set; }
+    /// <summary>True when this bot plays as a lone wolf; absent/false otherwise.</summary>
+    public bool? LoneWolf { get; set; }
+    /// <summary>Optional 2–4 character clan tag shared by bots in the same party (absent/null for solos or untagged parties).</summary>
+    public string? ClanTag { get; set; }
+    /// <summary>Optional lowercase playstyle archetype hint (e.g. "medic", "camper", "gearhead", "menace", "breacher"); absent when null.</summary>
+    public string? Archetype { get; set; }
+    /// <summary>Optional competence/veterancy trait (-2 rookie to +2 veteran); absent when null.</summary>
+    public float? Skill { get; set; }
+    /// <summary>Optional game-agnostic role affinities in 0..1 (e.g. "medic", "engineer"); absent when null.</summary>
+    public Dictionary<string, float>? Affinities { get; set; }
+}
+
+/// <summary>
+/// Player metadata from body to brain (M5): display names and stable
+/// account ids for non-bot players, sent when players join or change.
+/// Upserts by <see cref="PlayerInfo.Entity"/>.
+/// </summary>
+public sealed class PlayersMessage
+{
+    public List<PlayerInfo> Players { get; set; } = [];
+}
+
+public sealed class PlayerInfo
+{
+    public uint Entity { get; set; }
+    public string Name { get; set; } = "";
+    public string AccountId { get; set; } = "";
+    public int? Team { get; set; }
 }
 
 public sealed class SeatLeave
 {
     public int Slot { get; set; }
+    /// <summary>Optional reason when the brain initiates a leave (e.g. "rage_quit", "lobby_churn"); absent when null.</summary>
+    public string? Reason { get; set; }
 }
 
 public sealed class PhaseMessage

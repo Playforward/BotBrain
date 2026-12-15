@@ -46,12 +46,6 @@ public sealed partial class World
     private readonly Dictionary<int, ItemSpec> _gunItems = [];
 
     /// <summary>A look curve: top yaw and pitch rates (rad/s), deadzone and the inverse of the curve's exponent.</summary>
-    private readonly record struct LookTuning(float MaxTurn, float MaxPitch, float Deadzone, float InverseExponent)
-    {
-        public static LookTuning Of(LookSpec look) =>
-            new(look.MaxTurnDegS * MathF.PI / 180f, look.MaxPitchDegS * MathF.PI / 180f, look.Deadzone, 1f / MathF.Max(0.1f, look.CurveExponent));
-    }
-
     private LookTuning _footLook, _gunLook;
     private uint _gunBitFire;
 
@@ -65,9 +59,9 @@ public sealed partial class World
     private const float MovingSpeed = 1f;
 
     /// <summary>The manifest's turret mode and vehicle classes; nothing when the game has none.</summary>
-    private void ReadVehicles(Manifest manifest, ControlModeSpec foot)
+    private void ReadVehicles(Manifest manifest, ControlModeSpec? foot)
     {
-        _footLook = LookTuning.Of(foot.Look);
+        _footLook = LookTuning.Of(foot?.Look ?? new LookSpec());
         _gunLook = _footLook;
         if (manifest.ControlModes.TryGetValue("turret", out ControlModeSpec? turret))
         {
@@ -178,7 +172,7 @@ public sealed partial class World
         {
             Stats.GunnerSeats++;
             a.SeatedAt = a.GunBusyAt = _now;
-            a.Goal = Goal.Gun;
+            SetGoal(a, Goal.Gun);
             a.GunCooling = false;
             a.GunScanUntil = 0;
             a.SeatVehicleId = vehicle;
@@ -190,11 +184,11 @@ public sealed partial class World
         {
             Stats.RideSeats++;
             a.SeatedAt = _now;
-            a.Goal = Goal.Ride;
+            SetGoal(a, Goal.Ride);
             a.SeatVehicleId = vehicle;
             a.MountVehicle = 0;
             // How long it sits in a vehicle that is going nowhere before getting out [guess].
-            a.RideBeat = a.LifeRng.Range(0.6f, 2.5f);
+            a.RideBeat = a.SimRng.Range(0.6f, 2.5f);
         }
         else
         {
@@ -202,13 +196,13 @@ public sealed partial class World
             {
                 // Not straight back on the thing it just left [guess].
                 a.LeftVehicle = a.SeatVehicleId;
-                a.LeftVehicleUntil = _now + a.LifeRng.Range(20f, 40f);
+                a.LeftVehicleUntil = _now + a.SimRng.Range(20f, 40f);
             }
             a.SeatVehicleId = 0;
             a.GunLocked = false;
             a.GunHeat = 0;
             if (a.Goal is Goal.Gun or Goal.Ride or Goal.Engage or Goal.Drive)
-                a.Goal = Goal.None;
+                SetGoal(a, Goal.None);
             a.ClearDrive();
         }
     }
@@ -247,6 +241,24 @@ public sealed partial class World
         for (int s = 0; s < v.Occupant.Length; s++)
             if (v.Occupant[s] >= 0 && v.Class.Role[s] == "driver" && (_entities[v.Occupant[s]].Flags & EntityFlags.Human) != 0)
                 return true;
+        return false;
+    }
+
+    private bool HasBuddyOrRespectedDriver(Agent a, VehicleState v)
+    {
+        for (int s = 0; s < v.Occupant.Length; s++)
+        {
+            int occ = v.Occupant[s];
+            if (occ < 0 || v.Class.Role[s] != "driver")
+                continue;
+            if (_entities[occ].Team != a.Team)
+                continue;
+            if (a.Party >= 0 && _agentOfEntity[occ] >= 0 && _agents[_agentOfEntity[occ]].Party == a.Party)
+                return true;
+            uint driverId = _entities[occ].Id;
+            if (EdgeOf(a, driverId, RelationKind.Friend) >= 0.4f || EdgeOf(a, driverId, RelationKind.Respect) >= 0.35f)
+                return true;
+        }
         return false;
     }
 
@@ -303,7 +315,7 @@ public sealed partial class World
     private void AskSeat(Agent a, uint vehicle, float seat, float role = float.NaN)
     {
         a.HasSeatCommand = true;
-        a.SeatCommandRecord = new CommandRecord { Slot = (ushort)a.Slot, Id = SeatCommand.Id, TargetEntity = vehicle, X = seat, Y = role, Z = float.NaN };
+        a.SeatCommandRecord = new CommandRecord { Slot = (ushort)a.Slot, Kind = CommandKind.Seat, Id = 0, TargetEntity = vehicle, X = seat, Y = role, Z = float.NaN };
         a.SeatAskedAt = _now;
         Stats.SeatAsks++;
     }
@@ -337,7 +349,7 @@ public sealed partial class World
         }
         if (_now < a.NextGunThinkAt || a.Interacting)
             return false;
-        a.NextGunThinkAt = _now + a.Rng.Range(4f, 8f);
+        a.NextGunThinkAt = _now + a.SimRng.Range(4f, 8f);
         VehicleState? best = null;
         int bestSeat = -1;
         float bestWant = 0;
@@ -363,15 +375,16 @@ public sealed partial class World
             if (_gunBitFire == 0)
                 continue;
             int seat = FreeGunSeat(v);
-            bool rideAlong = v.Class.Spec.Moves && HasHumanDriver(v);
+            bool buddyDriver = v.Class.Spec.Moves && HasBuddyOrRespectedDriver(a, v);
+            bool rideAlong = v.Class.Spec.Moves && (HasHumanDriver(v) || buddyDriver);
             float want;
             if (seat < 0)
             {
-                // No gun free: a person driving its side's vehicle close by still gets a passenger, as
-                // people hopped into a teammate's APC [guess: the share, and 15 m].
-                if (!rideAlong || d > 15f || !FreeRide(v))
+                // No gun free: a person or buddy driving its side's vehicle close by still gets a passenger.
+                float maxPassDist = buddyDriver ? 35f : 15f;
+                if (!rideAlong || d > maxPassDist || !FreeRide(v))
                     continue;
-                want = 0.25f + 0.2f * a.P.Obedience;
+                want = (0.25f + 0.2f * a.P.Obedience) * (buddyDriver ? 1.8f : 1f);
             }
             else
             {
@@ -382,8 +395,10 @@ public sealed partial class World
                 bool useful = FightNear(a.Team, at, reach, 30);
                 if (!rideAlong && !defend && !useful)
                     continue;
-                // [guess throughout] riding with a person is the strongest pull, then a gun by its own objective.
-                want = a.P.GunLove * (rideAlong ? 1.4f : holds ? 1.6f : defend ? 1.1f : 0.8f) * (1f - 0.5f * d / MountSearchRange);
+                // [guess throughout] riding with a person/buddy is the strongest pull, then a gun by its own objective.
+                float gunLove = Math.Clamp(a.P.GunLove + (a.Mood == Mood.Sulky ? 0.35f : 0f) + (a.P.Archetype == PlayArchetype.Gearhead ? 0.2f : 0f), 0f, 1.25f);
+                want = gunLove * (rideAlong ? (buddyDriver ? 1.8f : 1.4f) : holds ? 1.6f : defend ? 1.1f : 0.8f) * (1f - 0.5f * d / MountSearchRange)
+                    * (v.Class.Spec.Moves ? VehicleDevoteeMult(a) : 1f);
             }
             if (want > bestWant)
             {
@@ -392,7 +407,7 @@ public sealed partial class World
                 bestSeat = seat;
             }
         }
-        if (best is null || a.Rng.NextFloat() >= bestWant)
+        if (best is null || a.SimRng.NextFloat() >= bestWant)
             return false;
         Vector3 place = VehicleAt(best);
         (Vector2 stand, float standZ, _) = StandFor(Flat(place), place.Z, best.Class.Spec.ReachM);
@@ -408,7 +423,7 @@ public sealed partial class World
             best.WheelClaimAt = _now;
             Stats.WheelAsksOnFoot++;
         }
-        a.Goal = Goal.Mount;
+        SetGoal(a, Goal.Mount);
         a.MountVehicle = best.Id;
         a.MountSeat = bestSeat;
         a.MountStand = stand;
@@ -444,17 +459,31 @@ public sealed partial class World
         a.MountVehicle = 0;
         a.MountSeat = -1;
         if (a.Goal == Goal.Mount)
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
         a.HasSteer = false;
         a.Path.Clear();
         a.NeedsDecision = true;
     }
 
     /// <summary>The walk to a gun's stand (Travel), then the ask for the seat, eyes on the gun.</summary>
-    private void MountSkill(Agent a, ref EntityRecord me, Vector2 position)
+    internal void MountSkill(Agent a, ref EntityRecord me, Vector2 position)
     {
         if (!MountStillGood(a))
         {
+            if (a.MountSeat >= 0 && _vehicleOf.TryGetValue(a.MountVehicle, out int vk))
+            {
+                VehicleState stolen = _vehicleList[vk];
+                if (VehicleAlive(stolen) && a.MountSeat < stolen.Occupant.Length)
+                {
+                    int thief = stolen.Occupant[a.MountSeat];
+                    if (thief >= 0 && thief != a.EntityIndex && _entities[thief].Team == a.Team
+                        && Vector2.Distance(position, Flat(VehicleAt(stolen))) <= 12f)
+                    {
+                        Relate(a, _entities[thief].Id, -VehicleStealFriend, VehicleStealAnger, 0, default, 0);
+                        LookToward(a, VehicleAt(stolen) + new Vector3(0, 0, 1.2f));
+                    }
+                }
+            }
             EndMount(a, ban: false);
             return;
         }
@@ -479,7 +508,7 @@ public sealed partial class World
                     AskSeat(a, v.Id, float.NaN, SeatCommand.AnyPassenger);
             }
             // Asked three times or so and still on foot: the body says no.
-            if (_now - a.MountSince > 6 && _now - a.SeatAskedAt < 0.1 && a.Rng.NextFloat() < 0.3f)
+            if (_now - a.MountSince > 6 && _now - a.SeatAskedAt < 0.1 && a.SimRng.NextFloat() < 0.3f)
                 EndMount(a, ban: true);
             return;
         }
@@ -519,12 +548,13 @@ public sealed partial class World
     {
         if ((uint)a.VehicleIndex >= (uint)_vehicleList.Count)
         {
-            a.Goal = a.Mode switch { ControlMode.Turret => Goal.Gun, ControlMode.Drive => Goal.Drive, _ => Goal.Ride };
+            SetGoal(a, a.Mode switch { ControlMode.Turret => Goal.Gun, ControlMode.Drive => Goal.Drive, _ => Goal.Ride });
             return; // the body has not placed it yet
         }
         VehicleState v = _vehicleList[a.VehicleIndex];
         if (v.EntityIndex < 0)
             return;
+        RelateVehicleCrew(a, v);
         if (a.Mode == ControlMode.Drive)
         {
             DecideDriving(a, v, position); // World.Driving.cs
@@ -533,7 +563,7 @@ public sealed partial class World
         bool underWay = _now - v.MovingAt < 1.0 && HasDriver(v);
         if (a.Mode != ControlMode.Turret)
         {
-            a.Goal = Goal.Ride;
+            SetGoal(a, Goal.Ride);
             if (underWay)
             {
                 a.RideMovingAt = _now;
@@ -552,7 +582,7 @@ public sealed partial class World
                 bool defend = !v.Class.Spec.Moves && DefendsNear(a, at, 60f);
                 float want = Math.Clamp(0.25f + 0.7f * a.P.GunLove + (defend ? 0.25f : 0f), 0f, 0.95f);
                 // One roll per seat: a no stands.
-                bool take = a.Rng.NextFloat() < want;
+                bool take = a.SimRng.NextFloat() < want;
                 if (take)
                 {
                     AskSeat(a, v.Id, seat);
@@ -563,6 +593,13 @@ public sealed partial class World
             double since = Math.Max(a.SeatedAt, a.RideMovingAt);
             // With a driver aboard, or one climbing in, it waits a while for the vehicle to go [guess].
             float beat = MathF.Abs(a.RideBeat) + (DriverComing(v) ? 10f : 0f);
+            // If a moving vehicle has been stalled in front of an enemy roadblock/gate, get out to clear it.
+            if (v.Class.Spec.Moves && _now - since > 4 && BlockingEnemyStructure(a.Team, Flat(VehicleAt(v)), 20f) >= 0)
+            {
+                a.NextChargeThinkAt = _now;
+                GetOff(a, GunLeave.Stopped);
+                return;
+            }
             // Seated in something that never goes (MAG's bunker, where one spawns): out by an exit at once, as a
             // person picks one (2026-12-05: sandbox riders sat 14% of their time) [guess: 1.5 s at most].
             if (!v.Class.Spec.Moves)
@@ -609,7 +646,7 @@ public sealed partial class World
             && GunVehicleTarget(a, gun, reach, position) is int vehicleTarget and >= 0)
         {
             a.GunVehicle = vehicleTarget;
-            a.Goal = Goal.Gun;
+            SetGoal(a, Goal.Gun);
             a.GunBusyAt = _now;
             return;
         }
@@ -617,7 +654,7 @@ public sealed partial class World
         if (target >= 0)
         {
             AddContact(a.Team, a.Tracks[target].Position);
-            a.Goal = Goal.Engage;
+            SetGoal(a, Goal.Engage);
             a.TargetTrack = target;
             a.TargetEntity = a.Tracks[target].Entity;
             return;
@@ -647,7 +684,7 @@ public sealed partial class World
             a.TargetTrack = held;
             return;
         }
-        a.Goal = Goal.Gun;
+        SetGoal(a, Goal.Gun);
     }
 
     /// <summary>Whether the gun can be brought onto a point: inside its yaw and pitch arc, with a little slack (radians).</summary>
@@ -672,7 +709,7 @@ public sealed partial class World
     /// the gun's arc, and fire held back to let the gun cool, by discipline: a
     /// rookie fires on into the lockout.
     /// </summary>
-    private void SeatedSkill(Agent a, ref EntityRecord me, Vector2 position, float dt)
+    internal void SeatedSkill(Agent a, ref EntityRecord me, Vector2 position, float dt)
     {
         a.Interacting = false;
         if (a.Mode == ControlMode.Drive)
@@ -717,7 +754,12 @@ public sealed partial class World
     /// <summary>Watching the arc: rests on where the team last met the enemy within reach, else sweeps about the gun's facing.</summary>
     private void GunScan(Agent a, ref EntityRecord me, Vector2 position)
     {
-        if (_now >= a.GunScanUntil)
+        if (a.GunScanUntil == 0)
+        {
+            a.GunScanYaw = me.Yaw;
+            a.GunScanUntil = _now + a.SimRng.Range(1.5f, 3f);
+        }
+        else if (_now >= a.GunScanUntil)
         {
             GunSpec? gun = GunOf(a);
             float reach = GunReach(gun);
@@ -733,8 +775,8 @@ public sealed partial class World
             if (double.IsNegativeInfinity(freshest) && gun?.YawDeg is [float lo, .., float hi] && (uint)a.VehicleIndex < (uint)_vehicleList.Count
                 && _vehicleList[a.VehicleIndex].EntityIndex is int vi and >= 0)
                 center = _entities[vi].Yaw + (lo + hi) * 0.5f * MathF.PI / 180f;
-            a.GunScanYaw = center + a.Rng.Gaussian() * (double.IsNegativeInfinity(freshest) ? 0.7f : 0.25f);
-            a.GunScanUntil = _now + a.Rng.Range(1.5f, 4f) * (1.3f - 0.6f * a.P.ScanHabit);
+            a.GunScanYaw = center + a.SimRng.Gaussian() * (double.IsNegativeInfinity(freshest) ? 0.7f : 0.25f);
+            a.GunScanUntil = _now + a.SimRng.Range(1.5f, 4f) * (1.3f - 0.6f * a.P.ScanHabit);
         }
         Vector2 drift = EyeDrift(a);
         a.Intent.HasLook = true;

@@ -1,45 +1,46 @@
-using System.Net;
+using System.Runtime.InteropServices;
 using BotBrain.Core;
+using BotBrain.Host;
 using BotBrain.Maps;
 
 // The brain as a standalone process. Bodies connect to it over TCP.
-//   --port N        port to listen on (default 24800)
-//   --maps DIR      folder of map packages (default ./maps)
-//   --all-full      run every agent at full fidelity
-//   --record DIR    record every match into this folder for the replay viewer
+// The flags are in HostOptions.Usage (--help prints them).
 
-int port = 24800;
-string mapDirectory = "maps";
-BrainOptions options = new();
-for (int i = 0; i < args.Length; i++)
+if (args.Length == 1 && args[0] is "--help" or "-h")
 {
-    switch (args[i])
-    {
-        case "--port":
-            port = int.Parse(args[++i]);
-            break;
-        case "--maps":
-            mapDirectory = args[++i];
-            break;
-        case "--all-full":
-            options.ForceFullFidelity = true;
-            break;
-        case "--record":
-            options.RecordDirectory = args[++i];
-            break;
-        case "--seed":
-            options.Seed = ulong.Parse(args[++i]);
-            break;
-        default:
-            Console.Error.WriteLine($"unknown option {args[i]}");
-            return 2;
-    }
+    Console.WriteLine(HostOptions.Usage);
+    return 0;
+}
+if (HostOptions.Parse(args, out string? error) is not { } host)
+{
+    Console.Error.WriteLine(error);
+    Console.Error.WriteLine(HostOptions.Usage);
+    return 2;
 }
 
-using BrainServer server = new(new DirectoryMapStore(mapDirectory), options);
+using ManualResetEventSlim stop = new(false);
+string? stopReason = null;
+void RequestStop(PosixSignalContext context)
+{
+    // Keep the runtime from ending the process here: the worlds close first (below).
+    context.Cancel = true;
+    stopReason ??= context.Signal.ToString();
+    stop.Set();
+}
+using PosixSignalRegistration onInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, RequestStop);
+using PosixSignalRegistration onTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, RequestStop);
+using PosixSignalRegistration onQuit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, RequestStop);
+
+BrainServer server = new(new DirectoryMapStore(host.MapDirectory), host.Brain);
 server.Log += Console.WriteLine;
 server.WorldClosed += world => Console.WriteLine(world.Stats.Report(world.AgentCount, 30));
-int bound = server.Start(IPAddress.Loopback, port);
-Console.WriteLine($"brain listening on 127.0.0.1:{bound}, maps from {Path.GetFullPath(mapDirectory)}");
-Thread.Sleep(Timeout.Infinite);
-return 0;
+int bound = server.Start(host.Bind, host.Port);
+Console.WriteLine($"brain listening on {host.Bind}:{bound}, maps from {Path.GetFullPath(host.MapDirectory)}");
+if (!HostOptions.IsLoopback(host.Bind))
+    Console.WriteLine("  bodies are not authenticated: anything that can reach this port can attach");
+
+stop.Wait();
+Console.WriteLine($"{stopReason}: closing {server.OpenLinks} open match(es), up to {host.ShutdownWait.TotalSeconds:0.#} s");
+bool clean = server.Shutdown(host.ShutdownWait);
+Console.WriteLine(clean ? "brain stopped: every match closed (recordings and roster written)" : "brain stopped with matches still closing");
+return clean ? 0 : 1;

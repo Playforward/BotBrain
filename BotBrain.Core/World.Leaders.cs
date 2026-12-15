@@ -46,7 +46,7 @@ public sealed partial class World
     /// <summary>Unit event B for "no squad", and an order event's B for "every squad under the issuer".</summary>
     private const uint NoUnit = 0xFFFFFFFF;
     /// <summary>How long a leader thinks between orders at the top and the bottom of initiative, seconds.</summary>
-    private const float LeadThinkFast = 25f, LeadThinkSlow = 150f;
+    private const float LeadThinkFast = 18f, LeadThinkSlow = 75f;
     /// <summary>How much a leader's standing order counts over a new pick: a new order needs to look about twice as good [guess].</summary>
     private const float KeepOrder = 2f;
     /// <summary>A platoon leader or commander reading the fight worse than this sends every unit to one place [guess].</summary>
@@ -380,11 +380,17 @@ public sealed partial class World
         slot = order;
         Stats.Orders++;
         RecordOrder(s, order, own);
+        if (!own && order.Active && s.Leader != 0 && _entityIndex.TryGetValue(s.Leader, out int li) && _agentOfEntity[li] is int lai and >= 0)
+        {
+            // Wake the squad leader quickly so Platoon FRAGOs turn into Squad FRAGOs on the HUD.
+            Agent sqLeader = _agents[lai];
+            sqLeader.LeadThinkAt = Math.Min(sqLeader.LeadThinkAt, _now + sqLeader.SimRng.Range(1.5f, 4f));
+        }
         foreach (Agent a in s.Members)
         {
             a.OrderWeighedAt = double.NaN;
             // [guess] Taking in a HUD marker and acting on it: a couple of seconds.
-            double at = _now + a.LeadRng.Range(0.8f, 4f);
+            double at = _now + a.SimRng.Range(0.8f, 4f);
             if (at < a.SiteReviewAt)
                 a.SiteReviewAt = at;
             if (a.Goal == Goal.Roam)
@@ -439,7 +445,7 @@ public sealed partial class World
         if (a.OrderWeighedAt != o.At)
         {
             a.OrderWeighedAt = o.At;
-            a.HeedsOrder = a.LeadRng.NextFloat() < HeedChance(a);
+            a.HeedsOrder = a.SimRng.NextFloat() < HeedChance(a);
             if (a.HeedsOrder)
                 Stats.OrdersHeeded++;
             else
@@ -454,7 +460,8 @@ public sealed partial class World
     /// the middle of Obedience, nearly all of the most obedient.
     /// </summary>
     internal static float HeedChance(Agent a) =>
-        a.LoneWolf || a.Role == Role.Seeker ? 0f : Math.Clamp(0.5f + 1.2f * (a.P.Obedience - 0.45f), 0.05f, 0.97f);
+        a.LoneWolf || a.Role == Role.Seeker ? 0f
+        : Math.Clamp((0.5f + 1.2f * (a.P.Obedience - 0.45f)) * (a.Individual ? AgendaHeedMult(a) : 1f), 0.05f, 0.97f);
 
     /// <summary>The objective a heeding follower's order points at, -1 for none. Read by ChooseSite and ReviewSite.</summary>
     private int OrderedSiteFor(Agent a)
@@ -510,8 +517,12 @@ public sealed partial class World
                     LeadThink(a);
                 if (a.Alive && _now >= a.TagThinkAt)
                     TagThink(a);
+                if (_now >= a.ScanThinkAt)
+                    ScanThink(a);
                 if (_now >= a.StrikeThinkAt)
                     StrikeThink(a);
+                if (a.Rank >= Ranks.Commander && _now >= a.StrategicThinkAt)
+                    StrategicThink(a);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -520,16 +531,17 @@ public sealed partial class World
         }
     }
 
-    /// <summary>The next think, by initiative: an eager leader every half minute or so, a slack one every few minutes, one with none never.</summary>
+    /// <summary>The next think, by initiative: an eager leader every 18-30 s, a quiet appointed leader slower but never mute.</summary>
     private void NextLeadThink(Agent a) =>
-        a.LeadThinkAt = a.P.Initiative < NoInitiative ? double.PositiveInfinity
-            : _now + (LeadThinkSlow + (LeadThinkFast - LeadThinkSlow) * a.P.Initiative) * a.LeadRng.Range(0.7f, 1.3f);
+        a.LeadThinkAt = a.P.Initiative < NoInitiative
+            ? double.PositiveInfinity
+            : _now + (LeadThinkSlow + (LeadThinkFast - LeadThinkSlow) * a.P.Initiative) * a.SimRng.Range(0.7f, 1.3f) * CadenceMult(a);
 
     /// <summary>
     /// A leader's turn to think about its orders. The commander points each
     /// platoon; a platoon leader points each squad of its platoon; a squad
     /// leader points its own squad, and takes its platoon leader's order by
-    /// its own Obedience.
+    /// its own Obedience (forwarding it as a Squad FRAGO so squadmates see it).
     /// </summary>
     private void LeadThink(Agent a)
     {
@@ -537,8 +549,10 @@ public sealed partial class World
         NextLeadThink(a);
         if (first)
         {
-            // A first look at the match a few seconds in, not at the very first second.
-            a.LeadThinkAt = a.P.Initiative < NoInitiative ? double.PositiveInfinity : _now + a.LeadRng.Range(4f, 15f);
+            // A first look at the match a few seconds in, not at the very first second;
+            // quiet appointed leaders in objective modes still wake once for an initial FRAGO.
+            if (a.P.Initiative >= NoInitiative || _sites.Length > 0 || _zones.Length > 0)
+                a.LeadThinkAt = _now + a.SimRng.Range(3f, 8f);
             return;
         }
         if ((uint)a.Squad >= (uint)_squads.Count)
@@ -546,15 +560,24 @@ public sealed partial class World
         Squad own = _squads[a.Squad];
         if (a.Rank >= Ranks.Commander)
             CommandPlatoons(a);
+        bool orderedOwn = false;
         if (a.Rank >= Ranks.PlatoonLeader && own.Platoon >= 0)
-            OrderPlatoon(a, own.Platoon);
+            orderedOwn = OrderPlatoon(a, own.Platoon, own);
         if (own.Leader != a.EntityId)
             return;
-        // A platoon leader's order to this squad: taken by the squad leader's own Obedience, once per order.
+        // A platoon leader's order to this squad: forwarded as a Squad FRAGO so squadmates get HUD callouts/XP.
         if (own.PlatoonOrder.Active && own.PlatoonOrder.Issuer != a.EntityId && own.PlatoonOrder.At > own.Order.At
-            && a.LeadRng.NextFloat() < HeedChance(a))
+            && (a.P.Initiative < NoInitiative && !own.Order.Active
+                || a.SimRng.NextFloat() < (!own.Order.Active ? MathF.Max(HeedChance(a), 0.7f) : HeedChance(a))))
         {
             IssueOrder(a, own, own.PlatoonOrder);
+            return;
+        }
+        if (a.P.Initiative < NoInitiative)
+        {
+            if (!own.Order.Active && (_sites.Length > 0 || _zones.Length > 0)
+                && PickObjective(a, Flat(Feet(a)), avoid: Span<int>.Empty, keep: -1, lane: LaneOf(own)) is { } initial)
+                IssueOrder(a, own, initial);
             return;
         }
         // A structure that matters more than the objective now: marked for the squad to repair or destroy (World.Structures.cs).
@@ -565,6 +588,8 @@ public sealed partial class World
             IssueOrder(a, own, mark);
             return;
         }
+        if (orderedOwn)
+            return;
         if (PickObjective(a, Flat(Feet(a)), avoid: Span<int>.Empty, keep: own.Order.Active ? Math.Max(own.Order.Site, own.Order.Zone) : -1, lane: LaneOf(own)) is { } pick)
             IssueOrder(a, own, pick);
     }
@@ -608,7 +633,7 @@ public sealed partial class World
                     / (1f + Vector2.Distance(from, at) / 400f);
                 float naive = value / (1f + Vector2.Distance(Flat(Feet(a)), at) / 60f);
                 float score = MathF.Exp((1f - reads) * MathF.Log(MathF.Max(naive, 1e-4f)) + reads * MathF.Log(MathF.Max(smart, 1e-4f))
-                    + 0.6f * (1f - reads) * a.LeadRng.Gaussian());
+                    + 0.6f * (1f - reads) * a.SimRng.Gaussian());
                 foreach (int taken in avoid)
                     if (taken == i)
                         score /= 1f + spread;
@@ -640,7 +665,7 @@ public sealed partial class World
                 int enemies = ContactsNear(a.Team, _zones[z].Position, SiteWatch, SiteContactAge);
                 float smart = value * (_zones[z].Owner == a.Team ? 1f + 0.25f * enemies : 1f / (1f + 0.35f * enemies));
                 float naive = value / (1f + Vector2.Distance(from, _zones[z].Position) / 60f);
-                float score = (1f - reads) * naive + reads * smart + 0.3f * (1f - reads) * a.LeadRng.NextFloat();
+                float score = (1f - reads) * naive + reads * smart + 0.3f * (1f - reads) * a.SimRng.NextFloat();
                 foreach (int taken in avoid)
                     if (taken == z)
                         score /= 1f + spread;
@@ -662,7 +687,7 @@ public sealed partial class World
         // the enemy; a poor one picks somewhere on the way.
         if (!EnsureRoamFields())
             return null;
-        int pick = ChooseRoamPoint(a.Team, 0.3f + 0.4f * reads, ref a.LeadRng, Feet(a), -1);
+        int pick = ChooseRoamPoint(a.Team, 0.3f + 0.4f * reads, ref a.SimRng, Feet(a), -1);
         if (pick < 0)
             return null;
         return new LeadOrder
@@ -676,16 +701,16 @@ public sealed partial class World
     /// A platoon leader points the squads of its platoon. A good reader spreads
     /// them over what the match needs; a poor one sends them all to one place.
     /// </summary>
-    private void OrderPlatoon(Agent a, int platoon)
+    private bool OrderPlatoon(Agent a, int platoon, Squad own)
     {
         List<Squad> squads = [.. _squads.Where(s => s.Team == a.Team && s.Platoon == platoon && s.BodyId >= 0)];
         if (squads.Count == 0)
-            return;
+            return false;
         // The commander's order to this platoon, taken by Obedience: the platoon's main effort.
         LeadOrder? main = null;
         foreach (PlatoonState p in _platoons)
             if (p.Team == a.Team && p.Number == platoon && p.Order.Active && p.Order.Issuer != a.EntityId
-                && a.LeadRng.NextFloat() < HeedChance(a))
+                && a.SimRng.NextFloat() < HeedChance(a))
                 main = p.Order;
         Span<int> taken = stackalloc int[squads.Count];
         int count = 0;
@@ -693,23 +718,32 @@ public sealed partial class World
         // A poor reader thinks once for the whole platoon: everyone to one place.
         bool oneForAll = a.P.ReadsFight < PoorReader;
         LeadOrder? first = null;
+        bool orderedOwn = false;
         foreach (Squad s in squads)
         {
             Vector2 from = SquadCentre(s) ?? Flat(Feet(a));
-            LeadOrder? pick = main is { } m && (count == 0 || a.LeadRng.NextFloat() < 0.5f) ? m with { Issuer = a.EntityId, At = _now }
+            LeadOrder? mark = !oneForAll && a.P.ReadsFight >= PoorReader ? StructureMark(a, s) : null;
+            LeadOrder? pick = main is { } m && (count == 0 || a.SimRng.NextFloat() < 0.5f) ? m with { Issuer = a.EntityId, At = _now }
                 : oneForAll && first is not null ? first
+                : mark is { } structMark && a.SimRng.NextFloat() < 0.45f ? structMark
                 : PickObjective(a, from, taken[..count], spread,
                     keep: (s.Leader == a.EntityId ? s.Order : s.PlatoonOrder) is { Active: true } held ? Math.Max(held.Site, held.Zone) : -1, lane: LaneOf(s));
             first ??= pick;
             if (pick is not { } o)
                 continue;
-            taken[count++] = o.Site >= 0 ? o.Site : o.Zone;
+            if (o.Site >= 0 || o.Zone >= 0)
+                taken[count++] = o.Site >= 0 ? o.Site : o.Zone;
             if (s.Leader == a.EntityId)
+            {
                 IssueOrder(a, s, o);
+                if (s == own)
+                    orderedOwn = true;
+            }
             else
                 IssuePlatoonOrder(a, s, o);
         }
         Stats.PlatoonThinks++;
+        return orderedOwn;
     }
 
     /// <summary>The commander points each platoon of its team (the brain's own; on the wire only where the game has a commander's order).</summary>
@@ -794,7 +828,8 @@ public sealed partial class World
         _leadCommands.Add(new CommandRecord
         {
             Slot = (ushort)a.Slot,
-            Id = (byte)spec.Id,
+            Kind = CommandKind.Ability,
+            Id = (ushort)spec.Id,
             TargetEntity = target,
             X = spec.Effect == "order" ? squad : point.X,
             Y = spec.Effect == "order" ? float.NaN : point.Y,
@@ -817,9 +852,9 @@ public sealed partial class World
         {
             if (a.Rank < Ranks.SquadLeader || a.P.Initiative < NoInitiative)
                 continue;
-            if (a.LeadRng.NextFloat() >= a.P.ReadsFight)
+            if (a.SimRng.NextFloat() >= a.P.ReadsFight)
                 continue;
-            double at = _now + a.LeadRng.Range(2f, 8f);
+            double at = _now + a.SimRng.Range(2f, 8f);
             if (at < a.LeadThinkAt)
                 a.LeadThinkAt = at;
         }
@@ -856,10 +891,10 @@ public sealed partial class World
     /// </summary>
     private void TagThink(Agent a)
     {
-        a.TagThinkAt = _now + a.LeadRng.Range(1.5f, 3f);
+        a.TagThinkAt = _now + a.SimRng.Range(1.5f, 3f);
         if (a.P.Initiative < NoInitiative)
             return;
-        int ability = ReadyAbility(a, "reveal");
+        int ability = ReadyAbility(a, "reveal", "entity");
         if (ability < 0)
             return;
         AbilitySpec spec = _abilities[ability];
@@ -893,7 +928,7 @@ public sealed partial class World
                 }
             }
         }
-        if (target == 0 || a.LeadRng.NextFloat() >= 0.15f + 0.35f * a.P.Leadership * a.P.Initiative)
+        if (target == 0 || a.SimRng.NextFloat() >= 0.15f + 0.35f * a.P.Leadership * a.P.Initiative)
             return;
         a.AbilityReadyAt[ability] = _now + MathF.Max(spec.CooldownS, 8f);
         QueueAbility(a, ability, target, new Vector3(at, 0), float.NaN);
@@ -924,21 +959,95 @@ public sealed partial class World
 
     // ---- Strikes ----
 
-    /// <summary>The index of an ability of this effect the leader has and can use now, or -1.</summary>
-    private int ReadyAbility(Agent a, string effect)
+    /// <summary>The index of an ability of this effect (and optional target) the leader has and can use now, or -1.</summary>
+    private int ReadyAbility(Agent a, string effect, string? target = null)
     {
         if (a.AbilityReadyAt.Length != _abilities.Length)
             a.AbilityReadyAt = new double[_abilities.Length];
         for (int i = 0; i < _abilities.Length; i++)
         {
             AbilitySpec s = _abilities[i];
-            if (s.Effect != effect || a.Rank < s.Rank || _now < a.AbilityReadyAt[i])
+            if (s.Effect != effect || (target is not null && s.Target != target) || a.Rank < s.Rank || _now < a.AbilityReadyAt[i])
                 continue;
             if (s.Teams is { Count: > 0 } teams && !teams.Contains(a.Team))
                 continue;
             return i;
         }
         return -1;
+    }
+
+    /// <summary>
+    /// Recon UAV (attack SL), Sensor Sweep (defense PL), and Satellite Sweep (Domination OIC):
+    /// point-targeted reveal abilities scanned over contested objectives or known enemy clusters.
+    /// </summary>
+    private void ScanThink(Agent a)
+    {
+        a.ScanThinkAt = _now + a.SimRng.Range(4f, 8f);
+        if (_teamStrikeReadyAt.TryGetValue(a.Team, out double shared) && _now < shared)
+            return;
+        int ability = ReadyAbility(a, "reveal", "point");
+        if (ability < 0)
+            return;
+        AbilitySpec spec = _abilities[ability];
+        Vector2 bestAt = default;
+        float bestScore = 0;
+        Dictionary<uint, (Vector2 At, double SeenAt, float Speed)> known = KnownEnemies(a.Team);
+        foreach ((Vector2 c, double seen, _) in known.Values)
+        {
+            if (_now - seen > 12)
+                continue;
+            float score = 1f;
+            foreach ((Vector2 o, double oSeen, _) in known.Values)
+                if (_now - oSeen <= 12 && Vector2.DistanceSquared(o, c) < 40f * 40f)
+                    score += 0.5f;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestAt = c;
+            }
+        }
+        if (bestScore < 1.5f)
+        {
+            for (int i = 0; i < _sites.Length; i++)
+            {
+                if (StanceOf(i, a.Team) is not (Stance.Take or Stance.Stop or Stance.Guard))
+                    continue;
+                bestAt = _sites[i].Stand;
+                bestScore = 1.5f;
+                break;
+            }
+        }
+        if (bestScore < 1.5f)
+            return;
+        float z = _map.SnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
+        a.AbilityReadyAt[ability] = _now + MathF.Max(spec.CooldownS, 10f);
+        if (_strikeShared > 0)
+            _teamStrikeReadyAt[a.Team] = _now + _strikeShared;
+        QueueAbility(a, ability, 0, new Vector3(bestAt, z), float.NaN);
+    }
+
+    /// <summary>
+    /// Officer in Charge strategic commands: Signals Jamming (early/active), Tactical Strike
+    /// cooldown refresh (mid-match), and Blockade / Rapid Redeploy respawn modifiers.
+    /// </summary>
+    private void StrategicThink(Agent a)
+    {
+        bool first = a.StrategicThinkAt == 0;
+        a.StrategicThinkAt = _now + (first ? a.SimRng.Range(5f, 15f) : a.SimRng.Range(8f, 20f));
+        if (first)
+            return;
+        foreach (string effect in new[] { "jam", "refresh", "respawn_slow", "respawn_fast" })
+        {
+            if (effect == "refresh" && _now - _startedAt < 90)
+                continue;
+            int ability = ReadyAbility(a, effect);
+            if (ability < 0)
+                continue;
+            AbilitySpec spec = _abilities[ability];
+            a.AbilityReadyAt[ability] = _now + MathF.Max(spec.CooldownS, 60f);
+            QueueAbility(a, ability, 0, Feet(a), float.NaN);
+            return;
+        }
     }
 
     /// <summary>
@@ -950,11 +1059,11 @@ public sealed partial class World
     /// </summary>
     private void StrikeThink(Agent a)
     {
-        a.StrikeThinkAt = _now + a.LeadRng.Range(3f, 6f);
+        a.StrikeThinkAt = _now + a.SimRng.Range(3f, 6f);
         if (_teamStrikeReadyAt.TryGetValue(a.Team, out double shared) && _now < shared)
             return;
         int ability = ReadyAbility(a, "strike");
-        if (ability < 0 || a.LeadRng.NextFloat() >= 0.3f + 0.6f * a.P.Initiative)
+        if (ability < 0 || a.SimRng.NextFloat() >= 0.3f + 0.6f * a.P.Initiative)
             return;
         AbilitySpec spec = _abilities[ability];
         float sense = a.P.StrikeSense;
@@ -986,9 +1095,9 @@ public sealed partial class World
                     cluster += 0.5f + sense;
             // Its own men there: only a careless striker calls it anyway, and not always.
             int friends = FriendsNear(a.Team, c, radius + 8f);
-            if (friends > 0 && (sense >= CarelessStriker || a.LeadRng.NextFloat() < 0.5f))
+            if (friends > 0 && (sense >= CarelessStriker || a.SimRng.NextFloat() < 0.5f))
                 continue;
-            float score = cluster + 0.3f * (1f - sense) * a.LeadRng.NextFloat();
+            float score = cluster + 0.3f * (1f - sense) * a.SimRng.NextFloat();
             if (score > best)
             {
                 best = score;
@@ -1009,7 +1118,7 @@ public sealed partial class World
         float z = _map.SnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
         if (onStructure)
             Stats.StructureStrikes++;
-        Vector2 aim = bestAt + new Vector2(a.LeadRng.Gaussian(), a.LeadRng.Gaussian()) * (2f + 6f * (1f - sense));
+        Vector2 aim = bestAt + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (2f + 6f * (1f - sense));
         a.AbilityReadyAt[ability] = _now + spec.CooldownS;
         if (_strikeShared > 0)
             _teamStrikeReadyAt[a.Team] = _now + _strikeShared;
@@ -1048,7 +1157,7 @@ public sealed partial class World
                 continue;
             if (Vector2.DistanceSquared(PositionOf(m.EntityIndex), at) > (radius + 6f) * (radius + 6f))
                 continue;
-            if (!own && m.LeadRng.NextFloat() >= 0.25f + 0.6f * m.P.Savvy)
+            if (!own && m.SimRng.NextFloat() >= 0.25f + 0.6f * m.P.Savvy)
                 continue;
             m.StrikeFrom = at;
             m.StrikeRadius = radius + 4f;
@@ -1057,8 +1166,9 @@ public sealed partial class World
     }
 
     /// <summary>Getting out from under a strike: away from its centre at a run, before anything else the feet were doing. True when it has taken the feet.</summary>
-    private bool GetClearOfStrike(Agent a, Vector2 position, float z)
+    internal bool TryGetStrikeEscape(Agent a, Vector2 position, float z, out Vector2 dir)
     {
+        dir = default;
         if (_now >= a.StrikeUntil)
             return false;
         Vector2 off = position - a.StrikeFrom;
@@ -1068,15 +1178,9 @@ public sealed partial class World
             a.StrikeUntil = 0;
             return false;
         }
-        Vector2 dir = d > 0.1f ? off / d : new Vector2(1, 0);
+        dir = d > 0.1f ? off / d : new Vector2(1, 0);
         for (int k = 0; k < 3 && !_map.OnFloor(new Vector3(position + dir * 2f, z)); k++)
             dir = new Vector2(-dir.Y, dir.X) * (k == 1 ? -1 : 1);
-        a.Intent.Move = dir;
-        a.Intent.Speed = 1f;
-        a.Intent.Sprint = true;
-        a.Intent.Interact = false;
-        a.StuckReference = position;
-        a.StuckCheckAt = _now + 1;
         Stats.StrikeEscapeTicks++;
         return true;
     }

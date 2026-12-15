@@ -177,7 +177,9 @@ public sealed partial class World
         // ); it settles there far more readily than the average defender.
         if (a.P.Cast == CastKind.Holder)
             camper = MathF.Max(camper, 0.55f);
-        if (a.CampSpot >= 0 || _now < a.CampCooldownUntil || a.Rng.NextFloat() >= camper || !EnsureCampPoints())
+        if (a.Mood == Mood.Sulky)
+            camper = MathF.Min(0.95f, camper * 1.6f);
+        if (a.CampSpot >= 0 || _now < a.CampCooldownUntil || a.SimRng.NextFloat() >= camper || !EnsureCampPoints())
             return;
         if (_zones.Length > 0 && (uint)a.Zone >= (uint)_zones.Length)
             return; // not yet told which objective to play
@@ -261,7 +263,7 @@ public sealed partial class World
         }
         if (total <= 0)
             return;
-        float pick = a.Rng.NextFloat() * total;
+        float pick = a.SimRng.NextFloat() * total;
         int spot = _campPoints.Length - 1;
         for (int i = 0; i < _campPoints.Length; i++)
         {
@@ -310,8 +312,8 @@ public sealed partial class World
         RecordCamp(a);
     }
 
-    /// <summary>Leaves the spot: free for a teammate, and no new camp for a while.</summary>
-    internal void EndCamp(Agent a, bool burned = false)
+    /// <summary>Frees the held camp spot without changing Goal (used by SetGoal OnExit and EndCamp).</summary>
+    private void ReleaseCampSpot(Agent a, bool burned = false)
     {
         if (a.CampSpot < 0)
             return;
@@ -327,14 +329,22 @@ public sealed partial class World
         }
         a.CampSpot = -1;
         a.AtCamp = false;
+        a.CampCooldownUntil = _now + a.SimRng.Range(15f, 40f);
+    }
+
+    /// <summary>Leaves the spot: free for a teammate, and no new camp for a while.</summary>
+    internal void EndCamp(Agent a, bool burned = false)
+    {
+        if (a.CampSpot < 0)
+            return;
+        ReleaseCampSpot(a, burned);
         // Goal.Camp always has a spot. Decide can return without picking a
         // goal (no path searches left this tick), so do not leave Camp behind.
         if (a.Goal == Goal.Camp)
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.HasSteer = false;
         }
-        a.CampCooldownUntil = _now + a.Rng.Range(15f, 40f);
         a.NeedsDecision = true;
     }
 
@@ -350,7 +360,8 @@ public sealed partial class World
         }
         // A long primary likes a vantage; a close one does not sit still.
         float kit = a.Gear?.Kit.Camp ?? 1f;
-        return (0.55f + 0.35f * a.P.Camper) * (a.Goal == Goal.Camp ? 1.15f : 1f) * kit;
+        float sulky = a.Mood == Mood.Sulky ? 1.7f : 1f;
+        return (0.55f + 0.35f * a.P.Camper) * (a.Goal == Goal.Camp ? 1.15f : 1f) * kit * sulky;
     }
 
     /// <summary>Whether the agent is sitting at its spot right now (and should fight from it, not advance).</summary>
@@ -388,11 +399,11 @@ public sealed partial class World
     /// The camp skill: get to the spot, then stand there facing the watch
     /// direction, looking about within it and now and then over a shoulder.
     /// </summary>
-    private void Camp(Agent a, ref EntityRecord me, Vector2 position)
+    internal void Camp(Agent a, ref EntityRecord me, Vector2 position)
     {
         if ((uint)a.CampSpot >= (uint)(_campPoints?.Length ?? 0))
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.NeedsDecision = true;
             LookAround(a, ref me, position);
             return;
@@ -414,7 +425,7 @@ public sealed partial class World
                 if (!a.CampStaySet)
                 {
                     a.CampStaySet = true;
-                    a.CampUntil = _now + a.Rng.Range(40f, 120f) * (0.5f + a.P.Camper);
+                    a.CampUntil = _now + a.SimRng.Range(40f, 120f) * (0.5f + a.P.Camper);
                 }
                 a.CampLookUntil = 0;
                 a.CampSawAt = _now;
@@ -422,7 +433,7 @@ public sealed partial class World
                 // Watch a lane, not a compass bearing: aim at where the team
                 // last knows an enemy to be, falling back to the spot's default.
                 if (ContactBearing(a.Team, spot, out float yaw))
-                    a.CampWatch = WrapAngle(yaw + a.Rng.Gaussian() * 0.2f);
+                    a.CampWatch = WrapAngle(yaw + a.SimRng.Gaussian() * 0.2f);
             }
             else
             {
@@ -463,9 +474,9 @@ public sealed partial class World
                         a.CampReLooked = true;
                         a.CampSawAt = _now;
                         if (ContactBearing(a.Team, position, out float yaw))
-                            a.CampWatch = WrapAngle(yaw + a.Rng.Gaussian() * 0.2f);
+                            a.CampWatch = WrapAngle(yaw + a.SimRng.Gaussian() * 0.2f);
                         else
-                            a.CampWatch = WrapAngle(a.CampWatch + a.Rng.Range(-1f, 1f));
+                            a.CampWatch = WrapAngle(a.CampWatch + a.SimRng.Range(-1f, 1f));
                         a.CampLookUntil = 0;
                     }
                     else
@@ -478,10 +489,10 @@ public sealed partial class World
         }
         if (_now >= a.CampLookUntil)
         {
-            a.CampLook = a.Rng.NextFloat() < 0.05f
-                ? a.CampWatch + MathF.PI + a.Rng.Range(-0.5f, 0.5f)
-                : a.CampWatch + Math.Clamp(a.Rng.Gaussian() * 0.45f * a.P.ScanHabit, -0.9f, 0.9f);
-            a.CampLookUntil = _now + a.Rng.Range(1.2f, 3.5f);
+            a.CampLook = a.SimRng.NextFloat() < 0.05f
+                ? a.CampWatch + MathF.PI + a.SimRng.Range(-0.5f, 0.5f)
+                : a.CampWatch + Math.Clamp(a.SimRng.Gaussian() * 0.45f * a.P.ScanHabit, -0.9f, 0.9f);
+            a.CampLookUntil = _now + a.SimRng.Range(1.2f, 3.5f);
             // From a spot with a long view the eyes are on the ground it
             // watches: down from a roof, up a hill.
             a.ScanPitch = ScanPitchFor(a, position, me.Z, a.CampLook, 25f);
@@ -493,6 +504,13 @@ public sealed partial class World
         {
             a.Intent.Move = Vector2.Normalize(spot - position);
             a.Intent.Speed = 0.5f;
+        }
+        else if (a.AtCamp)
+        {
+            if (_bitProne != 0 && (a.P.Camper >= 0.7f || a.Gear?.Kit.Role == KitRole.Marksman))
+                a.Intent.Prone = true;
+            else if (_bitCrouch != 0 && (a.P.Patience > 0f || a.P.Discipline > 0.3f))
+                a.Intent.Crouch = true;
         }
     }
 }

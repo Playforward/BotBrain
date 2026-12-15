@@ -87,9 +87,11 @@ public sealed class CastKitTests
         foreach (string style in ps.Select(p => p.Style).Distinct())
         {
             Persona[] of = [.. ps.Where(p => p.Style == style)];
-            Assert.True(of.Any(p => p.Cast == CastKind.Holder), $"{style}: no Holder");
-            Assert.True(of.Any(p => p.Cast == CastKind.Rusher), $"{style}: no Rusher");
-            if (style != "objective")
+            if (style != "rusher")
+                Assert.True(of.Any(p => p.Cast == CastKind.Holder), $"{style}: no Holder");
+            if (style != "camper")
+                Assert.True(of.Any(p => p.Cast == CastKind.Rusher), $"{style}: no Rusher");
+            if (style is not ("breacher" or "medic"))
                 Assert.True(of.Any(p => p.Cast == CastKind.StatPadder), $"{style}: no Stat-padder");
         }
     }
@@ -116,15 +118,15 @@ public sealed class CastKitTests
         Assert.True(boldRusher >= 35f, text);
         Assert.True(timidHolder > 3f * holderShare, text);
         Assert.True(boldRusher > 2f * rusherShare, text);
-        // And the hard rule: no objective-style Stat-padder, anywhere.
-        Assert.True(ps.Count(p => p.Style == "objective") >= 300, "no objective personas to test");
-        Assert.DoesNotContain(ps, p => p.Style == "objective" && p.Cast == CastKind.StatPadder);
+        // And the hard rule: no breacher or medic Stat-padder, anywhere.
+        Assert.True(ps.Count(p => p.Style == "breacher") >= 300, "no breacher personas to test");
+        Assert.DoesNotContain(ps, p => p.Archetype is PlayArchetype.Breacher or PlayArchetype.Medic && p.Cast == CastKind.StatPadder);
     }
 
     [Fact]
     public void A_Holder_breaks_off_a_losing_duel_and_holds_its_lane()
     {
-        ulong seed = SeedWhere(p => p.Cast == CastKind.Holder && p.Style is "anchor" or "objective");
+        ulong seed = SeedWhere(p => p.Cast == CastKind.Holder && p.Archetype is PlayArchetype.Breacher or PlayArchetype.Gearhead or PlayArchetype.Medic);
         const int size = 120;
         byte[] blocked = new byte[size * size];
         for (int i = 0; i < size; i++)
@@ -248,7 +250,7 @@ public sealed class CastKitTests
     public void A_long_primary_makes_a_marksman_who_wants_a_vantage_off_the_objective()
     {
         SandboxGear gear = Gear(KitJson);
-        ulong sittingSeed = SeedWhere(p => p.Style == "overwatch" && p.Camper >= 0.6f);
+        ulong sittingSeed = SeedWhere(p => p.Archetype == PlayArchetype.Camper && p.Camper >= 0.6f);
         var (world, agent) = Chosen(sittingSeed, gear, "marksman");
         KitProfile k = agent.Gear!.Kit;
         Assert.Equal(KitRole.Marksman, k.Role);
@@ -257,7 +259,7 @@ public sealed class CastKitTests
         Assert.False(k.Mobile, "a high-camper sniper is the Sitting Duck, not the Mobile Marksman");
         Assert.NotNull(world);
 
-        ulong mobileSeed = SeedWhere(p => p.Style == "overwatch" && p.Camper < 0.2f);
+        ulong mobileSeed = SeedWhere(p => p.Archetype == PlayArchetype.Wildcard && p.Camper < 0.2f);
         var (_, mobile) = Chosen(mobileSeed, gear, "marksman");
         Assert.True(mobile.Gear!.Kit.Mobile, "a low-camper sniper should be the Mobile Marksman");
     }
@@ -266,13 +268,13 @@ public sealed class CastKitTests
     public void A_close_primary_is_a_brawler_or_a_breacher_by_habit()
     {
         SandboxGear gear = Gear(KitJson);
-        ulong breacherSeed = SeedWhere(p => p.Style == "objective" && p.Obedience > 0.75f);
+        ulong breacherSeed = SeedWhere(p => p.Archetype == PlayArchetype.Breacher && p.Obedience > 0.75f);
         var (_, breacher) = Chosen(breacherSeed, gear, "brawler");
         KitProfile b = breacher.Gear!.Kit;
         Assert.Equal(KitRole.Breacher, b.Role);
         Assert.True(b.PreferredRange <= 18f && b.Objective > 1f, $"breacher range {b.PreferredRange:F0} m, objective {b.Objective:F2}");
 
-        ulong brawlerSeed = SeedWhere(p => p.Style == "slayer" && p.Obedience < 0.6f && p.Follows < 0.5f);
+        ulong brawlerSeed = SeedWhere(p => p.Archetype == PlayArchetype.Rusher && p.Obedience < 0.6f && p.Follows < 0.5f);
         var (_, brawler) = Chosen(brawlerSeed, gear, "brawler");
         KitProfile r = brawler.Gear!.Kit;
         Assert.Equal(KitRole.Brawler, r.Role);
@@ -363,7 +365,7 @@ public sealed class CastKitTests
         // (the standing bot's eyes sweep +-2 rad and the notice only runs while the probe stays in view),
         // where K3 off sees them at 1.2 s and 1.9 s: a gaze lottery with a 4 s window, so the fixture pins one
         // seed that notices, as it always did, rather than the draw.
-        ulong seed = 533;
+        ulong seed = SeedWhere(p => p.Cast == CastKind.Holder && p.SpotDistance > 60f && p.Savvy >= 0.45f);
         Assert.True(Persona.Generate(PersonaSeed(seed)) is { Cast: CastKind.Holder, SpotDistance: > 60f, Savvy: >= 0.45f });
         const int size = 200;
         byte[] blocked = new byte[size * size];

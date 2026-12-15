@@ -377,9 +377,15 @@ public sealed partial class NavMap
     }
 
     /// <summary>A route from one point to another as its corners (the first is the next to walk to); false if there is no full route.</summary>
-    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> corners)
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> corners) =>
+        FindPath(from, to, corners, CancellationToken.None);
+
+    /// <summary>A route from one point to another as its corners (the first is the next to walk to), cancellable via <paramref name="ct"/>.</summary>
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> corners, CancellationToken ct)
     {
         corners.Clear();
+        if (ct.IsCancellationRequested)
+            return false;
         if (!PolygonAt(from, out long start, out Vector3 a) || !Floor(to, out long end, out Vector3 b, across: 2f, below: 3f, above: 1.5f))
             return false;
         // Different islands: no route, whatever a search would cover.
@@ -389,7 +395,7 @@ public sealed partial class NavMap
             return false;
         Scratch s = _scratch.Value!;
         s.Query.FindPath(start, end, ToRecast(a), ToRecast(b), _filter, s.Path, out int count, s.Path.Length);
-        if (count == 0 || s.Path[count - 1] != end)
+        if (ct.IsCancellationRequested || count == 0 || s.Path[count - 1] != end)
             return false;
         s.Query.FindStraightPath(ToRecast(a), ToRecast(b), s.Path, count, s.Straight, out int n, s.Straight.Length, 0);
         for (int i = 1; i < n; i++)
@@ -429,23 +435,33 @@ public sealed partial class NavMap
     /// with short drops stepped off it sideways, again and again (a sandbox
     /// match on cosmodrome, 2026-11-17).
     /// </summary>
-    public bool DropAt(Vector3 feet, Vector2 heading, out Vector3 landing)
+    public bool DropAt(Vector3 feet, Vector2 heading, out Vector3 landing) => LinkAt(feet, heading, out _, out landing, out _);
+
+    /// <summary>The area id the map build gives a jump link (a drop's is 5): a body jumps it rather than steps off.</summary>
+    public const byte JumpArea = 6;
+
+    /// <summary>As <see cref="DropAt"/>, with the link's start and its area id (<see cref="JumpArea"/> for a jump).</summary>
+    public bool LinkAt(Vector3 feet, Vector2 heading, out Vector3 start, out Vector3 landing, out byte area)
     {
+        start = default;
+        area = 0;
         landing = default;
         Graph g = _graph.Value;
         float best = 0.8f * 0.8f;
         bool found = false;
         foreach (int i in g.DropsNear(feet))
         {
-            (Vector3 start, Vector3 end) = g.Drops[i];
-            float d = (start.X - feet.X) * (start.X - feet.X) + (start.Y - feet.Y) * (start.Y - feet.Y);
-            if (d > best || MathF.Abs(start.Z - feet.Z) > 1f)
+            (Vector3 from, Vector3 end) = g.Drops[i];
+            float d = (from.X - feet.X) * (from.X - feet.X) + (from.Y - feet.Y) * (from.Y - feet.Y);
+            if (d > best || MathF.Abs(from.Z - feet.Z) > 1f)
                 continue;
             Vector2 across = new(end.X - feet.X, end.Y - feet.Y);
             if (heading.LengthSquared() > 1e-6f && across.LengthSquared() > 1e-6f && Vector2.Dot(Vector2.Normalize(across), Vector2.Normalize(heading)) < 0.7f)
                 continue;
             best = d;
+            start = from;
             landing = end;
+            area = g.DropAreas[i];
             found = true;
         }
         return found;
@@ -573,6 +589,8 @@ public sealed partial class NavMap
         public readonly int[] OutTo;
         public readonly float[] OutCost;
         public readonly List<(Vector3 Start, Vector3 End)> Drops = [];
+        /// <summary>Each link's area id, by <see cref="Drops"/> index (what kind of link the map build made it: <see cref="JumpArea"/> for a jump).</summary>
+        public readonly List<byte> DropAreas = [];
         private readonly Dictionary<long, List<int>> _dropCells = [];
         /// <summary>
         /// Each polygon's island: polygons joined by any link, either way
@@ -616,6 +634,7 @@ public sealed partial class NavMap
                         Vector3 b = FromRecast(new RcVec3f(tile.data.verts[poly.verts[1] * 3], tile.data.verts[poly.verts[1] * 3 + 1], tile.data.verts[poly.verts[1] * 3 + 2]));
                         int drop = Drops.Count;
                         Drops.Add((a, b));
+                        DropAreas.Add((byte)poly.GetArea());
                         long cell = Cell(a);
                         if (!_dropCells.TryGetValue(cell, out List<int>? list))
                             _dropCells[cell] = list = [];

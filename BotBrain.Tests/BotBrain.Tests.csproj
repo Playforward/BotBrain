@@ -9,8 +9,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../BotBrain.Core/BotBrain.Core.csproj" />
+    <ProjectReference Include="../BotBrain.BodyKit/BotBrain.BodyKit.csproj" />
     <ProjectReference Include="../BotBrain.Sandbox/BotBrain.Sandbox.csproj" />
     <ProjectReference Include="../BotBrain.MapTool/BotBrain.MapTool.csproj" />
+    <ProjectReference Include="../BotBrain.Host/BotBrain.Host.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

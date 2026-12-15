@@ -12,8 +12,9 @@ public class ProtocolTests
         Assert.Equal(23, Unsafe.SizeOf<AgentRecord>());
         Assert.Equal(32, Unsafe.SizeOf<ObserverRecord>());
         Assert.Equal(18, Unsafe.SizeOf<ActRecord>());
-        Assert.Equal(19, Unsafe.SizeOf<CommandRecord>());
+        Assert.Equal(21, Unsafe.SizeOf<CommandRecord>());
         Assert.Equal(29, Unsafe.SizeOf<EventRecord>());
+        Assert.Equal(0, Manifest.ProtocolVersion);
     }
 
     [Fact]
@@ -44,15 +45,19 @@ public class ProtocolTests
     {
         ActFrame act = new() { Tick = 12 };
         act.Add(new ActRecord { Slot = 4, FromTick = 12, Axis0 = -32767, Axis1 = 100, Axis2 = 32767, Axis3 = -5, Held = 0b101 });
-        act.Commands[0] = new CommandRecord { Slot = 4, Id = 3, TargetEntity = 99, X = 1, Y = 2, Z = 3 };
-        act.CommandCount = 1;
+        act.AddCommand(new CommandRecord { Slot = 4, Kind = CommandKind.UseItem, Id = 300, TargetEntity = 99, X = 1, Y = 2, Z = 3 });
+        act.AddCommand(new CommandRecord { Slot = 4, Kind = CommandKind.Ability, Id = 250, TargetEntity = 7, X = float.NaN, Y = float.NaN, Z = float.NaN });
+        act.AddCommand(new CommandRecord { Slot = 4, Kind = CommandKind.Seat, Id = 0, TargetEntity = 12, X = float.NaN, Y = SeatCommand.AnyGunner, Z = float.NaN });
         byte[] buffer = new byte[4];
         ActFrame gotAct = new();
         int length = act.Encode(ref buffer);
         gotAct.Decode(buffer.AsSpan(0, length));
         Assert.Equal(12u, gotAct.Tick);
         Assert.Equal(act.Records[0], gotAct.Records[0]);
+        Assert.Equal(3, gotAct.CommandCount);
         Assert.Equal(act.Commands[0], gotAct.Commands[0]);
+        Assert.Equal(act.Commands[1], gotAct.Commands[1]);
+        Assert.Equal(act.Commands[2], gotAct.Commands[2]);
 
         EventBatch events = new() { Tick = 13 };
         events.Add(new EventRecord { Kind = EventKind.Damage, A = 1, B = 2, X = 0.6f, Y = 0.8f, Value = 25 });
@@ -70,6 +75,40 @@ public class ProtocolTests
         byte[] buffer = new byte[16];
         int length = frame.Encode(ref buffer);
         Assert.Throws<InvalidDataException>(() => new ObserveFrame().Decode(buffer.AsSpan(0, length - 10)));
+    }
+
+    [Fact]
+    public void Trailing_bytes_are_refused_on_decode()
+    {
+        byte[] buffer = new byte[256];
+
+        ObserveFrame observe = new() { EntityCount = 1 };
+        int oLen = observe.Encode(ref buffer);
+        Assert.Throws<InvalidDataException>(() => new ObserveFrame().Decode(buffer.AsSpan(0, oLen + 1)));
+
+        ActFrame act = new();
+        act.Add(new ActRecord { Slot = 1 });
+        int aLen = act.Encode(ref buffer);
+        Assert.Throws<InvalidDataException>(() => new ActFrame().Decode(buffer.AsSpan(0, aLen + 2)));
+
+        EventBatch events = new();
+        events.Add(new EventRecord { Kind = EventKind.Death, A = 1, B = 2 });
+        int eLen = events.Encode(ref buffer);
+        Assert.Throws<InvalidDataException>(() => new EventBatch().Decode(buffer.AsSpan(0, eLen + 1)));
+    }
+
+    [Fact]
+    public void Oversized_frame_and_invalid_counts_are_refused()
+    {
+        byte[] buf = new byte[64];
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ObserveFrame { ObserverCount = 256 }.Encode(ref buf));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ActFrame { CommandCount = -1 }.Encode(ref buf));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EventBatch { Count = 70_000 }.Encode(ref buf));
+
+        using MemoryStream stream = new();
+        using FrameStream frames = new(stream);
+        byte[] tooBig = new byte[FrameStream.MaxFrame];
+        Assert.Throws<InvalidDataException>(() => frames.Write(MessageType.Observe, tooBig));
     }
 
     [Fact]

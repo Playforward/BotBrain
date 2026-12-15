@@ -16,17 +16,23 @@ public enum ControlMode : byte
     Ride = 6,
 }
 
+public enum CommandKind : byte
+{
+    UseItem = 1,
+    Ability = 2,
+    Seat = 3,
+}
+
 /// <summary>
-/// The "seat" command (agreed 2026-11-29): a <see cref="CommandRecord"/>
-/// whose <see cref="CommandRecord.Id"/> is <see cref="Id"/>. Its target entity
-/// is the vehicle (0: get out of whatever it is in); X is the seat index, or
+/// Parameters for <see cref="CommandKind.Seat"/> commands (agreed 2026-11-29):
+/// a <see cref="CommandRecord"/> with <see cref="CommandRecord.Kind"/> = <see cref="CommandKind.Seat"/>.
+/// Its target entity is the vehicle (0: get out of whatever it is in); X is the seat index, or
 /// NaN for any free seat of the role in Y (<see cref="AnyGunner"/> or
 /// <see cref="AnyPassenger"/>). The body applies the game's own rules (team,
 /// free, in reach) and silently refuses what they refuse.
 /// </summary>
 public static class SeatCommand
 {
-    public const byte Id = 255;
     public const float AnyGunner = 0, AnyPassenger = 1;
 }
 
@@ -178,17 +184,19 @@ public struct ActRecord
 }
 
 /// <summary>
-/// "Use item": <see cref="Id"/> is the manifest item id; <see cref="TargetEntity"/>
-/// is who it is used on (0 none; the user itself for a self heal); XYZ is the
-/// point (NaN none): where a throw should land, where to lay a mine. An
-/// aim_fire item with no target is brought up, and the held fire fires it.
+/// Targeted command from brain to body: <see cref="Kind"/> distinguishes item uses
+/// (<see cref="CommandKind.UseItem"/>), leader abilities (<see cref="CommandKind.Ability"/>),
+/// and vehicle seating (<see cref="CommandKind.Seat"/>); <see cref="Id"/> is the manifest
+/// item or ability id (0 for seat); <see cref="TargetEntity"/> is the target entity
+/// (0 none; or flagged objective id); XYZ is the target point or seat parameters (NaN none).
 /// The body applies the game's own rules and silently refuses what they refuse.
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct CommandRecord
 {
     public ushort Slot;
-    public byte Id;
+    public CommandKind Kind;
+    public ushort Id;
     public uint TargetEntity;
     public float X, Y, Z;
 }
@@ -204,6 +212,19 @@ public struct EventRecord
 
 internal static class Pack
 {
+    static Pack()
+    {
+        if (!BitConverter.IsLittleEndian)
+            throw new PlatformNotSupportedException("BotBrain.Protocol binary records require a little-endian host");
+        if (Unsafe.SizeOf<EntityRecord>() != 50
+            || Unsafe.SizeOf<AgentRecord>() != 23
+            || Unsafe.SizeOf<ObserverRecord>() != 32
+            || Unsafe.SizeOf<ActRecord>() != 18
+            || Unsafe.SizeOf<CommandRecord>() != 21
+            || Unsafe.SizeOf<EventRecord>() != 29)
+            throw new InvalidOperationException("BotBrain.Protocol binary record size mismatch");
+    }
+
     public static int Put<T>(ReadOnlySpan<T> source, Span<byte> destination) where T : unmanaged
     {
         ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(source);
@@ -213,9 +234,12 @@ internal static class Pack
 
     public static int Get<T>(ReadOnlySpan<byte> source, int count, ref T[] destination) where T : unmanaged
     {
-        int size = count * Unsafe.SizeOf<T>();
-        if (source.Length < size)
+        if (count < 0)
+            throw new InvalidDataException($"negative count {count} for {typeof(T).Name}");
+        long sizeLong = (long)count * Unsafe.SizeOf<T>();
+        if (sizeLong > source.Length)
             throw new InvalidDataException($"frame too short for {count} {typeof(T).Name}");
+        int size = (int)sizeLong;
         if (destination.Length < count)
             destination = new T[Math.Max(count, destination.Length * 2)];
         source[..size].CopyTo(MemoryMarshal.AsBytes(destination.AsSpan(0, count)));
@@ -243,6 +267,12 @@ public sealed class ObserveFrame
 
     public int Encode(ref byte[] buffer)
     {
+        if ((uint)EntityCount > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(EntityCount));
+        if ((uint)AgentCount > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(AgentCount));
+        if ((uint)ObserverCount > byte.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(ObserverCount));
         int size = 13
             + EntityCount * Unsafe.SizeOf<EntityRecord>()
             + AgentCount * Unsafe.SizeOf<AgentRecord>()
@@ -273,7 +303,9 @@ public sealed class ObserveFrame
         int o = 13;
         o += Pack.Get(p[o..], EntityCount, ref Entities);
         o += Pack.Get(p[o..], AgentCount, ref Agents);
-        Pack.Get(p[o..], ObserverCount, ref Observers);
+        o += Pack.Get(p[o..], ObserverCount, ref Observers);
+        if (o != p.Length)
+            throw new InvalidDataException($"OBSERVE trailing bytes: expected {o}, got {p.Length}");
     }
 }
 
@@ -303,6 +335,10 @@ public sealed class ActFrame
 
     public int Encode(ref byte[] buffer)
     {
+        if ((uint)Count > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(Count));
+        if ((uint)CommandCount > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(CommandCount));
         int size = 8 + Count * Unsafe.SizeOf<ActRecord>() + CommandCount * Unsafe.SizeOf<CommandRecord>();
         Pack.Reserve(ref buffer, size);
         Span<byte> s = buffer;
@@ -324,7 +360,9 @@ public sealed class ActFrame
         CommandCount = BinaryPrimitives.ReadUInt16LittleEndian(p[6..]);
         int o = 8;
         o += Pack.Get(p[o..], Count, ref Records);
-        Pack.Get(p[o..], CommandCount, ref Commands);
+        o += Pack.Get(p[o..], CommandCount, ref Commands);
+        if (o != p.Length)
+            throw new InvalidDataException($"ACT trailing bytes: expected {o}, got {p.Length}");
     }
 }
 
@@ -344,6 +382,8 @@ public sealed class EventBatch
 
     public int Encode(ref byte[] buffer)
     {
+        if ((uint)Count > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(Count));
         int size = 6 + Count * Unsafe.SizeOf<EventRecord>();
         Pack.Reserve(ref buffer, size);
         Span<byte> s = buffer;
@@ -358,6 +398,8 @@ public sealed class EventBatch
             throw new InvalidDataException("EVENT too short");
         Tick = BinaryPrimitives.ReadUInt32LittleEndian(p);
         Count = BinaryPrimitives.ReadUInt16LittleEndian(p[4..]);
-        Pack.Get(p[6..], Count, ref Events);
+        int consumed = Pack.Get(p[6..], Count, ref Events);
+        if (6 + consumed != p.Length)
+            throw new InvalidDataException($"EVENT trailing bytes: expected {6 + consumed}, got {p.Length}");
     }
 }

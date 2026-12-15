@@ -64,7 +64,7 @@ public sealed partial class World
     private const float CoverExposedRecheck = 0.3f;
 
     /// <summary>Two or more enemies in view for every one of its side fighting beside it, itself included [guess: 2 to 1].</summary>
-    private bool Outnumbered(Agent a)
+    internal bool Outnumbered(Agent a)
     {
         int enemies = 0;
         for (int t = 0; t < MaxTracks; t++)
@@ -77,7 +77,8 @@ public sealed partial class World
         for (int i = 0; i < _entityCount; i++)
         {
             ref EntityRecord e = ref _entities[i];
-            if (i == a.EntityIndex || e.Team != me.Team || (e.Flags & EntityFlags.Alive) == 0)
+            if (i == a.EntityIndex || _entitySeenTick[i] != _tick || e.Kind != EntityKind.Player
+                || e.Team != me.Team || (e.Flags & EntityFlags.Alive) == 0)
                 continue;
             float dx = e.X - me.X, dy = e.Y - me.Y;
             if (dx * dx + dy * dy < BesideRange * BesideRange)
@@ -160,12 +161,12 @@ public sealed partial class World
         if (!sees && !a.Interacting)
         {
             // Most people look at a marker that close; a wider one is missed or ignored more often [guess].
-            if (a.Rng.NextFloat() < (near ? 0.95f : 0.6f))
+            if (a.SimRng.NextFloat() < (near ? 0.95f : 0.6f))
             {
                 Vector2 me = PositionOf(a.EntityIndex);
                 Vector2 to = new Vector2(from.X, from.Y) - me;
-                float distance = Math.Clamp(to.Length() * a.Rng.Range(0.6f, 1.4f), 5f, 80f);
-                float bearing = MathF.Atan2(to.Y, to.X) + a.Rng.Gaussian() * (near ? 0.15f : 0.3f);
+                float distance = Math.Clamp(to.Length() * a.SimRng.Range(0.6f, 1.4f), 5f, 80f);
+                float bearing = MathF.Atan2(to.Y, to.X) + a.SimRng.Gaussian() * (near ? 0.15f : 0.3f);
                 Vector2 guess = me + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * distance;
                 Alert(a, shooter, guess);
                 LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
@@ -174,7 +175,7 @@ public sealed partial class World
             if (near && a.AtCamp)
                 EndCamp(a, burned: true);
         }
-        AddSuppression(a, SuppressionPerShot * (1 - miss / MissReach), from, sees, shooter);
+        AddSuppression(a, _tuning.Combat.SuppressionPerShot * (1 - miss / MissReach), from, sees, shooter);
     }
 
     /// <summary>Turn to a point after a reaction time, for a moment (skills apply it in <see cref="TurnToFire"/>).</summary>
@@ -189,8 +190,8 @@ public sealed partial class World
             return;
         }
         a.ThreatPoint = point;
-        a.ThreatLookFrom = _now + a.Rng.LogNormal(a.P.Reaction, 0.3f);
-        a.ThreatLookUntil = a.ThreatLookFrom + a.Rng.Range(0.8f, 1.8f);
+        a.ThreatLookFrom = _now + a.SimRng.LogNormal(a.P.Reaction, 0.3f);
+        a.ThreatLookUntil = a.ThreatLookFrom + a.SimRng.Range(0.8f, 1.8f);
     }
 
     /// <summary>
@@ -198,18 +199,18 @@ public sealed partial class World
     /// while fighting someone in view (the aim stays on them) or working an
     /// objective (head down on the job).
     /// </summary>
-    private void TurnToFire(Agent a)
+    private static void TurnToFire(Agent a, double now, ref GazeArbitrator gaze)
     {
-        if (_now < a.ThreatLookFrom || _now >= a.ThreatLookUntil || a.Goal == Goal.Engage || a.Intent.Interact)
+        if (now < a.ThreatLookFrom || now >= a.ThreatLookUntil || a.Goal == Goal.Engage || a.Intent.Interact)
             return;
-        a.Intent.HasLook = true;
-        a.Intent.LookPoint = a.ThreatPoint;
-        a.Intent.Sprint = false; // nobody sprints while looking over their shoulder
+        gaze.Submit(GazePriority.EmergencyThreat, GazeSource.ThreatLook, a.ThreatPoint, suppressSprint: true);
     }
+
+    internal void TurnToFire(Agent a, ref GazeArbitrator gaze) => TurnToFire(a, _now, ref gaze);
 
     private void DrainSuppression(Agent a)
     {
-        a.Suppression = MathF.Max(0, a.Suppression - SuppressionDrain * (float)(_now - a.SuppressionAt));
+        a.Suppression = MathF.Max(0, a.Suppression - _tuning.Combat.SuppressionDrain * (float)(_now - a.SuppressionAt));
         a.SuppressionAt = _now;
     }
 
@@ -225,10 +226,10 @@ public sealed partial class World
         DrainSuppression(a);
         a.ShotAtAt = _now;
         amount *= 1.5f - a.P.Nerve;
-        a.Suppression = MathF.Min(SuppressionMax, a.Suppression + amount);
+        a.Suppression = MathF.Min(_tuning.Combat.SuppressionMax, a.Suppression + amount);
         // A flinch: where it believes its target's middle is gets knocked off a little.
         if (a.Goal == Goal.Engage)
-            a.AimBias += new Vector2(a.Rng.Gaussian(), a.Rng.Gaussian()) * (a.P.AimBias * amount / SuppressionPerShot);
+            a.AimBias += new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (a.P.AimBias * amount / _tuning.Combat.SuppressionPerShot);
         // Memory (World.Memory.cs): heavily suppressed while crossing open
         // ground is the same mistake as dying there — the place is remembered
         // with the shorter, open note.
@@ -260,9 +261,9 @@ public sealed partial class World
         // Mood (World.Moods.cs): the threshold scales with tilt at
         // consumption — a reckless bot needs more rattling before it moves,
         // a sulky one goes down sooner. CoverDrive itself is never written.
-        if (a.Suppression < SuppressionPinned * (hurt ? 1f : 1.35f - 0.75f * a.CoverDrive) * MoodDuckMult(a))
+        if (a.Suppression < _tuning.Combat.SuppressionPinned * (hurt ? 1f : 1.35f - 0.75f * a.CoverDrive) * MoodDuckMult(a))
             return;
-        if (a.Rng.NextFloat() > a.Suppression / SuppressionMax)
+        if (a.SimRng.NextFloat() > a.Suppression / _tuning.Combat.SuppressionMax)
             return;
         // Pinned. A game player respawns, so is less careful than the soldiers
         // the model was made for: against a shooter it cannot see, about half
@@ -280,7 +281,7 @@ public sealed partial class World
         else
             leave = (1f - a.P.Aggression) * (hurt ? 0.8f : 0.25f * leaveScale);
         leave *= MoodLeaveMult(a); // moods (World.Moods.cs): reckless ducks less, sulky hides more
-        if (a.Rng.NextFloat() >= leave || _now < a.CoverSearchAt)
+        if (a.SimRng.NextFloat() >= leave || _now < a.CoverSearchAt)
             return;
         // Shoot back first: measured on before
         // bench, 46-48% of deaths came while running for cover and 40% with
@@ -315,13 +316,13 @@ public sealed partial class World
         }
         a.HasCover = true;
         a.CoverPoint = cover;
-        a.CoverMinUntil = _now + a.Rng.Range(1f, 2.5f);
+        a.CoverMinUntil = _now + a.SimRng.Range(1f, 2.5f);
         a.CoverUntil = _now + CoverMaxSeconds;
         // Fighting from it: who, where it stood, how many peeks.
         Vector3 pinnedAt = Feet(a);
         a.CoverShooter = shooter;
         a.CoverPeekPoint = pinnedAt;
-        a.CoverPeeksLeft = 2 + a.LifeRng.NextInt(3);
+        a.CoverPeeksLeft = 2 + a.SimRng.NextInt(3);
         a.CoverPeeking = false;
         a.CoverPhaseUntil = 0;
         a.CoverRunFacing = Vector2.Distance(new Vector2(cover.X, cover.Y), new Vector2(pinnedAt.X, pinnedAt.Y)) > CoverTurnRun;
@@ -346,7 +347,7 @@ public sealed partial class World
             return false;
         if (!TakeCoverFrom(a, from, shooter))
             return false;
-        a.Goal = Goal.Cover;
+        SetGoal(a, Goal.Cover);
         return true;
     }
 
@@ -363,7 +364,7 @@ public sealed partial class World
         Vector2 away = me - new Vector2(from.X, from.Y);
         away = away.LengthSquared() > 0.01f ? Vector2.Normalize(away) : Vector2.UnitX;
         ReadOnlySpan<float> rings = [1.5f, 3f, 4.5f, 6.5f];
-        float turn = a.Rng.Range(0f, MathF.PI / 6);
+        float turn = a.SimRng.Range(0f, MathF.PI / 6);
         foreach (float ring in rings)
         {
             for (int k = 0; k < 12; k++)
@@ -405,7 +406,7 @@ public sealed partial class World
     private bool StayInCover(Agent a)
     {
         DrainSuppression(a);
-        bool settled = _now >= a.CoverMinUntil && a.Suppression <= SuppressionRecovered;
+        bool settled = _now >= a.CoverMinUntil && a.Suppression <= _tuning.Combat.SuppressionRecovered;
         bool closeEnemy = false;
         for (int t = 0; t < MaxTracks; t++)
         {
@@ -445,7 +446,7 @@ public sealed partial class World
             }
             // The peek is over: back down behind it.
             a.CoverPeeking = false;
-            a.CoverPhaseUntil = _now + a.LifeRng.Range(0.8f, 2f);
+            a.CoverPhaseUntil = _now + a.SimRng.Range(0.8f, 2f);
             a.NeedsDecision = true;
             return true;
         }
@@ -453,7 +454,7 @@ public sealed partial class World
             return LeaveCover(a);
         // Hammered again while ducked: it stays down until that eases, unless
         // the fire is still reaching it there (then hiding is not working).
-        if (a.CoverPhaseUntil != 0 && a.Suppression > SuppressionPinned && !failing)
+        if (a.CoverPhaseUntil != 0 && a.Suppression > _tuning.Combat.SuppressionPinned && !failing)
             return true;
         // Out for a look.
         if (a.CoverPhaseUntil == 0)
@@ -461,7 +462,7 @@ public sealed partial class World
         a.CoverPeeksLeft--;
         a.CoverPeeking = true;
         a.CoverPeekExtended = false;
-        a.CoverPhaseUntil = _now + a.LifeRng.Range(1.5f, 2.5f);
+        a.CoverPhaseUntil = _now + a.SimRng.Range(1.5f, 2.5f);
         a.NeedsDecision = true;
         return true;
     }
@@ -488,7 +489,7 @@ public sealed partial class World
     /// A long run there is made facing the run: it turns first, taking only
     /// a short step while turning. A step or two is made facing the fire.
     /// </summary>
-    private void TakeCover(Agent a, ref EntityRecord me, Vector2 position)
+    internal void TakeCover(Agent a, ref EntityRecord me, Vector2 position)
     {
         if (!a.HasCover || !StayInCover(a))
         {
@@ -500,6 +501,8 @@ public sealed partial class World
         float distance = to.Length();
         a.Intent.HasLook = true;
         a.Intent.LookPoint = a.ThreatPoint;
+        if (!a.CoverPeeking && _bitCrouch != 0)
+            a.Intent.Crouch = true;
         if (distance <= 0.5f)
             return;
         Vector2 direction = to / distance;

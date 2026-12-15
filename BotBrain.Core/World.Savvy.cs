@@ -48,6 +48,8 @@ public sealed partial class World
         float heat = _k3Off ? 0f : FireHeatAt(a.Team, at);
         if (heat <= 0f)
             return 1f;
+        if (a.P.Archetype == PlayArchetype.Flanker)
+            return MathF.Exp(-2.2f * heat);
         float s = a.P.Savvy;
         return MathF.Exp(-1.5f * s * heat) * (1f + 0.8f * (1f - s) * heat);
     }
@@ -63,7 +65,7 @@ public sealed partial class World
         if (_k3Off) return;
         if (_mapReportAt.TryGetValue(shooterId, out double last) && _now - last < MinimapEvery)
             return;
-        int count = QueryNear(source, MinimapRange);
+        int count = QueryNear(source, _minimapRange);
         Span<byte> done = stackalloc byte[256];
         done.Clear();
         for (int i = 0; i < count; i++)
@@ -77,7 +79,7 @@ public sealed partial class World
             done[a.Team] = 1;
             _mapReportAt[shooterId] = _now;
             // Almost exact: a dot on a map, not an ear.
-            AddContact(a.Team, source + new Vector2(a.SavvyRng.Gaussian(), a.SavvyRng.Gaussian()) * 2f, seen: false, fire: 1f);
+            AddContact(a.Team, source + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * 2f, seen: false, fire: 1f);
         }
     }
 
@@ -118,7 +120,7 @@ public sealed partial class World
         a.BreakOffAt = _now + 8;
         if (!TakeCoverFrom(a, from, shooter))
             return false;
-        a.Goal = Goal.Cover;
+        SetGoal(a, Goal.Cover);
         Stats.BreakOffs++;
         return true;
     }
@@ -132,14 +134,15 @@ public sealed partial class World
     /// </summary>
     private Vector3? PreAimLook(Agent a, Vector2 position, float z)
     {
-        if (_k3Off || a.P.Savvy < 0.3f)
+        bool flowState = a.Mood == Mood.OnFire;
+        if (_k3Off || (!flowState && a.P.Savvy < 0.3f))
             return null;
         if (_now < a.PreAimUntil)
             return a.PreAimPoint;
         if (_now < a.NextPreAimAt)
             return null;
-        a.NextPreAimAt = _now + a.SavvyRng.Range(1.2f, 3.0f);
-        if (a.SavvyRng.NextFloat() > a.P.Savvy)
+        a.NextPreAimAt = _now + a.SimRng.Range(1.2f, 3.0f);
+        if (!flowState && a.SimRng.NextFloat() > a.P.Savvy)
             return null;
         Vector2? at = null;
         if (_now - a.HeardAt < 6.0)
@@ -160,40 +163,12 @@ public sealed partial class World
         if (at is not { } p)
             return null;
         a.PreAimPoint = new Vector3(p, z + EyeHeight * 0.95f);
-        a.PreAimUntil = _now + a.SavvyRng.Range(0.9f, 1.8f);
+        a.PreAimUntil = _now + a.SimRng.Range(0.9f, 1.8f);
         Stats.PreAims++;
         return a.PreAimPoint;
     }
 
-    // ---- Rookie mistakes (combat-side only) -----------------------------------
-
-    /// <summary>
-    /// The plainly dumb things a rookie does a few times a life (2026-11-26:
-    /// plenty, combat-side, support untouched): walking on past an
-    /// enemy in view, and standing still in the open. Poisson in time, at the
-    /// persona's <see cref="Persona.MistakeRate"/> per minute. Not being shot
-    /// at and running into known kill zones are in OnDamage and the roam pick.
-    /// </summary>
-    private void RunMistakes(Agent a)
-    {
-        if (_k3Off) return;
-        if (a.NextMistakeAt == 0)
-            a.NextMistakeAt = _now + a.SavvyRng.Range(5f, 40f);
-        if (_now < a.NextMistakeAt || a.Goal is Goal.Cover or Goal.Assist or Goal.Repair || a.Interacting)
-            return;
-        float perSecond = a.P.MistakeRate / 60f;
-        a.NextMistakeAt = _now + 0.5 + -MathF.Log(1f - a.SavvyRng.NextFloat() * 0.999f) / MathF.Max(perSecond, 1e-4f);
-        if (SeesAnyone(a) && a.Goal != Goal.Engage)
-        {
-            // Walks on past: it saw them and carries on for a couple of seconds.
-            a.IgnoreFoesUntil = _now + a.SavvyRng.Range(1.5f, 3f);
-            Stats.Mistakes++;
-        }
-        else if (!SeesAnyone(a) && a.Goal is Goal.Roam or Goal.GoZone or Goal.Hold or Goal.Objective)
-        {
-            // Stops dead where it stands, in the open, for a moment.
-            a.StallUntil = _now + a.SavvyRng.Range(1.2f, 2.8f);
-            Stats.Mistakes++;
-        }
-    }
+    // Synthetic freeze/blind timers (StallUntil, IgnoreFoesUntil) were retired in Phase 3 Part C;
+    // rookie mistakes are now causal and legible (low EyeLine, slow Sensitivity, TrackSlots=2,
+    // open mid-fight reloads, distant full-auto sprays, and numb damage reaction).
 }

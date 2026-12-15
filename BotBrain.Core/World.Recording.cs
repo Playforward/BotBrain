@@ -1,8 +1,6 @@
 using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using BotBrain.Maps;
 using BotBrain.Protocol;
@@ -21,6 +19,8 @@ namespace BotBrain.Core;
 /// width * height bytes: the map from above, 0 = not walkable, 1..255 = ground height
 /// blocks until the end, each: u8 kind, u32 length, payload
 ///   1 agent       JSON: slot, team, name, squad, party, lone_wolf, persona
+///                 (since 2026-12-11 also session, session_matches, agenda, grind, hand, familiarity,
+///                 cadence, clan_stack: the individuality layers as seated)
 ///   2 objectives  JSON: the OBJECTIVES message as received
 ///   3 frame       u32 tick, u32 time ms,
 ///                 u16 n, n entities of 29 bytes:
@@ -56,101 +56,173 @@ namespace BotBrain.Core;
 ///                 Gear's effects show in the events block too: explosion (A thrower, C item), revive.
 ///                 The header's items list (the manifest's) says what each id is
 ///                 (World.Gear.cs)
+///  13 lead        JSON: a squad's order, a platoon order or a strike (World.Leaders.cs)
+///  14 player      JSON: entity, name, account_id, team: metadata for a non-bot player (M5)
+///  15 thought     JSON tick, agents [...]: for each living bot
+///                 its goal, the rule that settled its last decision (why) and how long ago (decided_s),
+///                 every option's score when it weighed them (scores), what it believes about the
+///                 players it tracks (tracks: entity, state, awareness 0..1, seen_s), the rest of its route
+///                 (path, [x, y, z] points, and via: path, flow or none), its stuck count, suppression
+///                 (on the block's own scale: suppression_max, pinned at suppression_pinned),
+///                 mood, role and objective, hunt, where its eyes and feet are told to go from (gaze, move),
+///                 ammo and seat; session (SessionCondition, e.g. "Tired") and agenda (MatchAgenda,
+///                 e.g. "GrudgeHunter"), hand (AimHandStyle), and while one runs a session_note ("distracted
+///                 pause", "checking the scoreboard") and an agenda_note (a grudge, a late-match collapse).
+///                 Twice a second, while the match is recorded to a file or watched live
+///                 (LiveInspector.cs); not written while neither
+///  16 individual  JSON: tick, slot, what, value, note: an individuality event (World.Session.cs,
+///                 World.Agendas.cs, World.Tells.cs) — "seated" (value: the session; note: night, agenda,
+///                 hands, map familiarity), "pause"/"pause_end", "startle" (value: the teammate's entity),
+///                 "panic", "grudge"/"grudge_end", "collapse" (value: the response), "left" (value: the reason)
 /// Readers skip block kinds they do not know, so these leave version 1 readable.
 /// </code>
 /// </summary>
 public sealed partial class World
 {
-    private const uint RecordingMagic = 0x43524242; // "BBRC"
-    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockFloors = 9, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13;
-
-    private Stream? _recording;
-    private FileStream? _recordingFile;
-    private byte[] _recordBuffer = new byte[64 * 1024];
-    private int _recordEvery = 1;
-    private uint _recordedFrames;
-    private double _recordFlushAt;
+    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13, BlockPlayer = 14;
 
     /// <summary>The file this match is being recorded to, or null.</summary>
-    public string? RecordingPath { get; private set; }
+    public string? RecordingPath => _recorder.RecordingPath;
 
     /// <summary>Why recording stopped or never started, or null.</summary>
-    public string? RecordingError { get; private set; }
+    public string? RecordingError => _recorder.RecordingError;
 
     private void StartRecording(Manifest manifest)
     {
-        if (string.IsNullOrEmpty(_options.RecordDirectory))
+        if (string.IsNullOrEmpty(_options.RecordDirectory) && _options.Live is null)
             return;
-        try
+        (byte[] raster, byte[]? lower, float low, float high) = MapFromAbove();
+        manifest.ControlModes.TryGetValue("foot_shooter", out ControlModeSpec? mode);
+        byte[] header = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            string folder = Path.GetFullPath(_options.RecordDirectory);
-            Directory.CreateDirectory(folder);
-            string name = $"{Safe(manifest.Title)}-{Safe(_map.Id)}-{DateTime.Now:yyyyMMdd-HHmmss}-w{Id}.bbrec";
-            RecordingPath = Path.Combine(folder, name);
-            _recordingFile = new FileStream(RecordingPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            _recording = new GZipStream(_recordingFile, CompressionLevel.Fastest);
-
-            (byte[] raster, byte[]? lower, float low, float high) = MapFromAbove();
-            manifest.ControlModes.TryGetValue("foot_shooter", out ControlModeSpec? mode);
-            byte[] header = JsonSerializer.SerializeToUtf8Bytes(new
+            title = manifest.Title,
+            build = manifest.Build,
+            body_kind = manifest.BodyKind,
+            tick_hz = _tickHz,
+            world_id = Id,
+            started_utc = DateTime.UtcNow.ToString("o"),
+            seed = _options.Seed,
+            tuning_hash = TuningHash,
+            actions = mode?.Actions ?? [],
+            items = manifest.Items,
+            look = mode?.Look,
+            move = mode?.Move,
+            goals = Enum.GetNames<Goal>(),
+            track_states = Enum.GetNames<TrackState>(),
+            tiers = Enum.GetNames<Tier>(),
+            map = new
             {
-                title = manifest.Title,
-                build = manifest.Build,
-                body_kind = manifest.BodyKind,
-                tick_hz = _tickHz,
-                world_id = Id,
-                started_utc = DateTime.UtcNow.ToString("o"),
-                seed = _options.Seed,
-                actions = mode?.Actions ?? [],
-                items = manifest.Items,
-                look = mode?.Look,
-                move = mode?.Move,
-                goals = Enum.GetNames<Goal>(),
-                track_states = Enum.GetNames<TrackState>(),
-                tiers = Enum.GetNames<Tier>(),
-                map = new
-                {
-                    id = _map.Id,
-                    hash = _map.Hash(),
-                    width = _map.Width,
-                    height = _map.Height,
-                    cell = _map.CellSize,
-                    origin_x = _map.Origin.X,
-                    origin_y = _map.Origin.Y,
-                    ground_low = low,
-                    ground_high = high,
-                    points = _map.Points.Select(p => new { kind = p.Kind.ToString(), team = p.Team, id = p.Id, x = p.Position.X, y = p.Position.Y, z = _map.PointAt(p).Z, radius = p.Radius }),
-                    floors = lower is not null,
-                },
-            }, Json.Options);
-            Span<byte> start = stackalloc byte[12];
-            BinaryPrimitives.WriteUInt32LittleEndian(start, RecordingMagic);
-            BinaryPrimitives.WriteUInt32LittleEndian(start[4..], 1);
-            BinaryPrimitives.WriteInt32LittleEndian(start[8..], header.Length);
-            _recording.Write(start);
-            _recording.Write(header);
-            _recording.Write(raster);
-            if (lower is not null)
-            {
-                Span<byte> head = stackalloc byte[5];
-                head[0] = BlockFloors;
-                BinaryPrimitives.WriteInt32LittleEndian(head[1..], lower.Length);
-                _recording.Write(head);
-                _recording.Write(lower);
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            StopRecording(e.Message);
-        }
+                id = _map.Id,
+                hash = _map.Hash(),
+                width = _map.Width,
+                height = _map.Height,
+                cell = _map.CellSize,
+                origin_x = _map.Origin.X,
+                origin_y = _map.Origin.Y,
+                ground_low = low,
+                ground_high = high,
+                points = _map.Points.Select(p => new { kind = p.Kind.ToString(), team = p.Team, id = p.Id, x = p.Position.X, y = p.Position.Y, z = _map.PointAt(p).Z, radius = p.Radius }),
+                floors = lower is not null,
+            },
+        }, Json.Options);
+        _recorder.Start(
+            _options.RecordDirectory,
+            header,
+            raster,
+            lower,
+            MatchRecorder.SanitizeFilePart(manifest.Title),
+            MatchRecorder.SanitizeFilePart(_map.Id),
+            Id,
+            _options.Live);
     }
 
-    private static string Safe(string text)
+    private double _thoughtsAt;
+
+    /// <summary>
+    /// The thought block (kind 15): what every living bot is thinking, twice a second, into the
+    /// recording file and to live viewers. Skipped while there is neither (no file, nobody watching).
+    /// </summary>
+    private void RecordThoughts()
     {
-        StringBuilder safe = new();
-        foreach (char c in text)
-            safe.Append(char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' ? c : '_');
-        return safe.Length == 0 ? "match" : safe.ToString();
+        if (!_recorder.WantsThoughts || _now < _thoughtsAt)
+            return;
+        _thoughtsAt = _now + 0.5;
+        static float R2(float v) => float.IsFinite(v) ? MathF.Round(v, 2) : 0;
+        List<object> agents = new(_agents.Count);
+        foreach (Agent a in _agents)
+        {
+            if (!a.Alive || a.EntityIndex < 0)
+                continue;
+            Dictionary<string, float>? scores = null;
+            if (a.ScoreCount > 0)
+            {
+                scores = new Dictionary<string, float>(a.ScoreCount);
+                for (int i = 0; i < a.ScoreCount; i++)
+                {
+                    string g = a.ScoreGoals[i].ToString();
+                    scores[g] = MathF.Max(scores.GetValueOrDefault(g), R2(a.Scores[i]));
+                }
+            }
+            List<object> tracks = new(MaxTracks);
+            for (int t = 0; t < a.Tracks.Length; t++)
+            {
+                ref Track track = ref a.Tracks[t];
+                if (track.State == TrackState.Free)
+                    continue;
+                tracks.Add(new
+                {
+                    entity = track.Entity,
+                    state = track.State.ToString(),
+                    awareness = R2(track.State == TrackState.Noticing ? track.Awareness : track.State == TrackState.Visible ? 1f : 0f),
+                    seen_s = R2((float)(_now - track.SeenAt)),
+                });
+            }
+            List<Vector3> route = a.Mode == ControlMode.FootShooter ? a.Path : a.DrivePath;
+            int from = a.Mode == ControlMode.FootShooter ? Math.Clamp(a.PathIndex, 0, route.Count) : 0;
+            float[][] path = route.Skip(from).Take(40).Select(p => new[] { R2(p.X), R2(p.Y), R2(p.Z) }).ToArray();
+            string via = path.Length > 0 ? "path" : (a.HuntFlow ?? a.Flow) is not null ? "flow" : "none";
+            bool site = (uint)a.Site < (uint)_sites.Length;
+            agents.Add(new
+            {
+                slot = a.Slot,
+                goal = a.Goal.ToString(),
+                why = a.Why,
+                decided_s = R2((float)(_now - a.DecidedAt)),
+                scores,
+                target = a.TargetEntity,
+                tracks,
+                path,
+                via,
+                stuck = a.StuckRun,
+                suppression = R2(a.Suppression),
+                mood = a.Mood.ToString(),
+                role = a.Role.ToString(),
+                site = site ? _sites[a.Site].Id : -1,
+                hunt = a.Hunt.ToString(),
+                gaze = a.LastGazeSource.ToString(),
+                move = a.LastMoveSource.ToString(),
+                ammo = a.Ammo,
+                reserve = a.Reserve,
+                seat = a.Mode.ToString(),
+                tier = a.Tier.ToString(),
+                // The individuality layers (WO-2026-12-10): tonight's condition and this
+                // match's agenda, with a note while a distracted pause, a scoreboard look,
+                // a grudge or a late collapse runs (so a bot standing still reads as that, not stuck).
+                session = a.Individual ? a.Session.ToString() : null,
+                agenda = a.Individual ? a.Agenda.ToString() : null,
+                session_note = a.SessionNote,
+                agenda_note = a.AgendaNote,
+                hand = a.Individual ? a.Hand.ToString() : null,
+            });
+        }
+        RecordJson(MatchRecorder.BlockThought, new
+        {
+            tick = _tick,
+            // The suppression scale (tuning): a bot at or over "pinned" stays in cover.
+            suppression_max = _tuning.Combat.SuppressionMax,
+            suppression_pinned = _tuning.Combat.SuppressionPinned,
+            agents,
+        });
     }
 
     /// <summary>One byte a cell: 0 where nobody can walk, otherwise the ground height spread over 1..255.</summary>
@@ -213,28 +285,11 @@ public sealed partial class World
         return (raster, null, low, high);
     }
 
-    private void RecordJson(byte kind, object value)
-    {
-        if (_recording is null)
-            return;
-        try
-        {
-            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(value, Json.Options);
-            Span<byte> head = stackalloc byte[5];
-            head[0] = kind;
-            BinaryPrimitives.WriteInt32LittleEndian(head[1..], payload.Length);
-            _recording.Write(head);
-            _recording.Write(payload);
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            StopRecording(e.Message);
-        }
-    }
+    private void RecordJson(byte kind, object value) => _recorder.WriteJson(kind, value);
 
     private void RecordGear(Agent a, string what, int item, uint target, System.Numerics.Vector3? at, List<int>? items, string? label)
     {
-        if (_recording is null)
+        if (!_recorder.IsActive)
             return;
         if (what == "loadout")
             RecordJson(BlockGear, new { tick = _tick, slot = a.Slot, what, items, label });
@@ -245,7 +300,7 @@ public sealed partial class World
     /// <summary>Leadership (kind 13): an order a squad now has, or a strike called.</summary>
     private void RecordOrder(Squad s, LeadOrder o, bool own)
     {
-        if (_recording is null)
+        if (!_recorder.IsActive)
             return;
         int leader = -1;
         foreach (Agent a in _agents)
@@ -262,14 +317,14 @@ public sealed partial class World
 
     private void RecordStrike(Agent a, AbilitySpec spec, Vector2 at, float z, float radius)
     {
-        if (_recording is null)
+        if (!_recorder.IsActive)
             return;
         RecordJson(BlockLead, new { tick = _tick, what = "strike", team = (int)a.Team, slot = a.Slot, label = spec.Label, x = at.X, y = at.Y, z, radius });
     }
 
     private void RecordContacts()
     {
-        if (_recording is null)
+        if (!_recorder.IsActive)
             return;
         RecordJson(BlockContacts, new
         {
@@ -280,7 +335,7 @@ public sealed partial class World
 
     private void RecordHunt(Agent a)
     {
-        if (_recording is null)
+        if (!_recorder.IsActive)
             return;
         RecordJson(BlockHunt, new
         {
@@ -295,7 +350,7 @@ public sealed partial class World
 
     private void RecordCamp(Agent a)
     {
-        if (_recording is null || a.CampSpot < 0)
+        if (!_recorder.IsActive || a.CampSpot < 0)
             return;
         Vector2 at = _campPoints![a.CampSpot].Position;
         RecordJson(BlockCamp, new { tick = _tick, slot = a.Slot, x = at.X, y = at.Y, watch = a.CampWatch });
@@ -303,7 +358,7 @@ public sealed partial class World
 
     private void RecordRole(Agent a)
     {
-        if (_recording is null)
+        if (!_recorder.IsActive)
             return;
         bool has = (uint)a.Site < (uint)_sites.Length;
         Vector2 at = has ? _sites[a.Site].Stand : default;
@@ -324,37 +379,47 @@ public sealed partial class World
         // block so the live report can read the rush/middle/hang-back mix
         // directly — darien's respawn walk dominates the median-distance
         // classes, which cannot see it.
-        RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, squad = agent.Squad, party = agent.Party, lone_wolf = agent.LoneWolf,
-            manner = MannerOf(agent.P) switch { AttackManner.Rush => "rush", AttackManner.HangBack => "hang-back", _ => "middle" }, persona = agent.P });
+        RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, clan_tag = agent.ClanTag, squad = agent.Squad, party = agent.Party, lone_wolf = agent.LoneWolf,
+            manner = MannerOf(agent.P) switch { AttackManner.Rush => "rush", AttackManner.HangBack => "hang-back", _ => "middle" }, persona = agent.P,
+            // The individuality layers as seated (World.Session.cs); absent when they are off.
+            session = agent.Individual ? agent.Session.ToString() : null,
+            session_matches = agent.Individual ? agent.SessionMatches : (int?)null,
+            agenda = agent.Individual ? agent.Agenda.ToString() : null,
+            grind = agent.Individual && agent.Grind != GrindFocus.None ? agent.Grind.ToString() : null,
+            hand = agent.Individual ? agent.Hand.ToString() : null,
+            familiarity = agent.Individual ? MathF.Round(agent.Familiarity, 2) : (float?)null,
+            cadence = agent.Individual ? agent.Cadence.ToString() : null,
+            clan_stack = agent.ClanStack ? true : (bool?)null });
+
+    private void RecordPlayer(PlayerIdentity player)
+    {
+        if (!_recorder.IsActive)
+            return;
+        RecordJson(BlockPlayer, new { entity = player.Entity, name = player.Name, account_id = player.AccountId, team = player.Team });
+    }
 
     private void RecordEvents(EventBatch batch)
     {
-        if (_recording is null || batch.Count == 0)
+        if (!_recorder.IsActive || batch.Count == 0)
             return;
         int size = 5 + 6 + batch.Count * Marshal.SizeOf<EventRecord>();
-        Pack(ref _recordBuffer, size);
-        Span<byte> s = _recordBuffer;
+        Span<byte> s = _recorder.GetBuffer(size);
         s[0] = BlockEvents;
         BinaryPrimitives.WriteInt32LittleEndian(s[1..], size - 5);
         // Events carry the tick the brain last saw, so they line up with its frames.
         BinaryPrimitives.WriteUInt32LittleEndian(s[5..], _tick);
         BinaryPrimitives.WriteUInt16LittleEndian(s[9..], (ushort)batch.Count);
         MemoryMarshal.AsBytes(batch.Events.AsSpan(0, batch.Count)).CopyTo(s[11..]);
-        WriteRecorded(size);
+        _recorder.WriteBlock(size);
     }
 
     private void RecordFrame(ObserveFrame frame)
     {
-        if (_recording is null)
-            return;
-        if (_recordedFrames == 0)
-            _recordEvery = _options.RecordEveryTicks > 0 ? _options.RecordEveryTicks : frame.EntityCount > 64 ? 3 : 1;
-        if (_recordedFrames++ % (uint)_recordEvery != 0)
+        if (!_recorder.ShouldRecordFrame(_options.RecordEveryTicks, frame.EntityCount))
             return;
 
         int size = 5 + 8 + 2 + frame.EntityCount * 29 + 2 + _agents.Count * (48 + MaxTracks * 17);
-        Pack(ref _recordBuffer, size);
-        Span<byte> s = _recordBuffer;
+        Span<byte> s = _recorder.GetBuffer(size);
         s[0] = BlockFrame;
         int o = 5;
         BinaryPrimitives.WriteUInt32LittleEndian(s[o..], frame.Tick);
@@ -425,21 +490,8 @@ public sealed partial class World
         }
         BinaryPrimitives.WriteUInt16LittleEndian(s[countAt..], (ushort)count);
         BinaryPrimitives.WriteInt32LittleEndian(s[1..], o - 5);
-        WriteRecorded(o);
-
-        if (_now >= _recordFlushAt)
-        {
-            _recordFlushAt = _now + 5;
-            try
-            {
-                _recording?.Flush();
-                _recordingFile?.Flush();
-            }
-            catch (Exception e) when (e is IOException or ObjectDisposedException)
-            {
-                StopRecording(e.Message);
-            }
-        }
+        _recorder.WriteBlock(o);
+        _recorder.FlushIfDue(_now);
     }
 
     /// <summary>Where an agent is headed, if its goal has a place.</summary>
@@ -472,42 +524,26 @@ public sealed partial class World
 
     private static void Put(Span<byte> s, int offset, float value) => BinaryPrimitives.WriteSingleLittleEndian(s[offset..], value);
 
-    private static void Pack(ref byte[] buffer, int size)
-    {
-        if (buffer.Length < size)
-            buffer = new byte[Math.Max(size, buffer.Length * 2)];
-    }
+    private void StopRecording(string? error) => _recorder.Stop(error);
 
-    private void WriteRecorded(int length)
+    /// <summary>Ends the match: cancels in-flight background jobs and finishes its recording, if it has one.</summary>
+    public void Close()
     {
-        try
+        if (!_closed)
         {
-            _recording?.Write(_recordBuffer, 0, length);
+            _closed = true;
+            FlushRoster();
+            try
+            {
+                _cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            _cts.Dispose();
+            if (_ownsRoster)
+                _roster?.Dispose();
         }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            StopRecording(e.Message);
-        }
+        StopRecording(null);
     }
-
-    private void StopRecording(string? error)
-    {
-        RecordingError ??= error;
-        Stream? stream = _recording;
-        FileStream? file = _recordingFile;
-        _recording = null;
-        _recordingFile = null;
-        try
-        {
-            stream?.Dispose();
-            file?.Dispose();
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            RecordingError ??= e.Message;
-        }
-    }
-
-    /// <summary>Ends the match: finishes its recording, if it has one.</summary>
-    public void Close() => StopRecording(null);
 }

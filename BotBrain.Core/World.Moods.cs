@@ -17,6 +17,8 @@ internal enum Mood : byte
     Sulky,
     /// <summary>A long quiet stretch: one riskier roam pick toward the last known action, then done at first contact.</summary>
     Bored,
+    /// <summary>Flow state: 3+ kills in a single life — minimal hesitation, relentless pre-aim and pushes.</summary>
+    OnFire,
 }
 
 /// <summary>
@@ -110,7 +112,15 @@ public sealed partial class World
     /// </summary>
     private void MoodKill(Agent a)
     {
-        if (a.Mood is Mood.Reckless or Mood.Sulky)
+        a.LifeKills++;
+        if (a.Mood == Mood.Sulky)
+        {
+            a.SulkyKillsToBreak--;
+            if (a.SulkyKillsToBreak <= 0)
+                SetMood(a, Mood.Steady, "kills broke the funk");
+            return;
+        }
+        if (a.Mood == Mood.Reckless)
         {
             SetMood(a, Mood.Steady, "a kill broke it");
             return;
@@ -121,26 +131,40 @@ public sealed partial class World
             a.KillStreak = 1;
         float gap = (float)(_now - a.LastKillAt);
         a.LastKillAt = _now;
-        if (a.KillStreak >= 2)
+        if (a.LifeKills >= 3)
+        {
+            SetMood(a, Mood.OnFire, $"on fire ({a.LifeKills} kills in one life)");
+            a.MoodUntil = _now + 90f;
+        }
+        else if (a.KillStreak >= 2)
         {
             SetMood(a, Mood.Confident, $"two kills {gap:F0} s apart");
             a.MoodUntil = _now + ConfidenceLength;
         }
     }
 
+    private void MoodNemesisPayback(Agent a)
+    {
+        a.SulkyKillsToBreak = 0;
+        if (a.Mood != Mood.OnFire)
+        {
+            SetMood(a, Mood.Confident, "nemesis payback");
+            a.MoodUntil = _now + ConfidenceLength;
+        }
+    }
+
     /// <summary>
-    /// A death (World.Roaming.cs <c>OnAgentDied</c>). Confidence ends at
+    /// A death (World.Roaming.cs <c>OnAgentDied</c>). Confidence and OnFire end at
     /// once. Quick deaths tilt: two lives under <see cref="QuickDeathLife"/>,
     /// or three deaths inside <see cref="TiltDeathWindow"/>, whichever comes
     /// first — a life that ran long resets the quick-death count (a good
-    /// stretch). The direction is the Composure split [guess at the split]:
-    /// low Composure plays recklessly, high Composure sulks; the size is
-    /// ×(1 − 0.5×Composure) clamped to 0.15–1.6, so a composed bot barely
-    /// tilts (the plan's scaling).
+    /// stretch). Low Composure rages recklessly; high Composure sulks until 1–2
+    /// kills break the funk.
     /// </summary>
     private void MoodDeath(Agent a)
     {
-        if (a.Mood == Mood.Confident)
+        a.LifeKills = 0;
+        if (a.Mood is Mood.Confident or Mood.OnFire)
             SetMood(a, Mood.Steady, "died");
         a.MoodDeath3At = a.MoodDeath2At;
         a.MoodDeath2At = a.MoodDeath1At;
@@ -151,12 +175,20 @@ public sealed partial class World
         bool quickPair = a.FastDeaths >= 2 && _now - a.MoodDeath2At <= TiltDeathWindow;
         // three deaths inside the window: this one and the two before it
         bool threeSoon = a.MoodDeath3At > 0 && _now - a.MoodDeath3At <= TiltDeathWindow;
+        // Came in already tilted (World.Session.cs): one quick death, or two
+        // inside the window, is enough tonight [guess].
+        if (IndividualityOn && a.Session == SessionCondition.AlreadyTilted && !quickPair && !threeSoon
+            && (a.FastDeaths >= 1 || (a.MoodDeath2At > 0 && _now - a.MoodDeath2At <= TiltDeathWindow)))
+            quickPair = true;
         if (a.Mood is Mood.Reckless or Mood.Sulky || (!quickPair && !threeSoon))
             return;
         a.MoodStrength = Math.Clamp(1f - 0.5f * a.P.Composure, 0.15f, 1.6f);
         string cause = quickPair ? $"two lives under {QuickDeathLife:F0} s" : $"three deaths in {TiltDeathWindow:F0} s";
-        SetMood(a, a.P.Composure < 0 ? Mood.Reckless : Mood.Sulky, cause);
-        a.MoodUntil = _now + a.MoodRng.Range(TiltLength - 25f, TiltLength + 25f);
+        Mood tilt = a.P.Composure < 0 ? Mood.Reckless : Mood.Sulky;
+        if (tilt == Mood.Sulky)
+            a.SulkyKillsToBreak = 1 + a.SimRng.NextInt(2);
+        SetMood(a, tilt, cause);
+        a.MoodUntil = _now + a.SimRng.Range(TiltLength - 25f, TiltLength + 25f);
     }
 
     /// <summary>
@@ -171,7 +203,7 @@ public sealed partial class World
         a.BoredRollStep = 0;
         if (a.Lives <= WarmUpLives)
         {
-            a.SpawnBeat = MathF.Min(a.SpawnBeat * 1.35f, 3.4f);
+            a.SpawnBeat = MathF.Min(a.SpawnBeat * 1.45f, 3.6f);
             a.SpawnBeatUntil = _now + a.SpawnBeat;
             a.SpawnReadyUntil = Math.Max(a.SpawnReadyUntil, a.SpawnBeatUntil);
             if (a.Mood == Mood.Steady)
@@ -220,7 +252,7 @@ public sealed partial class World
         if (step <= a.BoredRollStep)
             return;
         a.BoredRollStep = step;
-        if (a.MoodRng.NextFloat() >= Math.Clamp(0.45f + 0.2f * a.P.Curiosity, 0.1f, 0.8f))
+        if (a.SimRng.NextFloat() >= Math.Clamp(0.45f + 0.2f * a.P.Curiosity, 0.1f, 0.8f))
             return;
         SetMood(a, Mood.Bored, $"{(int)(_now - a.QuietSince)} s of quiet");
         a.MoodUntil = _now + BoredLength;
@@ -229,64 +261,71 @@ public sealed partial class World
     // ---- The multipliers the skills consume. All 1 unless a mood says otherwise; [guess] sizes throughout.
     // A running mood outranks the warm-up: a confident or tilted bot on its first life plays its mood. ----
 
-    /// <summary>Chase (Investigate) pull: warm-up less sure, confident and reckless push, sulky hangs back.</summary>
-    private float MoodChaseMult(Agent a) => a.Mood switch
+    /// <summary>Chase (Investigate) pull: warm-up less sure, confident/on-fire and reckless push, sulky hangs back.</summary>
+    internal float MoodChaseMult(Agent a) => IndivChaseMult(a) * (a.Mood switch
     {
+        Mood.OnFire => 1.45f,
         Mood.Confident => 1.15f,
-        Mood.Reckless => 1f + 0.2f * a.MoodStrength,
-        Mood.Sulky => 1f - 0.3f * a.MoodStrength,
+        Mood.Reckless => 1f + 0.45f * a.MoodStrength,
+        Mood.Sulky => MathF.Max(0.62f, 1f - 0.38f * a.MoodStrength),
         _ => a.Lives <= WarmUpLives ? 0.85f : 1f,
-    };
+    });
 
-    /// <summary>Hunt pull: warm-up less sure, confident and reckless push, sulky avoids the fight it would have taken.</summary>
-    private float MoodHuntMult(Agent a) => a.Mood switch
+    /// <summary>Hunt pull: warm-up less sure, confident/on-fire and reckless push, sulky avoids the fight it would have taken.</summary>
+    internal float MoodHuntMult(Agent a) => IndivHuntMult(a) * (a.Mood switch
     {
+        Mood.OnFire => 1.40f,
         Mood.Confident => 1.1f,
-        Mood.Reckless => 1f + 0.15f * a.MoodStrength,
-        Mood.Sulky => 1f - 0.3f * a.MoodStrength,
+        Mood.Reckless => 1f + 0.40f * a.MoodStrength,
+        Mood.Sulky => MathF.Max(0.62f, 1f - 0.38f * a.MoodStrength),
         _ => a.Lives <= WarmUpLives ? 0.85f : 1f,
-    };
+    });
 
-    /// <summary>The fight-commitment hold: a confident or reckless bot keeps the fight longer, a sulky one gives it up sooner.</summary>
-    private float MoodHoldMult(Agent a) => a.Mood switch
+    /// <summary>The fight-commitment hold: a confident/on-fire or reckless bot keeps the fight longer, a sulky one gives it up sooner.</summary>
+    internal float MoodHoldMult(Agent a) => IndivHoldMult(a) * (a.Mood switch
     {
+        Mood.OnFire => 1.30f,
         Mood.Confident => 1.15f,
         Mood.Reckless => 1f + 0.25f * a.MoodStrength,
         Mood.Sulky => 1f - 0.15f * a.MoodStrength,
         _ => 1f,
-    };
+    });
 
-    /// <summary>Closing on a target beyond preferred range: confident and reckless push in, warm-up and sulky hold back.</summary>
-    private float MoodPushMult(Agent a) => a.Mood switch
+    /// <summary>Closing on a target beyond preferred range: confident/on-fire and reckless push in, warm-up and sulky hold back.</summary>
+    internal float MoodPushMult(Agent a) => IndivPushMult(a) * (a.Mood switch
     {
+        Mood.OnFire => 1.35f,
         Mood.Confident => 1.15f,
-        Mood.Reckless => 1f + 0.3f * a.MoodStrength,
-        Mood.Sulky => 1f - 0.25f * a.MoodStrength,
+        Mood.Reckless => 1f + 0.55f * a.MoodStrength,
+        Mood.Sulky => MathF.Max(0.62f, 1f - 0.38f * a.MoodStrength),
         _ => a.Lives <= WarmUpLives ? 0.85f : 1f,
-    };
+    });
 
-    /// <summary>The roam-pause chance: a confident or reckless bot pushes on; a sulky one stops more. The sulky raise is sized to roughly balance the reckless cut, so the population's pause rate keeps its mean.</summary>
-    private float MoodPauseMult(Agent a) => a.Mood switch
+    /// <summary>The roam-pause chance: a confident/on-fire or reckless bot pushes on; a sulky one stops more.</summary>
+    internal float MoodPauseMult(Agent a) => IndivPauseMult(a) * (a.Mood switch
     {
+        Mood.OnFire => 0.45f,
         Mood.Confident => 0.85f,
-        Mood.Reckless => 1f - 0.25f * a.MoodStrength,
-        Mood.Sulky => 1f + 0.25f * a.MoodStrength,
+        Mood.Reckless => MathF.Max(0.35f, 1f - 0.50f * a.MoodStrength),
+        Mood.Sulky => 1f + 0.35f * a.MoodStrength,
         _ => 1f,
-    };
+    });
 
-    /// <summary>How long a roam pause runs: reckless stops shorter, sulky longer.</summary>
-    private float MoodRestMult(Agent a) => a.Mood switch
+    /// <summary>How long a roam pause runs: reckless/on-fire stops shorter, sulky longer.</summary>
+    internal float MoodRestMult(Agent a) => (IndividualityOn && a.Session == SessionCondition.Chilling ? 1.2f : 1f) * (a.Mood switch
     {
-        Mood.Reckless => 1f - 0.25f * a.MoodStrength,
-        Mood.Sulky => 1f + 0.25f * a.MoodStrength,
+        Mood.OnFire => 0.55f,
+        Mood.Reckless => MathF.Max(0.4f, 1f - 0.35f * a.MoodStrength),
+        Mood.Sulky => 1f + 0.35f * a.MoodStrength,
         _ => 1f,
-    };
+    });
 
-    /// <summary>How much fire it takes to pin a tilted bot down: reckless ducks at a higher threshold, sulky sooner.</summary>
-    private float MoodDuckMult(Agent a) => a.Mood switch
+    /// <summary>How much fire it takes to pin a tilted bot down: reckless/on-fire ducks at a higher threshold, sulky sooner.</summary>
+    internal float MoodDuckMult(Agent a) => a.Mood switch
     {
-        Mood.Reckless => 1f + 0.35f * a.MoodStrength,
-        Mood.Sulky => 1f - 0.2f * a.MoodStrength,
+        Mood.OnFire => 1.25f,
+        Mood.Reckless => 1f + 0.70f * a.MoodStrength,
+        Mood.Sulky => 1f - 0.25f * a.MoodStrength,
         _ => 1f,
     };
 
@@ -298,14 +337,14 @@ public sealed partial class World
         _ => 1f,
     };
 
-    /// <summary>Camp patience: reckless will not sit, sulky sits it out longer.</summary>
-    private float MoodCampPatienceMult(Agent a) => a.Mood switch
+    /// <summary>Camp patience: reckless will not sit, sulky sits it out much longer.</summary>
+    internal float MoodCampPatienceMult(Agent a) => IndivCampPatienceMult(a) * (a.Mood switch
     {
-        Mood.Reckless => 1f - 0.15f * a.MoodStrength,
-        Mood.Sulky => 1f + 0.1f * a.MoodStrength,
+        Mood.Reckless => 1f - 0.20f * a.MoodStrength,
+        Mood.Sulky => 1f + 0.50f * a.MoodStrength,
         _ => 1f,
-    };
+    });
 
-    /// <summary>How slow the first life or two is to pick something new out [guess]. Only the cold notice (a fresh track) is slowed; re-spotting someone it already knows is not "less sure".</summary>
-    private float MoodNoticeMult(Agent a) => a.Lives <= WarmUpLives ? 1.2f : 1f;
+    /// <summary>How slow the first life or two is to pick something new out, or sharper in flow state.</summary>
+    internal float MoodNoticeMult(Agent a) => (a.Mood == Mood.OnFire ? 0.85f : a.Lives <= WarmUpLives ? 1.28f : 1f) * (IndividualityOn ? SessionNoticeMult(a) : 1f);
 }

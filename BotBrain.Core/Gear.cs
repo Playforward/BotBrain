@@ -117,26 +117,46 @@ public readonly record struct GearHabits(
         ulong s = p.Seed;
         float v = Math.Clamp(savvy, 0f, 1f);
         // Cautious players patch up early, the bold run on low health [guess: 35–75% of full].
-        float healAt = Math.Clamp(Persona.Constant(s, 40, 0.42f, 0.62f) - 0.06f * p.Boldness + 0.08f * (0.5f - p.Nerve), 0.3f, 0.78f);
+        float healAt = Math.Clamp(PersonaHash.Float(s, "gear_heal_at", 0.42f, 0.62f) - 0.06f * p.Boldness + 0.08f * (0.5f - p.Nerve), 0.3f, 0.78f);
         // How long after the last hit before it feels safe to stop and heal: disciplined
         // players wait for a real lull, impatient ones go at the first gap [guess: 1–4.5 s].
-        float safeAfter = Math.Clamp(Persona.Constant(s, 41, 1.2f, 3.2f) + 0.5f * p.Discipline - 1.5f * (p.Aggression - 0.55f), 0.8f, 4.5f);
+        float safeAfter = Math.Clamp(PersonaHash.Float(s, "gear_safe_after", 1.2f, 3.2f) + 0.5f * p.Discipline - 1.5f * (p.Aggression - 0.55f), 0.8f, 4.5f);
         // The beat between "I should heal" and pressing the button.
-        float hesitation = Persona.Constant(s, 42, 0.25f, 1.4f);
+        float hesitation = PersonaHash.Float(s, "gear_hesitation", 0.25f, 1.4f);
         // Healing in the open, under fire, when low: a known human mistake, by temperament.
-        float openHealer = Math.Clamp(Persona.Constant(s, 43, 0f, 0.2f) - 0.06f * p.Discipline + 0.04f * p.Boldness, 0f, 0.4f);
+        float openHealer = Math.Clamp(PersonaHash.Float(s, "gear_open_healer", 0f, 0.2f) - 0.06f * p.Discipline + 0.04f * p.Boldness, 0f, 0.4f);
         // Whole lives where the gear never comes out at all [guess: 3–18% of lives].
-        float forget = Math.Clamp(Persona.Constant(s, 44, 0.03f, 0.12f) - 0.025f * p.Discipline, 0.01f, 0.18f);
-        // Medic and engineer at heart: objective-minded, patient players more often.
-        bool objective = p.Style == "objective";
-        float medic = Math.Clamp(Persona.Constant(s, 45, 0f, 1f) * 0.8f + (objective ? 0.35f : 0f) + 0.08f * p.Patience - 0.3f * (p.Aggression - 0.55f), 0f, 1f);
-        float engineer = Math.Clamp(Persona.Constant(s, 46, 0f, 1f) * 0.8f + (objective ? 0.3f : 0f) + (p.Style == "anchor" ? 0.2f : 0f), 0f, 1f);
-        float thrower = Math.Clamp(Persona.Constant(s, 47, 0f, 1f) * 0.7f + 0.6f * (p.Aggression - 0.55f) + 0.05f * p.Boldness + 0.15f, 0f, 1f);
-        float smoker = Math.Clamp(Persona.Constant(s, 48, 0f, 1f) * 0.8f + (objective ? 0.2f : 0f), 0f, 1f);
+        float forget = Math.Clamp(PersonaHash.Float(s, "gear_forget", 0.03f, 0.12f) - 0.025f * p.Discipline, 0.01f, 0.18f);
+        // Medic, engineer, thrower and smoker habits shaped by archetype + temperament [guess].
+        bool breacher = p.Archetype == PlayArchetype.Breacher;
+        float medic = Math.Clamp(PersonaHash.Float(s, "gear_medic", 0f, 1f) * 0.8f
+            + (p.Archetype == PlayArchetype.Medic ? 0.65f : breacher ? 0.20f : 0f)
+            + 0.08f * p.Patience - 0.3f * (p.Aggression - 0.55f), 0f, 1f);
+        if (p.Archetype == PlayArchetype.Medic)
+            medic = MathF.Max(medic, 0.78f);
+        float engineer = Math.Clamp(PersonaHash.Float(s, "gear_engineer", 0f, 1f) * 0.8f
+            + (p.Archetype == PlayArchetype.Gearhead ? 0.65f : breacher ? 0.25f : 0f), 0f, 1f);
+        if (p.Archetype == PlayArchetype.Gearhead)
+            engineer = MathF.Max(engineer, 0.78f);
+        float thrower = Math.Clamp(PersonaHash.Float(s, "gear_thrower", 0f, 1f) * 0.7f
+            + (p.Archetype == PlayArchetype.Menace ? 0.55f : breacher ? 0.25f : 0f)
+            + 0.6f * (p.Aggression - 0.55f) + 0.05f * p.Boldness + 0.15f, 0f, 1f);
+        if (p.Archetype == PlayArchetype.Menace)
+            thrower = MathF.Max(thrower, 0.80f);
+        float smoker = Math.Clamp(PersonaHash.Float(s, "gear_smoker", 0f, 1f) * 0.8f
+            + (p.Archetype is PlayArchetype.Medic or PlayArchetype.Breacher ? 0.25f : 0f), 0f, 1f);
         // How often it keeps the same loadout at a respawn [guess: 60–95%].
-        float loyalty = Math.Clamp(Persona.Constant(s, 49, 0.6f, 0.95f) + 0.03f * p.Discipline, 0.5f, 0.97f);
+        float loyalty = Math.Clamp(PersonaHash.Float(s, "gear_loyalty", 0.6f, 0.95f) + 0.03f * p.Discipline, 0.5f, 0.97f);
         // A medic who goes in for the downed while the shooting is still on, or one who waits for it to stop.
-        float underFire = Math.Clamp(Persona.Constant(s, 50, 0.1f, 0.6f) + 0.15f * p.Boldness + 0.4f * (p.Aggression - 0.55f), 0.05f, 0.95f);
+        float underFire = Math.Clamp(PersonaHash.Float(s, "gear_under_fire", 0.1f, 0.6f)
+            + (p.Archetype == PlayArchetype.Medic ? 0.20f : 0f)
+            + 0.15f * p.Boldness + 0.4f * (p.Aggression - 0.55f), 0.05f, 0.95f);
+        if (p.Archetype == PlayArchetype.Duelist)
+        {
+            healAt = MathF.Max(healAt, 0.65f);
+            safeAfter *= 0.75f;
+            openHealer *= 0.30f;
+        }
         if (v > 0f)
         {
             healAt = Math.Clamp(healAt + 0.3f * v, 0.3f, 0.9f);   // a veteran (v ~0.6) tops up from ~80%

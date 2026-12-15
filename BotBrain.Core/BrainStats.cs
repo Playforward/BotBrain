@@ -12,10 +12,12 @@ public sealed class BrainStats
     public double IngestMs, PerceptionMs, DecisionMs, MotorMs, CodecMs, EventsMs, FlowFieldMs, RecordMs;
     public long Rays, PathRequests, PathFailures, NoRouteSteps, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
-    public readonly long[] Hunts = new long[5];
+    public readonly long[] Hunts = new long[7];
     public long Flanks, Camps, AgentsLeft;
     /// <summary>Agent updates that threw: the agent is reset and the world carries on (see World.Tick).</summary>
     public long Faults;
+    /// <summary>Custom loadouts (World.Loadouts.cs): states answered, and purchases asked for in them.</summary>
+    public long LoadoutPlans, LoadoutBuys;
 
     /// <summary>Agent updates spent on each goal, and how many of those the agent was standing still.</summary>
     public readonly long[] GoalTicks = new long[GoalCount], GoalStill = new long[GoalCount], GoalStuck = new long[GoalCount];
@@ -56,6 +58,18 @@ public sealed class BrainStats
     public double GunVehicleSeconds, GunVehicleFireSeconds;
     /// <summary>Items 4–8: agents blinded by a flash; times a bot decided to get clear of a grenade, gas or a mine, and the updates spent running that step.</summary>
     public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, WaitedForMedic;
+    /// <summary>World.Finishing.cs: downed enemies a bot set about finishing; parachutists taken as a target.</summary>
+    public long FinishesStarted, ChuteTargets;
+    /// <summary>World.Pushes.cs: pushes in on a teammate's grenade or smoke, bots drawn to a contested objective of their own, enemy-spawn pushes; World.Gear.Passive.cs: enemies revealed by sensors.</summary>
+    public long PushCues, Flocks, SpawnPushes, SensorReveals;
+    /// <summary>World.Supply.cs: walks to a resupply point, arrivals; World.SpawnChoice.cs: spawn choices answered, of them away from the spawn the body offered first.</summary>
+    public long SupplyTrips, SupplyArrivals, SpawnChoices, SpawnMoves;
+    /// <summary>World.Gear.Throw.cs: anti-vehicle mines laid on a route enemy vehicles use.</summary>
+    public long TrailMines;
+    /// <summary>The individuality work order (WO-2026-12-10): tonight's conditions, agendas and hands as seated, and the tells.</summary>
+    public readonly long[] Sessions = new long[6], Agendas = new long[8], Hands = new long[4], CollapseResponses = new long[4];
+    public long DistractedPauses, ScoreboardChecks, VoluntaryLeaves, Startles, StartleTicks, Rubbernecks, Fidgets, PanicSprays,
+        OrientBeats, CrowdLeanTicks, FriendTagAlongs, Grudges, GrudgesSettled, Collapses, AgendaBreakOffs, ClanStacks;
 
     /// <summary>
     /// Leadership (World.Leaders.cs): squad orders set (anyone's), of them
@@ -152,7 +166,7 @@ public sealed class BrainStats
         s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed, {NoRouteSteps} steps off a spot with no route; flow fields built in {FlowFieldMs:F0} ms");
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
-        s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle; {Flanks} of them round the side; {Camps} camps");
+        s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn; {Flanks} of them round the side; {Camps} camps");
         if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)
             s.AppendLine($"  armour     {RocketsAtVehicles} rockets at vehicles; guns on vehicles {GunVehicleSeconds:F0} s ({GunVehicleFireSeconds:F0} s firing); "
                 + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for, {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
@@ -190,9 +204,20 @@ public sealed class BrainStats
             s.AppendLine($"  leaders    {Orders} squad orders set ({BotOrders} by bot leaders, {StructureMarks} marking a structure), followers heeded {OrdersHeeded} and ignored {OrdersIgnored}; "
                 + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called, {StrikesLanded} landed: "
                 + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
+        if (FinishesStarted + ChuteTargets + PushCues + Flocks + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
+            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes on a teammate's throw, {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
+                + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
+        if (Sessions.Sum() > 0)
+            s.AppendLine($"  people     tonight {string.Join(", ", Sessions.Select((c, i) => c == 0 ? null : $"{c} {(SessionCondition)i}").Where(x => x is not null))}; "
+                + $"agendas {string.Join(", ", Agendas.Select((c, i) => c == 0 ? null : $"{c} {(MatchAgenda)i}").Where(x => x is not null))}; "
+                + $"hands {string.Join(", ", Hands.Select((c, i) => c == 0 ? null : $"{c} {(AimHandStyle)i}").Where(x => x is not null))}");
+        if (Sessions.Sum() > 0)
+            s.AppendLine($"  tells      {DistractedPauses} distracted pauses, {ScoreboardChecks} scoreboard looks, {Startles} startle double-takes ({StartleTicks} ticks), {Rubbernecks} rubbernecks, {Fidgets} fidgets, "
+                + $"{PanicSprays} panic sprays, {OrientBeats} orienting beats, {CrowdLeanTicks} crowd-lean ticks, {FriendTagAlongs} friend tag-alongs; {Grudges} grudges ({GrudgesSettled} settled), {AgendaBreakOffs} ratio break-offs; "
+                + $"{Collapses} collapses ({CollapseResponses[1]} desperate, {CollapseResponses[2]} pull back, {CollapseResponses[3]} chaos); {ClanStacks} clan stacks; {VoluntaryLeaves} left of their own accord");
         if (Faults > 0)
-            s.AppendLine($"  FAULTS     {Faults} agent updates threw and were reset (a bug: read the link log)");
-        string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge"];
+            s.AppendLine($"  FAULTS    {Faults} agent updates threw and were reset (a bug: read the link log)");
+        string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge", "guard", "resupply"];
         long all = Math.Max(1, GoalTicks.Sum());
         s.Append("  goals      " + string.Join("  ", goals.Select((g, i) => GoalTicks[i] == 0 ? null
             : $"{g} {100.0 * GoalTicks[i] / all:F0}% (still {100.0 * GoalStill[i] / GoalTicks[i]:F0}%)").Where(x => x is not null)));

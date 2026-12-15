@@ -67,6 +67,9 @@ public sealed class ModesTests
             sim.Step();
             sim.FillObserve(observe);
             sim.FillEvents(events);
+            foreach (Agent a in world.Agents)
+                if (a.DriveJob is { IsCompleted: false } job && observe.Tick >= a.DriveJobTick)
+                    SpinWait.SpinUntil(() => job.IsCompleted, TimeSpan.FromSeconds(5));
             world.OnEvents(events);
             world.Tick(observe, act);
             sim.ApplyAct(act);

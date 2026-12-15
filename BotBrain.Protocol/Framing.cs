@@ -19,6 +19,11 @@ public enum MessageType : byte
     Rate = 12,
     Bye = 13,
     Objectives = 14,
+    Players = 15,
+    /// <summary>Body to brain (agreed 2026-12-11): one seat's progression, owned items and current custom loadouts (<see cref="LoadoutStateMessage"/>).</summary>
+    LoadoutState = 16,
+    /// <summary>Brain to body (agreed 2026-12-11): purchases, upgrades, profile picks and custom loadouts for one seat (<see cref="LoadoutUpdateMessage"/>).</summary>
+    LoadoutUpdate = 17,
 }
 
 /// <summary>
@@ -36,6 +41,8 @@ public sealed class FrameStream(Stream stream) : IDisposable
 
     public void Write(MessageType type, ReadOnlySpan<byte> payload)
     {
+        if ((long)payload.Length + 1 > MaxFrame)
+            throw new InvalidDataException($"frame length {(long)payload.Length + 1} exceeds MaxFrame ({MaxFrame})");
         lock (_writeLock)
         {
             int total = payload.Length + 5;

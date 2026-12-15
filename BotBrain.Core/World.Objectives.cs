@@ -275,13 +275,19 @@ public sealed partial class World
             s.Progress = progress;
             s.Locked = locked;
             if (changed)
+            {
                 SiteChanged(i);
+                Flock(i); // a few head for their side's objective under attack (World.Pushes.cs)
+            }
             if (locked)
                 CallEveryoneToTheEnd();
             // Relationship web (World.Relations.cs): a team took the
             // objective — the bots that were playing it won together.
             if (owner != was && owner != 255)
+            {
                 RelateObjectiveWin(i, (byte)owner);
+                TrackObjectiveWinStats(i, (byte)owner);
+            }
         }
     }
 
@@ -301,7 +307,7 @@ public sealed partial class World
             if (a.Role is not (Role.Defender or Role.Attacker))
                 continue;
             // [guess] Taking in a HUD change and deciding: half a second to a few.
-            double at = _now + a.Rng.Range(0.4f, 2.5f);
+            double at = _now + a.SimRng.Range(0.4f, 2.5f);
             if (at < a.SiteReviewAt)
                 a.SiteReviewAt = at;
         }
@@ -390,17 +396,17 @@ public sealed partial class World
                 : shortDefend > 0 ? Role.Defender : null,
             _ => null,
         };
-        prefer ??= a.P.Style switch
+        prefer ??= a.P.Archetype switch
         {
-            "anchor" or "objective" or "overwatch" => shortDefend > 0 ? Role.Defender
+            PlayArchetype.Camper or PlayArchetype.Gearhead or PlayArchetype.Medic => shortDefend > 0 ? Role.Defender
                 : shortAttack > 0 ? Role.Attacker : null,
-            "slayer" or "wanderer" => shortAttack > 0 ? Role.Attacker
+            PlayArchetype.Breacher or PlayArchetype.Rusher or PlayArchetype.Flanker or PlayArchetype.Menace => shortAttack > 0 ? Role.Attacker
                 : shortDefend > 0 ? Role.Defender : null,
             _ => null,
         };
-        a.Role = a.P.Style switch
+        a.Role = a.P.Archetype switch
         {
-            "slayer" when shortSeekers > 0 => Role.Seeker,
+            PlayArchetype.Duelist or PlayArchetype.Rusher or PlayArchetype.Flanker when shortSeekers > 0 => Role.Seeker,
             _ when prefer is Role want => want,
             _ => shortMajor >= shortMinor && shortMajor >= shortSeekers ? plan.MajorRole
                 : shortMinor >= shortSeekers ? minorRole
@@ -409,7 +415,7 @@ public sealed partial class World
         Stats.Roles[(int)a.Role]++;
         a.Site = -1;
         a.SiteReviewAt = _now;
-        a.SiteRecheckAt = _now + a.Rng.Range(35f, 70f);
+        a.SiteRecheckAt = _now + a.SimRng.Range(35f, 70f);
         RecordRole(a);
     }
 
@@ -433,15 +439,46 @@ public sealed partial class World
         _rolesBalanced = true;
         foreach (byte team in _agents.Select(x => x.Team).Distinct())
         {
+            List<Agent> nonHunterSeekers = [], hunterObjectives = [];
+            foreach (Agent a in _agents)
+            {
+                if (a.Team != team)
+                    continue;
+                bool hunter = a.P.Archetype is PlayArchetype.Duelist or PlayArchetype.Rusher or PlayArchetype.Flanker;
+                if (a.Role == Role.Seeker && !hunter)
+                    nonHunterSeekers.Add(a);
+                else if (a.Role is (Role.Attacker or Role.Defender) && hunter)
+                    hunterObjectives.Add(a);
+            }
+            for (int i = 0; i < nonHunterSeekers.Count && i < hunterObjectives.Count; i++)
+            {
+                Agent from = nonHunterSeekers[i], to = hunterObjectives[i];
+                Role oldFrom = from.Role, oldTo = to.Role;
+                (from.Role, to.Role) = (to.Role, from.Role);
+                Stats.Roles[(int)oldFrom]--; Stats.Roles[(int)from.Role]++;
+                Stats.Roles[(int)oldTo]--; Stats.Roles[(int)to.Role]++;
+                foreach (Agent x in new[] { from, to })
+                {
+                    x.Site = -1;
+                    x.SiteReviewAt = _now;
+                    x.Interacting = false;
+                    x.HasPost = false;
+                    x.BackHold = false;
+                    x.HasSteer = false;
+                    x.NeedsDecision = true;
+                    RecordRole(x);
+                }
+            }
+
             List<Agent> misplaced = [], wanted = [];
             foreach (Agent a in _agents)
             {
                 if (a.Team != team || a.Role is not (Role.Attacker or Role.Defender))
                     continue;
                 bool wantsDefend = a.P.Cast == CastKind.Holder
-                    || a.P.Style is "overwatch" or "anchor" or "objective";
+                    || a.P.Archetype is PlayArchetype.Camper or PlayArchetype.Gearhead or PlayArchetype.Medic;
                 bool wantsAttack = a.P.Cast is CastKind.Rusher or CastKind.StatPadder
-                    || a.P.Style is "slayer" or "wanderer";
+                    || a.P.Archetype is PlayArchetype.Rusher or PlayArchetype.Duelist or PlayArchetype.Flanker or PlayArchetype.Breacher or PlayArchetype.Menace;
                 if (wantsDefend && a.Role == Role.Attacker)
                     misplaced.Add(a);
                 else if (wantsAttack && a.Role == Role.Defender)
@@ -576,7 +613,7 @@ public sealed partial class World
             a.Site = -1;
             a.HasPost = false;
             a.BackHold = false;
-            a.SiteReviewAt = _now + a.Rng.Range(0.4f, 2.5f); // as SiteChanged's HUD beat
+            a.SiteReviewAt = _now + a.SimRng.Range(0.4f, 2.5f); // as SiteChanged's HUD beat
             a.NeedsDecision = true;
             RecordRole(a);
         }
@@ -667,6 +704,13 @@ public sealed partial class World
             return ordered;
         if (!anyOwn && !anyOther)
             return -1;
+        Vector2 buddyPos = default;
+        float buddyPull = 0f;
+        int buddySite = -1;
+        bool hasBuddySite = !a.LoneWolf
+            && StrongBuddyPos(a, position, out buddyPos, out buddyPull, out buddySite)
+            && buddySite >= 0 && buddySite != avoid
+            && Vector2.Distance(position, buddyPos) <= 60f;
         if (nearest)
         {
             int best = -1;
@@ -679,6 +723,8 @@ public sealed partial class World
                 if (!float.IsFinite(d))
                     d = 10000 + Vector2.Distance(position, _sites[i].Stand);
                 d /= LaneWeight(a, _sites[i].Squads); // its own squad's area first (World.Lanes.cs)
+                if (hasBuddySite && i == buddySite)
+                    d /= 1f + 1.8f * buddyPull;
                 if (d < bestDistance)
                 {
                     bestDistance = d;
@@ -722,6 +768,8 @@ public sealed partial class World
             weight[i] *= 1f / (1f + playing[i] / share) / (1f + far / 150f);
             // Its own squad's area first (World.Lanes.cs).
             weight[i] *= LaneWeight(a, _sites[i].Squads);
+            if (hasBuddySite && i == buddySite)
+                weight[i] *= 1f + 3.5f * buddyPull;
             // One the map cannot stand anyone at: fought round, never worked. Rather one that can be.
             if (!_sites[i].Reachable && StanceOf(i, a.Team) is Stance.Take or Stance.Stop)
                 weight[i] *= 0.3f;
@@ -735,7 +783,7 @@ public sealed partial class World
                 weight[i] *= 1f + a.P.Follows * 3.0f * HeatAt(a.Team, _sites[i].Position);
             total += weight[i];
         }
-        float pick = a.Rng.NextFloat() * total;
+        float pick = a.SimRng.NextFloat() * total;
         int last = -1;
         for (int i = 0; i < n; i++)
         {
@@ -761,13 +809,13 @@ public sealed partial class World
     {
         a.SiteReviewAt = double.MaxValue;
         if (_now >= a.SiteRecheckAt)
-            a.SiteRecheckAt = _now + a.Rng.Range(35f, 70f);
+            a.SiteRecheckAt = _now + a.SimRng.Range(35f, 70f);
         int before = a.Site;
         if ((uint)a.Site >= (uint)_sites.Length)
             a.Site = ChooseSite(a, position, nearest: false, avoid: -1);
         else if (!StillItsBusiness(a))
         {
-            bool rotate = a.Rng.NextFloat() < a.P.Rotate;
+            bool rotate = a.SimRng.NextFloat() < a.P.Rotate;
             // An attacker's objective stops being its business by being won: it moves on, not back.
             int next = ChooseSite(a, position, nearest: !rotate, avoid: rotate || a.Role == Role.Attacker ? a.Site : -1);
             a.Site = next >= 0 ? next : ChooseSite(a, position, nearest: true, avoid: -1);
@@ -851,11 +899,11 @@ public sealed partial class World
     /// already at it: stand guard close by. Nothing to work: defenders keep a
     /// post out from it, looking the way the enemy comes; guards stay closer.
     /// </summary>
-    private void PlaySite(Agent a, ref EntityRecord me, Vector2 position)
+    internal void PlaySite(Agent a, ref EntityRecord me, Vector2 position)
     {
         if (!PlaysSite(a))
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.NeedsDecision = true;
             LookAround(a, ref me, position);
             return;
@@ -897,7 +945,7 @@ public sealed partial class World
             // way in, at a spot with a sight line to the objective when the
             // ground offers one, picking at defenders with the engage it
             // already has. Everything else pushes as before.
-            if (stance == Stance.Take && MannerOf(a.P) == AttackManner.HangBack
+            if (stance == Stance.Take && (MannerOf(a.P) == AttackManner.HangBack || a.Mood == Mood.Sulky) && !Pushing(a)
                 && HoldBack(a, ref me, ref s, position, me.Z))
             {
                 a.Interacting = false;
@@ -932,7 +980,7 @@ public sealed partial class World
             {
                 // Nothing happened: the game will not have it. The team leaves it a while.
                 a.Interacting = false;
-                a.InteractCooldownUntil = _now + a.Rng.Range(4f, 8f);
+                a.InteractCooldownUntil = _now + a.SimRng.Range(4f, 8f);
                 _refused[a.Team * _sites.Length + a.Site] = _now + RefusedSeconds;
                 Stats.Refusals++;
                 a.SiteReviewAt = _now;
@@ -940,6 +988,8 @@ public sealed partial class World
                 return;
             }
             a.Intent.Interact = true;
+            if (_bitCrouch != 0)
+                a.Intent.Crouch = true;
             // Creep up on the thing itself, stopping near it — never at the
             // unreachable stand cell.
             if (Vector2.Distance(position, s.Position) > s.Radius * 0.5f)
@@ -950,11 +1000,11 @@ public sealed partial class World
             // Eyes on the work, now and then a glance up and round.
             if (_now >= a.ScanUntil)
             {
-                bool glance = a.Rng.NextFloat() < 0.3f * a.P.ScanHabit;
+                bool glance = a.SimRng.NextFloat() < 0.3f * a.P.ScanHabit;
                 Vector2 toWork = s.Position - position;
                 float yaw = toWork.LengthSquared() > 0.01f ? MathF.Atan2(toWork.Y, toWork.X) : me.Yaw;
-                a.ScanYaw = glance ? yaw + a.Rng.Range(-2f, 2f) : yaw + a.Rng.Gaussian() * 0.15f;
-                a.ScanUntil = _now + (glance ? a.Rng.Range(0.4f, 0.9f) : a.Rng.Range(1f, 2.5f));
+                a.ScanYaw = glance ? yaw + a.SimRng.Range(-2f, 2f) : yaw + a.SimRng.Gaussian() * 0.15f;
+                a.ScanUntil = _now + (glance ? a.SimRng.Range(0.4f, 0.9f) : a.SimRng.Range(1f, 2.5f));
             }
             a.Intent.HasLook = true;
             a.Intent.LookPoint = new Vector3(position + new Vector2(MathF.Cos(a.ScanYaw), MathF.Sin(a.ScanYaw)) * 3f, me.Z + 0.9f);
@@ -1000,7 +1050,7 @@ public sealed partial class World
             if (defending)
                 a.PostFallBack = Math.Min((byte)2, (byte)(a.PostFallBack + 1));
             a.HasPost = false;
-            a.OverrunNextAt = _now + a.Rng.Range(4f, 8f); // [guess]
+            a.OverrunNextAt = _now + a.SimRng.Range(4f, 8f); // [guess]
             a.PostUntil = 0;
         }
         // 2026-11-24: the next post is drawn in the player's band
@@ -1030,11 +1080,11 @@ public sealed partial class World
             // retired.
             float keepChance = a.P.Cast == CastKind.Holder ? 0.92f : PostKeepChance;
             if (a.HasPost && Vector2.DistanceSquared(position, a.PostPoint) < 2.5f * 2.5f && !a.PostDrift
-                && a.Rng.NextFloat() < keepChance
+                && a.SimRng.NextFloat() < keepChance
                 && BandForPost(a, a.PostDeep, Vector2.Distance(a.PostPoint, s.Stand)) == a.Band)
             {
-                a.PostUntil = _now + a.Rng.Range(6f, 18f)
-                    + (a.P.Cast == CastKind.Holder ? a.Rng.Range(6f, 12f) : 0f);
+                a.PostUntil = _now + a.SimRng.Range(6f, 18f)
+                    + (a.P.Cast == CastKind.Holder ? a.SimRng.Range(6f, 12f) : 0f);
             }
             else if (DrawDefencePost(a, ref s, position, me.Z))
                 // A crowded site that pushed this player out a band holds the
@@ -1045,7 +1095,7 @@ public sealed partial class World
                 // bench tried a 3–9 s attacked dwell and the Objective-goal
                 // stucks went 158 → 572–706 — the crowd walked through itself.
                 a.PostUntil = _now + (a.PostDeep || a.Band != BandOf(a.P)
-                    ? a.Rng.Range(15f, 40f) : a.Rng.Range(6f, 18f)); // [guess] a deep post is held longer than a close one
+                    ? a.SimRng.Range(15f, 40f) : a.SimRng.Range(6f, 18f)); // [guess] a deep post is held longer than a close one
         }
         if (defending && a.HasPost && a.PostDeep)
         {
@@ -1120,8 +1170,8 @@ public sealed partial class World
             float toward = ThreatYaw(a.Team, a.Site, s.Stand);
             for (int attempt = 0; attempt < 16; attempt++)
             {
-                float yaw = toward + a.Rng.Gaussian() * 0.8f;
-                float r = a.Rng.Range(inner, outer);
+                float yaw = toward + a.SimRng.Gaussian() * 0.8f;
+                float r = a.SimRng.Range(inner, outer);
                 Vector2 candidate = s.Stand + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * r;
                 if (!_map.Standable(new Vector3(candidate, s.StandZ)) || PostTaken(a, candidate))
                     continue;
@@ -1142,7 +1192,7 @@ public sealed partial class World
             // the fallback draw had only the straight line from the stand.
             if (a.HasPost && !PostRoute(a, new Vector3(position, me.Z), a.PostPoint, s.StandZ))
                 a.HasPost = false;
-            a.PostUntil = _now + a.Rng.Range(6f, 18f);
+            a.PostUntil = _now + a.SimRng.Range(6f, 18f);
         }
         // 2026-11-24: a believed attacker within AttackReach of the
         // objective puts the post on alert. Nothing here fires; it is what
@@ -1167,8 +1217,8 @@ public sealed partial class World
             float toward = ThreatYaw(a.Team, a.Site, s.Stand);
             for (int attempt = 0; attempt < 6; attempt++)
             {
-                float yaw = toward + a.LifeRng.Gaussian() * 0.8f;
-                float r = a.LifeRng.Range(inner, outer);
+                float yaw = toward + a.SimRng.Gaussian() * 0.8f;
+                float r = a.SimRng.Range(inner, outer);
                 Vector2 candidate = s.Stand + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * r;
                 if (!_map.Standable(new Vector3(candidate, s.StandZ)) || PostTaken(a, candidate)
                     || !_map.ClearPath(new Vector3(s.Stand, s.StandZ), new Vector3(candidate, s.StandZ)))
@@ -1229,15 +1279,15 @@ public sealed partial class World
                     // Under attack the shift is a real repositioning step, not
                     // a shuffle (the attacked re-draw dwell
                     // re-jammed the ring, so the movement moved here).
-                    float span = a.Rng.Range(1f, 2f);
-                    Vector2 at = position + side * (a.Rng.NextFloat() < 0.5f ? 1f : -1f) * span;
+                    float span = a.SimRng.Range(1f, 2f);
+                    Vector2 at = position + side * (a.SimRng.NextFloat() < 0.5f ? 1f : -1f) * span;
                     if (_map.Standable(new Vector3(at, me.Z)) && _map.ClearPath(new Vector3(position, me.Z), new Vector3(at, me.Z))
                         && !PostTaken(a, at))
                     {
                         a.PostShiftAt = at;
-                        a.PostShiftUntil = _now + a.Rng.Range(1.5f, 3f);
+                        a.PostShiftUntil = _now + a.SimRng.Range(1.5f, 3f);
                     }
-                    a.NextPostShiftAt = _now + a.Rng.Range(3.5f, 6f); // [guess] a shift every few seconds, drawn or not
+                    a.NextPostShiftAt = _now + a.SimRng.Range(3.5f, 6f); // [guess] a shift every few seconds, drawn or not
                 }
             }
             if (length > 1f)
@@ -1296,7 +1346,7 @@ public sealed partial class World
                         a.Path.Clear();
                         a.StuckRun = 0;
                         if (a.Space.Length() >= 0.5f) // [guess] the push that means wedged in the crowd
-                            a.PostNextDrawAt = _now + a.Rng.Range(2f, 5f); // [guess] one beat of the room
+                            a.PostNextDrawAt = _now + a.SimRng.Range(2f, 5f); // [guess] one beat of the room
                     }
                     a.Intent.Move = direction;
                     a.Intent.Speed = length > 8f ? 1f : Math.Clamp(0.55f + a.PaceDrift, 0.3f, 1f);
@@ -1316,24 +1366,24 @@ public sealed partial class World
             if (underAttack && ThreatBearing(a, position, s.Position, AttackReach, out float threatYaw))
             {
                 bool onObj = Vector2.DistanceSquared(position, s.Position) < 8f * 8f; // [guess]
-                if (onObj && a.Rng.NextFloat() < ConsoleWatch)
+                if (onObj && a.SimRng.NextFloat() < ConsoleWatch)
                 {
                     Vector2 toIt = s.Position - position;
-                    a.ScanYaw = WrapAngle(MathF.Atan2(toIt.Y, toIt.X) + a.Rng.Gaussian() * 0.15f);
+                    a.ScanYaw = WrapAngle(MathF.Atan2(toIt.Y, toIt.X) + a.SimRng.Gaussian() * 0.15f);
                 }
                 else
-                    a.ScanYaw = WrapAngle(threatYaw + a.Rng.Gaussian() * 0.15f);
-                a.ScanUntil = _now + a.Rng.Range(0.8f, 2f) / (0.5f + a.P.ScanHabit);
-                if (a.LifeRng.NextFloat() < 0.25f)
+                    a.ScanYaw = WrapAngle(threatYaw + a.SimRng.Gaussian() * 0.15f);
+                a.ScanUntil = _now + a.SimRng.Range(0.8f, 2f) / (0.5f + a.P.ScanHabit);
+                if (a.SimRng.NextFloat() < 0.25f)
                     a.ScanYaw = PickWatch(a, ref me, position, a.ScanYaw);
                 NewScanPitch(a, position, me.Z, 20f);
             }
             else
             {
-                a.ScanYaw = WrapAngle(a.PostLook + Math.Clamp(a.Rng.Gaussian() * 0.6f * a.P.ScanHabit, -1.4f, 1.4f) + (a.Rng.NextFloat() < 0.06f ? MathF.PI : 0));
-                a.ScanUntil = _now + a.Rng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
+                a.ScanYaw = WrapAngle(a.PostLook + Math.Clamp(a.SimRng.Gaussian() * 0.6f * a.P.ScanHabit, -1.4f, 1.4f) + (a.SimRng.NextFloat() < 0.06f ? MathF.PI : 0));
+                a.ScanUntil = _now + a.SimRng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
                 // Now and then, a lane or the last contact instead of the threat side.
-                float pick = a.LifeRng.NextFloat();
+                float pick = a.SimRng.NextFloat();
                 if (pick < 0.25f)
                     a.ScanYaw = PickWatch(a, ref me, position, a.ScanYaw);
                 // A guard looks back at what it guards: the enemy must come to the
@@ -1343,7 +1393,7 @@ public sealed partial class World
                     && Vector2.DistanceSquared(s.Position, position) > 1f)
                 {
                     Vector2 toIt = s.Position - position;
-                    a.ScanYaw = MathF.Atan2(toIt.Y, toIt.X) + a.LifeRng.Gaussian() * 0.1f;
+                    a.ScanYaw = MathF.Atan2(toIt.Y, toIt.X) + a.SimRng.Gaussian() * 0.1f;
                 }
                 NewScanPitch(a, position, me.Z, 20f);
             }
@@ -1353,11 +1403,11 @@ public sealed partial class World
         // constants, no new draws on the main stream.
         if (a.P.Has("checks_behind") && _now >= a.NextQuirkLookBackAt)
         {
-            a.NextQuirkLookBackAt = _now + Persona.Constant(a.P.Seed, 1, 3f, 7f);
+            a.NextQuirkLookBackAt = _now + PersonaHash.Float(a.P.Seed, "quirk_look_back", 3f, 7f);
             // Arrival-aware like the travel look-back (World.Skills.cs).
             float swing = MathF.PI / MathF.Max(a.P.Sensitivity * _maxTurn, 0.5f);
-            a.QuirkLookBackUntil = _now + MathF.Min(1.5f, swing + a.QuirkRng.Range(0.3f, 0.5f));
-            a.LookBackYaw = WrapAngle(a.PostLook + MathF.PI + a.LifeRng.Gaussian() * 0.3f);
+            a.QuirkLookBackUntil = _now + MathF.Min(1.5f, swing + a.SimRng.Range(0.3f, 0.5f));
+            a.LookBackYaw = WrapAngle(a.PostLook + MathF.PI + a.SimRng.Gaussian() * 0.3f);
         }
         Vector2 drift = EyeDrift(a);
         a.Intent.HasLook = true;
@@ -1718,7 +1768,7 @@ public sealed partial class World
         };
         if (manner == AttackManner.Rush)
             return PickKnownWayIn(a, ref s, ways, radius, synthetic, position, z, direct);
-        float maxDetour = 1.15f + 0.4f * a.P.RouteTilt;
+        float maxDetour = 1.15f + 0.4f * a.P.RouteTilt + (a.P.Archetype is PlayArchetype.Flanker or PlayArchetype.Breacher ? 0.25f : 0f);
         // The switcher: enough deaths on one way, and the temperament to try
         // something else. The route it dies on is the bearing it came in on.
         bool switchAway = a.LastWaySite == a.Site
@@ -1747,10 +1797,10 @@ public sealed partial class World
                     && MathF.Abs(WrapAngle(other.WayInBearing - ways[k].Bearing)) < MathF.PI / 6)
                     taken++;
             }
-            float lane = MathF.Exp(a.P.LaneSigma * Persona.Constant(a.P.Seed, 300 + (a.Site * WayInBearings + k) % 700, -1.5f, 1.5f));
+            float lane = MathF.Exp(a.P.LaneSigma * PersonaHash.Float(a.P.Seed, "way_in_lane", -1.5f, 1.5f, a.Site * WayInBearings + k));
             int wins = Math.Min(WayWinCap, _wayInWins.GetValueOrDefault(squadKey + k));
             weight[k] = (synthetic ? lane : MathF.Exp(-(detour - 1f) / 0.12f) * lane)
-                / (1f + 1.5f * taken) * (1f + WayWinBonus * wins);
+                / (1f + 3.2f * taken) * (1f + WayWinBonus * wins);
             // A way that got this bot in alive before is kept (the switcher's
             // keep, and any bot's habit): not forever against a crowd, but felt.
             if (a.KnownWaySite == a.Site && k == a.KnownWayIndex)
@@ -1759,7 +1809,7 @@ public sealed partial class World
         }
         if (total <= 0)
             return false;
-        float pick = a.Rng.NextFloat() * total;
+        float pick = a.SimRng.NextFloat() * total;
         for (int k = 0; k < ways.Length; k++)
         {
             pick -= weight[k];
@@ -1788,14 +1838,14 @@ public sealed partial class World
     {
         if (a.KnownWaySite == a.Site && (uint)a.KnownWayIndex < (uint)ways.Length)
             return SetWayIn(a, ref s, ways[a.KnownWayIndex], a.KnownWayIndex, radius, position, z);
-        float roll = Persona.Constant(a.P.Seed, 1000 + a.Site, 0f, 1f); // [guess] a distinct index space from the lane constants
+        float roll = PersonaHash.Float(a.P.Seed, "way_in_roll", 0f, 1f, a.Site);
         Span<float> weight = stackalloc float[ways.Length];
         float total = 0;
         for (int k = 0; k < ways.Length; k++)
         {
             Vector2 at = new(ways[k].At.X, ways[k].At.Y);
             float detour = synthetic ? 1f : (Vector2.Distance(position, at) + ways[k].Walk) / direct;
-            float lane = MathF.Exp(a.P.LaneSigma * Persona.Constant(a.P.Seed, 300 + (a.Site * WayInBearings + k) % 700, -1.5f, 1.5f));
+            float lane = MathF.Exp(a.P.LaneSigma * PersonaHash.Float(a.P.Seed, "way_in_lane", -1.5f, 1.5f, a.Site * WayInBearings + k));
             weight[k] = (synthetic ? 1f : MathF.Exp(-(detour - 1f) / 0.12f)) * lane;
             total += weight[k];
         }
@@ -1865,7 +1915,7 @@ public sealed partial class World
     private int WayDeathsNeeded(Agent a)
     {
         if (a.WayDeathsNeed <= 0)
-            a.WayDeathsNeed = Math.Max(2, (int)MathF.Round(Persona.Constant(a.P.Seed, 1100, 2f, 3f)));
+            a.WayDeathsNeed = Math.Max(2, (int)MathF.Round(PersonaHash.Float(a.P.Seed, "way_deaths_need", 2f, 3f)));
         return a.WayDeathsNeed;
     }
 
@@ -1972,16 +2022,13 @@ public sealed partial class World
 
     internal static AttackManner MannerOf(Persona p)
     {
-        // The cast lean comes first:
-        // a Rusher is the drive every life; a Stat-padder is the hold.
-        // The styles still lean the rest.
-        if (p.Cast == CastKind.Rusher)
+        if (p.Cast == CastKind.Rusher || p.Archetype == PlayArchetype.Rusher)
             return AttackManner.Rush;
-        if (p.Cast == CastKind.StatPadder)
+        if (p.Cast == CastKind.StatPadder || p.Archetype == PlayArchetype.Camper)
             return AttackManner.HangBack;
-        float roll = Persona.Constant(p.Seed, 1200, -1f, 1f); // [guess] a distinct index space from the other constants
-        float back = (p.Style == "overwatch" ? 2f : 0f)
-            + (p.Style == "slayer" ? 0.5f : 0f)
+        float roll = PersonaHash.Float(p.Seed, "approach_band", -1f, 1f);
+        float back = (p.Archetype == PlayArchetype.Gearhead ? 0.8f : 0f)
+            + (p.Archetype == PlayArchetype.Duelist ? 0.35f : 0f)
             - 0.45f * Math.Clamp(p.Boldness, -2f, 2f);
         if (back + 0.25f * roll >= HangBackScoreNeed)
             return AttackManner.HangBack;
@@ -2119,8 +2166,8 @@ public sealed partial class World
             Vector2 lookAt = new(a.BackLook.X, a.BackLook.Y);
             Vector2 toIt = lookAt - position;
             a.ScanYaw = toIt.LengthSquared() > 1f ? MathF.Atan2(toIt.Y, toIt.X) : me.Yaw;
-            a.ScanUntil = _now + a.Rng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
-            if (a.LifeRng.NextFloat() < 0.25f)
+            a.ScanUntil = _now + a.SimRng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
+            if (a.SimRng.NextFloat() < 0.25f)
                 a.ScanYaw = PickWatch(a, ref me, position, a.ScanYaw);
             NewScanPitch(a, position, me.Z, 20f);
         }
@@ -2146,8 +2193,8 @@ public sealed partial class World
             : MathF.Atan2(position.Y - s.Stand.Y, position.X - s.Stand.X);
         for (int attempt = 0; attempt < 16; attempt++)
         {
-            float bearing = baseBearing + a.Rng.Gaussian() * 0.5f;
-            float r = a.Rng.Range(HangBackInner, HangBackOuter);
+            float bearing = baseBearing + a.SimRng.Gaussian() * 0.5f;
+            float r = a.SimRng.Range(HangBackInner, HangBackOuter);
             Vector2 candidate = s.Stand + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * r;
             if (!_map.SnapToFloor(new Vector3(candidate, z), out Vector3 floor) || !_map.Standable(floor))
                 continue;
@@ -2166,7 +2213,7 @@ public sealed partial class World
             a.BackZ = floor.Z;
             a.BackLook = look;
             a.BackHold = true;
-            a.BackUntil = _now + a.Rng.Range(BackHoldMin, BackHoldMax);
+            a.BackUntil = _now + a.SimRng.Range(BackHoldMin, BackHoldMax);
             a.Path.Clear();
             a.HuntFlow = null;
             a.HasSteer = false;
@@ -2248,11 +2295,11 @@ public sealed partial class World
         // crowd: the off band covers a way in without standing in it.
         if (p.Cast == CastKind.Holder)
             return PostBand.Off;
-        switch (p.Style)
+        switch (p.Archetype)
         {
-            case "anchor" or "objective": return PostBand.On;
-            case "overwatch": return PostBand.Off;
-            case "slayer": return PostBand.Forward;
+            case PlayArchetype.Breacher or PlayArchetype.Medic or PlayArchetype.Gearhead: return PostBand.On;
+            case PlayArchetype.Camper or PlayArchetype.Menace: return PostBand.Off;
+            case PlayArchetype.Rusher or PlayArchetype.Duelist: return PostBand.Forward;
         }
         if (p.Boldness >= BandForwardBold)
             return PostBand.Forward;   // the bold
@@ -2318,7 +2365,7 @@ public sealed partial class World
         // 15 s late.
         int defenders = 0;
         foreach (Agent o in _agents)
-            if (o != a && o.Alive && o.Team == a.Team && o.Site == a.Site)
+            if (o.Alive && o.Team == a.Team && o.Site == a.Site)
                 defenders++;
         if (quiet && band == PostBand.On && inReach && a.P.Boldness >= 0f && defenders >= QuietDriftMinDefenders
             && quietFor >= QuietDriftAfter + (1f - bold01) * QuietDriftStagger
@@ -2532,8 +2579,8 @@ public sealed partial class World
             bests[i] = (float.MaxValue, default);
         for (int attempt = 0; attempt < 16; attempt++)
         {
-            float yaw = toward + a.Rng.Gaussian() * spread;
-            float r = a.Rng.Range(inner, outer);
+            float yaw = toward + a.SimRng.Gaussian() * spread;
+            float r = a.SimRng.Range(inner, outer);
             Vector2 candidate = s.Stand + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * r;
             if (hop && Vector2.DistanceSquared(candidate, position) < 1f)
                 continue;
@@ -2601,7 +2648,7 @@ public sealed partial class World
     {
         if (_now < a.NextPeekAt)
             return false;
-        a.NextPeekAt = _now + a.Rng.Range(PeekEvery, PeekEveryMax); // [guess] drawn whether it peeks or not
+        a.NextPeekAt = _now + a.SimRng.Range(PeekEvery, PeekEveryMax); // [guess] drawn whether it peeks or not
         if (a.Suppression >= PeekSuppression)
             return false;
         // A body pressed by the crowd does not step out: the give-way is
@@ -2628,7 +2675,7 @@ public sealed partial class World
         for (int k = 0; k < leans.Length; k++)
         {
             Vector2 dir = new(MathF.Cos(yaw0 + leans[k]), MathF.Sin(yaw0 + leans[k]));
-            Vector2 step = position + dir * a.Rng.Range(PeekNear, PeekFar);
+            Vector2 step = position + dir * a.SimRng.Range(PeekNear, PeekFar);
             if (!_map.Standable(new Vector3(step, z))
                 || !_map.ClearPath(new Vector3(position, z), new Vector3(step, z)))
                 continue;
@@ -2650,7 +2697,7 @@ public sealed partial class World
                     continue;
             }
             a.PeekAt = step;
-            a.PeekUntil = _now + a.Rng.Range(PeekHold, PeekHoldMax); // [guess]
+            a.PeekUntil = _now + a.SimRng.Range(PeekHold, PeekHoldMax); // [guess]
             return true;
         }
         return false;
@@ -2672,11 +2719,11 @@ public sealed partial class World
             return false;
         for (int attempt = 0; attempt < 8; attempt++)
         {
-            Vector2 to = approaches[a.Rng.NextInt(approaches.Length)] - s.Stand;
+            Vector2 to = approaches[a.SimRng.NextInt(approaches.Length)] - s.Stand;
             if (to.LengthSquared() < 1f)
                 continue;
             Vector2 dir = Vector2.Normalize(to);
-            float want = a.Rng.Range(near, far);
+            float want = a.SimRng.Range(near, far);
             Vector2 candidate = s.Stand + dir * want;
             if (!_map.Standable(new Vector3(candidate, s.StandZ)) || PostTaken(a, candidate)
                 || !_map.ClearPath(new Vector3(s.Stand, s.StandZ), new Vector3(candidate, s.StandZ)))
@@ -2705,9 +2752,9 @@ public sealed partial class World
             return PickOpenDeepPost(a, ref s, near, far);
         for (int attempt = 0; attempt < 8; attempt++)
         {
-            int ri = a.Rng.NextInt(routes.Length);
+            int ri = a.SimRng.NextInt(routes.Length);
             Vector3[] route = routes[ri];
-            float want = a.Rng.Range(near, far);
+            float want = a.SimRng.Range(near, far);
             // Walk out along the route to that distance.
             float walked = 0;
             int k = 0;
@@ -2732,7 +2779,7 @@ public sealed partial class World
                 continue;
             float z = route[Math.Min(k + 1, route.Length - 1)].Z;
             Vector2 side = new(-heading.Y, heading.X);
-            Vector2 candidate = at + side * a.Rng.Gaussian() * 2.5f;
+            Vector2 candidate = at + side * a.SimRng.Gaussian() * 2.5f;
             if (!_map.Standable(new Vector3(candidate, z)) || PostTaken(a, candidate)
                 || !_map.ClearPath(new Vector3(at, z), new Vector3(candidate, z)))
                 continue;

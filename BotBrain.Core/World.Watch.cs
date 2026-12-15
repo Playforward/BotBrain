@@ -40,7 +40,7 @@ public sealed partial class World
         // In the open, "lanes" are everywhere and mean nothing: mostly the
         // ordinary small wander of the eyes, round the way it faces.
         int open = System.Numerics.BitOperations.PopCount((uint)a.OpenLanes);
-        if (open > 8 && a.LifeRng.NextFloat() < 0.7f)
+        if (open > 8 && a.SimRng.NextFloat() < 0.7f)
             return otherwise;
         Span<float> yaws = stackalloc float[WatchDirections + 2];
         Span<float> weights = stackalloc float[WatchDirections + 2];
@@ -86,12 +86,12 @@ public sealed partial class World
         }
         if (total <= 0)
             return otherwise;
-        float pick = a.LifeRng.NextFloat() * total;
+        float pick = a.SimRng.NextFloat() * total;
         for (int i = 0; i < n; i++)
         {
             pick -= weights[i];
             if (pick <= 0)
-                return WrapAngle(yaws[i] + a.LifeRng.Gaussian() * 0.12f);
+                return WrapAngle(yaws[i] + a.SimRng.Gaussian() * 0.12f);
         }
         return otherwise;
     }
@@ -104,8 +104,8 @@ public sealed partial class World
     {
         if (_now >= a.DriftNextAt)
         {
-            a.DriftNextAt = _now + a.LifeRng.Range(0.3f, 0.7f);
-            a.Drift = new Vector2(Math.Clamp(a.LifeRng.Gaussian() * 0.06f, -0.09f, 0.09f), Math.Clamp(a.LifeRng.Gaussian() * 0.02f, -0.04f, 0.04f));
+            a.DriftNextAt = _now + a.SimRng.Range(0.3f, 0.7f);
+            a.Drift = new Vector2(Math.Clamp(a.SimRng.Gaussian() * 0.06f, -0.09f, 0.09f), Math.Clamp(a.SimRng.Gaussian() * 0.02f, -0.04f, 0.04f));
         }
         return a.Drift;
     }

@@ -300,9 +300,18 @@ public sealed class GridMap
     /// false if no path was found within the node budget.
     /// </summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes = 40000)
+    public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes = 40000) =>
+        FindPath(from, to, path, maxNodes, CancellationToken.None);
+
+    /// <summary>
+    /// A* from a to b, then shortened so each leg is a straight walk, cancellable via <paramref name="ct"/>.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes, CancellationToken ct)
     {
         path.Clear();
+        if (ct.IsCancellationRequested)
+            return false;
         if (!NearestFree(from, out int sx, out int sy) || !NearestFree(to, out int tx, out int ty))
             return false;
         Search search = _search.Value!;
@@ -331,6 +340,8 @@ public sealed class GridMap
             int g = cost[current];
             if (priority > g + Octile(cx, cy, tx, ty))
                 continue; // a better route to this cell was queued later
+            if ((expanded & 255) == 0 && ct.IsCancellationRequested)
+                return false;
             if (++expanded > maxNodes)
                 break;
             for (int d = 0; d < 8; d++)
@@ -348,7 +359,7 @@ public sealed class GridMap
                 open.Enqueue(n, ng + Octile(nx, ny, tx, ty));
             }
         }
-        if (!found)
+        if (!found || ct.IsCancellationRequested)
             return false;
 
         cells.Clear();
@@ -544,13 +555,22 @@ public sealed class GridMap
         Nav is { } nav ? nav.BuildFlowField(target, OnGround) : BuildFlowField(new Vector2(target.X, target.Y));
 
     /// <summary>A route between two points as its waypoints, with heights; false when there is none.</summary>
-    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes = 40000)
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes = 40000) =>
+        FindPath(from, to, path, maxNodes, CancellationToken.None);
+
+    /// <summary>A route between two points as its waypoints, with heights, cancellable via <paramref name="ct"/>.</summary>
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, CancellationToken ct)
     {
+        if (ct.IsCancellationRequested)
+        {
+            path.Clear();
+            return false;
+        }
         if (Nav is { } nav)
-            return nav.FindPath(from, to, path);
+            return nav.FindPath(from, to, path, ct);
         List<Vector2> flat = [];
         path.Clear();
-        if (!FindPath(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y), flat, maxNodes))
+        if (!FindPath(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y), flat, maxNodes, ct))
             return false;
         foreach (Vector2 p in flat)
             path.Add(OnGround(p));

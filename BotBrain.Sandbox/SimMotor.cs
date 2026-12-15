@@ -1,0 +1,288 @@
+using System.Numerics;
+using BotBrain.BodyKit;
+using BotBrain.Core;
+using BotBrain.Maps;
+using BotBrain.Protocol;
+
+namespace BotBrain.Sandbox;
+
+internal sealed partial class Simulation
+{
+    private List<MapPoint>?[] _openSpawns = new List<MapPoint>?[3];
+    private FlowField?[]? _outFields;
+    private FootBodyMotor? _motor;
+    private LookSpec? _motorLook;
+    private MoveSpec? _motorMove;
+
+    private FootBodyMotor Motor()
+    {
+        LookSpec look = FootLook;
+        MoveSpec move = FootMove;
+        if (_motor is not null && ReferenceEquals(_motorLook, look) && ReferenceEquals(_motorMove, move))
+            return _motor;
+        _motorLook = look;
+        _motorMove = move;
+        _motor = new FootBodyMotor(FootMotorConfig.FromSpecs(move, look));
+        return _motor;
+    }
+
+    private void DropTrappedSpawns()
+    {
+        if (Map.Nav is not { } nav)
+            return;
+        List<MapPoint> all = [.. _spawns.SelectMany(list => list)];
+        List<Vector3> coords = [.. all.Select(Map.PointAt)];
+        HashSet<int> trappedIdx = TrappedTracker.FindTrappedIndices(nav, coords, 0.5f);
+        HashSet<MapPoint> trapped = [.. trappedIdx.Select(i => all[i])];
+        foreach (List<MapPoint> list in _spawns)
+            if (list.Any(p => !trapped.Contains(p)))
+                list.RemoveAll(trapped.Contains);
+        TrappedSpawns = trapped.Count;
+    }
+
+    private List<MapPoint> OpenSpawns(int team)
+    {
+        if (_openSpawns[team] is { } open)
+            return open;
+        List<Vector2> structures = Interacts?.Demolition?.Infos().Select(i => new Vector2(i.X, i.Y)).ToList() ?? [];
+        List<MapPoint> list = [.. _spawns[team].Where(p => !structures.Any(s => Vector2.Distance(s, p.Position) < 7f))];
+        _openSpawns[team] = list.Count > 0 ? list : _spawns[team];
+        return _openSpawns[team]!;
+    }
+
+    public const float ParachuteSpeed = 5.5f;
+
+    private static void Descend(SimPlayer p)
+    {
+        p.Velocity = default;
+        p.Sprinting = false;
+        p.Z -= ParachuteSpeed * Dt;
+        if (p.Z > p.LandZ)
+            return;
+        p.Z = p.LandZ;
+        p.Polygon = p.LandPolygon;
+        p.FallSpeed = 0;
+        p.Parachuting = false;
+    }
+
+    private bool LandingUnder(Vector3 at, out float height, out long polygon) => Map.LandingUnder(at, out height, out polygon);
+
+    private void Spawn(SimPlayer p)
+    {
+        ForwardSpawnSpec? forward = null;
+        p.Parachuting = false;
+        SandboxVehicles.Vacate(p);
+        if (p.FixedSpawn is { } fixedPosition)
+        {
+            p.Position = fixedPosition;
+            p.Yaw = p.FixedYaw;
+        }
+        else
+        {
+            List<MapPoint> spawns = OpenSpawns(Math.Min((int)p.Team, TeamCount - 1));
+            forward = ChosenSpawn(p, out ForwardSpawnSpec? chosen) ? chosen : Interacts?.PickForwardSpawn(p.Team, ref _rng);
+            Vector2 at = forward is not null ? new Vector2(forward.X, forward.Y) : spawns[_rng.NextInt(spawns.Count)].Position;
+            if (forward is not null && Map.Nav is { } fnav && Interacts?.Demolition?.Infos().Any(i => Vector2.Distance(new Vector2(i.X, i.Y), at) < 7f) == true)
+            {
+                Vector3 home = spawns.Count > 0 ? Map.PointAt(spawns[0]) : new Vector3(at, forward.Z);
+                List<Vector3> route = [];
+                bool placed = false;
+                for (int k = 0; k < 12 && !placed; k++)
+                {
+                    float yaw = _rng.Range(0f, MathF.Tau);
+                    Vector2 out2 = at + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * 9f;
+                    for (float dz = -6f; dz <= 0f && !placed; dz += 1.5f)
+                        if (fnav.Snap(new Vector3(out2, forward.Z + dz), 1.5f, out Vector3 ground) && Map.FindPath(ground, home, route, 20000))
+                        {
+                            at = new Vector2(ground.X, ground.Y);
+                            placed = true;
+                        }
+                }
+            }
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                Vector2 candidate = at + new Vector2(_rng.Range(-2f, 2f), _rng.Range(-2f, 2f));
+                if (!Map.Collides(candidate.X, candidate.Y))
+                {
+                    at = candidate;
+                    break;
+                }
+            }
+            p.Position = at;
+            p.Yaw = p.Team == 0 ? 0 : MathF.PI;
+        }
+        p.Velocity = default;
+        p.Z = Map.GroundAt(p.Position);
+        p.Polygon = 0;
+        if (Map.Nav is { } nav && nav.Snap(new Vector3(p.Position, p.Z), 4f, out Vector3 floor))
+        {
+            p.Position = new Vector2(floor.X, floor.Y);
+            p.Z = floor.Z;
+        }
+        if (forward is not null && Interacts is not null)
+        {
+            Interacts.ForwardSpawned++;
+            if (LandingUnder(new Vector3(p.Position, forward.Z), out float land, out long landPolygon) && forward.Z > land + 2f)
+            {
+                p.Z = forward.Z;
+                p.Parachuting = true;
+                p.LandZ = land;
+                p.LandPolygon = landPolygon;
+            }
+        }
+        p.FallSpeed = 0;
+        p.Pitch = 0;
+        if (Profile is not null)
+        {
+            p.Body = SandboxProfile.Pick([.. Profile.File.Bodies.Select(b => b.Share)], _rng.NextFloat());
+            int pick = SandboxProfile.Pick([.. Profile.File.Guns.Select(g => g.Share)], _rng.NextFloat());
+            Profile.BodyLives[p.Body]++;
+            p.MaxHealth = p.Health = Profile.File.Bodies[p.Body].Health;
+            TakeGun(p, p.Loadout >= 0 && p.Loadout < Profile.File.Guns.Count ? p.Loadout : pick);
+        }
+        else
+        {
+            p.Health = 100;
+            p.Ammo = Magazine;
+            p.Reserve = ReserveAmmo;
+        }
+        p.ReloadTimer = p.FireCooldown = 0;
+        p.SinceDamage = 100;
+        p.Alive = true;
+        p.MoveX = p.MoveY = p.LookX = p.LookY = 0;
+        p.Held = 0;
+        p.WanderTarget = -1;
+        p.BusyUntil = p.HealLeft = 0;
+        p.Downed = false;
+        p.LauncherId = -1;
+        p.Aiming = false;
+        p.Crouched = false;
+        p.Prone = false;
+        p.UsingSidearm = false;
+        p.AirborneTimer = p.JumpCooldown = p.MeleeCooldown = p.SwapCooldown = p.SwapBusyTimer = 0;
+        p.SidearmAmmo = 12;
+        p.SidearmReserve = 36;
+        Gear?.Equip(p);
+        if (p.FixedSpawn is null)
+            Vehicles?.SpawnIn(p, ref _rng);
+    }
+
+    private void Turn(SimPlayer p)
+    {
+        p.Aiming = ExtendedVerbs && (p.Held & BitAim) != 0 && p.ReloadTimer <= 0 && p.SwapBusyTimer <= 0 && !p.Sprinting;
+        if (p.Aiming)
+            p.AimTicks++;
+        float prevYaw = p.Yaw;
+        Motor().StepLook(ref p.Yaw, ref p.Pitch, p.LookX, p.LookY, Dt, p.Aiming);
+        p.MaxYawStep = MathF.Max(p.MaxYawStep, MathF.Abs(FootBodyMotor.WrapAngle(p.Yaw - prevYaw)));
+    }
+
+    private void Walk(SimPlayer p)
+    {
+        p.AirborneTimer = MathF.Max(0, p.AirborneTimer - Dt);
+        p.JumpCooldown = MathF.Max(0, p.JumpCooldown - Dt);
+        p.MeleeCooldown = MathF.Max(0, p.MeleeCooldown - Dt);
+        p.SwapCooldown = MathF.Max(0, p.SwapCooldown - Dt);
+        p.SwapBusyTimer = MathF.Max(0, p.SwapBusyTimer - Dt);
+
+        if (ExtendedVerbs && (p.Held & BitJump) != 0 && p.AirborneTimer <= 0 && p.JumpCooldown <= 0)
+        {
+            p.AirborneTimer = 0.45f;
+            p.JumpCooldown = 0.85f;
+            p.Jumps++;
+        }
+        p.Prone = ExtendedVerbs && p.AirborneTimer <= 0 && (p.Held & BitProne) != 0;
+        p.Crouched = ExtendedVerbs && p.AirborneTimer <= 0 && !p.Prone && (p.Held & BitCrouch) != 0;
+        if (p.Prone)
+            p.ProneTicks++;
+        else if (p.Crouched)
+            p.CrouchTicks++;
+
+        FootBodyMotor motor = Motor();
+        float stickLimit = 1f;
+        if (Gear is not null && Now < p.BusyUntil)
+        {
+            stickLimit = 0.35f;
+            p.Held &= ~BitSprint;
+        }
+        bool sprintReq = (p.Held & BitSprint) != 0 && p.ReloadTimer <= 0 && (p.Held & BitFire) == 0 && !p.Aiming;
+        Vector2 wanted = motor.ComputeWantedVelocity(p.MoveX, p.MoveY, p.Yaw, sprintReq, p.Crouched, p.Prone, p.Aiming, out bool sprinting, stickLimit);
+        if (Profile is not null)
+            wanted *= Profile.File.Bodies[p.Body].Speed;
+        p.Sprinting = sprinting;
+        p.Velocity = motor.StepVelocity(p.Velocity, wanted, Dt);
+
+        Vector2 wantedPosition = p.Position + p.Velocity * Dt;
+        if (Map.Nav is { } nav)
+        {
+            p.Distance += motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,
+                wantedPosition, Dt, applyVelocityProjection: true, immediateDrop: true);
+            return;
+        }
+        Vector2 next = Map.Move(p.Position, wantedPosition);
+        if (next != wantedPosition && Map.HasGround && !Map.IsBlocked(wantedPosition)
+            && Map.GroundAt(wantedPosition) < p.Z - 0.6f
+            && !Map.Collides(wantedPosition.X, wantedPosition.Y, Map.BodyRadius)
+            && NoWayOut(p.Position))
+            next = wantedPosition;
+        if (next.X != wantedPosition.X)
+            p.Velocity.X = 0;
+        if (next.Y != wantedPosition.Y)
+            p.Velocity.Y = 0;
+        p.Distance += Vector2.Distance(next, p.Position);
+        p.Position = next;
+
+        float ground = Map.GroundAt(next);
+        if (ground < p.Z - 0.05f)
+        {
+            p.FallSpeed += 9.81f * Dt;
+            p.Z = MathF.Max(ground, p.Z - p.FallSpeed * Dt);
+        }
+        else
+        {
+            p.Z = ground;
+            p.FallSpeed = 0;
+        }
+    }
+
+    private bool NoWayOut(Vector2 at)
+    {
+        _outFields ??= [.. _spawns.Select(list => list.Count > 0 ? Map.BuildFlowField(list[0].Position) : null)];
+        bool any = false;
+        foreach (FlowField? field in _outFields)
+        {
+            if (field is null)
+                continue;
+            any = true;
+            if (!float.IsPositiveInfinity(field.DistanceFrom(new Vector3(at, 0))))
+                return false;
+        }
+        return any;
+    }
+
+    private void Wander(SimPlayer p)
+    {
+        if (_interest.Count == 0)
+            return;
+        if (p.WanderTarget < 0 || Vector2.DistanceSquared(p.Position, _interest[p.WanderTarget].Position) < 16f)
+        {
+            p.WanderTarget = _rng.NextInt(_interest.Count);
+            p.WanderSteer = p.Position;
+        }
+        if (!_wanderFields.TryGetValue(p.WanderTarget, out FlowField? field))
+            _wanderFields[p.WanderTarget] = field = Map.BuildFlowField(_interest[p.WanderTarget].Position);
+        if (Tick % 6 == 0 || Vector2.DistanceSquared(p.Position, p.WanderSteer) < 1f)
+            p.WanderSteer = field.SteerPoint(p.Position);
+        Vector2 to = p.WanderSteer - p.Position;
+        if (to.LengthSquared() < 0.01f)
+        {
+            p.MoveX = p.MoveY = 0;
+            return;
+        }
+        float error = FootBodyMotor.WrapAngle(MathF.Atan2(to.Y, to.X) - p.Yaw);
+        p.Yaw = FootBodyMotor.WrapAngle(p.Yaw + Math.Clamp(error, -3f * Dt, 3f * Dt));
+        p.MoveX = 0;
+        p.MoveY = MathF.Abs(error) < 0.6f ? 1f : 0.3f;
+        p.LookX = p.LookY = 0;
+    }
+}

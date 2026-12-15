@@ -49,12 +49,12 @@ public sealed partial class World
     }
 
     /// <summary>A look point 20 m out along a yaw and pitch from the bot's eye.</summary>
-    private static Vector3 LookAlong(Vector2 position, float z, float yaw, float pitch) =>
+    internal static Vector3 LookAlong(Vector2 position, float z, float yaw, float pitch) =>
         new(position + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * 20f, z + EyeHeight + MathF.Tan(pitch) * 20f);
 
     /// <summary>The pitch of a new resting look: the ground that way, the bot's own crosshair habit, and a little scatter.</summary>
     private float ScanPitchFor(Agent a, Vector2 position, float z, float yaw, float range) =>
-        Math.Clamp(GroundPitch(position, z, yaw, range) + a.P.EyeLine + a.LifeRng.Gaussian() * 0.03f, -MaxGazePitch, MaxGazePitch);
+        Math.Clamp(GroundPitch(position, z, yaw, range) + a.P.EyeLine + a.SimRng.Gaussian() * 0.03f, -MaxGazePitch, MaxGazePitch);
 
     /// <summary>
     /// The travelling gaze's pitch, refreshed a few times a second: toward the
@@ -118,7 +118,7 @@ public sealed partial class World
         // A few tries for one in sight, at random.
         for (int tries = 0; tries < 3 && n > 0; tries++)
         {
-            int k = a.LifeRng.NextInt(n);
+            int k = a.SimRng.NextInt(n);
             Vector3 p = _highPlaces[pick[k]] + new Vector3(0, 0, ChestHeight);
             if (_map.LineOfSight(eye, p))
             {

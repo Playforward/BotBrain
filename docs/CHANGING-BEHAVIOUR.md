@@ -25,7 +25,7 @@ sensible next step and has not been done.
        --map-file ../RE-Work/mag/v212/maps/<level>-<hash>.bbmap --record recordings
    ```
 
-   The sandbox prints kills, hit rate, share of time standing still, stuck
+   Pass `--tuning <path>` to load an external `TuningProfile` JSON (with optional `titles.<title>` overrides) without rebuilding; `MatchRecorder` writes its `tuning_hash` into the recording header. The sandbox prints kills, hit rate, share of time standing still, stuck
    recoveries and time per goal. Those four catch most regressions. Use the
    same `--seed` before and after to compare like with like.
 5. **Deploy** (section 4) and play.
@@ -39,50 +39,68 @@ a real match tells you whether it looks human.
 All paths are under `BotBrain.Core/`. Nothing in this folder may know which
 game it is playing.
 
+**Architecture map (Phases 2–4).** `World` orchestrates six subsystems under
+`BotBrain.Core/Subsystems/`: `EntityStore` (ingest/spatial grid), `PerceptionSystem`
+(sight/awareness/alerts), `SocialSystem` (moods/relations/party/leader social bias),
+`GoalExecutor` (goal handler dispatch + arbitration), `HumanMotor` (`RunMotor`,
+`StickFor`, `Spring`, recoil compensation), and `MatchRecorder` (`.bbrec` frames and `tuning_hash`).
+Supporting modules: `AgentComponents.cs` (component sub-structs referenced by
+`Agent.cs`), `Arbitrators.cs` (`GazeArbitrator`, `MovementArbitrator`),
+`DecisionEngine.cs` (`AgentBias`, `GoalCandidate`, `PickBest`), `World.Goals.cs`
+(`SetGoal` lifecycle), `World.Gestures.cs` (non-verbal 2010 gestures & tag-along),
+`RosterStore.cs` (shared SQLite bot/human career & cross-match relation DB),
+`PopulationDirector.cs` (clique-aware seating, lobby continuity, staggered joins & solo-first yielding),
+`PersonaHash.cs` (keyed stateless hashes), and `TuningProfile.cs` (external JSON overrides including `Archetypes`).
+
+**Individuality, four layers (2026-12-11; ATTACH-PROTOCOL.md 14.10).** How a
+bot feels tonight is `SessionState.cs` (the night per account, its drift
+after each match, `SessionDirector` on `BrainServer`) and `World.Session.cs`
+(seating, the effects, distracted pauses and scoreboard looks, tired
+log-offs). What it wants this match is `World.Agendas.cs` (the agenda draw
+and its weights on Decide's options, grudges, the late-match collapse,
+leader cadence, order heeding). Its hands are `Persona.AimHandOf` and the
+hand styles in `HumanMotor`; its map knowledge `World.Session.cs`
+`FamiliarityOf`. The split-second tells (startle, rubbernecking, fidgets,
+the panic spray, crowd-following, orienting beats, friend tag-alongs) are
+`World.Tells.cs`, run from `GoalExecutor` inside its arbitration
+(`RunIndividuality`) and after it (`IndividualityButtons`). Their effects on
+existing behaviour are folded into the mood multipliers (`World.Moods.cs`)
+and `ApplyIndividualityBias`, so a Steady, play-to-win, measured-hands bot
+plays exactly as before. Every number is in the tuning's `individuality`
+section; `individuality.enabled: false` turns it all off (the fixtures that
+pin an older mechanism do: `Fixtures.WithoutIndividuality()` in the tests).
+Sandbox baseline (seed 1, sver, 31+1, 180 s), layers off → on: kills
+83 → 80, hit 34.0% → 34.5%, still 14% → 17%, stuck recoveries 41 → 28 (off
+reproduces the old baseline exactly; seeds 1–3 in ATTACH-PROTOCOL.md 14.10).
+
 ### 2.1 Who a bot is: `Persona.cs`, `Persona.Generate`
 
-Each bot gets a persona from a seed. Drawn first, before anything visible,
-is one of six **play styles** (2026-11-18), then the six **latent
-dimensions** are drawn around that style's centre — `Skill` (a bell curve cut
-off at −2 and +2) and five temperaments drawn the same way cut off at ±2.5,
-in a fixed order: `Boldness` (runs at danger), `Patience` (waits),
-`Discipline` (keeps to habits and orders), `Curiosity` (looks about, goes and
-sees), `Composure` (hard to rattle). Each latent is the style's centre plus
-0.95 of its own Gaussian noise, so a style reads through the traits while a
-bot stays a character inside it. The style's name is on the persona
-(`Style`: "all-rounder", "slayer", "overwatch", "anchor", "objective",
-"wanderer") and serializes into the recording's persona JSON for the viewer
-and the fingerprint tool. The shares and centres (weighted so every latent's
-population mean stays near 0 and its sd about 1):
+Each bot gets a persona from a seed. Drawn first (Phase 3) is one of ten
+**`PlayArchetype` corners**, then `Skill` and the five temperaments
+(`Boldness`, `Patience`, `Discipline`, `Curiosity`, `Composure`) are drawn tightly
+around that archetype's centre (`StyleSpread = 0.40`, `SkillSpread = 0.85` clamped ±2.6;
+except `wildcard`, which draws wider around 0). Shares can be overridden via
+`TuningProfile.Archetypes` (`Persona.Generate(seed, tuning)`). The archetype's
+lowercase name is on `Persona.Style` and enum on `Persona.Archetype`:
 
-| Style | Share | Boldness | Patience | Discipline | Curiosity | Composure | Skill | Fights at |
+| Archetype (`Style`) | Share | Boldness | Patience | Discipline | Curiosity | Composure | Skill | Fights at |
 |---|---|---|---|---|---|---|---|---|
-| all-rounder | 35% | 0 | 0 | 0 | 0 | 0 | 0 | 12–35 m |
-| slayer | 15% | +1.1 | −0.8 | −0.3 | +0.5 | +0.2 | +0.3 | 8–18 m |
-| overwatch | 15% | −0.7 | +1.0 | +0.3 | −0.4 | +0.4 | 0 | 22–45 m |
-| anchor | 15% | 0 | +0.4 | +1.0 | −0.2 | 0 | 0 | 14–32 m |
-| objective | 10% | −0.2 | +0.1 | +0.8 | −0.3 | 0 | 0 | 12–30 m |
-| wanderer | 10% | −0.2 | −0.4 | −0.3 | +1.2 | 0 | −0.8 | 12–35 m |
+| `rusher` | 12% | +1.55 | −1.35 | −0.65 | +0.45 | −0.65 | +0.05 | 5–14 m |
+| `duelist` | 8% | +0.85 | −0.25 | +0.65 | +0.25 | +0.85 | +1.15 | 10–26 m |
+| `camper` | 12% | −1.20 | +1.60 | +0.35 | −1.10 | +0.80 | +0.15 | 26–52 m |
+| `flanker` | 10% | +0.35 | +0.15 | −0.45 | +1.70 | +0.20 | +0.25 | 10–22 m |
+| `medic` | 10% | −0.35 | +0.55 | +1.05 | −0.25 | +0.70 | −0.05 | 12–28 m |
+| `breacher` | 14% | +0.55 | −0.30 | +1.35 | −0.30 | +0.10 | +0.05 | 8–20 m |
+| `gearhead` | 8% | −0.15 | +0.65 | +0.80 | +0.15 | +0.35 | 0.00 | 16–36 m |
+| `menace` | 6% | +0.80 | −0.45 | −0.50 | +0.10 | −0.95 | −0.10 | 14–32 m |
+| `casual` | 12% | −0.65 | −0.35 | −0.95 | +0.55 | −0.85 | −1.05 | 12–34 m |
+| `wildcard` | 8% | 0.00 | 0.00 | 0.00 | +0.25 | 0.00 | +0.05 | 12–32 m |
 
-The centres' weighted means are near 0 except Discipline (+0.20: the anchor
-and objective styles carry it) — the 400-seed test tolerates that. They are
-hidden values on the persona (they serialize into the recording's persona
-JSON). Every trait marked below as "~60% X + 40% own noise" is derived from
-its latent dimension: the latent carries about 60% of the trait's spread and
-the trait's own Gaussian noise about 40%, so a bot is a character, not a bag
-of independent rolls. The traits not marked that way are texture: they still
-draw independently, so a skilled player can still be passive or wander off.
-The hand-eye family derives from `Skill` exactly as before. **On 2026-11-18 every seed's persona was
-re-rolled** when the latents were added,
-**and re-rolled again the same day** when the styles went
-in first — a new baseline was taken both times. The two new traits
-`RestLength` and `SpaceKeep` are consumed where 2.4 (Travel) says. The style
-layer shifts the latent centres; it should touch only `DrawTemperament` in
-`Persona.cs`. **The game's body reads the style to pick the bot's kit:** MAG
-seats an overwatch bot with the marksman's default kit and an anchor with
-the machine-gunner's, everyone else the rifleman's (MAG's
-`MagGameComponent.SeatBot`, table in 2.9) — the brain itself stays
-game-free.
+**Phase 3 additions on `Persona`:**
+- **Combat & movement signatures** (`DrawSignatures`): 1–2 habits weighted by archetype (`spawn_hopper`, `drop_shotter`, `jump_peeker`, `corner_suppressor`, `nade_opener`, `pistol_swapper`, `wingman_waiter`), driving real verb choices when advertised by the body.
+- **Causal rookie mistakes:** low-skill bots exhibit concrete mistakes (panicked hipfire / hesitation on aim settle, over-peeking, forgetting gear or open-healing) rather than pure artificial noise.
+- **2010 global gamertags & party `ClanTag`:** `Persona.Name` draws across 2010 PSN/Xbox-era gamertag patterns; `World.Parties.cs` assigns each multi-member party an optional short `ClanTag` emitted on `SeatTake.ClanTag` (`clan_tag` JSON, omitted when null; `Manifest.ProtocolVersion = 0`).
+- **MAG kit alignment:** `BotPersona.KitOf` maps `PlayArchetype.Camper` → marksman kit (1), `Menace`/`Gearhead` → machine-gunner kit (2), all others → rifleman (0).
 
 | Value | Today | What it does |
 |---|---|---|
@@ -117,7 +135,7 @@ game-free.
 | `RouteTilt` | 0.05 to 0.95, ~60% Discipline + 40% own noise | 0 prefers the shortest route, 1 the least-turns route (real walkers: only 13–34% take the true shortest, 46% prefer fewer turns). Weighted into roam-point and hunt choice. |
 | `HuntScatter` | 2 to 10 m, ~60% Curiosity + 40% own noise | per-bot jitter on a hunt's destination, so hunts do not all converge on one cell (was: top 3 cells took 43% of all hunts). |
 | `CampSector` | 0.4 to 1 | how widely a camper spreads over vantage sectors (was: 6 of 12 windows used, all central). |
-| `SpeedMult` | lognormal σ 0.16, clamped 0.76 to 1.02 (2026-11-18; was σ 0.13 clamped 0.8 to 1) | a per-bot pace multiplier on its travel speed. [guess at the spread — the research's 2:1 walk ratio is compressed by the body's binary walk/sprint; it was widened modestly, watching the baseline mean speed.] Since 2026-11-22: the centre of the stick's tilt, not a fixed tilt: `PaceDrift` (an Ornstein–Uhlenbeck drift, sd `PaceSigma` 0.08, time constant `PaceTau` 3 s [guess], its own `PaceRng` stream, advanced every tick in `RunSkill`) is added to it, clamped 0.5–1, and to the other walking sticks (blind-corner cap, zone-hold 0.7, close-post 0.55, tailgating 0.85). A sprint pushes the stick fully. |
+| `SpeedMult` | lognormal σ 0.16, clamped 0.76 to 1.02 (2026-11-18; was σ 0.13 clamped 0.8 to 1) | a per-bot pace multiplier on its travel speed. [guess at the spread — the research's 2:1 walk ratio is compressed by the body's binary walk/sprint; it was widened modestly, watching the baseline mean speed.] Since 2026-11-22: the centre of the stick's tilt, not a fixed tilt: `PaceDrift` (an Ornstein–Uhlenbeck drift, sd `PaceSigma` 0.08, time constant `PaceTau` 3 s [guess], drawn on `SimRng` — formerly `PaceRng` — advanced every tick in `GoalExecutor`) is added to it, clamped 0.5–1, and to the other walking sticks (blind-corner cap, zone-hold 0.7, close-post 0.55, tailgating 0.85). A sprint pushes the stick fully. |
 | `PassingSide` | +1 (65%), −1 (21%), 0 (14%) | the bot's fixed preferred side when meeting a teammate head-on (people: ~70/30 right/left). |
 | `RepathTau` | 0.25 to 0.8 s | how long the bot's steering lags its plan — desynchronizes co-traveling bots. |
 | `HeadingNoise` | lognormal, clamped 0.005 to 0.3 | per-bot amplitude of heading perturbation while traveling (heavy-tailed across the population — one shared amplitude was a detectable signature). |
@@ -141,14 +159,11 @@ trait drew independently, and `Grudge`, `Rush`, `FrontLine`, `SpotDistance`,
 that second stream so adding them did not change any older trait for a
 given seed — the latents re-rolled all of that on 2026-11-18 on purpose. Per-life noise (spawn dawdle and beat, first-roam
 lane pick, wander, heading wobble, glances, post slices) comes from a
-third stream, `LifeRng`, so it never shifts the bot's main stream (`Rng`)
-either. **Fixed 2026-11-18:** `LifeRng` was declared `readonly`, and
+a third stream (`LifeRng`, now consolidated into `SimRng` alongside `PersonaRng` in Phase 2), so it never shifted the bot's main stream either. **Fixed 2026-11-18:** `LifeRng` was declared `readonly`, and
 `Rng` is a struct, so every call drew from a fresh copy and the stream
 never advanced — until that fix each bot drew the same
 dawdle every life, its heading "wobble" was a fixed tilt and its wander
-went one way. New per-life draws must use `LifeRng`, never `a.Rng`: a
-new `a.Rng` draw reshuffles every later draw for the seed (three brain tests
-once failed on exactly that).
+went one way. New simulation draws use `a.SimRng`, seating draws use `a.PersonaRng`, and stateless persona-keyed intervals use `PersonaHash`.
 
 Bot names come from the two word lists at the top of the same file.
 
@@ -171,11 +186,11 @@ uniform draw flirts with it).
 | `checks_behind` | One ≥150° look round (0.7 s) every 3–7 s [guess] of not-fighting time, on any goal that is not a fight — roam legs, holds, posts, camp approaches (repaired 2026-11-18: it used to hook the Roam goal alone, and carriers measured in the wild looked round only every 49–157 s, statistically the same as everyone else). Everyone already looks back on long quiet runs (2.4). Cadence per bot, from the persona seed. | `RunSkill`, over every non-fighting goal (2.4). |
 | `wall_hugger` | While traveling, the wander leans toward the nearer wall: walkability sampled 2, 4 and 8 m out to each side on the steering-refresh cadence, the wander biased that way — it skims wall lines and building edges. | `Travel` texture. |
 | `zigzag_open` | On open ground (nothing blocking 2–8 m either side) the heading sways on purpose: a sine of period 2–3.5 s and reach 9–16 m, applied as about reach/12 of the steer direction [guess at the mapping; reach raised twice on 2026-11-18 — at 4–8 m the sway sat inside the wander noise in the wild]. In corridors it walks normally. | `Travel` texture. |
-| `favourite_spot` | On the first life with a roam pick of its own, that point is fixed for the match (`Agent.FavouriteRoam`, survives respawn like `CampAvoid`). On its own picks it wins outright 85% of the time, and 70% of the time even against the squad's roam point on a no-zone map (drawn per life, `QuirkRng`); it never overrides a zone order — a bot sent to a zone goes there. Repaired 2026-11-18: the earlier ×6 weighted pull could not beat the lane habits' spread in the wild (carriers revisited their busiest cell no more than anyone else), and the squad's roam orders swallowed what was left. | `PickRoamTarget` / `ChooseRoamPoint`. |
+| `favourite_spot` | On the first life with a roam pick of its own, that point is fixed for the match (`Agent.FavouriteRoam`, survives respawn like `CampAvoid`). On its own picks it wins outright 85% of the time, and 70% of the time even against the squad's roam point on a no-zone map (drawn per life on `SimRng`); it never overrides a zone order — a bot sent to a zone goes there. Repaired 2026-11-18: the earlier ×6 weighted pull could not beat the lane habits' spread in the wild (carriers revisited their busiest cell no more than anyone else), and the squad's roam orders swallowed what was left. | `PickRoamTarget` / `ChooseRoamPoint`. |
 | `high_ground` | Camp spots, posts and roam points whose floor stands ≥3 m above their surroundings [guess at the height] get ×2.5 weight for this bot only (worked out once per map from eight floor samples around each point). | `ConsiderCamping`, `Post` (extra tries at high spots), `ChooseRoamPoint`. |
 | `prefire_corners` | About to round a blind corner whose far leg the team has had a contact at in the last 90 s [guess] and ≥6 rounds in the magazine: a 0.2–0.45 s burst (2–4 rounds) fires just before the corner, at most one per ~3 s. No contact history there: nothing. | `Travel` corner block. |
 | `follows_mate` | With no objective order (seekers count; a defender still defends) and no fight, ~60% [guess] of its roam picks land 8–15 m off the nearest living teammate's position — the roam point nearest such a spot, never on top of them. | `PickRoamTarget`. |
-| `map_gazer` | While roaming quietly (no believed enemy fresh within 15 m), on its own schedule — first stop 30–70 s in, then about one a minute (exponential), never sooner than 15 s [guess] — it stops dead 2–4 s on the roam-pause mechanism, eyes slightly down and still, then makes one sharp 60–120° turn (a look turn; the next roam pick is biased that way). No new goal. Repaired 2026-11-18: the schedule is the bot's own (drawn per life on `QuirkRng`, checked on the travel cadence), not a prize inside the glance refresh and the roam-pause lottery it used to sit behind (carriers fired 0–1 stops in ~9 alive minutes). | `Travel` roam pause. |
+| `map_gazer` | While roaming quietly (no believed enemy fresh within 15 m), on its own schedule — first stop 30–70 s in, then about one a minute (exponential), never sooner than 15 s [guess] — it stops dead 2–4 s on the roam-pause mechanism, eyes slightly down and still, then makes one sharp 60–120° turn (a look turn; the next roam pick is biased that way). No new goal. Repaired 2026-11-18: the schedule is the bot's own (drawn per life on `SimRng`, checked on the travel cadence), not a prize inside the glance refresh and the roam-pause lottery it used to sit behind (carriers fired 0–1 stops in ~9 alive minutes). | `Travel` roam pause. |
 
 Adding the quirks re-rolled **nothing**: the quirks are appended after every existing
 draw, and `Persona.Generate(seed)`'s pre-quirk fields are unchanged (all
@@ -201,12 +216,12 @@ A bot is sent the truth about everyone and this file withholds most of it.
 | When it throws smoke (gear) | `SmokeTarget`, `SmokeThere` in `World.Gear.Throw.cs` | 2026-11-24: only to cover a push (on its way to an objective it is sent to take, or fighting on the way; to a teammate to revive or a structure to repair; still more than 12 m from it [guess]) or an escape (below half health or pinned, with no cover), with a known enemy 10–90 m off, seen in the last 5 s [guess], who can see it. The cloud goes on the line to that enemy, at most 8 m out [guess], never onto a cloud or smoke grenade already there (whoever's) or a teammate's throw just aimed. Before: 70% of the way to the objective whenever there had been shooting there, by both sides, so a cloud sat on Darien's A half the match. |
 | How many enemies it keeps track of | `MaxTracks` in `World.cs` | 4 |
 | What counts as seen | `Perceive` | Inside the field of view (or within 3 m), with a clear line to the chest or the head. |
-| Time to notice | `NoticeDifficulty` | Drawn around `Reaction`, times: 1 + (distance / `SpotDistance`)² (twice as long at `SpotDistance`, five times at double it); 1 + (angle off centre / 26°)²; 2.5 for someone standing still, 1.4 walking, 1 running; ×1.6 crouched, ×3 prone. Someone firing (the `Firing` flag, or a shot heard from them in the last second): the distance term drops to 0.3 of itself and movement counts 0.6. The target has to stay in view the whole time or noticing starts over. Before 2026-11-16 distance and the edge of view added at most +50% each, and bots picked people out at 110 m. Since 2026-11-23 someone at an objective (within its reach + 1.5 m, 3.5 m up or down: `AtObjective`) stands out almost like someone firing: distance term 0.3 of itself, standing still counts as walking (1.4) [guess]; it is the one place everyone watches. |
+| Time to notice | `Perceive`, `NoticeDifficulty`, `LoseSight` | Continuous `Awareness` accumulator (`0..1` on `Track`), updated each perception beat (`dt`) on foot and in turrets (`BestDifficulty` takes the lowest instantaneous difficulty seen during the current sighting, reset on `LoseSight`). Drawn around `Reaction`, times: 1 + (distance / `SpotDistance`)² (twice as long at `SpotDistance`, five times at double it); 1 + (angle off centre / 26°)²; 2.5 for someone standing still, 1.4 walking, 1 running; ×1.6 crouched, ×3 prone. Someone firing (the `Firing` flag, or a shot heard from them in the last second): the distance term drops to 0.3 of itself and movement counts 0.6. Close-threat reflex (2026-12-08): an enemy firing or sprinting within `CloseThreatRange` = 8 m `[guess]` in front multiplies difficulty by `CloseThreatMult` = 0.4 `[guess]`. When sight is lost while `Noticing`, `Awareness` decays smoothly rather than wiping on the first missed tick: half-life `AwarenessHalfLife` = 1.5 s `[guess]` on LOS occlusion inside FOV, `OutOfViewHalfLife` = 0.25 s `[guess]` out of FOV, freeing the slot below `AwarenessFloor` = 0.02 `[guess]`. Before 2026-11-16 distance and the edge of view added at most +50% each, and bots picked people out at 110 m. Since 2026-11-23 someone at an objective (within its reach + 1.5 m, 3.5 m up or down: `AtObjective`) stands out almost like someone firing: distance term 0.3 of itself, standing still counts as walking (1.4) [guess]; it is the one place everyone watches. |
 | Noticing someone it remembers | `Perceive` | 0.6 × the normal time. |
 | Forgetting | `Perceive` | After `MemorySeconds` out of sight. At once if they die. |
 | Being shot | `OnDamage` | Knows the direction within about 15°, and guesses the distance to within ±40%. |
 | Hearing a shot | `OnShot` | One bot in four within range reacts, with an 8 m error in where it was. Bots already fighting ignore it. |
-| Being shot at (the HUD's white, yellow and red markers) | `World.Suppression.cs` (`CheckNearMisses`, `FiredAt`, `AddSuppression`), spec 14.9 | Each shot is followed along the shooter's aim; a bot it passes within 1.5 m of (near miss, yellow) or 4 m (miss, white) [guess], with no wall first, and that it did not hit, reacts: unless it already sees the shooter or is working an objective, it looks toward the fire after a reaction time for 0.8 to 1.8 s (95% of near misses, 60% of misses) and gets an alert there (bearing within about 9° or 17°). A hit (red) does the same through `OnDamage`. Every one adds to a suppression level (CAEn: 4 a shot, less the wider the miss, times 1.5 − `Nerve`; top 10, drains 2 a second); from 4 up the chance of being pinned is the level / 10. Pinned, it runs to the nearest spot within 6.5 m out of the shooter's sight that no teammate holds or is running to (within 1.2 m, `CoverSpacing`; goal `Cover`). a spot more than 3 m off is run to facing the run (only a short step until it faces within about 60°); a step or two is taken facing the fire. Once settled (or once the spot plainly is not working: fire still arriving 1.5 s after the minimum stay) it fights from cover: 2–4 peeks, each a step back out to where it was pinned for 1.5–2.5 s (once a second longer if it sees someone), with `Engage` allowed to run there while cover is kept, then 0.8–2 s ducked; it stays down while the level is above 4; it leaves when the peeks are spent, when whoever pinned it has neither fired nor hit it for 3 s (`CoverQuietSeconds`), or after 10 s of peeking (`CoverPeekMaxSeconds`) and stays 1 to 2.5 s and until the level is down to 1 (at most 6 s; an enemy within 10 m ends it). Against a shooter it cannot see, 26 to 68% of pinned bots take cover (the timid more); against one it can, `(1 − Aggression)` × 0.25, or × 0.8 when below half health. How readily all of that happens is the bot's own (2026-11-18): a stable per-bot `CoverDrive` (drawn once at seating in the `Constant` pattern, from `Nerve` and `Boldness`) scales both the duck threshold (× 1.35 − 0.75 × `CoverDrive`) and the leave chance (× 0.45 + 1.1 × `CoverDrive`), each crossing 1.0 at 0.5 so the population mean holds — nervy timid bots duck at the first serious rattle, bold composed ones need more; a bot below half health ducks at the ordinary threshold whatever its temperament (the hurt-bot exemption: losing the duel is losing the duel). While fighting, each shot past knocks its aim belief off by up to one `AimBias`. A camper near-missed by someone it cannot see leaves its spot. **Shoot back first:** pinned by a shooter it can see, with rounds in the gun, a bot breaks for cover only if it is losing — below half health, or `Outnumbered` (two or more enemies in view for each of its side within 15 m, itself included [guess]) — or its `Nerve` is under 0.4 (`LowNerve` [guess]); otherwise it fights on (`Stats.CoverAnswered`). Cover is still never more than 6.5 m off (`FindCover`'s rings [guess: about 6 m]). A cover spot must be hidden from every enemy it can see, not only the shooter, and a bot that reaches its spot and finds an enemy in view who can see its chest there (`Exposed`, checked every 0.3 s) leaves it and fights (`Stats.CoverExposed`). Both numbers are [guess]. |
+| Being shot at (the HUD's white, yellow and red markers) | `World.Suppression.cs` (`CheckNearMisses`, `FiredAt`, `AddSuppression`), spec 14.9 | Each shot is followed along the shooter's aim; a bot it passes within 1.5 m of (near miss, yellow) or 4 m (miss, white) [guess], with no wall first, and that it did not hit, reacts: unless it already sees the shooter or is working an objective, it looks toward the fire after a reaction time for 0.8 to 1.8 s (95% of near misses, 60% of misses) and gets an alert there (bearing within about 9° or 17°). A hit (red) does the same through `OnDamage`. Every one adds to a suppression level (CAEn: 4 a shot, less the wider the miss, times 1.5 − `Nerve`; top 10, drains 2 a second); from 4 up the chance of being pinned is the level / 10. Pinned, it runs to the nearest spot within 6.5 m out of the shooter's sight that no teammate holds or is running to (within 1.2 m, `CoverSpacing`; goal `Cover`). a spot more than 3 m off is run to facing the run (only a short step until it faces within about 60°); a step or two is taken facing the fire. Once settled (or once the spot plainly is not working: fire still arriving 1.5 s after the minimum stay) it fights from cover: 2–4 peeks, each a step back out to where it was pinned for 1.5–2.5 s (once a second longer if it sees someone), with `Engage` allowed to run there while cover is kept, then 0.8–2 s ducked; it stays down while the level is above 4; it leaves when the peeks are spent, when whoever pinned it has neither fired nor hit it for 3 s (`CoverQuietSeconds`), or after 10 s of peeking (`CoverPeekMaxSeconds`) and stays 1 to 2.5 s and until the level is down to 1 (at most 6 s; an enemy within 10 m ends it). Against a shooter it cannot see, 26 to 68% of pinned bots take cover (the timid more); against one it can, `(1 − Aggression)` × 0.25, or × 0.8 when below half health. How readily all of that happens is the bot's own (2026-11-18): a stable per-bot `CoverDrive` (drawn once at seating in the `Constant` pattern, from `Nerve` and `Boldness`) scales both the duck threshold (× 1.35 − 0.75 × `CoverDrive`) and the leave chance (× 0.45 + 1.1 × `CoverDrive`), each crossing 1.0 at 0.5 so the population mean holds — nervy timid bots duck at the first serious rattle, bold composed ones need more; a bot below half health ducks at the ordinary threshold whatever its temperament (the hurt-bot exemption: losing the duel is losing the duel). While fighting, each shot past knocks its aim belief off by up to one `AimBias`. A camper near-missed by someone it cannot see leaves its spot. **Shoot back first:** pinned by a shooter it can see, with rounds in the gun, a bot breaks for cover only if it is losing — below half health, or `Outnumbered` (two or more enemies in view for each live friendly player reported on the current tick within 15 m, itself included [guess]) — or its `Nerve` is under 0.4 (`LowNerve` [guess]); otherwise it fights on (`Stats.CoverAnswered`). Cover is still never more than 6.5 m off (`FindCover`'s rings [guess: about 6 m]). A cover spot must be hidden from every enemy it can see, not only the shooter, and a bot that reaches its spot and finds an enemy in view who can see its chest there (`Exposed`, checked every 0.3 s) leaves it and fights (`Stats.CoverExposed`). Both numbers are [guess]. |
 | Hearing distant gunfire | `HearFarGunfire` in `World.Roaming.cs`, `FarHearRange` | Out to 160 m, each bot at most every 2 s, if it is not fighting, investigating or hunting. Error 3 m + 8% of the distance. Goes to it with chance `Rush` / 2. |
 | What the team knows | `AddContact` in `World.Roaming.cs` | Every enemy a bot sees, every alert (hit or heard) and every teammate's killer becomes a contact for the bot's team: a place, fading over 25 s, forgotten after 60 s, at most 48. Contacts within 15 m merge. Shared by the whole team, standing in for callouts and the kill feed. |
 | Hearing footsteps | `HearFootsteps`, `FootstepRange` | an enemy within 15 m [guess] who is sprinting (the body's `Sprinting` flag, or faster than halfway between the manifest's walk and sprint speeds: MAG flags only bots) and is not in view is heard: 40–90% a second by `ScanHabit`, through a wall within 60% of the range. The bot turns there after its reaction time for at least 2 s (`LookToward`) and gets an alert. Not while fighting, working an objective, or for 2 s after the last one. |
@@ -418,7 +433,21 @@ or more and the squad's has under a fifth of that). Obedient members follow
 the squad's point; each bot picks its own when it arrives
 (`PickRoamTarget`).
 
-### 2.4 How a bot carries a goal out: `World.Skills.cs`
+- **Qualitative mood arcs (`World.Moods.cs`).** Event-driven `Mood` states (`Steady`, `WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire`) shape decision biases, risk appetite, loadout loyalty, and throw frequency over a match.
+- **Living relationships & community persistence (Phase 4, `World.Relations.cs`, `RosterStore.cs`, `PopulationDirector.cs`).** `Friend`, `Anger`, and `Respect` edges feed directly into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue priority, buddy/party site cohesion, shared vehicle boarding waits, and payback closure. Pass `--roster <path>` (`--reset-roster` for a Level-1 progression reset) to persist regulars, friend cliques, bot + human career XP/levels per title, and decayed relationships across matches via SQLite, with opt-in `brain_seat_leave` rage-quits and solo-first human seat yielding.
+- **Habits added 2026-12-10 (all [guess] unless marked; every draw is a keyed hash of the persona and a per-bot count, `World.HabitFloat`, so no older random stream moves).**
+  - *Finishing off the downed* (`World.Finishing.cs`): `FinishHabit` = hash(−0.1–0.25) + 0.45 × Savvy + 0.55 × (Aggression − 0.55) + 0.06 × Boldness + 0.15, clamped 0.03–0.9; one draw per downed enemy (renewed every 30 s). Only with nobody upright in sight, not hit for 2 s, not suppressed; `FinishRange` 30 m, `FinishPatience` 4 s, looks every `FinishLookEvery` 0.6 s, aims at `DownedHeight` 0.35 m. An upright enemy counts as 4 × nearer than the body.
+  - *Parachutists* (same file): an enemy `airborne` and falling faster than 1 m/s, or 3 m above the floor under it. Held aim error × `ChuteAimSpread` 2.8, walked in `ChuteWalkInSlower` 2.5 × slower. Marksman kits, campers and holders fire at one out to 150 m past their hold-fire range.
+  - *Medics* (`World.Gear.cs` `AssistScore`): an enemy believed within `OverBodyM` 10 m of a downed teammate (seen, or lost under 3 s) scales the revive by `UnderFire`²; two or more within `DeepM` 25 m (lost under 8 s) by 0.6 × `UnderFire`. A supporter never revives first with an enemy over the body.
+  - *Push cue* (`World.Pushes.cs`): a friendly blast within `CueAreaM` 18 m of an objective its side is taking; attackers of it within `CueHearM` 80 m answer with 0.45 + 0.35 × Rush + 0.15 × Boldness + 0.3 × (Aggression − 0.55) (0.1–0.95), pushing for 3–7 s: no hang-back hold, no staying in cover, objective × 1.6, hunt × 0.4, camp × 0.3, chase × 0.5.
+  - *Flocking* (same file): on an enemy claim against one of its side's objectives, at most max(2, side / 8) bots go; each eligible one (not fighting or busy, no post unless Discipline ≤ −0.5, 12–160 m away) with 0.28 − 0.14 × Discipline + 0.12 × Boldness + 0.25 × (Aggression − 0.55) + 0.15 if idle − 0.25 × distance / 160 (0.02–0.7). Objective players switch site for 45 s (× 0.7–1.3); others hunt there (`HuntReason.Flock`, want 0.85 + 0.3 × Rush).
+  - *Spawn push* (same file): "winning" = over the last `WinWindowS` 120 s at least `WinLeastKills` 8 kills on a side and `WinRatio` 1.6 × its kills back. Every 8–16 s a bot owing no objective and not camping or helping draws 0.1 + 0.2 × Boldness + 0.5 × (Aggression − 0.55) + 0.15 × Rush (0–0.55); the hunt (`HuntReason.SpawnPress`, want 0.6 + 0.4 × Rush, 45–90 s) goes to `SpawnEdgeM` 28 m + the spawn's radius short of the enemy spawn nearest it, 12 m either side.
+  - *Resupply* (`World.Supply.cs`): need = 1 − reserve / the most it carried this life (1 on the sidearm). Goes at need ≥ 0.85 − 0.35 × Savvy; score (0.5 + 0.9 × need) × (1 − (d / 180)^1.5) × (0.7 + 0.5 × Savvy); a point near shooting is skipped by veterans, sometimes taken by rookies. Stands within 0.7 × `area_m` until refilled or 12 s.
+  - *Spawn choice* (`World.SpawnChoice.cs`): the offered spawn weighs 3, others 1; a death within 15 s of spawning counts against spawns within 30 m for 240 s; two or more such deaths multiply the weight by 0.08^(deaths − 1) unless the persona is stubborn (hash < 0.2 + 0.1 × Grudge − 0.08 × Discipline, 0.05–0.45).
+  - *Passive gear* (`World.Gear.Passive.cs`): a sweep every 2 s; `reveal` shows enemies moving faster than 1.2 m/s or firing within the item's `reach_m` (default 40 m) as a team contact, 3 m off; `jam` hides its side within its reach.
+  - *Mines on vehicle routes* (`World.Gear.Throw.cs`): a point every 12 m where the side saw an enemy vehicle moving faster than 2 m/s, kept 240 s (64 a side); a bot within 5 m of one with an anti-vehicle mine (a placed `blast` whose `targets` are `vehicle`) and nobody in sight lays it with 0.25 + 0.5 × max(Engineer, Thrower), then waits 25 s.
+
+### 2.4 How a bot carries a goal out: `Subsystems/GoalExecutor.cs`, `Arbitrators.cs`, `World.Goals.cs`, `World.Skills.cs`, `World.Gestures.cs`
 
 | Skill | Behaviour | Today |
 |---|---|---|
@@ -428,8 +457,8 @@ the squad's point; each bot picks its own when it arrives
 | | Sidestepping | A new choice every 0.4 to 1.4 s: left, right, or stand, by `StrafeHabit`. |
 | | Range | Closes in when beyond `PreferredRange`; backs off inside 6 m. |
 | | Lost sight | Keeps aiming where they were until the next decision. for the first second out of sight (`LostStrafeSeconds` [guess]) the blink-strafe goes on; after it the strafe stops — a bot with `Aggression` over 0.55 walks toward where they were seen at 0.4–0.6 stick, the rest hold, eyes on it. Strafing at nobody was 13–22% of fight time, now 1–3%. |
-| | Feet (`FightMove`) | Every fight move goes through one place. A step is checked about 1 m ahead (`StepProbe`) with the height-taking `ClearPath`, and on a grid package also walked as the body walks (`GridMap.Move`) and back again (a step down a one-way ledge can leave a bot in a pocket with no route out: three statues on sver in one bench run), cached 0.25 s while the way holds. A blocked step is never pushed into: a bot that can shoot plants its feet with chance 0.65 − 0.5 × `Aggression` [guess]; otherwise it slides round (the strafe's side, the far side, then back off), and keeps that answer 0.6–1.4 s. The stick's pressure is 0.72 + 0.2 × `Aggression` + 1.6 × the pace drift, clamped 0.45–1 [guess]; its angle wanders by `StepDrift` (sigma about 14°, tau 2.5 s [guess], its own random stream `StepRng`). Before: 157–932 s a match of legs running into a railing or low wall toward a visible enemy (wedged fight seconds); now 0–4. Moving fight frames at one speed 43–47% → 6%. Cost: aim within 1° rose 32–50% → 43–56% (steadier feet, steadier aim). |
-| `Travel` | Speed | Sprint is a choice, not the default: a bot jogs when it has a believed enemy within ~45 m, a team contact within ~30 m, any suppression level on it, or is on a camp approach; and it pauses now and then at roam points to look — each pause is drawn lognormal around the bot's `RestLength` (0.5 to 2.5 s), σ 0.55 per life from `LifeRng`, clamped 0.4 to 6 s (was a fixed 0.5–1.6 s at first, then heavy-tailed; a long move still earns a longer rest). Since 2026-11-18
+| | Feet (`FightMove`) | Every fight move goes through one place. A step is checked about 1 m ahead (`StepProbe`) with the height-taking `ClearPath`, and on a grid package also walked as the body walks (`GridMap.Move`) and back again (a step down a one-way ledge can leave a bot in a pocket with no route out: three statues on sver in one bench run), cached 0.25 s while the way holds. A blocked step is never pushed into: a bot that can shoot plants its feet with chance 0.65 − 0.5 × `Aggression` [guess]; otherwise it slides round (the strafe's side, the far side, then back off), and keeps that answer 0.6–1.4 s. The stick's pressure is 0.72 + 0.2 × `Aggression` + 1.6 × the pace drift, clamped 0.45–1 [guess]; its angle wanders by `StepDrift` (sigma about 14°, tau 2.5 s [guess], `SimRng` — formerly `StepRng`). Before: 157–932 s a match of legs running into a railing or low wall toward a visible enemy (wedged fight seconds); now 0–4. Moving fight frames at one speed 43–47% → 6%. Cost: aim within 1° rose 32–50% → 43–56% (steadier feet, steadier aim). |
+| `Travel` | Speed | Sprint is a choice, not the default: a bot jogs when it has a believed enemy within ~45 m, a team contact within ~30 m, any suppression level on it, or is on a camp approach; and it pauses now and then at roam points to look — each pause is drawn lognormal around the bot's `RestLength` (0.5 to 2.5 s), σ 0.55 per life from `SimRng`, clamped 0.4 to 6 s (was a fixed 0.5–1.6 s at first, then heavy-tailed; a long move still earns a longer rest). Since 2026-11-18
 the chance itself is the bot's own too — `RestRate` (0.6 to 1.6,
 Patience up, Boldness down, drawn once at seating) multiplies the
 roam-arrival pause chance, so a patient bot stops at most arrivals and a
@@ -455,8 +484,17 @@ stops uniform across bots). Always sprinting (the old rule) left the match 60% f
 | `LookAround` | Scanning | `World.Watch.cs`: rests 0.6–2.5 s (shorter with `ScanHabit`) on one of the places an enemy could come from: the open lanes round it (12 directions, a clear view 15 m out, worked out once per stop; nearer the current look first), where the team last met the enemy within 60 m (3×), now and then the way it came; in the open (more than 8 lanes open) mostly the old small wander; between looks the eyes drift 2–5° every 0.3–0.7 s. Posts take a lane or contact a quarter of the time and drift too. Before: turned to a new direction every 1 to 3 s (faster with `ScanHabit`). each look's pitch is the ground that way at the bot's `EyeLine`, with a little scatter, and 20% × `ScanHabit` of new looks go to a high place nearby (`NewScanPitch`); posts scan the same way, and a camper's look rests on the ground it watches (down from a roof, up a hill). |
 | `RunSkill` | Reloading | tops up below its own `ReloadHabit` point (4 to 26 rounds); uneasy (shot at in the last 3 s, rattled, or a believed enemy within 50 m), only below 8 or its own point if lower. Caught empty in a fight, it gives ground and sidesteps while it reloads. Before: a persona- and situation-varying threshold. Never at a full sprint: a bot jogs or stops to reload (reloading while sprinting was a visible impossibility, 16 of 115 reloads). Reloads when empty in a fight. |
 | | After a kill | A persona-scaled beat: a moment with the body — reload if low, look around, then move. Killers used to sprint off at the next target instantly; now the killer's next 3 s read 42% still (was 18%) and 12% sprinting. `reload_after_kill`: a bot with the quirk tops the magazine up here after every kill, whatever was left, unless it stays fighting. |
+| | Optional FPS verbs (`foot_shooter`) | When advertised in the manifest (`Manifest.ProtocolVersion = 0`), `GoalExecutor` drives `aim` (ADS), `crouch`, `prone`, `jump`, `melee`, and `swap_weapon` for drop-shotting, jump-peeking, melee finishers, sidearm switches, and spawn hops. |
+| `Gestures` (`World.Gestures.cs`) | 2010 non-verbal cues | Out-of-combat social gestures (`MoveSource.SocialGesture`): revive/heal `ThankYou` crouch-nod (~50%), `MirrorCrouch`/`MirrorJump` echo of nearby humans + casual `ApplyTagAlong` on spawn, ~15% `NemesisTaunt` on settling a strong grudge, spawn hops, and boarding `DriverWaitGlance` toward approaching teammates. |
 
-### 2.5 The hands: `RunMotor` in `World.Skills.cs`
+**Arm's length (2026-12-14).** In a game with a `melee` action, inside
+`MeleeReach` (2.4 m [guess]) of the enemy it fights, `Engage` drops the
+give-ground step it takes inside 6 m and the circling strafe, and steps in
+(0.4 of the stick) to knife; personal space (`World.Space.cs`) no longer
+pushes it away from that enemy. Within 1.8 m the knife is certain, from 1.8
+to 2.4 m a roll by Aggression, once every 0.95 s (`World.Skills.cs`).
+
+### 2.5 The hands: `Subsystems/HumanMotor.cs` (`RunMotor`)
 
 This is where "does it look like a thumb on a stick" is decided.
 
@@ -503,6 +541,7 @@ brain tests, so that half needs its own look later.
 - *Strafers read late.* The target's sideways sweep is read through a lag
   of 0.06–0.26 s by skill (`LagYawRate` in `Engage`), so a strafer who
   turns back is overshot and caught up with.
+- **Recoil compensation (Phase 3):** when the body supplies optional `ItemSpec` recoil fields (`RecoilPitchDeg`, `RecoilYawDeg`, `RecoilRecoverS`), per-shot kick accumulates on `World.Perception.cs` (`OnShot`) and `HumanMotor.RunMotor` pulls against it proportional to `Skill` once `RecoilShots >= 2`, resetting after `RecoilLastShotAt` settles.
 - Fires on the believed target, not the overshoot point: crossing a
   target can pull the trigger, as people do.
 
@@ -513,7 +552,9 @@ with a clear line to it, or is its target, and for 2 s after. Otherwise its
 hands update every third tick and it looks half as often. This is only
 about cost. If bots look worse at a distance, check here first.
 
-### 2.7 Limits on cost: `BrainOptions` in `World.cs`
+### 2.7 Limits and external tuning: `BrainOptions` in `World.cs`, `TuningProfile.cs`
+
+`TuningProfile` (`--tuning <path>` in the sandbox) loads external JSON overrides at startup (including `Archetypes` share overrides and optional case-insensitive `titles.<title>` per-game overrides) and records a `tuning_hash` in `.bbrec` headers so behaviour can be tuned without rebuilding.
 
 `MaxPathRequestsPerTick` (2) and `MaxPathNodes` (6000) bound route
 searches. A bot whose chase would need a longer search gives up the chase.
@@ -554,7 +595,7 @@ does. For MAG these are constants at the top of
 | Reload time | 2.4 s, in `Weapon` |
 | Objective reach | 2.5 m across, 3 m up or down (`BotObjectives.Reach`, `ReachUp`). [guess] The client decides a person's reach; the server does not check it. |
 | Objectives sent | Sabotage only: uplinks A and B, then C requiring both (`BotObjectives.cs`, which also maps MAG's objective states to owner and progress). |
-| Kit by style | The seat's account id carries the persona seed (`BotIds.BotAccountId`, `BotPersona.Of` in `MagGameComponent.Bots.cs`), and `Persona.Generate` is deterministic from the seed, so the body rebuilds the brain's persona for the slot. Kit: overwatch → the marksman's default kit (index 1), anchor → the machine-gunner's (2), everyone else the rifleman's (0), set on `LastUsedLoadout` at seat time. The brain already fights at style-shaped ranges (2.1), and the gun's real spread and refire are looked up from what is carried at the first shot (`BotGun`). An account id that does not parse seats the bare soldier: kit 0, level 1, no skills. |
+| Kit by style | Since 2026-12-11 a bot builds its own five loadouts (`BotBrain.Core/Loadouts/`): items are scored by tags against the persona (`LoadoutScorer`: archetype favourites, gear habits, cast, a personal taste ±`loadouts.jitter`, power tier ×`loadouts.power_tier_bonus`, familiarity), slot 0 is the signature build and the others the persona's leaning themes (support, anti-vehicle, long range, close quarters, assault). A saved build stays unless `loadouts.stickiness_margin` better, boredom (`loadouts.boredom_chance`) or something new was just bought. Shopping saves for a dream item within `loadouts.savings_lookahead_levels`. Looks by `Persona.Aesthetic` (Tactical, ShowOff, Edgy2010, Goofy, DefaultPurist). All weights [guess], in `TuningProfile.Loadouts`. The MAG body reads the persona only for a new soldier's starting level (`BotPersona`), never for its kit. |
 | Level, skill points, skills | From the rebuilt persona [guess at the shape, both]: level = clamp(round(35 + 13 × `Skill` + Gaussian σ 5 from the persona's own stream), 1, the version's maximum) — a −2-skill bot lands around 9, a 0-skill one around 35, a +2-skill one clamps at the top; skill points = 10 + level; the faction-eligible skills of the skill table are shuffled deterministically from the persona's seed and bought in that order while the points last (too dear now: skipped, a cheaper one later still fits), the bitset set on the soldier and the points left unspent (`BotPersona.LevelOf`, `PointsOf`, `BuySkills`). The client sees the skills with the respawn, so the character's own modifiers apply; the body's movement constants do not. Levels show in the lobby record, not in MAG's in-game character info. |
 
 MAG's squads and spawn picks also honour the brain's parties (2026-11-19,
@@ -586,7 +627,7 @@ in `BotGame.cs`).
 - **No game knowledge in `BotBrain.Core`.** If a behaviour depends on the
   game, the game's body puts a number in the manifest and the brain reads
   it.
-- **Use the bot's own random source** (`a.Rng`), never `Random` or the
+- **Use the bot's own random source** (`a.SimRng` during ticks, `a.PersonaRng` at seating, `World._partyRng` for paired party rolls, or keyed `PersonaHash`), never `Random` or the
   clock, so a match with the same seed plays out the same way.
 - **Vary by persona, not by constant,** where people differ. A constant
   makes every bot do the same thing at the same moment, which is the most

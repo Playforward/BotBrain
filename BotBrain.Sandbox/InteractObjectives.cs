@@ -217,6 +217,10 @@ internal sealed class InteractObjectives
     /// share of respawns; null otherwise. Draws from <paramref name="rng"/>
     /// only while one is open, so a match is unchanged until then.
     /// </summary>
+    /// <summary>The forward spawns open to a team now (a new list).</summary>
+    public List<ForwardSpawnSpec> OpenForwardSpawns(int team) =>
+        [.. _forward.Where(f => f.Team == team && _opened.Contains(f.OpensWith))];
+
     public ForwardSpawnSpec? PickForwardSpawn(int team, ref Rng rng)
     {
         _open.Clear();
@@ -532,6 +536,35 @@ internal sealed class InteractObjectives
         }
         int best = b.LowestWins ? _points.Min() : _points.Max();
         Winner = _points.Count(p => p == best) > 1 ? -1 : Array.IndexOf(_points, best);
+    }
+
+    /// <summary>Final per-team score values emitted as <see cref="EventKind.Score"/> at match end so progression records the winner.</summary>
+    public float[] FinalTeamScores(int teamCount)
+    {
+        float[] scores = new float[teamCount];
+        if (_bleed is { } b)
+        {
+            if (Winner >= 0 && Winner < teamCount)
+            {
+                scores[Winner] = 1f;
+                return scores;
+            }
+            for (int t = 0; t < Math.Min(teamCount, _points.Length); t++)
+                scores[t] = b.LowestWins ? -_points[t] : _points[t];
+            return scores;
+        }
+        State? final = _states.FirstOrDefault(q => q.Spec.Final);
+        if (WonAt >= 0)
+        {
+            int winner = final is not null && final.Owner >= 0 && final.Owner < teamCount ? final.Owner : 0;
+            scores[winner] = 1f;
+        }
+        else
+        {
+            int defender = final is not null && final.Spec.Owner >= 0 && final.Spec.Owner < teamCount ? final.Spec.Owner : Math.Min(1, teamCount - 1);
+            scores[defender] = 1f;
+        }
+        return scores;
     }
 
     public string Summary()

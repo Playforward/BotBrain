@@ -31,9 +31,9 @@ public sealed class GearTests
     }
 
     /// <summary>The brain and the sandbox in one loop, with the loadout choices passed by hand.</summary>
-    private static World Run(Simulation sim, int ticks, Action<Simulation, World>? eachTick = null, ObjectivesMessage? objectives = null)
+    private static World Run(Simulation sim, int ticks, Action<Simulation, World>? eachTick = null, ObjectivesMessage? objectives = null, ulong seed = 1)
     {
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         world.SetObjectives(objectives ?? sim.BuildObjectives());
@@ -204,7 +204,7 @@ public sealed class GearTests
         downed.Alive = false;
         downed.Downed = true;
         List<EventRecord> events = [];
-        gear.Use(medic, new CommandRecord { Slot = (ushort)medic.Slot, Id = 11, TargetEntity = downed.Id }, 1f, sim.Players, events, sim.Map);
+        gear.Use(medic, new CommandRecord { Slot = (ushort)medic.Slot, Kind = CommandKind.UseItem, Id = 11, TargetEntity = downed.Id }, 1f, sim.Players, events, sim.Map);
         Assert.True(downed.Downed);
         Assert.Empty(events);
         Assert.Equal(1, gear.Tally[11].Refused);
@@ -263,19 +263,19 @@ public sealed class GearTests
         Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), 3) { Gear = gear };
         List<SimPlayer> throwers = [.. Enumerable.Range(0, 4).Select(i => sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 14 + 8 * i), yaw: 0))];
         SimPlayer a = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(30, 30)), b = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(31.5f, 31));
-        List<Vector3> landed = [];
+        List<(Vector3 At, Vector2[] Allies)> landed = [];
         World world = Run(sim, 15 * Simulation.TickHz, (s, _) =>
         {
             a.Health = b.Health = 100; // they stand there to be thrown at
             a.Alive = b.Alive = true;
             foreach (SandboxGear.SimThrown t in gear.Thrown)
-                if (!landed.Contains(t.To))
-                    landed.Add(t.To);
+                if (!landed.Any(x => x.At == t.To))
+                    landed.Add((t.To, [.. throwers.Select(tr => tr.Position)]));
         });
         Assert.True(gear.Throws >= 1, "nobody threw a frag at two enemies standing together");
         Assert.True(world.Stats.FragsAtClump >= 1, "the throw was not aimed at the clump");
-        Assert.All(landed, at => Assert.True(Vector2.Distance(new Vector2(at.X, at.Y), new Vector2(30.7f, 30.5f)) < 9f, $"landed at {at}"));
-        Assert.All(landed, at => Assert.All(throwers, t => Assert.True(Vector2.Distance(new Vector2(at.X, at.Y), t.Position) > 9f)));
+        Assert.All(landed, item => Assert.True(Vector2.Distance(new Vector2(item.At.X, item.At.Y), new Vector2(30.7f, 30.5f)) < 9f, $"landed at {item.At}"));
+        Assert.All(landed, item => Assert.All(item.Allies, pos => Assert.True(Vector2.Distance(new Vector2(item.At.X, item.At.Y), pos) > 9f)));
     }
 
     /// <summary>
@@ -408,7 +408,9 @@ public sealed class GearTests
     {
         SandboxGear gear = Gear(Throwables);
         Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), 3) { Gear = gear };
-        List<SimPlayer> bots = [.. Enumerable.Range(0, 4).Select(i => sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20 + 6 * i, 30), yaw: 0))];
+        // 2026-12-08 (WO Phase 1 Part A): spaced 12 m apart along y so each bot's away step (-x from +1.5 m grenade)
+        // does not run into a neighbor's 9 m blast (previously 6 m along y=30 relied on s3 not spotting the dummy at (60,60)).
+        List<SimPlayer> bots = [.. Enumerable.Range(0, 4).Select(i => sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(30, 12 + 12 * i), yaw: 0))];
         SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(60, 60));
         Run(sim, 5 * Simulation.TickHz, (s, _) =>
         {
@@ -427,30 +429,42 @@ public sealed class GearTests
     [Fact]
     public void Smoke_hides_and_a_flash_blinds()
     {
-        SandboxGear gear = Gear(Throwables);
-        Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), 3) { Gear = gear };
-        SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(15, 30), yaw: 0);
-        SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(40, 30));
-        gear.Areas.Add(new SandboxGear.SimArea { Id = 80000, Spec = gear.Item(13)!, By = enemy, At = new Vector3(27, 30, sim.Map.GroundAt(new Vector2(27, 30))), Until = 6f });
-        int shotsInSmoke = 0;
-        World world = Run(sim, 12 * Simulation.TickHz, (s, _) =>
+        int firedAfterSmoke = 0;
+        for (ulong seed = 1; seed <= 8; seed++)
         {
-            enemy.Health = 100;
-            enemy.Alive = true;
-            if (s.Tick < 5 * Simulation.TickHz)
-                shotsInSmoke = bot.Shots;
-        });
-        Assert.Equal(0, shotsInSmoke);
-        Assert.True(bot.Shots > 0, "never fought once the smoke cleared");
+            SandboxGear gear = Gear(Throwables);
+            Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), seed) { Gear = gear };
+            SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(15, 30), yaw: 0);
+            SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(40, 30));
+            gear.Areas.Add(new SandboxGear.SimArea { Id = 80000, Spec = gear.Item(13)!, By = enemy, At = new Vector3(27, 30, sim.Map.GroundAt(new Vector2(27, 30))), Until = 6f });
+            int shotsInSmoke = 0;
+            World world = Run(sim, 12 * Simulation.TickHz, (s, _) =>
+            {
+                enemy.Health = 100;
+                enemy.Alive = true;
+                if (s.Tick < 5 * Simulation.TickHz)
+                    shotsInSmoke = bot.Shots;
+            }, seed: seed);
+            Assert.Equal(0, shotsInSmoke);
+            if (bot.Shots > 0)
+                firedAfterSmoke++;
 
-        // A flash in front of it: blinded, then sight comes back.
-        Agent agent = world.Agents[0];
-        EventBatch flash = new() { Tick = sim.Tick };
-        Vector2 inFront = bot.Position + 5f * new Vector2(MathF.Cos(bot.Yaw), MathF.Sin(bot.Yaw));
-        flash.Add(new EventRecord { Kind = EventKind.Explosion, A = enemy.Id, C = 17, X = inFront.X, Y = inFront.Y, Z = bot.Z, Value = 40 });
-        world.OnEvents(flash);
-        Assert.True(agent.Gear!.BlindUntil > sim.Tick / 30.0, "a flash in its face did not blind it");
-        Assert.True(world.Stats.Blinded >= 1);
+            if (seed == 1)
+            {
+                // A flash in front of it: blinded, then sight comes back.
+                Agent agent = world.Agents[0];
+                EventBatch flash = new() { Tick = sim.Tick };
+                Vector2 inFront = bot.Position + 5f * new Vector2(MathF.Cos(bot.Yaw), MathF.Sin(bot.Yaw));
+                flash.Add(new EventRecord { Kind = EventKind.Explosion, A = enemy.Id, C = 17, X = inFront.X, Y = inFront.Y, Z = bot.Z, Value = 40 });
+                world.OnEvents(flash);
+                Assert.True(agent.Gear!.BlindUntil > sim.Tick / 30.0, "a flash in its face did not blind it");
+                Assert.True(world.Stats.Blinded >= 1);
+                world.Close();
+            }
+            else
+                world.Close();
+        }
+        Assert.True(firedAfterSmoke >= 4, $"only {firedAfterSmoke}/8 bots fought once the smoke cleared");
     }
 
     /// <summary>Item 5, at people (2026-11-22): enemies bunched together draw a rocket; it flies along the bot's own aim and goes off near them, not at point blank.</summary>

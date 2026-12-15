@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="BotBrain.Protocol/BotBrain.Protocol.csproj" />
   <Project Path="BotBrain.Maps/BotBrain.Maps.csproj" />
+  <Project Path="BotBrain.BodyKit/BotBrain.BodyKit.csproj" />
   <Project Path="BotBrain.Core/BotBrain.Core.csproj" />
   <Project Path="BotBrain.Host/BotBrain.Host.csproj" />
   <Project Path="BotBrain.Sandbox/BotBrain.Sandbox.csproj" />

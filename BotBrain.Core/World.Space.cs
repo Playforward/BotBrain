@@ -23,7 +23,7 @@ public sealed partial class World
     /// <summary>A teammate's cover spot within this, metres, is theirs (FindCover).</summary>
     private const float CoverSpacing = 1.2f;
     /// <summary>On the way in to an objective, nobody follows a teammate closer than 8 to 12 m, by player [guess].</summary>
-    private static float FollowGap(Agent a) => 8f + 4f * Persona.Constant(a.P.Seed, 42, 0f, 1f);
+    private static float FollowGap(Agent a) => 8f + 4f * PersonaHash.Float(a.P.Seed, "follow_gap", 0f, 1f);
 
     /// <summary>On the way in to the objective it is sent to take, still well out from it.</summary>
     private bool OnTheWayIn(Agent a, Vector2 position) =>
@@ -36,7 +36,7 @@ public sealed partial class World
     /// bot's own passing side when they meet head on. Runs on the perception
     /// beat (every third or sixth tick), not every tick.
     /// </summary>
-    private void UpdateBodySpace(Agent a)
+    internal void UpdateBodySpace(Agent a)
     {
         a.Space = default;
         a.Tailgating = false;
@@ -70,6 +70,10 @@ public sealed partial class World
             }
             if (distance >= BodySpace)
                 continue;
+            // The enemy it is fighting is not given way to: at arm's length a
+            // person turns and fights (2026-12-14). Everyone else still is.
+            if (a.Goal == Goal.Engage && other.Id == a.TargetEntity)
+                continue;
             // Exactly on top of each other: split by slot so the two go opposite ways.
             Vector2 away = distance > 0.01f ? off / distance
                 : new Vector2(MathF.Cos(a.Slot * 2.4f), MathF.Sin(a.Slot * 2.4f));
@@ -89,7 +93,7 @@ public sealed partial class World
     /// objective holds its spot: the others give way to it. Never pushes off
     /// the floor.
     /// </summary>
-    private void ApplyBodySpace(Agent a, ref EntityRecord me, Vector2 position)
+    internal void ApplyBodySpace(Agent a, ref EntityRecord me, Vector2 position)
     {
         // Behind a teammate going the same way: jog, and the gap opens.
         if (a.Tailgating && a.Goal != Goal.Engage && a.Intent.Speed > 0)
@@ -141,6 +145,7 @@ public sealed partial class World
         if (!_map.OnFloor(new Vector3(position + direction * 1f, me.Z)))
             return;
         a.Intent.Move = direction;
+        a.LastMoveSource = MoveSource.PersonalSpace;
         if (!moving)
         {
             a.Intent.Speed = 0.2f;

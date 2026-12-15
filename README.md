@@ -18,7 +18,7 @@ to it.
 | `BotBrain.Host` | The brain as a standalone process that bodies connect to. |
 | `BotBrain.Sandbox` | A small simulated shooter that acts as a body, for development and measurement. |
 | `BotBrain.MapTool` | Builds a map package from a level's triangles and spawn points. |
-| `viewer/index.html` | Replays a recorded match from above, in a browser. |
+| `viewer/index.html` | Replays a recorded match from above, in a browser, or shows one live from the brain's inspector. |
 | `BotBrain.Tests` | Tests for all of the above. |
 
 ## Run
@@ -65,6 +65,23 @@ compares how fast the selected player turns with the people in the match.
 
 People appear as "Player" and a number: the protocol does not carry their
 names yet.
+
+To watch a match while it is being played, start the brain with
+`--inspect` and open the address it prints (`http://127.0.0.1:24801/`):
+
+```sh
+dotnet run --project BotBrain.Host -c Release -- --inspect
+dotnet run --project BotBrain.Sandbox -c Release -- --agents 31 --seconds 600 --realtime --inspect
+```
+
+The brain serves the viewer itself and streams each match into it, with
+the last two minutes kept so you can rewind, and for a selected bot what it
+is thinking: why it chose its goal, every option's score, who it knows
+about, its planned route. Recordings keep those thoughts too, so a
+`.bbrec` opened later shows the same panel. `BrainOptions.InspectPort` does the same for a
+process that hosts the brain. It listens on this machine only unless
+`--inspect-bind any` is given; the stream shows every player's position.
+Details: ATTACH-PROTOCOL.md section 14.5.1.
 
 ## Hosting the brain elsewhere
 

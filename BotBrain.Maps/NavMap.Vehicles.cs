@@ -139,9 +139,14 @@ public sealed partial class NavMap
     /// opening makes the search cover the whole mesh before it pays to go
     /// through.
     /// </summary>
-    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners)
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners) =>
+        VehicleRoute(from, to, halfWidth, corners, CancellationToken.None);
+
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct)
     {
         corners.Clear();
+        if (ct.IsCancellationRequested)
+            return false;
         VehicleFilter filter = VehicleFilterFor(halfWidth);
         if (!Floor(from, out long start, out Vector3 a, across: 3f, below: 2f, above: 2f) || !Floor(to, out long end, out Vector3 b, across: 4f, below: 3f, above: 2f))
             return false;
@@ -149,7 +154,16 @@ public sealed partial class NavMap
         // A bounded search: a target only reached through a costly opening makes an open search cover
         // the whole level (300 ms on Sver); past the budget it takes the best part-way route [guess: 6000].
         s.Query.InitSlicedFindPath(start, end, ToRecast(a), ToRecast(b), filter, 0);
-        s.Query.UpdateSlicedFindPath(RouteBudget, out _);
+        for (int done = 0; done < RouteBudget; done += 512)
+        {
+            if (ct.IsCancellationRequested)
+                return false;
+            var status = s.Query.UpdateSlicedFindPath(Math.Min(512, RouteBudget - done), out _);
+            if (!status.InProgress())
+                break;
+        }
+        if (ct.IsCancellationRequested)
+            return false;
         s.Query.FinalizeSlicedFindPath(s.Path, out int count, s.Path.Length);
         if (count == 0)
             return false;
@@ -167,6 +181,8 @@ public sealed partial class NavMap
         Vector3 previous = a;
         for (int i = 1; i < n; i++)
         {
+            if (ct.IsCancellationRequested)
+                return false;
             Vector3 corner = FromRecast(s.Straight[i].pos);
             float length = Vector3.Distance(previous, corner);
             int steps = Math.Max(1, (int)(length / 2f));

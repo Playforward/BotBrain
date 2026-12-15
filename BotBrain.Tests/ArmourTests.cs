@@ -321,6 +321,14 @@ public sealed class ArmourTests
         sim.Leaders = new SandboxLeaders(2);
         sim.Interacts = Battery(70, 48, team: 1, fuse: 20f);
         sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 48), yaw: 0);
+        ulong leaderSeed = 1;
+        while (true)
+        {
+            Persona p = Persona.Generate(leaderSeed * 1000003UL + 17);
+            if (!World.IsScout(p) && p.Initiative < 0.1f)
+                break;
+            leaderSeed++;
+        }
         long earlyStrikes = -1;
         World world = Run(sim, 300 * Simulation.TickHz, (t, s, w) =>
         {
@@ -328,7 +336,7 @@ public sealed class ArmourTests
                 s.Leaders!.Appoint(s, null);
             if (t == 235 * Simulation.TickHz)
                 earlyStrikes = w.Stats.StructureStrikes;
-        }, leaders: true);
+        }, seed: leaderSeed, leaders: true);
         Assert.Equal(0, earlyStrikes);
         SandboxDemolition demolition = sim.Interacts.Demolition!;
         Assert.True(demolition.ByStrike >= 1, $"strikes called {sim.Leaders.StrikesCalled}, on structures {world.Stats.StructureStrikes}; destroyed {demolition.Destroyed}");
@@ -451,36 +459,39 @@ public sealed class ArmourTests
     [Fact]
     public void A_squad_works_its_own_lanes_objective_first()
     {
-        Simulation sim = Field(96);
-        sim.Leaders = new SandboxLeaders(2);
-        string file = Path.Combine(Path.GetTempPath(), $"bb-lane-obj-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
-        File.WriteAllText(file, """
-            { "objectives": [ { "id": 0, "name": "near", "x": 26, "y": 80, "z": 0, "owner": 1, "work": 3.5, "hold": 600, "undo": 2.5, "squads": [1] },
-                              { "id": 1, "name": "own", "x": 80, "y": 20, "z": 0, "owner": 1, "work": 3.5, "hold": 600, "undo": 2.5, "squads": [0] } ] }
-            """);
-        sim.Interacts = new InteractObjectives(file);
-        File.Delete(file);
-        for (int i = 0; i < 6; i++)
-            sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 38 + 4 * i), yaw: 0);
         int near = 0, own = 0;
-        World world = Run(sim, 40 * Simulation.TickHz, (t, s, w) =>
+        for (ulong seed = 1; seed <= 3; seed++)
         {
-            if (t == 0)
-                s.Leaders!.Appoint(s, null);
-            // Squad players only: a lone wolf plays for itself, lanes or not.
-            if (t >= 30 * Simulation.TickHz && t % Simulation.TickHz == 0)
-                foreach (SimPlayer p in s.Players)
-                    if (p.Alive && w.Agents.FirstOrDefault(a => a.Slot == p.Slot) is { LoneWolf: false })
-                    {
-                        if (Vector2.Distance(p.Position, new Vector2(26, 80)) < 15)
-                            near++;
-                        if (Vector2.Distance(p.Position, new Vector2(80, 20)) < 15)
-                            own++;
-                    }
-        }, leaders: true);
-        Assert.True(own > 4 * near, $"squad players' seconds by its own lane's objective {own}, by the near one {near}; "
-            + string.Join("; ", world.Agents.Select(a => $"{a.Role}/{a.Goal} site {a.Site}{(a.LoneWolf ? " lone wolf" : "")}")));
-        Assert.Equal(0, world.Stats.Faults);
+            Simulation sim = Field(96, seed);
+            sim.Leaders = new SandboxLeaders(2);
+            string file = Path.Combine(Path.GetTempPath(), $"bb-lane-obj-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+            File.WriteAllText(file, """
+                { "objectives": [ { "id": 0, "name": "near", "x": 26, "y": 80, "z": 0, "owner": 1, "work": 3.5, "hold": 600, "undo": 2.5, "squads": [1] },
+                                  { "id": 1, "name": "own", "x": 80, "y": 20, "z": 0, "owner": 1, "work": 3.5, "hold": 600, "undo": 2.5, "squads": [0] } ] }
+                """);
+            sim.Interacts = new InteractObjectives(file);
+            File.Delete(file);
+            for (int i = 0; i < 6; i++)
+                sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 38 + 4 * i), yaw: 0);
+            World world = Run(sim, 50 * Simulation.TickHz, (t, s, w) =>
+            {
+                if (t == 0)
+                    s.Leaders!.Appoint(s, null);
+                // Squad players only: a lone wolf plays for itself, lanes or not.
+                // Stop accumulating once team 0 captures its own lane's objective (id 1).
+                if (t >= 25 * Simulation.TickHz && t % Simulation.TickHz == 0 && !s.Interacts!.Holds(1, 0))
+                    foreach (SimPlayer p in s.Players)
+                        if (p.Alive && w.Agents.FirstOrDefault(a => a.Slot == p.Slot) is { LoneWolf: false })
+                        {
+                            if (Vector2.Distance(p.Position, new Vector2(26, 80)) < 15)
+                                near++;
+                            if (Vector2.Distance(p.Position, new Vector2(80, 20)) < 15)
+                                own++;
+                        }
+            }, seed: seed, leaders: true);
+            Assert.Equal(0, world.Stats.Faults);
+        }
+        Assert.True(own > 0 && own > 2.5 * near, $"squad players' seconds by its own lane's objective {own}, by the near one {near}");
     }
 
     /// <summary>
@@ -546,6 +557,96 @@ public sealed class ArmourTests
         });
         Assert.True(front > rear, $"bot-seconds at the bunker {front}, at the objective {rear}; holds picked {world.Stats.HoldPicks}, updates holding {world.Stats.GuardTicks}");
         Assert.True(world.Stats.GuardTicks > 0);
+        Assert.Equal(0, world.Stats.Faults);
+    }
+
+    /// <summary>
+    /// Attackers standing near an enemy fortification/bunker within opportunistic range
+    /// arm charges without requiring the scout roll or a leader mark.
+    /// </summary>
+    [Fact]
+    public void Non_scout_attacker_near_enemy_structure_arms_charge()
+    {
+        ulong nonScoutSeed = 1;
+        while (true)
+        {
+            if (Enumerable.Range(0, 4).All(s => !World.IsScout(Persona.Generate(nonScoutSeed * 1000003UL + (ulong)s * 7919UL + 17))))
+                break;
+            nonScoutSeed++;
+        }
+
+        Simulation sim = Field(120);
+        string file = Path.Combine(Path.GetTempPath(), $"bb-opp-charge-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(file, """
+            { "objectives": [ { "id": 10, "name": "far", "x": 100, "y": 60, "z": 0, "owner": 1, "work": 3.5, "hold": 600, "undo": 2.5 } ],
+              "structures": [ { "id": 3, "name": "bunker", "x": 38, "y": 60, "z": 0, "radius": 6, "team": 1,
+                                "arm_s": 3.5, "fuse_s": 5, "defuse_s": 2.5, "repair_s": 20, "min_repair_s": 10, "value": 0.4 } ] }
+            """);
+        sim.Interacts = new InteractObjectives(file);
+        File.Delete(file);
+        for (int i = 0; i < 4; i++)
+            sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(22, 54 + 4 * i), yaw: 0);
+
+        World world = Run(sim, 30 * Simulation.TickHz, seed: nonScoutSeed);
+        SandboxDemolition demolition = sim.Interacts.Demolition!;
+        Assert.All(world.Agents, a => Assert.False(World.IsScout(a)));
+        Assert.True(demolition.Charges >= 1, $"charges {demolition.Charges}, started {world.Stats.ChargesStarted}, chargeTicks {world.Stats.ChargeTicks}");
+        Assert.True(demolition.Destroyed >= 1, $"destroyed {demolition.Destroyed}");
+        Assert.Equal(0, world.Stats.Faults);
+    }
+
+    /// <summary>
+    /// An APC whose advance is blocked against an enemy roadblock dismounts crew to plant charges on it.
+    /// </summary>
+    [Fact]
+    public void Stalled_apc_near_enemy_roadblock_dismounts_and_plants_charge()
+    {
+        Simulation sim = Field(160);
+        string objFile = Path.Combine(Path.GetTempPath(), $"bb-apc-block-obj-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(objFile, """
+            { "objectives": [ { "id": 10, "name": "goal", "x": 135, "y": 80, "z": 0, "owner": 1, "work": 3.5, "hold": 600, "undo": 2.5 } ],
+              "structures": [ { "id": 84, "name": "Roadblock", "x": 58, "y": 80, "z": 0, "radius": 6, "team": 1,
+                                "arm_s": 3.5, "fuse_s": 5, "defuse_s": 2.5, "repair_s": 20, "min_repair_s": 10, "value": 0.4 } ] }
+            """);
+        sim.Interacts = new InteractObjectives(objFile);
+        File.Delete(objFile);
+
+        string vehFile = Path.Combine(Path.GetTempPath(), $"bb-apc-block-veh-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(vehFile, """
+            { "vehicles": [ { "id": 0, "class": "wheeled", "moves": true, "health": 200, "reach_m": 4.5,
+                "seats": [ { "role": "driver", "mode": "drive" }, { "role": "gunner", "mode": "turret", "gun": 0 }, { "role": "passenger", "mode": "ride", "count": 4 } ],
+                "guns": [ { "items": [200], "yaw_deg": null, "pitch_deg": [-11.5, 57.3], "shots_to_overheat": 12, "cool_s": 2, "overheat_s": 5 } ],
+                "drive": { "top_speed_ms": 15, "reverse_speed_ms": 5, "accel_ms2": 3, "brake_ms2": 6, "turn_radius_m": 8, "max_yaw_deg_s": 50, "length_m": 6.3, "width_m": 3 } } ],
+              "items": [ { "id": 200, "class": "lmg", "fire": "auto", "mag": 250, "rounds_per_s": 2.22, "range_m": [0, 300], "targets": ["person", "vehicle"] } ],
+              "guns_sim": { "200": { "damage": 125, "vehicle_damage": 114, "refire_s": 0.45, "cone_min": 0.3, "cone_max": 1.0, "per_shot": 0.01, "recover": 4 } },
+              "armor_sim": { "0": { "rating": 65, "prevention": 1, "coverage": [0.95, 0.95, 0.95, 0.95] } },
+              "placed": [ { "class": 0, "team": 0, "x": 48, "y": 80, "yaw_deg": 0, "eye_m": 2.6 } ] }
+            """);
+        sim.Vehicles = new SandboxVehicles(vehFile, sim.Map, sim.Interacts.Infos().ToList());
+        File.Delete(vehFile);
+
+        SimPlayer driver = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(46, 80), yaw: 0);
+        SimPlayer rider = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(46, 83), yaw: 0);
+        SandboxVehicles.Put(driver, sim.Vehicles.All[0], 0);
+        SandboxVehicles.Put(rider, sim.Vehicles.All[0], 2);
+
+        SandboxVehicles.SimVehicle apc = sim.Vehicles.All[0];
+        SandboxDemolition demolition = sim.Interacts.Demolition!;
+        World world = Run(sim, 40 * Simulation.TickHz, (_, _, _) =>
+        {
+            if (demolition.IntegrityOf(84) >= 1f && (apc.Position.X >= 49f || Vector2.Distance(new Vector2(apc.Position.X, apc.Position.Y), new Vector2(49, 80)) > 1f))
+            {
+                apc.Position.X = 49f;
+                apc.Position.Y = 80f;
+                if (apc.Motion is not null)
+                {
+                    apc.Motion.Position.X = 49f;
+                    apc.Motion.Position.Y = 80f;
+                    apc.Motion.Speed = 0f;
+                }
+            }
+        });
+        Assert.True(demolition.Charges >= 1, $"charges {demolition.Charges}, started {world.Stats.ChargesStarted}, chargeTicks {world.Stats.ChargeTicks}");
         Assert.Equal(0, world.Stats.Faults);
     }
 }

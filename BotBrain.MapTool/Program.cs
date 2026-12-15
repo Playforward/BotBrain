@@ -8,7 +8,10 @@ using BotBrain.Maps;
 // With a navigation mesh (the default, package version 3) it also writes <id>.floors.png: every
 // floor bots can walk, upstairs included; places with more than one floor are tinted violet;
 // drop links are orange. --objectives (a sandbox objectives file) reports whether each objective
-// is on a floor and how far each team walks to it.
+// is on a floor and how far each team walks to it. The points file may list one-way "links" ({"from": [x, y, z],
+// "to": [x, y, z]}, brain axes) the game's own exporter found (e.g. launch pads to where their arc lands): they join
+// the navigation mesh like its drops. --jump up,gravity,accel,max adds jump links (a game's jump: speed up m/s,
+// gravity m/s2, steering across in the air from a standstill m/s2 and top m/s).
 // Writes <out dir>/<id>-<hash>.bbmap and <out dir>/<id>.png (a top-down picture
 // of the walkable ground, lighter is higher; spawn points in red and blue,
 // interest points in yellow).
@@ -40,6 +43,12 @@ for (int i = 4; i < args.Length; i++)
         options.PlayAreas = [.. bounds.RootElement.EnumerateObject().Select(team => team.Value.EnumerateArray()
             .Select(p => new Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray())];
     }
+    else if (args[i] == "--jump")
+    {
+        // The game's jump for jump links: speed up, gravity, air acceleration, air top speed (m/s, m/s2).
+        float[] j = [.. args[++i].Split(',').Select(float.Parse)];
+        BotBrain.MapTool.NavMeshBuild.Jump = new BotBrain.MapTool.NavMeshBuild.JumpSpec(j[0], j[1], j[2], j[3]);
+    }
     else if (args[i] == "--max-drop")
         options.MaxDrop = float.Parse(args[++i]); // the game's own: MAG's fall damage starts at 5.5 m
     else if (args[i] == "--id")
@@ -51,6 +60,14 @@ using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(pointsPath));
 id ??= doc.RootElement.GetProperty("level").GetString() ?? Path.GetFileNameWithoutExtension(soup);
 List<MapSeed> seeds = [];
 List<MapPoint> named = [];
+// One-way links the game's own exporter found (e.g. launch pads: from the pad's floor to where its arc can land).
+List<(Vector3 From, Vector3 To)> given = [];
+if (doc.RootElement.TryGetProperty("links", out JsonElement linkList))
+    foreach (JsonElement l in linkList.EnumerateArray())
+    {
+        static Vector3 V(JsonElement e) => new(e[0].GetSingle(), e[1].GetSingle(), e[2].GetSingle());
+        given.Add((V(l.GetProperty("from")), V(l.GetProperty("to"))));
+    }
 foreach (JsonElement p in doc.RootElement.GetProperty("points").EnumerateArray())
 {
     if (p.GetProperty("kind").GetString() != "spawn")
@@ -85,9 +102,11 @@ if (navmesh)
 {
     // The mesh drops as far as the grid does (--max-drop), so a spawn platform the grid lets bodies off is left on the mesh too.
     NavMap.Body navBody = BotBrain.MapTool.NavMeshBuild.Default with { MaxDrop = options.MaxDrop };
-    NavMap nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, out double navSeconds);
+    NavMap nav = given.Count > 0
+        ? BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, given, out double navSeconds)
+        : BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, out navSeconds);
     (int tiles, int polygons, int drops) = nav.Count();
-    Console.WriteLine($"navigation mesh: {polygons} polygons in {tiles} tiles, {drops} one-way drops, built in {navSeconds:F1} s");
+    Console.WriteLine($"navigation mesh: {polygons} polygons in {tiles} tiles, {drops} one-way links ({given.Count} given in the points file, {BotBrain.MapTool.NavMeshBuild.Jumps} jumps), built in {navSeconds:F1} s");
     // Spawn points high in the air (drop zones): bodies come down by parachute onto the floor
     // straight under them. That floor counts as a start too, and where no walk from it joins the
     // spawns' floors it gets a one-way link off its edge (2026-11-23: on a re-export, attackers
@@ -104,9 +123,21 @@ if (navmesh)
     List<(Vector3 From, Vector3 To)> waysOff = nav.WaysOff(ground, landings, mesh.LineOfSight);
     if (waysOff.Count > 0)
     {
-        nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, waysOff, out navSeconds);
+        nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, [.. waysOff, .. given], out navSeconds);
         foreach ((Vector3 from, Vector3 to) in waysOff)
             Console.WriteLine($"  a landing floor no walk joins to the rest: link from ({from.X:F1}, {from.Y:F1}, {from.Z:F1}) to ({to.X:F1}, {to.Y:F1}, {to.Z:F1}), {Vector2.Distance(new(from.X, from.Y), new(to.X, to.Y)):F1} m across");
+    }
+    // A given link whose far end has no walk back to a spawn would strand bodies there (a roof with no way down
+    // within --max-drop: live GCI 2026-12-09, bots stuck on roofs after trampolines): such links are left out.
+    if (given.Count > 0 && ground.Count > 0)
+    {
+        List<(Vector3 From, Vector3 To)> dead = [.. given.Where(l => !ground.Any(g => float.IsFinite(nav.WalkLength(l.To, g))))];
+        if (dead.Count > 0)
+        {
+            given.RemoveAll(dead.Contains);
+            nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, [.. waysOff, .. given], out navSeconds);
+            Console.WriteLine($"  {dead.Count} given links left out: no walk back from where they end (raise --max-drop if the game allows the drop)");
+        }
     }
     // Only floors someone can get to from a spawn or a landing count; roofs and sealed rooms are switched off.
     int kept = nav.KeepReachable(ground.Concat(landings));

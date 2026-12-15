@@ -65,6 +65,17 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
 #clock { font-variant-numeric: tabular-nums; min-width: 150px; }
 .spacer { flex: 1; }
 .empty { color: var(--dim); }
+#goLive { display: none; }
+body.live #goLive { display: inline-block; }
+#goLive.on { background: #4a1d1d; border-color: var(--bad); color: #fecaca; }
+.livedot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-right: 6px; vertical-align: 1px; }
+.score { display: grid; grid-template-columns: 92px 1fr 38px; gap: 6px; align-items: center; font-size: 11px; margin: 2px 0; }
+.score i { display: block; height: 6px; border-radius: 3px; }
+.score b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.score.win span { color: var(--text); font-weight: 600; }
+.score span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.think { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.think.stale { opacity: .5; }
 </style>
 </head>
 <body>
@@ -72,6 +83,7 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
   <strong>BotBrain replay</strong>
   <span id="meta">No recording open</span>
   <a id="to3d" href="3d.html" title="The same recording inside the level's 3D collision (3d.html)" style="color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:4px 9px">3D view</a>
+  <span id="liveBox" hidden><select id="worldPick" title="Matches the brain is playing now"></select> <button id="live" title="Watch the match the brain is playing now (the live inspector)">Live</button></span>
   <button id="open">Open recording…</button>
   <input type="file" id="file" accept=".bbrec" hidden>
 </header>
@@ -83,6 +95,7 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
     <div id="drop">
       <h2>Drop a recording here</h2>
       <div>A <code>.bbrec</code> file from the brain's recording folder, or use “Open recording…”.</div>
+      <div id="liveHint" hidden>Or watch live: start the brain with <code>--inspect</code> and open the address it prints.</div>
       <div id="status"></div>
     </div>
   </div>
@@ -121,6 +134,7 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
     <button id="fwd" title="Right arrow: one frame. Shift: one second.">▶</button>
     <select id="rate" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
     <span id="clock">0:00.0</span>
+    <button id="goLive" title="L: jump to now and stay there">● Live</button>
     <select id="soloPick" title="One-bot review: keep only this bot bright and filter the feed to its events; the camera stays free"><option value="">One bot: all</option></select>
     <span class="spacer"></span>
     <button id="tFollow" class="on" title="F: keep the selected player in the middle">Follow</button>
@@ -138,10 +152,10 @@ footer { background: var(--panel); border-top: 1px solid var(--line); padding: 6
 'use strict';
 const $ = id => document.getElementById(id);
 const TEAM = ['#4da3ff', '#ff8a4d', '#7ddc6f', '#e06bd6', '#e5d15a', '#5fd6c8'];
-const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c', Mount: '#a3e635', Gun: '#84cc16', Ride: '#94a3b8', Drive: '#f97316', Charge: '#dc2626' };
-const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire', Assist: 'going to help a teammate (revive or heal)', Repair: 'repairing a structure or a vehicle', Mount: 'going to get on a gun', Gun: 'on a gun, watching its arc', Ride: 'riding in a vehicle', Drive: 'driving a vehicle to a spot short of an objective', Charge: 'setting a charge on an enemy structure, or pulling one off its own' };
+const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c', Mount: '#a3e635', Gun: '#84cc16', Ride: '#94a3b8', Drive: '#f97316', Charge: '#dc2626', Guard: '#0ea5e9', Resupply: '#eab308' };
+const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire', Assist: 'going to help a teammate (revive or heal)', Repair: 'repairing a structure or a vehicle', Mount: 'going to get on a gun', Gun: 'on a gun, watching its arc', Ride: 'riding in a vehicle', Drive: 'driving a vehicle to a spot short of an objective', Charge: 'setting a charge on an enemy structure, or pulling one off its own' , Guard: 'holding a structure of its side', Resupply: 'going to a resupply point for ammunition' };
 const ROLE_TEXT = { Seeker: 'plays for kills', Defender: 'defender', Attacker: 'attacker' };
-const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard', Avenge: 'going after a friend\'s killer', Vehicle: 'going after an enemy vehicle with a launcher' };
+const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard', Avenge: 'going after a friend\'s killer', Vehicle: 'going after an enemy vehicle with a launcher', Flock: 'heading for its side\'s objective under attack', SpawnPress: 'pushing up to the enemy spawn' };
 const MOOD_COLOUR = { WarmUp: '#fbbf24', Confident: '#4ade80', Reckless: '#f87171', Sulky: '#a78bfa', Bored: '#8b95a3', Steady: '#6cb6ff' };
 const ALIVE = 1, HUMAN = 2, FIRING = 64;
 const EV_DAMAGE = 1, EV_DEATH = 2, EV_SHOT = 3, EV_EXPLOSION = 4, EV_REVIVE = 9;
@@ -178,7 +192,7 @@ function parse(bytes, cut, name) {
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   let o = 12 + hl;
   const raster = bytes.subarray(o, o + m.width * m.height); o += m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = []; let objectives = [], lower = null;
+  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = []; let objectives = [], lower = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -192,6 +206,8 @@ function parse(bytes, cut, name) {
     else if (kind === 11) edges.push(JSON.parse(text(p, len)));
     else if (kind === 12) gears.push(JSON.parse(text(p, len)));
     else if (kind === 13) leads.push(JSON.parse(text(p, len)));
+    else if (kind === 14) { const pl = JSON.parse(text(p, len)); players[pl.entity] = pl; }
+    else if (kind === 15) thoughts.push(JSON.parse(text(p, len)));
     else if (kind === 9) lower = bytes.subarray(p, p + len);
     else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
     else if (kind === 4) {
@@ -230,8 +246,10 @@ function parse(bytes, cut, name) {
   }
   for (const e of ents) {
     const a = e.slot !== null ? agents[e.slot] : null;
+    const pl = players[e.id];
     e.agent = a;
-    e.name = a ? a.name : e.human ? 'Player ' + e.id : 'Entity ' + e.id;
+    e.name = a ? a.name : (pl && pl.name) ? pl.name : e.human ? 'Player ' + e.id : 'Entity ' + e.id;
+    if (pl && pl.account_id) e.accountId = pl.account_id;
     e.bot = !!a;
   }
   // Edges (kind 11) are keyed by entity id (World.Relations.cs), but the writing side
@@ -252,6 +270,9 @@ function parse(bytes, cut, name) {
   // Gear (kind 12): loadout picks and item uses; absent on older recordings.
   for (const b of gears) b.t = t[frameOfTick(b.tick)];
   gears.sort((p, q) => p.t - q.t);
+  // Thoughts (kind 15): twice a second, in recordings since 2026-12-10 and in the live stream; slot -> that bot's thought.
+  for (const b of thoughts) { b.t = t[frameOfTick(b.tick)]; b.bySlot = new Map(b.agents.map(x => [x.slot, x])); }
+  thoughts.sort((p, q) => p.t - q.t);
   moods.sort((p, q) => p.t - q.t);
   edges.sort((p, q) => p.t - q.t);
   const moodsBySlot = new Map(); for (const b of moods) { let l = moodsBySlot.get(b.slot); if (!l) moodsBySlot.set(b.slot, l = []); l.push(b); }
@@ -262,7 +283,7 @@ function parse(bytes, cut, name) {
   for (const ob of objectives) { ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }]; }
   for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
   events.sort((a, b) => a.t - b.t);
-  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
+  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
@@ -313,6 +334,7 @@ function measure() {
 // ---------- the open recording ----------
 
 async function openBlob(blob, name) {
+  stopLive();
   $('status').textContent = 'Reading ' + name + '…';
   try {
     const { bytes, cut } = await inflate(blob);
@@ -402,9 +424,10 @@ function showSelected() {
     html += `<div class="pad"><canvas id="pMove" title="Move stick"></canvas><canvas id="pLook" title="Look stick"></canvas><div><div class="chips" id="vHeld"></div><div class="legend" style="margin:6px 0 0">move stick · look stick · <span id="vAmmo"></span></div></div></div>`;
     if (p) html += `<div class="kv" title="This bot's persona: fixed for the match"><div style="grid-column:1 / -1"><span>Style</span><b>${typeof p.style === 'string' ? p.style : '—'}</b></div><div><span>Boldness</span><b>${typeof p.boldness === 'number' ? p.boldness.toFixed(2) : '—'}</b></div><div><span>Patience</span><b>${typeof p.patience === 'number' ? p.patience.toFixed(2) : '—'}</b></div><div><span>Discipline</span><b>${typeof p.discipline === 'number' ? p.discipline.toFixed(2) : '—'}</b></div><div><span>Curiosity</span><b>${typeof p.curiosity === 'number' ? p.curiosity.toFixed(2) : '—'}</b></div><div><span>Composure</span><b>${typeof p.composure === 'number' ? p.composure.toFixed(2) : '—'}</b></div><div><span>Skill</span><b>${p.skill.toFixed(1)}</b></div><div><span>Reaction</span><b>${Math.round(p.reaction * 1000)} ms</b></div><div><span>Aim time</span><b>${Math.round(p.aim_time_constant * 1000)} ms</b></div><div><span>Aim error</span><b>${Math.round(p.aim_noise * 100)}%</b></div><div><span>Aggression</span><b>${p.aggression.toFixed(2)}</b></div><div><span>Strafing</span><b>${p.strafe_habit.toFixed(2)}</b></div><div><span>Memory</span><b>${p.memory_seconds.toFixed(0)} s</b></div><div><span>Likes range</span><b>${p.preferred_range.toFixed(0)} m</b></div></div>`;
     const total = Object.values(s.goals).reduce((a, b) => a + b, 0);
-    if (total > 0) html += `<div class="legend" style="margin-top:8px">Whole match: ${Object.entries(s.goals).sort((a, b) => b[1] - a[1]).map(([g, v]) => `<i style="background:${GOAL[g] || '#888'};height:8px"></i>${GOAL_TEXT[g] || g} ${Math.round(100 * v / total)}%`).join('')}</div>`;
+    if (total > 0) html += `<div class="legend" style="margin-top:8px">${R.live ? 'Last ' + Math.round(R.duration) + ' s' : 'Whole match'}: ${Object.entries(s.goals).sort((a, b) => b[1] - a[1]).map(([g, v]) => `<i style="background:${GOAL[g] || '#888'};height:8px"></i>${GOAL_TEXT[g] || g} ${Math.round(100 * v / total)}%`).join('')}</div>`;
     // Mood (kind 10) and edges (kind 11), filled in per frame by drawPanel; absent on older recordings.
     if (R.loadouts.length) html += `<div class="legend" style="margin-top:8px" title="Loadout picked at the last spawn (World.Gear.cs)">Loadout: <b id="vLoadout">–</b></div>`;
+    if (R.live || R.thoughts.length) html += `<div class="think" id="vThink"><h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div class="empty">waiting for the brain…</div></div>`;
     if (R.moods.length || R.edges.length) html += `<div style="margin-top:10px">${R.moods.length ? '<span class="tag" id="vMood" style="margin-left:0;vertical-align:middle" title="">–</span>' : ''}${R.edges.length ? '<div id="vEdges" class="legend" style="margin:6px 0 0"></div>' : ''}</div>`;
   }
   box.innerHTML = html;
@@ -673,6 +696,14 @@ function drawMap() {
       if (camp) { const cx = SX(camp.x), cy = SY(camp.y), len = 40; vx.strokeStyle = GOAL.Camp; vx.globalAlpha = 0.8; vx.lineWidth = 2; vx.beginPath(); vx.moveTo(cx, cy); vx.lineTo(cx + Math.cos(camp.watch) * len, cy - Math.sin(camp.watch) * len); vx.stroke(); vx.lineWidth = 1; vx.globalAlpha = 1; }
       const hunt = goal === 'Hunt' ? huntOf(sel, cur) : null;
       if (hunt && hunt.via) { vx.strokeStyle = GOAL.Hunt; vx.globalAlpha = 0.6; vx.setLineDash([2, 4]); vx.beginPath(); vx.moveTo(SX(p.x), SY(p.y)); vx.lineTo(SX(hunt.via[0]), SY(hunt.via[1])); vx.lineTo(SX(hunt.x), SY(hunt.y)); vx.stroke(); vx.setLineDash([]); vx.globalAlpha = 1; vx.beginPath(); vx.arc(SX(hunt.via[0]), SY(hunt.via[1]), 4, 0, 7); vx.stroke(); }
+      const th = R.thoughts.length ? thoughtAt(sel, cur) : null;
+      if (th && th.path && th.path.length) {
+        vx.strokeStyle = GOAL[goal] || '#fff'; vx.globalAlpha = 0.75; vx.lineWidth = 2; vx.beginPath(); vx.moveTo(SX(p.x), SY(p.y));
+        for (const q of th.path) vx.lineTo(SX(q[0]), SY(q[1]));
+        vx.stroke(); vx.lineWidth = 1; vx.fillStyle = GOAL[goal] || '#fff';
+        for (const q of th.path) { vx.beginPath(); vx.arc(SX(q[0]), SY(q[1]), 2, 0, 7); vx.fill(); }
+        vx.globalAlpha = 1;
+      }
       if (!isNaN(d.steer[0])) { vx.fillStyle = '#e6e9ee'; vx.beginPath(); vx.arc(SX(d.steer[0]), SY(d.steer[1]), 2.5, 0, 7); vx.fill(); }
       for (const tr of d.tracks) {
         const state = R.header.track_states[tr.state], x = SX(tr.x), y = SY(tr.y);
@@ -701,6 +732,9 @@ function drawMap() {
   }
   if (opts.gear) drawGear(f, z);
 
+  // The individuality notes (thought block, kind 15): a bot standing in a distracted pause or a look
+  // at the scoreboard gets an amber dashed ring and "…", so it does not read as stuck.
+  const noteBlock = R.thoughts.length ? latestBefore(R.thoughts, cur) : null;
   for (const e of R.ents) {
     const p = at(e, f, a); if (!p) continue;
     // One-bot review: everyone except the picked player is dimmed to a dot, so
@@ -736,6 +770,10 @@ function drawMap() {
     vx.fillStyle = colour; vx.beginPath(); vx.arc(x, y, size, 0, 7); vx.fill();
     if (e.human) { vx.strokeStyle = '#fff'; vx.lineWidth = 1.5; vx.beginPath(); vx.arc(x, y, size + 2, 0, 7); vx.stroke(); vx.lineWidth = 1; }
     if (e.bot) { const d = det.get(e.id); if (d) { vx.fillStyle = GOAL[R.header.goals[d.goal]] || '#888'; vx.beginPath(); vx.arc(x, y, size * 0.45, 0, 7); vx.fill(); } }
+    if (e.bot && noteBlock && cur - noteBlock.t < 1.5) {
+      const nt = noteBlock.bySlot.get(e.agent.slot);
+      if (nt && nt.session_note) { vx.strokeStyle = '#fbbf24'; vx.lineWidth = 1.5; vx.setLineDash([2, 3]); vx.beginPath(); vx.arc(x, y, size + 4, 0, 7); vx.stroke(); vx.setLineDash([]); vx.lineWidth = 1; vx.fillStyle = '#fbbf24'; vx.fillText('…', x - size - 10, y - size - 2); }
+    }
     if (e === sel) { vx.strokeStyle = '#fff'; vx.setLineDash([3, 3]); vx.beginPath(); vx.arc(x, y, size + 6, 0, 7); vx.stroke(); vx.setLineDash([]); }
     if (opts.names || e === sel) { vx.fillStyle = '#e6e9ee'; vx.fillText(e.name, x + size + 6, y - size - 2); }
     if (floor === 'lower' && opts.floor === 'all') { vx.strokeStyle = '#1a1030'; vx.lineWidth = 2; vx.setLineDash([2, 2]); vx.beginPath(); vx.arc(x, y, size + 3, 0, 7); vx.stroke(); vx.setLineDash([]); vx.lineWidth = 1; }
@@ -939,6 +977,7 @@ function drawPanel() {
       }).join(' · ') : '<span style="color:var(--dim)">no edges yet</span>';
     }
     $('vAmmo').textContent = d ? d.ammo + ' rounds' : '';
+    if ($('vThink')) drawThought(alive);
     stick($('pMove'), sel.mx[f] / 32767, sel.my[f] / 32767, '#4ade80');
     stick($('pLook'), sel.lx[f] / 32767, sel.ly[f] / 32767, '#6cb6ff');
     $('vHeld').innerHTML = (R.header.actions || []).map((name, i) => `<span class="chip${sel.held[f] & (1 << i) ? ' on' : ''}">${esc(name)}</span>`).join('');
@@ -992,22 +1031,24 @@ function frame(stamp) {
   const dt = Math.min(0.1, (stamp - lastStamp) / 1000); lastStamp = stamp;
   if (R && playing) {
     cur += dt * +$('rate').value;
-    if (cur >= R.duration) { cur = R.duration; playing = false; syncButtons(); }
+    if (R.live) { if (cur >= R.duration) cur = R.duration; if (live && !live.edge && cur >= R.duration - LIVE_LAG && +$('rate').value === 1) { live.edge = true; syncButtons(); } }
+    else if (cur >= R.duration) { cur = R.duration; playing = false; syncButtons(); }
     dirty = true;
   }
   if (dirty) {
     dirty = false;
     drawMap(); drawFeed(); drawTimeline(); drawPanel();
-    if (R) $('clock').textContent = fmt(cur) + ' / ' + fmt(R.duration);
-    $('hint').textContent = R ? 'drag to move · wheel to zoom · click a player · space plays · ← → step · o one bot' : '';
+    if (R) $('clock').textContent = R.live ? (live && live.edge ? 'live' : '−' + Math.max(0, R.duration - cur).toFixed(1) + ' s') + ' · last ' + fmt(R.duration) : fmt(cur) + ' / ' + fmt(R.duration);
+    $('hint').textContent = R ? 'drag to move · wheel to zoom · click a player · space plays · ← → step · o one bot' + (R.live ? ' · l back to live' : '') : '';
   }
   requestAnimationFrame(frame);
 }
 
-function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, time)); dirty = true; }
+function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, time)); if (live && R.live) { live.edge = false; syncButtons(); } dirty = true; }
 function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
+  $('goLive').classList.toggle('on', !!(live && live.edge));
   for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel'], ['tGear', 'gear']]) $(id).classList.toggle('on', opts[key]);
   $('tFloors').hidden = !(R && R.lower); $('tFloors').textContent = 'Floors: ' + opts.floor; $('tFloors').classList.toggle('on', opts.floor !== 'all');
 }
@@ -1015,7 +1056,10 @@ function toggle(key) { opts[key] = !opts[key]; syncButtons(); dirty = true; }
 
 $('open').onclick = () => $('file').click();
 $('file').onchange = e => { const f = e.target.files[0]; if (f) openBlob(f, f.name); e.target.value = ''; };
-$('play').onclick = () => { if (!R) return; if (cur >= R.duration) cur = 0; playing = !playing; syncButtons(); };
+$('play').onclick = () => { if (!R) return; if (!R.live && cur >= R.duration) cur = 0; playing = !playing; if (live && !playing) live.edge = false; syncButtons(); };
+$('goLive').onclick = () => goLive();
+$('live').onclick = () => { const id = +$('worldPick').value; if (id) connectLive(id); else refreshWorlds(true); };
+$('worldPick').onchange = e => { if (+e.target.value) connectLive(+e.target.value); };
 $('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
 $('tFloors').onclick = () => { if (!R || !R.lower) return; opts.floor = { all: 'upper', upper: 'lower', lower: 'all' }[opts.floor]; mapImage = buildMapImage(); syncButtons(); dirty = true; };
 $('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel'); $('tGear').onclick = () => toggle('gear');
@@ -1069,6 +1113,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? seek(cur - 1) : stepFrames(-1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); e.shiftKey ? seek(cur + 1) : stepFrames(1); }
   else if (e.key === 'f') toggle('follow');
+  else if (e.key === 'l' && R.live) goLive();
   else if (e.key === 'o') { if (sel) setSolo(opts.solo ? '' : String(sel.id)); }
   else if (e.key === 'n' || e.key === 'p') {
     const list = [...$('rows').children].map(tr => R.byId.get(+tr.dataset.id)), i = list.indexOf(sel);
@@ -1076,12 +1121,221 @@ addEventListener('keydown', e => {
   }
 });
 
+// ---------- live: watching a match as it is played (LiveInspector.cs) ----------
+// The brain streams the match in the .bbrec block format, uncompressed: the recording's start,
+// every block that describes the match, then each frame, event and thought block as it is written.
+// This page keeps those and a window of recent frames, and re-reads them with parse() a few times
+// a second, so everything the replay shows works live too.
+
+const LIVE_LAG = 1.0;          // seconds behind the newest frame the live view plays, so it stays smooth
+let live = null;               // the open live stream
+let inspector = null;          // the inspector's http address ('.../'), when this page knows one
+
+function stopLive() {
+  if (!live) return;
+  const old = live; live = null;
+  clearInterval(old.timer);
+  try { old.ws.close(); } catch (e) { }
+  document.body.classList.remove('live');
+  $('to3d').hidden = false;
+}
+
+function connectLive(id) {
+  stopLive();
+  const ws = new WebSocket(inspector.replace(/^http/, 'ws') + 'live?world=' + id);
+  ws.binaryType = 'arraybuffer';
+  const L = live = { ws, worldId: id, header: null, pre: null, sticky: [], recent: [], carry: null, lastAt: 0, window: 120, fresh: false, built: 0, parseMs: 0, edge: true, follow: true, ended: false, board: 0, roster: '', timer: 0 };
+  document.body.classList.add('live');
+  $('to3d').hidden = true;
+  $('status').textContent = 'Connecting to match ' + id + '…';
+  $('worldPick').value = String(id);
+  ws.onmessage = ev => { if (live === L) liveTake(L, new Uint8Array(ev.data)); };
+  ws.onclose = ev => {
+    if (live !== L) return;
+    L.ended = true;
+    $('meta').textContent = (R && R.live ? $('meta').textContent.replace(/^live · /, '') + ' · ' : '') + 'the match ended' + (ev.reason ? ' (' + ev.reason + ')' : '');
+    if (!R || !R.live) $('status').textContent = 'The match ended before it could be shown.';
+    playing = false; L.edge = false; syncButtons();
+    // Keep watching: the next match the brain plays opens by itself.
+    setTimeout(() => refreshWorlds(L.follow), 1500);
+  };
+  L.timer = setInterval(() => {
+    if (live !== L || !L.fresh || !L.pre) return;
+    const now = performance.now();
+    if (now - L.built < Math.max(250, 3 * L.parseMs)) return;
+    L.fresh = false; L.built = now;
+    liveRebuild(L);
+  }, 100);
+}
+
+/** Splits incoming bytes into the recording's start and whole blocks. */
+function liveTake(L, chunk) {
+  let bytes = chunk;
+  if (L.carry) { bytes = new Uint8Array(L.carry.length + chunk.length); bytes.set(L.carry); bytes.set(chunk, L.carry.length); L.carry = null; }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let o = 0;
+  if (!L.pre) {
+    if (bytes.length < 12) { L.carry = bytes; return; }
+    const hl = dv.getUint32(8, true);
+    if (bytes.length < 12 + hl) { L.carry = bytes; return; }
+    const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + hl)));
+    const end = 12 + hl + header.map.width * header.map.height;
+    if (bytes.length < end) { L.carry = bytes; return; }
+    L.header = header; L.pre = bytes.slice(0, end); o = end;
+  }
+  while (o + 5 <= bytes.length) {
+    const kind = bytes[o], len = dv.getUint32(o + 1, true);
+    if (o + 5 + len > bytes.length) break;
+    const block = bytes.slice(o, o + 5 + len);
+    if (kind === 3) L.lastAt = dv.getUint32(o + 9, true) / 1000;
+    if (kind === 3 || kind === 4 || kind === 15) L.recent.push({ at: L.lastAt, b: block });
+    else L.sticky.push(block);
+    o += 5 + len;
+  }
+  if (o < bytes.length) L.carry = bytes.slice(o);
+  // Frames older than the window go; objective events are kept, so objectives still show their owner.
+  let drop = 0;
+  while (drop < L.recent.length && L.recent[drop].at < L.lastAt - L.window) {
+    const b = L.recent[drop].b;
+    if (b[0] === 4) {
+      const v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = v.getUint16(9, true), keep = [];
+      for (let i = 0; i < n; i++) if (b[11 + i * 29] === 5) keep.push(b.subarray(11 + i * 29, 40 + i * 29));
+      if (keep.length) {
+        const k = new Uint8Array(11 + keep.length * 29), kv = new DataView(k.buffer);
+        k[0] = 4; kv.setUint32(1, k.length - 5, true); k.set(b.subarray(5, 9), 5); kv.setUint16(9, keep.length, true);
+        keep.forEach((e, i) => k.set(e, 11 + i * 29));
+        L.sticky.push(k);
+      }
+    }
+    drop++;
+  }
+  if (drop) L.recent.splice(0, drop);
+  L.fresh = true;
+}
+
+/** Re-reads the window and swaps it in, keeping the selection, the camera and the place in time. */
+function liveRebuild(L) {
+  const parts = [L.pre, ...L.sticky, ...L.recent.map(r => r.b)];
+  let total = 0; for (const q of parts) total += q.length;
+  const bytes = new Uint8Array(total); let o = 0;
+  for (const q of parts) { bytes.set(q, o); o += q.length; }
+  const started = performance.now();
+  let next;
+  try { next = parse(bytes, false, `${L.header.title} live`); }
+  catch (e) { if (!R || !R.live) $('status').textContent = e.message === 'This recording has no frames in it yet.' ? 'Connected. Waiting for the first frames…' : e.message; return; }
+  const first = !R || !R.live || R.liveWorld !== L.worldId;
+  const absolute = R && R.live && !first ? R.t0 + cur : null;
+  const selId = sel ? sel.id : null, cmpValue = $('compare').value, soloValue = $('soloPick').value;
+  next.live = true; next.liveWorld = L.worldId;
+  R = next;
+  measure();
+  L.parseMs = performance.now() - started;
+  detailFrame = -1;
+  const roster = R.players.map(e => e.id + ':' + e.team).join(',');
+  if (first) {
+    mapImage = buildMapImage();
+    $('drop').hidden = true; sel = null; opts.solo = false;
+    cur = Math.max(0, R.duration - LIVE_LAG); playing = true; L.edge = true;
+  } else {
+    cur = Math.max(0, Math.min(R.duration, absolute - R.t0));
+    if (L.edge) { const target = Math.max(0, R.duration - LIVE_LAG); if (Math.abs(cur - target) > 0.6) cur = target; playing = true; }
+  }
+  // The table, the pickers and the panel are rebuilt every two seconds, or when someone joins or leaves.
+  const rebuildLists = first || roster !== L.roster || performance.now() - L.board > 2000;
+  sel = selId != null ? R.byId.get(selId) || null : null;
+  if (rebuildLists) {
+    L.board = performance.now(); L.roster = roster;
+    buildBoard(); buildCompare(); buildSoloPick();
+    if ([...$('compare').options].some(x => x.value === cmpValue)) { $('compare').value = cmpValue; $('compare').onchange({ target: $('compare') }); }
+    if (soloValue && R.byId.get(+soloValue)) $('soloPick').value = soloValue; else if (opts.solo) opts.solo = false;
+    for (const tr of $('rows').children) tr.classList.toggle('sel', !!sel && +tr.dataset.id === sel.id);
+    showSelected();
+  } else if (cmp && typeof cmp === 'object') cmp = R.byId.get(cmp.id) || null;
+  if (first) fit();
+  const h = R.header, people = R.players.filter(e => e.human).length, bots = R.players.filter(e => e.bot).length;
+  $('meta').innerHTML = `<span class="livedot"></span>live · ${esc(h.title)} ${esc(h.build)} · ${esc(R.map.id)} · match ${L.worldId} · ${bots} ${bots === 1 ? 'bot' : 'bots'}, ${people} ${people === 1 ? 'person' : 'people'} · last ${Math.round(R.duration)} s kept`;
+  document.title = `● ${h.title} live · BotBrain`;
+  syncButtons(); dirty = true;
+}
+
+function goLive() {
+  if (!live || !R || !R.live) return;
+  live.edge = true; playing = true; $('rate').value = '1';
+  cur = Math.max(0, R.duration - LIVE_LAG); syncButtons(); dirty = true;
+}
+
+/** A bot's latest thought (kind 15) at a moment, or null. */
+function thoughtAt(e, time) {
+  if (!e || !e.bot || !R.thoughts.length) return null;
+  const b = latestBefore(R.thoughts, time);
+  if (!b) return null;
+  const th = b.bySlot.get(e.agent.slot);
+  return th ? Object.assign({ age: time - b.t, suppMax: b.suppression_max || 1, suppPinned: b.suppression_pinned }, th) : null;
+}
+
+const WHY_GOAL = g => GOAL_TEXT[g] || g;
+function drawThought(alive) {
+  const box = $('vThink'), th = alive ? thoughtAt(sel, cur) : null;
+  if (!th) { box.className = 'think'; box.innerHTML = `<h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div class="empty">${alive ? (R.live ? 'waiting for the brain…' : 'no thought recorded yet') : 'dead: nothing to think about'}</div>`; return; }
+  box.className = 'think' + (th.age > 1.5 ? ' stale' : '');
+  let html = `<h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div><b style="color:${GOAL[th.goal] || 'inherit'}">${esc(WHY_GOAL(th.goal))}</b> <span class="empty">because</span> ${esc(th.why || '—')} <span class="empty">· decided ${th.decided_s.toFixed(1)} s ago</span></div>`;
+  if (th.scores) {
+    const list = Object.entries(th.scores).sort((p, q) => q[1] - p[1]), top = Math.max(0.01, list[0] ? list[0][1] : 0);
+    html += `<div style="margin-top:6px" title="When it last weighed its options: each option's score (the current goal is favoured a little, so it does not flip on small changes)">`;
+    for (const [g, v] of list) html += `<div class="score${g === th.goal ? ' win' : ''}"><span>${esc(g)}</span><i style="width:${Math.max(2, 100 * v / top)}%;background:${GOAL[g] || '#888'};opacity:${v > 0 ? 1 : 0.25}"></i><b>${v.toFixed(2)}</b></div>`;
+    html += '</div>';
+  }
+  const tracked = (th.tracks || []).map(t => { const o = R.byId.get(t.entity); return `<span style="color:${t.state === 'Visible' ? '#ef4444' : t.state === 'Noticing' ? '#fbbf24' : 'var(--dim)'}">${esc(o ? o.name : 'entity ' + t.entity)} ${t.state.toLowerCase()}${t.state === 'Noticing' ? ' ' + Math.round(t.awareness * 100) + '%' : t.state === 'Lost' ? ' ' + t.seen_s.toFixed(0) + ' s ago' : ''}</span>`; });
+  html += `<div class="legend" style="margin:6px 0 0">Knows of: ${tracked.length ? tracked.join(' · ') : 'nobody'}</div>`;
+  html += `<div class="kv"><div><span>Route</span><b title="path: a planned route (drawn on the map); flow: following a flow field toward its goal">${th.via}${th.path && th.path.length ? ' · ' + th.path.length + ' pts' : ''}</b></div><div><span>Stuck</span><b>${th.stuck}</b></div><div><span>Suppressed</span><b title="How rattled by fire, on the brain's own scale (0 to ${th.suppMax}); at ${th.suppPinned ?? '?'} or more it stays in cover"${th.suppPinned != null && th.suppression >= th.suppPinned ? ' style="color:var(--warn)"' : ''}>${th.suppression.toFixed(1)} / ${th.suppMax}${th.suppPinned != null && th.suppression >= th.suppPinned ? ' pinned' : ''}</b></div><div><span>Mood</span><b>${esc(th.mood)}</b></div>`
+    + (th.session ? `<div><span>Tonight</span><b title="How it feels tonight (the session): drifts from match to match through a night">${esc(th.session)}</b></div><div><span>Agenda</span><b title="What it wants out of this match">${esc(th.agenda || '–')}</b></div>` : '')
+    + (th.hand ? `<div><span>Hands</span><b title="How its thumbs work the pad">${esc(th.hand)}</b></div>` : '')
+    + `<div><span>Eyes from</span><b title="Which part of the brain is steering the look stick">${esc(th.gaze)}</b></div><div><span>Feet from</span><b title="Which part of the brain is steering the move stick">${esc(th.move)}</b></div><div><span>Ammo</span><b>${th.ammo}/${th.reserve}</b></div><div><span>Seat</span><b>${esc(th.seat)}</b></div>`
+    + (th.role !== 'None' ? `<div style="grid-column:span 2"><span>Role</span><b>${esc(th.role)}${th.site >= 0 ? ' · objective ' + th.site : ''}</b></div>` : '')
+    + (th.hunt !== 'None' ? `<div style="grid-column:span 2"><span>Hunt</span><b>${esc(th.hunt)}</b></div>` : '')
+    + (th.session_note ? `<div style="grid-column:span 2"><span>Right now</span><b style="color:#fbbf24" title="Standing still on purpose, not stuck">${esc(th.session_note)}</b></div>` : '')
+    + (th.agenda_note ? `<div style="grid-column:span 2"><span>Agenda</span><b style="color:#fbbf24">${esc(th.agenda_note)}</b></div>` : '') + '</div>';
+  box.innerHTML = html;
+}
+
+/** Lists the matches the inspector is streaming; connects to the newest when asked to. */
+async function refreshWorlds(connectNewest) {
+  if (!inspector) return;
+  let list;
+  try { const r = await fetch(inspector + 'worlds', { cache: 'no-store' }); list = await r.json(); } catch (e) { $('status').textContent = 'The live inspector is not answering at ' + inspector; return; }
+  const pick = $('worldPick'), had = pick.value; pick.textContent = '';
+  if (!list.worlds.length) pick.appendChild(new Option('no match running', ''));
+  for (const w of list.worlds) pick.appendChild(new Option(`match ${w.id}: ${w.title} on ${w.map}`, w.id));
+  if ([...pick.options].some(x => x.value === had)) pick.value = had;
+  const newest = list.worlds.length ? list.worlds[list.worlds.length - 1].id : null;
+  if (connectNewest && newest !== null && (!live || live.ended || live.worldId !== newest)) connectLive(newest);
+  else if (!R && !list.worlds.length) $('status').textContent = 'Connected to the live inspector. Waiting for a match to start…';
+}
+
+/** Finds a live inspector: the page's own server, or ?inspect=host:port. */
+async function findInspector() {
+  const asked = new URLSearchParams(location.search).get('inspect');
+  const base = asked ? (asked.includes('://') ? asked : 'http://' + asked).replace(/\/?$/, '/') : location.protocol.startsWith('http') ? location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') : null;
+  if (!base) { $('liveHint').hidden = false; return; }
+  try {
+    const r = await fetch(base + 'worlds', { cache: 'no-store' });
+    if (!r.ok || !(await r.json()).inspector) throw new Error();
+  } catch (e) { $('liveHint').hidden = false; if (asked) $('status').textContent = 'No live inspector at ' + base; return; }
+  inspector = base;
+  $('liveBox').hidden = false;
+  const fromFile = new URLSearchParams(location.search).get('file');
+  await refreshWorlds(!fromFile);
+  // Keep the list fresh; when the match being watched has ended and it was followed, join the next one.
+  setInterval(() => { if (!live || live.ended) refreshWorlds(!!(live && live.ended && live.follow) || (!live && !R)); else refreshWorlds(false); }, 3000);
+}
+
 new ResizeObserver(resizeAll).observe(stage);
 resizeAll(); syncButtons(); requestAnimationFrame(frame);
 
 // Served over http, ?file=name.bbrec opens that file from the same folder as this page.
 const asked_for = new URLSearchParams(location.search).get('file');
 if (asked_for) $('to3d').href = '3d.html?file=' + encodeURIComponent(asked_for);
+findInspector();
 if (asked_for) fetch(asked_for).then(r => { if (!r.ok) throw new Error(asked_for + ': ' + r.status); return r.blob(); }).then(b => openBlob(b, asked_for.split('/').pop())).catch(e => { $('status').textContent = e.message; });
 </script>
 </body>

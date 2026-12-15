@@ -45,7 +45,9 @@ public sealed partial class World
     /// <summary>How far a bot goes to set a charge on an enemy structure, or to pull one from its own, metres.</summary>
     private const float ChargeRange = 320f, DefuseRange = 140f;
     /// <summary>The most of a side going to set a charge on one structure at once, and to pull one.</summary>
-    private const int ChargeCrew = 3, DefuseCrew = 4;
+    private const int ChargeCrew = 4, DefuseCrew = 4;
+    /// <summary>Distance within which any attacker opportunistically plants on an enemy structure, and radius around a structure to detect a stalled friendly vehicle.</summary>
+    private const float OpportunisticChargeRange = 32f, VehicleBlockRadius = 24f;
     /// <summary>The share of a leader's strike thinks that consider the other side's structure (more for a good striker).</summary>
     private const float StructureStrikeShare = 0.2f;
     /// <summary>How long it holds interact at a structure with nothing happening before it gives up, seconds.</summary>
@@ -94,6 +96,7 @@ public sealed partial class World
                 Array.Fill(_vehicleSpotted[i], double.NegativeInfinity);
             }
         }
+        Span<byte> tries = stackalloc byte[256];
         for (int k = 0; k < _vehicleList.Count; k++)
         {
             VehicleState v = _vehicleList[k];
@@ -101,7 +104,7 @@ public sealed partial class World
                 continue;
             Vector3 aim = VehicleAimPoint(v);
             byte team = _entities[v.EntityIndex].Team;
-            Span<byte> tries = stackalloc byte[256];
+            tries.Clear();
             int start = _agents.Count == 0 ? 0 : (int)(_tick % (uint)_agents.Count);
             for (int n = 0; n < _agents.Count; n++)
             {
@@ -117,6 +120,7 @@ public sealed partial class World
                     continue;
                 _vehicleSpotted[k][a.Team] = _now;
                 _vehicleSpottedAt[k] = aim;
+                NoteVehicleTrail(a.Team, v.EntityIndex); // where enemy vehicles drive (World.Gear.Throw.cs)
             }
         }
     }
@@ -182,7 +186,7 @@ public sealed partial class World
 
     /// <summary>The chance a launcher carrier, seeing an enemy vehicle in reach, brings the launcher up this look: high, by habit.</summary>
     private static float VehicleRocketChance(Agent a, GearState g) =>
-        Math.Clamp(0.5f + 0.35f * g.Habits.Thrower + (a.P.Style == "anchor" ? 0.1f : 0f) + 0.15f * (a.P.Aggression - 0.55f), 0.3f, 0.95f);
+        Math.Clamp(0.5f + 0.35f * g.Habits.Thrower + (a.P.Archetype is PlayArchetype.Menace or PlayArchetype.Gearhead or PlayArchetype.Breacher ? 0.1f : 0f) + 0.15f * (a.P.Aggression - 0.55f), 0.3f, 0.95f);
 
     /// <summary>A raised launcher's aim on a vehicle follows the vehicle. False when the entity is no vehicle (a person's track is followed elsewhere).</summary>
     private bool FollowRocketVehicle(GearState g)
@@ -210,7 +214,7 @@ public sealed partial class World
     {
         if (_vehicleList.Count == 0 || _now < a.NextVehicleHuntAt || a.Gear is not { Forgot: false } g || a.Hunt is HuntReason.Vehicle or HuntReason.Avenge)
             return;
-        a.NextVehicleHuntAt = _now + a.Rng.Range(2f, 4f);
+        a.NextVehicleHuntAt = _now + a.SimRng.Range(2f, 4f);
         if (VehicleLauncher(g) < 0)
             return;
         int best = -1;
@@ -233,8 +237,8 @@ public sealed partial class World
         }
         if (best < 0)
             return;
-        float keen = 0.35f + 0.45f * g.Habits.Thrower + 0.25f * (a.P.Aggression - 0.55f) + (a.P.Style == "anchor" ? 0.1f : 0f);
-        if (a.Rng.NextFloat() >= keen * bestScore)
+        float keen = 0.35f + 0.45f * g.Habits.Thrower + 0.25f * (a.P.Aggression - 0.55f) + (a.P.Archetype is PlayArchetype.Menace or PlayArchetype.Gearhead or PlayArchetype.Breacher ? 0.1f : 0f);
+        if (a.SimRng.NextFloat() >= keen * bestScore)
             return;
         VehicleState target = _vehicleList[best];
         Vector3 at = VehicleAt(target);
@@ -242,9 +246,9 @@ public sealed partial class World
         Vector2 toMe = position - from;
         float dist = toMe.Length();
         // Stop in reach, short of it: far enough off its own blast and the gun's close sweep.
-        float stand = Math.Clamp(a.Rng.Range(35f, 75f), RocketVehicleMin + 5f, RocketVehicleReach - 20f);
+        float stand = Math.Clamp(a.SimRng.Range(35f, 75f), RocketVehicleMin + 5f, RocketVehicleReach - 20f);
         Vector2 point = dist > stand ? from + toMe / dist * stand : position;
-        StartHunt(a, HuntReason.Vehicle, point, at.Z, a.Rng.Range(35f, 60f));
+        StartHunt(a, HuntReason.Vehicle, point, at.Z, a.SimRng.Range(35f, 60f));
         if (a.Hunt == HuntReason.Vehicle)
             a.HuntVehicle = target.Id;
     }
@@ -302,7 +306,7 @@ public sealed partial class World
         if ((uint)a.GunVehicle >= (uint)_vehicleList.Count || _vehicleList[a.GunVehicle] is not { } v || !VehicleAlive(v))
         {
             a.GunVehicle = -1;
-            a.Goal = Goal.Gun;
+            SetGoal(a, Goal.Gun);
             return;
         }
         Stats.GunVehicleSeconds += dt;
@@ -345,7 +349,7 @@ public sealed partial class World
     private float VehicleRepairScore(Agent a, GearState g, Vector2 position, out int site)
     {
         site = -1;
-        float notice = Persona.Constant(a.P.Seed, 51, 3f, 15f) * (1.3f - 0.6f * g.Habits.Engineer) * 0.5f;
+        float notice = PersonaHash.Float(a.P.Seed, "repair_notice", 3f, 15f) * (1.3f - 0.6f * g.Habits.Engineer) * 0.5f;
         float best = 0;
         for (int k = 0; k < _vehicleList.Count; k++)
         {
@@ -363,7 +367,7 @@ public sealed partial class World
             float score = (0.6f + 0.8f * g.Habits.Engineer) * (1.15f - 0.5f * health) * (1f - MathF.Pow(d / (VehicleRepairRange * 1.1f), 1.5f)) * g.Kit.Support;
             if (Dangerous(a, PositionOf(v.EntityIndex)))
                 score *= g.Habits.UnderFire;
-            if (a.RepairSite == VehicleSiteBase + k && _now - a.JobAt < JobMemoryS)
+            if (a.RepairSite == VehicleSiteBase + k && _now - a.JobAt < _tuning.Gear.JobMemoryS)
                 score *= 1.8f;
             if (a.Goal == Goal.Repair && a.RepairSite == VehicleSiteBase + k && _now - a.RepairWorkAt < 1)
                 score *= 3f;
@@ -414,7 +418,7 @@ public sealed partial class World
         if ((uint)k >= (uint)_vehicleList.Count || _vehicleList[k] is not { } v || !VehicleAlive(v)
             || _entities[v.EntityIndex].Team != a.Team || VehicleHealth(v) is var h && (float.IsNaN(h) || h >= 0.999f) || _now - v.MovingAt < 1)
         {
-            a.Goal = Goal.None;
+            SetGoal(a, Goal.None);
             a.RepairSite = -1;
             a.NeedsDecision = true;
             return;
@@ -446,6 +450,21 @@ public sealed partial class World
         a.StuckReference = position;
         a.StuckCheckAt = _now + 1;
         Stats.VehicleRepairTicks++;
+        if (_now - a.LastRepairBondAt >= RepairBondCooldown)
+        {
+            a.LastRepairBondAt = _now;
+            foreach (int occ in v.Occupant)
+            {
+                if (occ < 0 || occ == a.EntityIndex)
+                    continue;
+                ref EntityRecord mate = ref _entities[occ];
+                if ((mate.Flags & EntityFlags.Alive) == 0 || mate.Team != a.Team)
+                    continue;
+                Relate(a, mate.Id, RepairBondFriend, 0, 0, default, 0);
+                if (_agentOfEntity[occ] >= 0)
+                    Relate(_agents[_agentOfEntity[occ]], a.EntityId, RepairBondFriend, 0, 0, default, 0);
+            }
+        }
     }
 
     // ---- Charges on structures ----
@@ -462,13 +481,46 @@ public sealed partial class World
         return n;
     }
 
+    /// <summary>True when an alive friendly ground vehicle sits stopped near <paramref name="at"/>.</summary>
+    private bool FriendlyVehicleBlockedNear(byte team, Vector2 at, float radius)
+    {
+        float r2 = radius * radius;
+        foreach (VehicleState v in _vehicleList)
+        {
+            if (!VehicleAlive(v) || !v.Class.Spec.Moves || _entities[v.EntityIndex].Team != team)
+                continue;
+            if (_now - v.MovingAt > 2 && Vector2.DistanceSquared(Flat(VehicleAt(v)), at) <= r2)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Returns the nearest reachable standing hostile structure within <paramref name="radius"/> of <paramref name="at"/>, or -1.</summary>
+    private int BlockingEnemyStructure(byte team, Vector2 at, float radius)
+    {
+        int best = -1;
+        float bestD2 = radius * radius;
+        for (int i = 0; i < _repairs.Length; i++)
+        {
+            ref RepairSiteState r = ref _repairs[i];
+            if (!r.Reachable || r.Home == NoTeam || !HostileTo(team, (byte)r.Home) || r.Owner != r.Home || r.Integrity < 1f)
+                continue;
+            float d2 = Vector2.DistanceSquared(at, r.Position);
+            if (d2 <= bestD2)
+            {
+                bestD2 = d2;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     /// <summary>
     /// Whether to go and set a charge on an enemy structure, or pull one off
     /// its own, and which. Pulling a charge off its own is anyone's business
-    /// nearby, and urgent. Setting one is a few players' habit (the
-    /// saboteurs: engineers at heart, the objective-minded and the savvy), a
-    /// small crew at a time, as people went for the other side's battery
-    /// while the rest played the posts.
+    /// nearby, and urgent. Setting one is done by saboteurs/scouts, anyone whose
+    /// leader marked the structure, or any attacker close to a standing structure
+    /// or clearing a structure blocking a friendly vehicle.
     /// </summary>
     private float ChargeScore(Agent a, Vector2 position, out int site, out bool defuse)
     {
@@ -478,8 +530,6 @@ public sealed partial class World
             return 0;
         float best = 0;
         float engineer = a.Gear?.Habits.Engineer ?? 0.3f;
-        // Who goes for the other side's structures at all: the scouts (World.Structures.cs, 15-20% of bots,
-        // the owner's share; a quarter until 2026-12-03), and anyone whose leader has marked one.
         bool saboteurs = IsScout(a);
         int marked = MarkedStructureFor(a);
         float chargeReach = ChargeRange * (saboteurs ? ScoutReach : 1f);
@@ -500,7 +550,7 @@ public sealed partial class World
                     s *= MarkedBoost;
                 // Its own structure, the one it holds: it is there to stop exactly this (World.Front.cs).
                 if (i == a.HoldSite)
-                    s *= HolderDefuse;
+                    s *= _tuning.Objectives.HolderDefuse;
                 if (current && a.ChargeDefuse)
                     s *= 1.6f;
                 if (s > best)
@@ -510,17 +560,24 @@ public sealed partial class World
                     defuse = true;
                 }
             }
-            else if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f && (saboteurs || current || i == marked))
+            else if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f)
             {
-                if (d > chargeReach && i != marked || !current && ChargeCrewOn(a, i, false) >= ChargeCrew)
+                bool vehicleBlocked = d <= 55f && FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockRadius);
+                bool eligible = saboteurs || current || i == marked || (_sites.Length > 0 && d <= OpportunisticChargeRange) || vehicleBlocked;
+                if (!eligible || d > chargeReach && i != marked || !current && ChargeCrewOn(a, i, false) >= ChargeCrew)
                     continue;
-                // What it is worth to them, and whether it is where the fight is (2026-12-03).
-                float s = (0.55f + 0.5f * engineer + 0.2f * a.P.Savvy) * MathF.Max(0.15f, 1f - MathF.Pow(d / (chargeReach * 1.1f), 1.5f))
-                    * ValueWeight(r.Value) * FrontWeight(a.Team, i) * LaneWeight(a, r.Squads);
+                // What it is worth to them, proximity/blocked-vehicle urgency, and whether it is where the fight is.
+                float s = (0.75f + 0.5f * engineer + 0.2f * a.P.Savvy) * MathF.Max(0.15f, 1f - MathF.Pow(d / (chargeReach * 1.1f), 1.5f))
+                    * ValueWeight(r.Value) * FrontWeight(a.Team, i) * LaneWeight(a, r.Squads)
+                    * (a.P.Archetype == PlayArchetype.Flanker ? 1.55f : a.P.Archetype == PlayArchetype.Breacher ? 1.35f : 1f);
+                if (d < 25f)
+                    s *= 1.45f;
+                if (vehicleBlocked)
+                    s *= 2.2f;
                 if (i == marked)
                     s *= MarkedBoost;
                 if (current && !a.ChargeDefuse)
-                    s *= 1.8f;
+                    s *= !double.IsNaN(a.ChargeWorkSince) ? 3f : 1.8f;
                 if (s > best)
                 {
                     best = s;
@@ -549,7 +606,7 @@ public sealed partial class World
     /// charge is set (the owner turns to its side) or pulled (back to its
     /// own); away again once done. Gives up when nothing happens.
     /// </summary>
-    private void ChargeSkill(Agent a, ref EntityRecord me, Vector2 position)
+    internal void ChargeSkill(Agent a, ref EntityRecord me, Vector2 position)
     {
         if ((uint)a.ChargeSite >= (uint)_repairs.Length)
         {
@@ -593,6 +650,8 @@ public sealed partial class World
         a.Intent.HasLook = true;
         a.Intent.LookPoint = new Vector3(r.Position, r.Height + 0.8f);
         a.Intent.Interact = true;
+        if (_bitCrouch != 0)
+            a.Intent.Crouch = true;
         a.StuckReference = position;
         a.StuckCheckAt = _now + 1;
         Stats.ChargeTicks++;
@@ -600,11 +659,11 @@ public sealed partial class World
 
     private void EndCharge(Agent a)
     {
-        a.Goal = Goal.None;
+        SetGoal(a, Goal.None);
         a.ChargeSite = -1;
         a.ChargeWorkSince = double.NaN;
         a.NeedsDecision = true;
-        a.NextChargeThinkAt = _now + a.Rng.Range(8f, 20f); // done or refused: back to the fight a while
+        a.NextChargeThinkAt = _now + a.SimRng.Range(8f, 20f); // done or refused: back to the fight a while
     }
 
     /// <summary>Takes up a charge job Decide chose.</summary>
@@ -625,7 +684,7 @@ public sealed partial class World
         a.CompanyDrift = default;
         a.ChargeSite = site;
         a.ChargeDefuse = defuse;
-        a.Goal = Goal.Charge;
+        SetGoal(a, Goal.Charge);
     }
 
     // ---- Strikes on structures ----
@@ -644,7 +703,7 @@ public sealed partial class World
         // Not every strike: a structure is one target among the fight's, and
         // the first Valor run (every ready strike on it) kept one side's
         // battery down 751 s of 900 [guess at the share].
-        if (_repairs.Length == 0 || a.LeadRng.NextFloat() >= StructureStrikeShare + 0.2f * sense)
+        if (_repairs.Length == 0 || a.SimRng.NextFloat() >= StructureStrikeShare + 0.2f * sense)
             return null;
         // Not in the opening: the first strikes of a match went onto both batteries and
         // took them down 12 s in (live, 2026-12-01), ending the mode's strikes for good.
@@ -660,7 +719,7 @@ public sealed partial class World
             if (FriendsNear(a.Team, r.Position, 20f) > 0 && sense >= CarelessStriker)
                 continue;
             // A good striker picks what is worth most (2026-12-03): the AA before a roadblock.
-            float score = (1.2f + 1.8f * sense + 0.4f * a.LeadRng.NextFloat()) * (1f + sense * (ValueWeight(r.Value) - 1f));
+            float score = (1.2f + 1.8f * sense + 0.4f * a.SimRng.NextFloat()) * (1f + sense * (ValueWeight(r.Value) - 1f));
             if (best is not { } b || score > b.Score)
                 best = (r.Position, score);
         }

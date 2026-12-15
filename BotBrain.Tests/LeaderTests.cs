@@ -71,7 +71,7 @@ public sealed class LeaderTests
     private static World Run(Simulation sim, int ticks, ObjectivesMessage objectives, Action<int, Simulation, World>? eachTick = null, ulong seed = 1,
         Action<World>? seated = null, Action<Simulation>? afterStep = null)
     {
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = Fixtures.WithoutIndividuality() });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
         {
             Persona persona = world.AddAgent(seat.Slot, seat.Team);
@@ -261,7 +261,9 @@ public sealed class LeaderTests
             Assert.True(friendsInIt || sim.Leaders.StrikesCalled > 0, $"seen {maxSeen} leader at {leader.Position} alive {leader.Alive} clump {clump[0].Position} {clump[0].Alive} rank {me!.Rank} faults {world.Stats.Faults} {world.LastFault} strikes {world.Stats.Strikes} init {me.P.Initiative} sense {me.P.StrikeSense} tracks {string.Join(",", me.Tracks.Select(t => t.State))}");
             return (sim.Leaders.StrikeEnemiesUnder, sim.Leaders.StrikeOwnUnder, sim.Leaders.StrikesCalled);
         }
-        (int enemies, int friends, int strikes) = Play(friendsInIt: false, seed: 11);
+        ulong standard = Enumerable.Range(1, 1000).Select(i => (ulong)i)
+            .First(w => Persona.Generate(w * 1000003UL + 17) is { StrikeSense: < 0.28f, Savvy: >= 0.25f, Initiative: >= 0.4f });
+        (int enemies, int friends, int strikes) = Play(friendsInIt: false, seed: standard);
         Assert.True(strikes >= 1, "no strike called on a clump in plain view");
         Assert.True(enemies >= 3 * strikes, $"{enemies} enemies under {strikes} strikes");
         Assert.Equal(0, friends);
@@ -297,6 +299,115 @@ public sealed class LeaderTests
         Assert.True(log.Average(l => l.Enemies) >= 1, $"{log.Average(l => l.Enemies):F1} enemies a strike");
         int carefulOnOwn = log.Count(l => l.Friends > 0 && l.Sense >= 0.3f);
         Assert.True(carefulOnOwn <= log.Count / 5, $"{carefulOnOwn} of {log.Count} careful strikes had own men under");
+    }
+
+    /// <summary>
+    /// An appointed squad leader whose persona happened to roll Initiative &lt; 0.1
+    /// still forwards its platoon leader's active FRAGO to its squad instead of
+    /// going permanently silent.
+    /// </summary>
+    [Fact]
+    public void Low_initiative_appointed_squad_leader_forwards_platoon_order()
+    {
+        ulong lowInitSeed = 1;
+        while (true)
+        {
+            if (Persona.Generate(lowInitSeed * 1000003UL + 17).Initiative < 0.1f)
+                break;
+            lowInitSeed++;
+        }
+
+        Simulation sim = Field();
+        SimPlayer sl = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20, 80));
+        SimPlayer member = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(22, 80));
+        SimPlayer pl = sim.AddPlayer(PlayerKind.Dummy, 0, new Vector2(18, 80));
+        sim.Interacts = Posts(55, 125, 80);
+
+        List<CommandRecord> commands = [];
+        Manifest manifest = sim.BuildManifest();
+        manifest.Abilities.Clear();
+        manifest.Abilities.AddRange(SandboxLeaders.Abilities);
+        World world = new(1, manifest, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = lowInitSeed });
+        foreach (SeatInfo seat in sim.BuildSeats().Slots)
+            world.AddAgent(seat.Slot, seat.Team);
+        world.SetObjectives(sim.BuildObjectives());
+
+        ObserveFrame observe = new();
+        ActFrame act = new();
+        EventBatch events = new();
+        for (int t = 0; t < 15 * Simulation.TickHz; t++)
+        {
+            if (t == 0)
+            {
+                sim.Queue(Unit(sl, 0, Ranks.SquadLeader));
+                sim.Queue(Unit(member, 0, Ranks.Member));
+                sim.Queue(Unit(pl, 0, Ranks.PlatoonLeader));
+            }
+            if (t == 2 * Simulation.TickHz)
+                sim.Queue(OrderTo(pl, 0, 11));
+            sim.Step();
+            sim.FillObserve(observe);
+            sim.FillEvents(events);
+            world.OnEvents(events);
+            world.Tick(observe, act);
+            for (int i = 0; i < act.CommandCount; i++)
+                commands.Add(act.Commands[i]);
+            sim.ApplyAct(act);
+        }
+
+        Agent slAgent = world.Agents[0];
+        Assert.True(slAgent.P.Initiative < 0.1f);
+        Assert.True(commands.Any(c => c.Slot == sl.Slot && c.Kind == CommandKind.Ability && c.Id == 200 && c.TargetEntity == (OrderKinds.ObjectiveFlag | 11u)),
+            $"commands: [{string.Join(", ", commands.Select(c => $"{c.Slot}:{c.Kind}:{c.Id}:{c.TargetEntity:X}"))}]");
+        Assert.Equal(0, world.Stats.Faults);
+    }
+
+    /// <summary>
+    /// Having a vehicle-only reveal ability ("mark vehicle") in the manifest does
+    /// not starve a point-targeted reveal ability ("recon UAV" / "sensor").
+    /// </summary>
+    [Fact]
+    public void Point_reveal_ability_is_used_without_starvation_by_entity_reveal()
+    {
+        Simulation sim = Field();
+        SimPlayer sl = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20, 80), yaw: 0);
+        SimPlayer enemy1 = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(40, 79), yaw: MathF.PI);
+        SimPlayer enemy2 = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(42, 81), yaw: MathF.PI);
+        sim.Interacts = Posts(55, 125, 80);
+
+        Manifest manifest = sim.BuildManifest();
+        manifest.Abilities.Clear();
+        manifest.Abilities.Add(new AbilitySpec { Id = 240, Effect = "order", Target = "objective", Rank = Ranks.SquadLeader, CooldownS = 1, Label = "squad FRAGO" });
+        manifest.Abilities.Add(new AbilitySpec { Id = 242, Effect = "reveal", Target = "entity", Targets = ["vehicle"], Rank = Ranks.SquadLeader, CooldownS = 10, Label = "mark vehicle" });
+        manifest.Abilities.Add(new AbilitySpec { Id = 247, Effect = "reveal", Target = "point", Rank = Ranks.SquadLeader, CooldownS = 180, DelayS = 11, DurationS = 60, RadiusM = 50, Label = "recon UAV" });
+
+        List<CommandRecord> commands = [];
+        World world = new(1, manifest, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 2 });
+        foreach (SeatInfo seat in sim.BuildSeats().Slots)
+            world.AddAgent(seat.Slot, seat.Team);
+        world.SetObjectives(sim.BuildObjectives());
+
+        ObserveFrame observe = new();
+        ActFrame act = new();
+        EventBatch events = new();
+        for (int t = 0; t < 20 * Simulation.TickHz; t++)
+        {
+            if (t == 0)
+                sim.Queue(Unit(sl, 0, Ranks.SquadLeader));
+            sim.Step();
+            enemy1.FiredThisTick = true;
+            enemy2.FiredThisTick = true;
+            sim.FillObserve(observe);
+            sim.FillEvents(events);
+            world.OnEvents(events);
+            world.Tick(observe, act);
+            for (int i = 0; i < act.CommandCount; i++)
+                commands.Add(act.Commands[i]);
+            sim.ApplyAct(act);
+        }
+
+        Assert.Contains(commands, c => c.Kind == CommandKind.Ability && c.Id == 247);
+        Assert.Equal(0, world.Stats.Faults);
     }
 }
 
