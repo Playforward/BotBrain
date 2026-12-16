@@ -17,84 +17,12 @@ public sealed partial class World
     private const float LaneReach = 15f;
 
     /// <summary>
-    /// The next place to rest the eyes on: an open lane round the bot (worked
-    /// out once per stop), where its team last met the enemy nearby (3×), or
-    /// now and then the way it came; not the one it is looking at. Falls back
-    /// to <paramref name="otherwise"/> where nothing qualifies (walled in).
+    /// The next place to rest the eyes on, powered by <see cref="PickFlowGlance"/>:
+    /// visible enemy flow within the agent's weapon reach, open sectors away from walls,
+    /// and rear glances only when the rear is open.
     /// </summary>
-    private float PickWatch(Agent a, ref Protocol.EntityRecord me, Vector2 position, float otherwise)
-    {
-        if (a.LanesAt is not { } at || Vector2.DistanceSquared(at, position) > 4f)
-        {
-            a.LanesAt = position;
-            a.OpenLanes = 0;
-            Vector3 eye = new(position, me.Z + EyeHeight);
-            for (int k = 0; k < WatchDirections; k++)
-            {
-                float yaw = k * 2 * MathF.PI / WatchDirections;
-                Vector3 far = eye + new Vector3(MathF.Cos(yaw), MathF.Sin(yaw), 0) * LaneReach;
-                if (_map.LineOfSight(eye, far))
-                    a.OpenLanes |= 1 << k;
-            }
-        }
-        // In the open, "lanes" are everywhere and mean nothing: mostly the
-        // ordinary small wander of the eyes, round the way it faces.
-        int open = System.Numerics.BitOperations.PopCount((uint)a.OpenLanes);
-        if (open > 8 && a.SimRng.NextFloat() < 0.7f)
-            return otherwise;
-        Span<float> yaws = stackalloc float[WatchDirections + 2];
-        Span<float> weights = stackalloc float[WatchDirections + 2];
-        int n = 0;
-        for (int k = 0; k < WatchDirections; k++)
-        {
-            if ((a.OpenLanes & (1 << k)) != 0)
-            {
-                yaws[n] = k * 2 * MathF.PI / WatchDirections;
-                // Lanes near where it looks now come first; a turn right round is rarer.
-                float away = WrapAngle(yaws[n] - a.ScanYaw);
-                weights[n++] = 0.25f + MathF.Exp(-away * away / 0.8f);
-            }
-        }
-        // Where the team last met the enemy nearby, if it is fresh.
-        Contact? best = null;
-        foreach (Contact c in _contacts)
-        {
-            if (c.Team != a.Team || _now - c.At > 25 || Vector2.DistanceSquared(c.Position, position) > 60f * 60f
-                || Vector2.DistanceSquared(c.Position, position) < 4f)
-                continue;
-            if (best is null || c.At > best.Value.At)
-                best = c;
-        }
-        if (best is { } contact)
-        {
-            Vector2 to = contact.Position - position;
-            yaws[n] = MathF.Atan2(to.Y, to.X);
-            weights[n++] = 3f;
-        }
-        if (a.CameFromSet)
-        {
-            yaws[n] = a.CameFromYaw;
-            weights[n++] = 0.4f;
-        }
-        // Not the place it is resting on now.
-        float total = 0;
-        for (int i = 0; i < n; i++)
-        {
-            if (MathF.Abs(WrapAngle(yaws[i] - a.ScanYaw)) < 0.35f)
-                weights[i] = 0;
-            total += weights[i];
-        }
-        if (total <= 0)
-            return otherwise;
-        float pick = a.SimRng.NextFloat() * total;
-        for (int i = 0; i < n; i++)
-        {
-            pick -= weights[i];
-            if (pick <= 0)
-                return WrapAngle(yaws[i] + a.SimRng.Gaussian() * 0.12f);
-        }
-        return otherwise;
-    }
+    private float PickWatch(Agent a, ref Protocol.EntityRecord me, Vector2 position, float otherwise, float? centerOverride = null) =>
+        PickFlowGlance(a, ref me, position, centerOverride ?? otherwise, 0f, AgentFlowReach(a), fallbackYaw: otherwise);
 
     /// <summary>
     /// The small drift of eyes at rest: a 2–5° adjustment every 0.3–0.7 s,

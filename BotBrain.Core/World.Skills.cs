@@ -165,7 +165,7 @@ public sealed partial class World
                 a.StrafeDirection = a.SimRng.NextFloat() > a.P.StrafeHabit ? 0 : a.SimRng.NextFloat() < 0.5f ? -1 : 1;
                 a.StrafeUntil = _now + a.SimRng.Range(0.4f, 1.4f);
             }
-            if (a.StrafeDirection != 0 && !_map.OnFloor(new Vector3(position + lastRight * a.StrafeDirection * 1.2f, me.Z)))
+            if (a.StrafeDirection != 0 && !MapOnFloor(new Vector3(position + lastRight * a.StrafeDirection * 1.2f, me.Z)))
                 a.StrafeDirection = -a.StrafeDirection;
             if (a.StrafeDirection != 0)
                 FightMove(a, ref me, position, lastRight * a.StrafeDirection, lastRight, FightPressure(a), canShoot: false);
@@ -228,7 +228,8 @@ public sealed partial class World
         a.AimBiasAt = _now;
         Vector2 aimAt = target + right * (a.AimBias.X * distance);
         // A body on the ground (World.Finishing.cs) is aimed at where it lies, not at a standing chest.
-        float aimHeight = track.Height + (Finishing(a, track) ? DownedHeight : ChestHeight + Math.Clamp(a.P.Skill, -1.5f, 2f) * 0.08f) + a.AimBias.Y * distance;
+        float aimHeight = track.Height + (Finishing(a, track) ? DownedHeight : ChestHeight + Math.Clamp(a.P.Skill, -1.5f, 2f) * 0.08f) + a.AimBias.Y * distance
+            + (HeadshotGrind(a) && !Finishing(a, track) ? HeadOverChest : 0f); // a headshot grinder aims for the head
         // The overshoot holds until the crosshair crosses them, then eases out.
         float overshoot = 0;
         if (a.Overshoot != 0)
@@ -278,9 +279,11 @@ public sealed partial class World
         // Too far to bother: close in first, unless dug in or already under fire.
         // At a gun (World.Guns.cs), the gun's own reach decides.
         bool onGun = a.Mode == ControlMode.Turret;
-        bool hold = onGun ? distance > GunReach(GunOf(a)) : distance > a.P.HoldFireRange && !camping && _now - a.LastAttackedAt > 4
+        bool hold = onGun ? distance > GunReach(GunOf(a)) : distance > a.P.HoldFireRange * (LongRangeGrind(a) ? LongShotReach : 1f) && !camping && _now - a.LastAttackedAt > 4
             && !(ChuteTarget(a.TargetEntity) && TakesChuteShot(a, distance)); // a sniper takes the chute (World.Finishing.cs)
         bool fire = onTarget && a.Ammo > 0 && !hold;
+        if (fire && HoldForMate(a, ref me, position, aimAt, aimHeight, distance))
+            fire = false; // a friend in the way (World.FriendlyFire.cs)
         if (onGun)
         {
             a.Intent.Fire = GunTrigger(a, fire, hold, yawError, pitchError, distance);
@@ -378,7 +381,7 @@ public sealed partial class World
             a.StrafeDirection = a.SimRng.NextFloat() > habit ? 0 : a.SimRng.NextFloat() < 0.5f ? -1 : 1;
             a.StrafeUntil = _now + a.SimRng.Range(0.4f, 1.4f);
         }
-        if (a.StrafeDirection != 0 && !_map.OnFloor(new Vector3(position + right * a.StrafeDirection * 1.2f, me.Z)))
+        if (a.StrafeDirection != 0 && !MapOnFloor(new Vector3(position + right * a.StrafeDirection * 1.2f, me.Z)))
             a.StrafeDirection = -a.StrafeDirection;
         Vector2 move = right * a.StrafeDirection * 0.9f;
         // At arm's length in a game with a knife: no circling strafe (it swung
@@ -386,6 +389,8 @@ public sealed partial class World
         // for the strike instead (2026-12-14) [guess: how much].
         if (knifeReach && a.Ammo > 0)
             move = forward * 0.4f;
+        else if (KnifeGrind(a) && distance < KnifeRushM)
+            move = forward; // grinding knife kills: in for the knife
         // The kit profile may set the fight range: a long primary fights far, a close one close.
         float preferred = a.Gear is { } kit && kit.Kit.PreferredRange > 0f ? kit.Kit.PreferredRange : a.P.PreferredRange;
         if (distance > preferred && !camping)
@@ -393,7 +398,7 @@ public sealed partial class World
             // respected enemy the bot closes a little less, so it holds its
             // preferred range a touch further out.
             move += forward * 0.8f * MoodPushMult(a) * RespectCautionMult(a, track.Entity);
-        else if (distance < 6f && !knifeReach)
+        else if (distance < 6f && !knifeReach && !KnifeGrind(a))
             // Inside 6 m it gives a little ground — but not at arm's length in
             // a game with a knife: there a person turns and strikes, and a
             // bot backing off while it turned never got the knife in
@@ -423,7 +428,7 @@ public sealed partial class World
         {
             float side = a.StrafeDirection != 0 ? a.StrafeDirection : (a.Slot & 1) == 0 ? 1f : -1f;
             move = -forward * 0.8f + right * side * 0.6f;
-            if (!_map.OnFloor(new Vector3(position - forward * 1.2f, me.Z)))
+            if (!MapOnFloor(new Vector3(position - forward * 1.2f, me.Z)))
                 move = right * side;
         }
         // Out on a peek from cover: it holds the edge it
@@ -497,7 +502,7 @@ public sealed partial class World
     /// <summary>Whether a short step from here along <paramref name="dir"/> is open (the height-taking, mesh-aware check).</summary>
     private bool StepOpen(Vector2 position, float z, Vector2 dir)
     {
-        if (!_map.ClearPath(new Vector3(position, z), new Vector3(position + dir * StepProbe, z)))
+        if (!MapClearPath(new Vector3(position, z), new Vector3(position + dir * StepProbe, z)))
             return false;
         if (_map.Nav is not null)
             return true;
@@ -753,6 +758,25 @@ public sealed partial class World
                 to = off - position;
                 length = to.Length();
             }
+            else if (a.Goal == Goal.Objective && PlaysSite(a))
+            {
+                // Attacker/defender standing still far short of an objective via flow: try A* path directly,
+                // and if still unreachable mark this site temporarily skipped so Decide moves on cleanly.
+                if (RouteTo(a, position, _sites[a.Site].Stand, _sites[a.Site].StandZ) && a.Path.Count > 0)
+                {
+                    FollowPath(a, position);
+                    to = a.Steer - position;
+                    length = to.Length();
+                }
+                else
+                {
+                    a.NoRouteObjectiveSite = a.Site;
+                    a.NoRouteObjectiveUntil = _now + 15.0;
+                    Stats.ObjectiveNoRouteFallbacks++;
+                    a.HasSteer = false;
+                    a.NeedsDecision = true;
+                }
+            }
             else if (_now >= a.NoWayDecideAt)
             {
                 a.NoWayDecideAt = _now + 1;
@@ -773,7 +797,7 @@ public sealed partial class World
         if (a.Goal == Goal.Objective && a.SpacingBias.LengthSquared() > 0.001f)
         {
             Vector2 spaced = Vector2.Normalize(direction + a.SpacingBias * 0.5f);
-            if (_map.OnFloor(new Vector3(position + spaced * 2f, me.Z)))
+            if (MapOnFloor(new Vector3(position + spaced * 2f, me.Z)))
                 direction = spaced;
         }
         if (textured)
@@ -821,7 +845,7 @@ public sealed partial class World
             // Texture never steers into a wall: if the blended direction has
             // no floor a step ahead, walk the plain way and let the wobble
             // live on open ground only.
-            if (!_map.OnFloor(new Vector3(position + direction * 2f, me.Z)))
+            if (!MapOnFloor(new Vector3(position + direction * 2f, me.Z)))
                 direction = raw;
         }
         // Ambient company drift (World.Parties.cs): a gentle lean
@@ -833,7 +857,7 @@ public sealed partial class World
         if (a.CompanyDrift.LengthSquared() > 0.0001f)
         {
             Vector2 leaned = Vector2.Normalize(direction + a.CompanyDrift);
-            if (_map.OnFloor(new Vector3(position + leaned * 2f, me.Z)))
+            if (MapOnFloor(new Vector3(position + leaned * 2f, me.Z)))
                 direction = leaned;
         }
         ApplyTagAlong(a, ref me, position, ref direction);
@@ -945,15 +969,24 @@ public sealed partial class World
         }
         if (prefiring)
             a.Intent.Fire = true;
-        // A look behind on a long quiet run, at a jog.
+        // A look behind on a long quiet run, at a jog (only when rear is open and clear).
         bool lookingBack = false;
         if (closingOn is null && !corner && !pausing && a.Goal is not Goal.Camp)
         {
             if (_now >= a.NextLookBackAt)
             {
-                a.LookBackUntil = _now + a.SimRng.Range(0.4f, 0.8f);
-                a.LookBackYaw = MathF.Atan2(direction.Y, direction.X) + MathF.PI + a.SimRng.Gaussian() * 0.4f;
-                a.NextLookBackAt = a.LookBackUntil + a.SimRng.Range(8f, 20f) / (0.5f + a.P.ScanHabit);
+                float dur = a.SimRng.Range(0.4f, 0.8f);
+                float jitter = a.SimRng.Gaussian() * 0.35f;
+                float next = a.SimRng.Range(8f, 20f) / (0.5f + a.P.ScanHabit);
+                float fwdYaw = MathF.Atan2(direction.Y, direction.X);
+                float rearYaw = WrapAngle(fwdYaw + MathF.PI + jitter);
+                bool applied = IsRearOpen(a, position, fwdYaw) && WallClearAt(new Vector3(position, me.Z + EyeHeight), rearYaw, FlowT.WallClearanceM);
+                if (applied)
+                {
+                    a.LookBackUntil = _now + dur;
+                    a.LookBackYaw = rearYaw;
+                }
+                a.NextLookBackAt = (applied ? a.LookBackUntil : _now) + next;
             }
             lookingBack = _now < a.LookBackUntil;
             if (lookingBack)
@@ -1160,7 +1193,7 @@ public sealed partial class World
         if (outward.LengthSquared() > 1e-4f)
         {
             Vector2 wide = a.Steer + Vector2.Normalize(outward) * 0.8f;
-            if (_map.ClearPath(new Vector3(position, me.Z), new Vector3(wide, me.Z)))
+            if (MapClearPath(new Vector3(position, me.Z), new Vector3(wide, me.Z)))
                 a.Steer = wide;
         }
     }
@@ -1196,7 +1229,7 @@ public sealed partial class World
             a.PathIndex++;
         for (int k = Math.Min(a.Path.Count - 1, a.PathIndex + 3); k > a.PathIndex; k--)
         {
-            if (_map.ClearPath(feet, a.Path[k]))
+            if (MapClearPath(feet, a.Path[k]))
             {
                 a.PathIndex = k;
                 break;
@@ -1204,10 +1237,10 @@ public sealed partial class World
         }
         a.Steer = Flat(a.Path[a.PathIndex]);
         // Routes hug corners, so a body a little off the line still counts as on it: only its centre must see the waypoint.
-        if (_map.OpenLine(feet, a.Path[a.PathIndex]))
+        if (MapOpenLine(feet, a.Path[a.PathIndex]))
             return true;
         // Cut the corner it just rounded: back to that corner first.
-        if (a.PathIndex > 0 && _map.OpenLine(feet, a.Path[a.PathIndex - 1]))
+        if (a.PathIndex > 0 && MapOpenLine(feet, a.Path[a.PathIndex - 1]))
         {
             a.Steer = Flat(a.Path[a.PathIndex - 1]);
             return true;
@@ -1252,7 +1285,7 @@ public sealed partial class World
                 foreach (Vector2 d in WayOffDirections)
                 {
                     Vector2 p = position + d * reach;
-                    if (!_map.OnFloor(new Vector3(p, z)))
+                    if (!MapOnFloor(new Vector3(p, z)))
                         continue;
                     if (drop)
                     {
@@ -1263,7 +1296,7 @@ public sealed partial class World
                             continue;
                     }
                     else if (_map.HasGround && MathF.Abs(_map.GroundAt(p) - z) > WayOffStep
-                        || !_map.ClearPath(new Vector3(position, z), new Vector3(p, z)))
+                        || !MapClearPath(new Vector3(position, z), new Vector3(p, z)))
                         continue;
                     float distance = field.DistanceFrom(new Vector3(p, drop ? _map.GroundAt(p) : z));
                     if (distance < best)
@@ -1279,9 +1312,11 @@ public sealed partial class World
         return false;
     }
 
-    private static readonly float[] WayOffReaches = [0.75f, 1.5f];
+    private static readonly float[] WayOffReaches = [0.75f, 1.5f, 3.0f];
     /// <summary>Within this, metres, a game with a <c>melee</c> action is at knife range [guess: the sandbox's 2.4 m swing].</summary>
     private const float MeleeReach = 2.4f;
+    /// <summary>Challenge grinds (World.Challenges.cs): how much higher a headshot grinder aims, how much further a long-shot grinder fires, and within what a knife grinder rushes in [guess].</summary>
+    private const float HeadOverChest = 0.3f, LongShotReach = 1.8f, KnifeRushM = 10f;
     private const float PaceSigma = 0.08f, PaceTau = 3f; // [guess] the stick's drift: spread, and how slowly it wanders (s)
     private const float WayOffStep = 0.6f; // [guess] a step a body walks up without a jump
 
@@ -1383,7 +1418,7 @@ public sealed partial class World
             {
                 float angle = a.SimRng.Range(0, 2 * MathF.PI), radius = zone.Radius * 0.8f * MathF.Sqrt(a.SimRng.NextFloat());
                 Vector2 candidate = zone.Position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius;
-                if (!_map.Standable(new Vector3(candidate, zone.Height)))
+                if (!MapStandable(new Vector3(candidate, zone.Height)))
                     continue;
                 a.HoldPoint = candidate;
                 a.HasHoldPoint = true;
@@ -1413,17 +1448,21 @@ public sealed partial class World
 
     internal void LookAround(Agent a, ref EntityRecord me, Vector2 position)
     {
+        float reach = AgentFlowReach(a);
+        Vector3 eye = new(position, me.Z + EyeHeight);
+        bool hasFlow = FlowBearing(a.Team, eye, 0f, reach, out float flowYaw, out float flowStr) && flowStr > 0.05f;
         if (_now >= a.ScanUntil)
         {
-            // rest on a lane, the last contact, or the way it came,
-            // 0.6–2.5 s (shorter with ScanHabit); the two main-stream draws
-            // are kept so the bot's other draws do not shift.
+            if (a.ScanUntil == 0 && !hasFlow)
+                a.ScanYaw = me.Yaw;
+            float center = hasFlow ? flowYaw : a.ScanYaw;
             float random = WrapAngle(a.ScanYaw + a.SimRng.Gaussian() * 1.0f);
             float dwell = a.SimRng.Range(1f, 3f);
-            a.ScanYaw = PickWatch(a, ref me, position, random);
+            a.ScanYaw = PickFlowGlance(a, ref me, position, center, 0f, reach, fallbackYaw: random, useMainRngForOpen: true);
             a.ScanUntil = _now + (0.6f + (dwell - 1f) * 0.95f) * (1.3f - 0.6f * a.P.ScanHabit);
             NewScanPitch(a, position, me.Z, 15f);
         }
+        a.WatchingHotLane = hasFlow;
         Vector2 drift = EyeDrift(a);
         a.Intent.HasLook = true;
         a.Intent.LookPoint = LookAlong(position, me.Z, a.ScanYaw + drift.X, a.ScanPitch + drift.Y);

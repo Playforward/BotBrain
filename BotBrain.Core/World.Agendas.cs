@@ -31,6 +31,16 @@ public enum GrindFocus : byte
     Medic,
     Repair,
     Explosives,
+    /// <summary>Kills with one kind of weapon (<see cref="Agent.GrindTag"/>: sidearm, sniper, melee …).</summary>
+    Weapon,
+    Headshots,
+    LongRange,
+    Vehicles,
+    Turrets,
+    /// <summary>Planting or defusing charges.</summary>
+    Objective,
+    /// <summary>Kills or assists of any kind.</summary>
+    Fighting,
 }
 
 /// <summary>How a bot on a side losing late reacts (the scoreboard collapse).</summary>
@@ -136,6 +146,7 @@ public sealed partial class World
             roll -= w[i];
         }
         a.Grind = GrindFocus.None;
+        a.GrindTag = a.GrindAward = null;
         if (a.Agenda == MatchAgenda.ChallengeGrinder)
         {
             GearHabits habits = GearHabits.Of(p);
@@ -253,7 +264,7 @@ public sealed partial class World
         * (a.Collapse == CollapseResponse.DesperatePush ? 1.2f : 1f);
 
     internal float IndivPushMult(Agent a) => !IndividualityOn ? 1f
-        : (a.Agenda switch { MatchAgenda.BacklineDuelist => 0.6f, MatchAgenda.StatProtector => 0.7f, MatchAgenda.LostNewbie => 0.85f, _ => 1f })
+        : (a.Grind is GrindFocus.Objective or GrindFocus.Fighting ? 1.25f : 1f) * (a.Agenda switch { MatchAgenda.BacklineDuelist => 0.6f, MatchAgenda.StatProtector => 0.7f, MatchAgenda.LostNewbie => 0.85f, _ => 1f })
         * a.Collapse switch { CollapseResponse.DesperatePush => 1.3f, CollapseResponse.PullBack => 0.6f, CollapseResponse.Chaos => 1.2f, _ => 1f };
 
     private float IndivPauseMult(Agent a) => !IndividualityOn ? 1f : SessionPauseMult(a)
@@ -264,7 +275,7 @@ public sealed partial class World
 
     /// <summary>Gear's throw chance (World.Gear.Throw.cs): an explosives grinder and a collapsing wild side throw more.</summary>
     internal float IndivThrowMult(Agent a) => !IndividualityOn ? 1f
-        : (a.Grind == GrindFocus.Explosives ? 1.5f : 1f) * (a.Collapse == CollapseResponse.Chaos ? 1.6f : 1f);
+        : (a.Grind == GrindFocus.Explosives && a.GrindTag is null or "frag" ? 1.5f : 1f) * (a.Collapse == CollapseResponse.Chaos ? 1.6f : 1f);
 
     /// <summary>A throw's scatter: a rattled, low-composure or tired hand misses wider.</summary>
     internal float IndivThrowScatter(Agent a) => !IndividualityOn ? 1f
@@ -275,7 +286,7 @@ public sealed partial class World
     internal float GrindRepairMult(Agent a) => IndividualityOn && a.Grind == GrindFocus.Repair ? 1.6f : 1f;
 
     /// <summary>Walking to a vehicle (World.Guns.cs): a devotee goes further for one and keeps it.</summary>
-    internal float VehicleDevoteeMult(Agent a) => IndividualityOn && a.Agenda == MatchAgenda.VehicleDevotee ? 2.2f : 1f;
+    internal float VehicleDevoteeMult(Agent a) => IndividualityOn && (a.Agenda == MatchAgenda.VehicleDevotee || a.Grind == GrindFocus.Vehicles) ? 2.2f : 1f;
 
     /// <summary>
     /// A stat protector backs off a fight early when hurt (Decide's

@@ -378,9 +378,9 @@ public sealed partial class World
                 if (CoverTaken(a, at))
                     continue;
                 Vector3 spot = new(at, _map.FloorHeight(at, feet.Z));
-                if (MathF.Abs(spot.Z - feet.Z) > 1.5f || !_map.OnFloor(spot))
+                if (MathF.Abs(spot.Z - feet.Z) > 1.5f || !MapOnFloor(spot))
                     continue;
-                if (_map.LineOfSight(from, spot + new Vector3(0, 0, ChestHeight)) || !_map.ClearPath(feet, spot))
+                if (_map.LineOfSight(from, spot + new Vector3(0, 0, ChestHeight)) || !MapClearPath(feet, spot))
                     continue;
                 // Hidden from the others it can see as well, not just the one
                 // shooting: cover from one of four is a spot

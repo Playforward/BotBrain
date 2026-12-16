@@ -10,7 +10,7 @@ public sealed class BrainStats
     private string _worst = "";
 
     public double IngestMs, PerceptionMs, DecisionMs, MotorMs, CodecMs, EventsMs, FlowFieldMs, RecordMs;
-    public long Rays, PathRequests, PathFailures, NoRouteSteps, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
+    public long Rays, PathRequests, PathFailures, NoRouteSteps, PocketVetoes, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
     public readonly long[] Hunts = new long[7];
     public long Flanks, Camps, AgentsLeft;
@@ -64,10 +64,18 @@ public sealed class BrainStats
     public long PushCues, Flocks, SpawnPushes, SensorReveals;
     /// <summary>World.Supply.cs: walks to a resupply point, arrivals; World.SpawnChoice.cs: spawn choices answered, of them away from the spawn the body offered first.</summary>
     public long SupplyTrips, SupplyArrivals, SpawnChoices, SpawnMoves;
+    /// <summary>World.Supply.cs: out of rounds with no sidearm left and an enemy in sight, broke off for a resupply point, or for cover when none was known.</summary>
+    public long DryToSupply, DryToCover;
+    /// <summary>World.Barriers.cs &amp; World.Lifecycle.cs: dynamic nav barriers and match-lifecycle choices/phases.</summary>
+    public long BarrierUpdates, BarrierRepaths, BarrierDriveReroutes, PhaseTransitions, VoteChoices, ReadyChoices, RematchChoices, RematchDeclines;
+    /// <summary>World.Flow.cs: team flow cache stats, rest awareness, wall-glance rejections, mount stalls, and objective fallbacks.</summary>
+    public long FlowViewHits, FlowViewMisses, FlowRays, RestSamples, RestFacingEnemy, RestLookingBehind, GlanceWallBlocked, RubberneckWallBlocked, MountStalls, ObjectiveNoRouteFallbacks;
     /// <summary>World.Gear.Throw.cs: anti-vehicle mines laid on a route enemy vehicles use.</summary>
     public long TrailMines;
     /// <summary>The individuality work order (WO-2026-12-10): tonight's conditions, agendas and hands as seated, and the tells.</summary>
     public readonly long[] Sessions = new long[6], Agendas = new long[8], Hands = new long[4], CollapseResponses = new long[4];
+    /// <summary>Friendly fire (World.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
+    public long MateInLine, FiredThrough, MateHoldTicks, FriendlyHits, StartleShots;
     public long DistractedPauses, ScoreboardChecks, VoluntaryLeaves, Startles, StartleTicks, Rubbernecks, Fidgets, PanicSprays,
         OrientBeats, CrowdLeanTicks, FriendTagAlongs, Grudges, GrudgesSettled, Collapses, AgendaBreakOffs, ClanStacks;
 
@@ -111,17 +119,33 @@ public sealed class BrainStats
     public int CarryDrives;
     public int Ticks => _tickMs.Count;
 
-    internal void AddTick(double ingest, double perception, double decision, double motor)
+    /// <summary>The process's GC pauses during ticks, ms; ticks of 100 ms or more, and how many of them paused for GC or waited on the disk.</summary>
+    public double GcPauseMs;
+    public long SlowTicks, SlowTicksGc, SlowTicksPaging, MajorFaults;
+
+    internal void AddTick(double ingest, double perception, double decision, double motor, double gcMs = 0, long majorFaults = -1)
     {
+        GcPauseMs += gcMs;
+        if (majorFaults > 0)
+            MajorFaults += majorFaults;
         IngestMs += ingest;
         PerceptionMs += perception;
         DecisionMs += decision;
         MotorMs += motor;
         double total = ingest + perception + decision + motor;
+        if (total >= 100)
+        {
+            SlowTicks++;
+            if (gcMs >= 0.3 * total)
+                SlowTicksGc++;
+            if (majorFaults > 0)
+                SlowTicksPaging++;
+        }
         if (total > _worstTotal)
         {
             _worstTotal = total;
-            _worst = $"ingest {ingest:F2}, perception {perception:F2}, decision {decision:F2}, skills+motor {motor:F2}";
+            string faults = majorFaults < 0 ? "" : $", page faults from disk {majorFaults}";
+            _worst = $"ingest {ingest:F2}, perception {perception:F2}, decision {decision:F2}, skills+motor {motor:F2}; GC pause {gcMs:F1}{faults}";
         }
         _tickMs.Add((float)total);
     }
@@ -157,13 +181,14 @@ public sealed class BrainStats
         }
         s.AppendLine($"  per tick   mean {MeanMs:F3} ms   p50 {Percentile(0.5):F3}   p99 {Percentile(0.99):F3}   max {Percentile(1.0):F3} (tick {worst + 1}; {over} ticks over 5 ms)");
         s.AppendLine($"  worst tick {_worst}");
+        s.AppendLine($"  stalls     {SlowTicks} ticks of 100 ms+ ({SlowTicksGc} mostly a GC pause, {SlowTicksPaging} waited on paged-out memory); GC paused {GcPauseMs:F0} ms in ticks; {MajorFaults} page faults from disk");
         s.AppendLine($"  one core   {CoreShare(tickHz) * 100:F1}% at {tickHz} Hz (tick budget {1000.0 / tickHz:F1} ms)");
         s.AppendLine($"  phases     ingest {IngestMs / n:F3}  perception {PerceptionMs / n:F3}  decision {DecisionMs / n:F3}  skills+motor {MotorMs / n:F3}  codec {CodecMs / n:F3}  events {EventsMs / n:F3}  (ms per tick)");
         if (RecordMs > 0)
             s.AppendLine($"  recording  {RecordMs / n:F3} ms per tick, not counted above");
         s.AppendLine($"  fidelity   full {FullAgentTicks / n:F1}  reduced {ReducedAgentTicks / n:F1}  (agent updates per tick)");
         s.AppendLine($"  rays       {Rays / seconds:F0} per second");
-        s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed, {NoRouteSteps} steps off a spot with no route; flow fields built in {FlowFieldMs:F0} ms");
+        s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed, {NoRouteSteps} steps off a spot with no route; {PocketVetoes} steps kept out of one-way pockets; flow fields built in {FlowFieldMs:F0} ms");
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
         s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn; {Flanks} of them round the side; {Camps} camps");
@@ -206,15 +231,24 @@ public sealed class BrainStats
                 + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
         if (FinishesStarted + ChuteTargets + PushCues + Flocks + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
             s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes on a teammate's throw, {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
-                + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
+                + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived; out of rounds in a fight: {DryToSupply} broke off for one, {DryToCover} for cover); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
         if (Sessions.Sum() > 0)
             s.AppendLine($"  people     tonight {string.Join(", ", Sessions.Select((c, i) => c == 0 ? null : $"{c} {(SessionCondition)i}").Where(x => x is not null))}; "
                 + $"agendas {string.Join(", ", Agendas.Select((c, i) => c == 0 ? null : $"{c} {(MatchAgenda)i}").Where(x => x is not null))}; "
                 + $"hands {string.Join(", ", Hands.Select((c, i) => c == 0 ? null : $"{c} {(AimHandStyle)i}").Where(x => x is not null))}");
         if (Sessions.Sum() > 0)
+            if (MateInLine + FriendlyHits + StartleShots > 0)
+                s.AppendLine($"  friendly   a teammate in the line of fire {MateInLine} times ({FiredThrough} fired through, {MateHoldTicks / 30} s held), {FriendlyHits} hits from teammates, {StartleShots} startle reflex shots");
             s.AppendLine($"  tells      {DistractedPauses} distracted pauses, {ScoreboardChecks} scoreboard looks, {Startles} startle double-takes ({StartleTicks} ticks), {Rubbernecks} rubbernecks, {Fidgets} fidgets, "
                 + $"{PanicSprays} panic sprays, {OrientBeats} orienting beats, {CrowdLeanTicks} crowd-lean ticks, {FriendTagAlongs} friend tag-alongs; {Grudges} grudges ({GrudgesSettled} settled), {AgendaBreakOffs} ratio break-offs; "
                 + $"{Collapses} collapses ({CollapseResponses[1]} desperate, {CollapseResponses[2]} pull back, {CollapseResponses[3]} chaos); {ClanStacks} clan stacks; {VoluntaryLeaves} left of their own accord");
+        if (BarrierUpdates + BarrierRepaths + BarrierDriveReroutes + PhaseTransitions + VoteChoices + ReadyChoices + RematchChoices > 0)
+            s.AppendLine($"  lifecycle  {BarrierUpdates} barrier updates ({BarrierRepaths} foot repaths, {BarrierDriveReroutes} drive reroutes); "
+                + $"{PhaseTransitions} phase transitions; choices: {VoteChoices} votes, {ReadyChoices} ready, {RematchChoices} rematch ({RematchDeclines} declined)");
+        if (FlowViewHits + FlowViewMisses + FlowRays + RestSamples + GlanceWallBlocked + RubberneckWallBlocked + MountStalls + ObjectiveNoRouteFallbacks > 0)
+            s.AppendLine($"  flow       views {FlowViewHits} hits / {FlowViewMisses} misses ({FlowRays} rays); rest facing enemy "
+                + $"{(RestSamples > 0 ? 100.0 * RestFacingEnemy / RestSamples : 0):F1}%, behind {(RestSamples > 0 ? 100.0 * RestLookingBehind / RestSamples : 0):F1}%; "
+                + $"wall-blocked: {GlanceWallBlocked} glances, {RubberneckWallBlocked} rubbernecks; stalls: {MountStalls} mounts, {ObjectiveNoRouteFallbacks} objective fallbacks");
         if (Faults > 0)
             s.AppendLine($"  FAULTS    {Faults} agent updates threw and were reset (a bug: read the link log)");
         string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge", "guard", "resupply"];

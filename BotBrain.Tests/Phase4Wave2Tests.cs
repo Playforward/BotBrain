@@ -179,18 +179,20 @@ public sealed class Phase4Wave2Tests
         }
     }
 
+    /// <summary>
+    /// Rule 10 (2026-12-15): the roster keeps minds, not careers. A bot that wins its
+    /// fights drifts up in how well its persona plays; no career row or table is written,
+    /// for it or for the person it fought.
+    /// </summary>
     [Fact]
-    public void Career_records_start_at_level_1_advance_with_xp_and_reset_cleanly()
+    public void The_roster_keeps_skill_drift_and_no_career_records()
     {
         string dbPath = TempDbPath();
         try
         {
             using RosterStore store = new(dbPath, poolSize: 32, seed: 909);
             RosterEntry reg = store.SelectRegulars(1, null, 55)[0];
-
-            // Major reset baseline: everyone (bot + human) starts at Level 1.
-            Assert.Equal(1, store.GetLevel(reg.AccountId, "MAG"));
-            Assert.Equal(1, store.GetLevel("human-real-1", "MAG"));
+            float before = store.FindByAccount(reg.AccountId)!.SkillOffset;
 
             GridMap map = OpenArena();
             Simulation sim = new(map, 55);
@@ -209,27 +211,16 @@ public sealed class Phase4Wave2Tests
 
             ObserveFrame observe = new();
             EventBatch events = new();
-            // Warm up tick 1 so _entityIndex knows bot and human before kill events arrive.
             sim.Step();
             sim.FillObserve(observe);
             world.Tick(observe, new ActFrame());
-
-            // Simulate 8 bot kills and 6 human kills + team 0 winning score so both rank up past Level 1 (>= 250 XP).
-            for (int k = 0; k < 8; k++)
+            // 8 kills for the bot, 2 deaths: a K/D of 4, so its persona drifts up a step.
+            for (int k = 0; k < 10; k++)
             {
                 sim.Step();
-                sim.Events.Add(new EventRecord { Kind = EventKind.Death, A = human.Id, B = bot.Id });
-                sim.FillObserve(observe);
-                sim.FillEvents(events);
-                world.OnEvents(events);
-                world.Tick(observe, new ActFrame());
-            }
-            for (int k = 0; k < 6; k++)
-            {
-                sim.Step();
-                sim.Events.Add(new EventRecord { Kind = EventKind.Death, A = bot.Id, B = human.Id });
-                if (k == 5)
-                    sim.Events.Add(new EventRecord { Kind = EventKind.Score, A = 0, Value = 100f });
+                sim.Events.Add(k < 8
+                    ? new EventRecord { Kind = EventKind.Death, A = human.Id, B = bot.Id }
+                    : new EventRecord { Kind = EventKind.Death, A = bot.Id, B = human.Id });
                 sim.FillObserve(observe);
                 sim.FillEvents(events);
                 world.OnEvents(events);
@@ -237,27 +228,24 @@ public sealed class Phase4Wave2Tests
             }
             world.Close();
 
-            PlayerCareerRecord? botMag = store.GetCareer(reg.AccountId, "MAG");
-            PlayerCareerRecord? humanMag = store.GetCareer("human-real-1", "MAG");
-            Assert.NotNull(botMag);
-            Assert.NotNull(humanMag);
-            Assert.Equal(8, botMag.Kills);
-            Assert.Equal(6, humanMag.Kills);
-            Assert.True(botMag.Level >= 2, $"expected bot to advance from level 1 after 8 kills + win (xp={botMag.Xp}, lvl={botMag.Level})");
-            Assert.True(humanMag.Level >= 2, $"expected human to advance from level 1 after 6 kills (xp={humanMag.Xp}, lvl={humanMag.Level})");
-            // Title isolation: other title remains at Level 1.
-            Assert.Equal(1, store.GetLevel("human-real-1", "GCI"));
-
-            // Major reset clears XP/levels back to Level 1 while preserving all 32 community personas.
-            store.ResetProgression();
-            Assert.Equal(1, store.GetLevel(reg.AccountId, "MAG"));
-            Assert.Equal(1, store.GetLevel("human-real-1", "MAG"));
+            Assert.InRange(store.FindByAccount(reg.AccountId)!.SkillOffset - before, 0.014f, 0.016f);
             Assert.Equal(32, store.PersonaCount());
+            Assert.False(HasTable(dbPath, "player_records"), "a new roster file must not hold career records");
         }
         finally
         {
             TryDeleteDb(dbPath);
         }
+    }
+
+    private static bool HasTable(string dbPath, string table)
+    {
+        using Microsoft.Data.Sqlite.SqliteConnection db = new($"Data Source={dbPath};Pooling=False");
+        db.Open();
+        using Microsoft.Data.Sqlite.SqliteCommand cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;";
+        cmd.Parameters.AddWithValue("$name", table);
+        return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
     }
 
     [Fact]
@@ -298,8 +286,12 @@ public sealed class Phase4Wave2Tests
         }
     }
 
+    /// <summary>
+    /// Simulated matches through a brain server with a roster write its minds (the
+    /// regulars, their drift and relationships) and nothing else (Rule 10).
+    /// </summary>
     [Fact]
-    public void Simulated_matches_with_custom_title_count_as_real_progression_and_award_wins()
+    public void Simulated_matches_write_the_roster_minds_and_no_careers()
     {
         string dbPath = TempDbPath();
         try
@@ -326,30 +318,15 @@ public sealed class Phase4Wave2Tests
                 sim.AddPlayer(PlayerKind.Human, 0);
                 for (int b = 0; b < 8; b++)
                     sim.AddPlayer(PlayerKind.Bot, (byte)(b % 2));
-                sim.Score[0] = 50;
-                sim.Score[1] = 10;
-
                 RunResult res = new BodyLink("127.0.0.1", port, server.PartiesFor).Run(sim, ticks: 120, lockstep: true);
                 Assert.True(res.Welcome?.MapLoaded);
-                Assert.True(closed.Wait(5000));
+                Assert.True(closed.Wait(5000, TestContext.Current.CancellationToken));
             }
 
-            (int players, int maxLevel, _, long totalMatches) = server.RosterSummaryFor("mag")!.Value;
-            Assert.True(players > 0, "expected simulated bots recorded under 'mag'");
-            Assert.True(totalMatches >= 8, $"expected at least 8 bot-match entries across 2 matches, got {totalMatches}");
-            Assert.True(maxLevel >= 1);
-
-            using RosterStore verify = new(dbPath, poolSize: 32, seed: 777);
-            List<RosterEntry> all = verify.AllPersonas();
-            List<PlayerCareerRecord> careers = all
-                .Select(e => verify.GetCareer(e.AccountId, "mag"))
-                .Where(c => c is not null)
-                .Cast<PlayerCareerRecord>()
-                .ToList();
-            Assert.NotEmpty(careers);
-            Assert.Contains(careers, c => c.Wins >= 1 && c.Xp >= 250);
-            Assert.All(careers, c => Assert.Equal(c.Level, server.RosterLevelFor(c.AccountId, "mag")));
-            Assert.Equal((0, 0, 0.0, 0), verify.GetTitleSummary("sandbox"));
+            (int regulars, int relations) = server.RosterSummary()!.Value;
+            Assert.Equal(32, regulars);
+            Assert.True(relations >= 0);
+            Assert.False(HasTable(dbPath, "player_records"));
         }
         finally
         {

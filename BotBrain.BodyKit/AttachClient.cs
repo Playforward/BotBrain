@@ -193,6 +193,8 @@ public sealed class AttachClient : IDisposable
     public void SendPlayers(PlayersMessage players) => WriteJson(MessageType.Players, players);
     public void SendChoice(ChoiceMessage choice) => WriteJson(MessageType.Choice, choice);
     public void SendPhase(PhaseMessage phase) => WriteJson(MessageType.Phase, phase);
+    /// <summary>Runtime barrier states and dynamic obstacles (body to brain).</summary>
+    public void SendNavBarriers(NavBarriersMessage barriers) => WriteJson(MessageType.NavBarriers, barriers);
     /// <summary>One seat's soldier as the game keeps it (spec 5.4); the brain answers with <see cref="LoadoutUpdateReceived"/>.</summary>
     public void SendLoadoutState(LoadoutStateMessage state) => WriteJson(MessageType.LoadoutState, state);
 

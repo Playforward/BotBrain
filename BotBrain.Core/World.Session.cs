@@ -77,16 +77,17 @@ public sealed partial class World
 
     /// <summary>
     /// How well it knows this map, 0..1 [guess]: a lean on skill plus the
-    /// career's matches (the roster's, for this title; with no roster, a
-    /// keyed draw of how long it has played, heavier for the skilled).
+    /// matches it has played here, as the game counts them
+    /// (<see cref="Agent.MapMatches"/>, from LOADOUT_STATE); until the game
+    /// says, a keyed draw weighted by skill stands in.
     /// </summary>
     private float FamiliarityOf(Agent a)
     {
         HandsTuning h = _tuning.Individuality.Hands;
         int cap = Math.Max(1, h.FamiliarityMatchesCap);
         float matches;
-        if (_roster is not null && !string.IsNullOrEmpty(a.AccountId) && _roster.GetCareer(a.AccountId, _title) is { } career)
-            matches = career.Matches;
+        if (a.MapMatches is int played)
+            matches = played; // the game's own count for this map (Rule 10)
         else
             matches = cap * Math.Clamp(PersonaHash.Unit(a.P.Seed, "familiarity_career") * (0.7f + 0.25f * a.P.Skill), 0f, 1.2f);
         float f = 0.30f + h.FamiliaritySkillWeight * a.P.Skill + 0.45f * MathF.Min(matches, cap) / cap

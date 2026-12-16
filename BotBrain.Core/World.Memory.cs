@@ -304,9 +304,9 @@ public sealed partial class World
         heading = heading.LengthSquared() > 0.01f ? Vector2.Normalize(heading)
             : Vector2.UnitX;
         Vector2 right = new(heading.Y, -heading.X);
-        return _map.Standable(new Vector3(at + right * 4f, z))
-            && _map.Standable(new Vector3(at - right * 4f, z))
-            && _map.Standable(new Vector3(at + right * 8f, z))
-            && _map.Standable(new Vector3(at - right * 8f, z));
+        return MapStandable(new Vector3(at + right * 4f, z))
+            && MapStandable(new Vector3(at - right * 4f, z))
+            && MapStandable(new Vector3(at + right * 8f, z))
+            && MapStandable(new Vector3(at - right * 8f, z));
     }
 }

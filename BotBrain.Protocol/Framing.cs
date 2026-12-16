@@ -24,6 +24,8 @@ public enum MessageType : byte
     LoadoutState = 16,
     /// <summary>Brain to body (agreed 2026-12-11): purchases, upgrades, profile picks and custom loadouts for one seat (<see cref="LoadoutUpdateMessage"/>).</summary>
     LoadoutUpdate = 17,
+    /// <summary>Body to brain: runtime state updates for declared nav barriers and transient dynamic obstacles (<see cref="NavBarriersMessage"/>).</summary>
+    NavBarriers = 18,
 }
 
 /// <summary>

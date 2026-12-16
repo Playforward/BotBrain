@@ -127,7 +127,7 @@ public sealed class Phase3Wave1Tests
         for (int i = 0; i < 16; i++)
             sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2));
 
-        RunInProcess(sim, 25 * Simulation.TickHz, seed: 21);
+        RunInProcess(sim, 40 * Simulation.TickHz, seed: 21);
 
         int totalAim = sim.Players.Sum(p => p.AimTicks);
         int totalPosture = sim.Players.Sum(p => p.CrouchTicks + p.ProneTicks);

@@ -39,9 +39,8 @@ namespace BotBrain.Sandbox;
 ///                    leaders' orders, tags and strikes (SandboxLeaders.cs). Without it none (the baseline)
 ///   --appoint T:best|worst  with --leaders, team T's leaders are its best (or worst) by leadership,
 ///                    not picked by weighted chance (comparing good and poor leadership)
-///   --roster PATH    shared SQLite roster database (persistent personas, stats, levels, relationships)
-///   --reset-roster   reset progression in --roster back to Level 1 while keeping bot identities
-///   --title NAME     title recorded in Manifest and --roster progression (default: sandbox; e.g. mag)
+///   --roster PATH    shared SQLite roster database (the regulars, their skill drift and relationships)
+///   --title NAME     title recorded in the Manifest (default: sandbox; e.g. mag)
 ///   --matches N      number of simulated matches to run against --roster (default: 1)
 ///   --loadout-demo G custom loadouts only, no match: personas of every archetype shop and build on a
 ///                    stand-in game server for --matches matches (SandboxLoadouts.cs); G is pool34, class
@@ -55,7 +54,7 @@ internal static class Program
     {
         int agents = 255, humans = 1, seconds = 60, mapSize = 512, matches = 1;
         ulong seed = 1;
-        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, resetRoster = false, supply = false, spawnChoice = false;
+        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false;
         int humanTeam = -1;
         int? inspect = null;
         List<string> appoint = [];
@@ -89,7 +88,6 @@ internal static class Program
                 case "--human-team": humanTeam = int.Parse(args[++i]); break;
                 case "--tuning": tuning = args[++i]; break;
                 case "--roster": roster = args[++i]; break;
-                case "--reset-roster": resetRoster = true; break;
                 case "--title": title = args[++i]; break;
                 case "--matches": matches = int.Parse(args[++i]); break;
                 case "--verbs": extendedVerbs = true; break;
@@ -207,7 +205,6 @@ internal static class Program
                 RecordDirectory = record,
                 TuningPath = tuning,
                 RosterPath = roster,
-                ResetRosterProgression = resetRoster,
                 InspectPort = inspect,
             });
             server.Log += Console.WriteLine;
@@ -266,8 +263,8 @@ internal static class Program
         }
         if (server is not null)
         {
-            if (server.RosterSummaryFor(title) is { } summary)
-                Console.WriteLine($"  roster     {summary.Players} bots in '{title}': max level {summary.MaxLevel}, avg level {summary.AvgLevel:F1}, {summary.TotalMatches} bot-match entries");
+            if (server.RosterSummary() is { } summary)
+                Console.WriteLine($"  roster     {summary.Regulars} regulars, {summary.Relations} relationships carried between matches");
             server.Dispose();
         }
         return 0;

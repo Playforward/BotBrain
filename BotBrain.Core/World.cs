@@ -66,9 +66,6 @@ public sealed class BrainOptions
     /// <summary>Seed for initializing a new SQLite <see cref="RosterStore"/>.</summary>
     public ulong RosterSeed { get; set; } = 2010;
 
-    /// <summary>If true, resets all bot and human progression back to Level 1 when opening the roster.</summary>
-    public bool ResetRosterProgression { get; set; }
-
     /// <summary>Optional caller-owned shared <see cref="RosterStore"/> instance (takes precedence over <see cref="RosterPath"/>).</summary>
     public RosterStore? SharedRoster { get; set; }
 
@@ -90,7 +87,6 @@ public sealed class BrainOptions
         copy.SharedRoster = sharedRoster;
         copy.Sessions = sessions;
         copy.Live = null;
-        copy.ResetRosterProgression = false;
         return copy;
     }
 }
@@ -224,6 +220,7 @@ public sealed partial class World
         _manifestItems = manifest.Items;
         _loadoutRules = manifest.LoadoutRules;
         _map = map;
+        _ = map.OneWayPocketCells; // worked out once per map, here rather than mid-tick
         _options = options;
         _canBrainSeatLeave = manifest.Capabilities.Contains("brain_seat_leave");
         _canStaggerJoins = options.StaggeredJoins || manifest.Capabilities.Contains("staggered_joins");
@@ -237,11 +234,10 @@ public sealed partial class World
             _roster = new RosterStore(options.RosterPath, options.RosterSize, options.RosterSeed);
             _ownsRoster = true;
         }
-        if (options.ResetRosterProgression)
-            _roster?.ResetProgression();
         _tuning = options.Tuning ?? TuningProfile.Load(options.TuningPath, manifest.Title);
         TuningHash = _tuning.ComputeHash();
         _motor.Hands = _tuning.Individuality.Enabled ? _tuning.Individuality.Hands : null;
+        _friendlyFire = manifest.Teams.FriendlyFireShare is > 0;
         _squadSize = manifest.Teams.SquadSize is > 0 ? manifest.Teams.SquadSize.Value : Math.Max(1, _tuning.Objectives.SquadSize);
         _minimapRange = manifest.MinimapRangeM is > 0 ? manifest.MinimapRangeM.Value : _tuning.Perception.MinimapRange;
         _footstepRange = manifest.FootstepRangeM is > 0 ? manifest.FootstepRangeM.Value : _tuning.Perception.FootstepRange;
@@ -286,6 +282,7 @@ public sealed partial class World
         ReadVehicles(manifest, mode); // guns and seats (World.Guns.cs)
         ReadAbilities(manifest); // leaders' orders, tags and strikes (World.Leaders.cs)
         StartRecording(manifest);
+        InitBarriers(manifest);
     }
 
     private static uint BitOf(ControlModeSpec mode, string action)
@@ -475,6 +472,8 @@ public sealed partial class World
     public void Tick(ObserveFrame frame, ActFrame act)
     {
         long t0 = Stopwatch.GetTimestamp();
+        double gc0 = ProcessStalls.GcPauseMs;
+        long faults0 = ProcessStalls.MajorFaults();
         double now = frame.TimeMs / 1000.0;
         float dt = _started ? (float)Math.Clamp(now - _now, 0.001, 0.25) : 1f / _tickHz;
         if (!_started)
@@ -484,15 +483,43 @@ public sealed partial class World
         _tickDt = dt;
         _tick = frame.Tick;
         _pathBudget = _options.MaxPathRequestsPerTick;
+        _flowRebuildsThisTick = 0;
         long raysBefore = _map.RaysCast + (_map.Mesh?.RaysCast ?? 0);
 
         Ingest(frame);
+        if (_phase != MatchPhase.Live)
+        {
+            long tSuspend = Stopwatch.GetTimestamp();
+            act.Tick = frame.Tick;
+            act.Count = 0;
+            act.CommandCount = 0;
+            foreach (Agent a in _agents)
+            {
+                if (a.EntityIndex < 0 || a.SentNeutral)
+                    continue;
+                a.Sent = new ActRecord { Slot = (ushort)a.Slot, FromTick = frame.Tick };
+                act.Add(a.Sent);
+                a.SentNeutral = true;
+            }
+            long tRec = Stopwatch.GetTimestamp();
+            RecordFrame(frame);
+            RecordThoughts();
+            Stats.RecordMs += Stopwatch.GetElapsedTime(tRec).TotalMilliseconds;
+            Stats.AddTick(
+                Stopwatch.GetElapsedTime(t0, tSuspend).TotalMilliseconds,
+                0, 0,
+                Stopwatch.GetElapsedTime(tSuspend, tRec).TotalMilliseconds,
+                ProcessStalls.GcPauseMs - gc0,
+                faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0);
+            return;
+        }
         if (_tick % (uint)_tickHz == 0)
         {
             if (LeadershipActive)
                 UpdateLeaders();
             UpdateSquads();
             UpdateContacts();
+            UpdateFlow();
             SweepSensors(); // passive gear (World.Gear.Passive.cs)
             UpdateScoreboard(); // the late-match collapse (World.Agendas.cs)
         }
@@ -579,7 +606,9 @@ public sealed partial class World
             Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds,
             Stopwatch.GetElapsedTime(t1, t2).TotalMilliseconds,
             Stopwatch.GetElapsedTime(t2, t3).TotalMilliseconds,
-            Stopwatch.GetElapsedTime(t3, t4).TotalMilliseconds);
+            Stopwatch.GetElapsedTime(t3, t4).TotalMilliseconds,
+            ProcessStalls.GcPauseMs - gc0,
+            faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0);
     }
 
     private void Ingest(ObserveFrame frame)
@@ -633,7 +662,10 @@ public sealed partial class World
             UpdateSeat(agent, ref record, alive);
             agent.Alive = alive;
             if (alive)
+            {
                 NoteFullReserve(agent); // what a full reserve is, for resupply (World.Supply.cs)
+                NoteDry(agent, record.ControlMode); // no rounds at all, for the dry break-off (World.Supply.cs)
+            }
         }
 
         _entityStore.SetObservers(frame);

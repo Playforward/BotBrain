@@ -122,7 +122,7 @@ public class MeshMapTests
 
         // The route to the other side goes round through the gap.
         List<Vector2> path = [];
-        Assert.True(map.FindPath(new Vector2(28.25f, 10.25f), new Vector2(32.25f, 10.25f), path));
+        Assert.True(map.FindPath(new Vector2(28.25f, 10.25f), new Vector2(32.25f, 10.25f), path, 40000, TestContext.Current.CancellationToken));
         Assert.Contains(path, p => p.Y > 30f);
     }
 

@@ -112,6 +112,117 @@ public sealed class GridMap
         _links = links;
     }
 
+    private readonly object _pocketGate = new();
+    private bool[]? _pocket;
+    private volatile bool _pocketDone;
+
+    /// <summary>
+    /// Whether a point lies in a one-way pocket: floor the main walkable
+    /// ground leads into (a drop off a ledge) but has no walkable way back
+    /// out of. Routes never enter one (nothing in a pocket reaches anywhere
+    /// else); a body can still fall in by stepping off the route. Worked out
+    /// once from the cells' links, on the first call; false on a map without
+    /// links (every step there walks both ways) and on a navigation mesh.
+    /// 2026-12-14: sver has 117 such pockets, 1,018 cells.
+    /// </summary>
+    public bool InOneWayPocket(Vector2 p)
+    {
+        bool[]? pocket = Pockets();
+        if (pocket is null)
+            return false;
+        int cx = CellX(p.X), cy = CellY(p.Y);
+        return (uint)cx < (uint)Width && (uint)cy < (uint)Height && pocket[cy * Width + cx];
+    }
+
+    /// <summary>How many cells lie in one-way pockets (see <see cref="InOneWayPocket"/>).</summary>
+    public int OneWayPocketCells => Pockets()?.Count(x => x) ?? 0;
+
+    private bool[]? Pockets()
+    {
+        if (_pocketDone)
+            return _pocket;
+        lock (_pocketGate)
+        {
+            if (!_pocketDone)
+            {
+                _pocket = _links is null || Nav is not null ? null : FindPockets();
+                _pocketDone = true;
+            }
+        }
+        return _pocket;
+    }
+
+    /// <summary>
+    /// The main ground is the largest set of cells that all walk to each
+    /// other; a pocket cell is one the main ground walks to that cannot walk
+    /// back. The main ground is found from the map's points, then a stride of
+    /// free cells, taking the first set holding at least 40% of the floor.
+    /// </summary>
+    private bool[]? FindPockets()
+    {
+        int n = Width * Height, free = 0;
+        for (int i = 0; i < n; i++)
+            if (_blocked[i] == 0)
+                free++;
+        if (free == 0)
+            return null;
+        List<int> seeds = [];
+        foreach (MapPoint point in _points)
+        {
+            int cx = CellX(point.Position.X), cy = CellY(point.Position.Y);
+            if (!IsBlockedCell(cx, cy))
+                seeds.Add(cy * Width + cx);
+        }
+        int stride = Math.Max(1, n / 16);
+        for (int i = stride / 2; i < n; i += stride)
+            if (_blocked[i] == 0)
+                seeds.Add(i);
+        bool[] forward = new bool[n], back = new bool[n];
+        Queue<int> queue = new();
+        foreach (int seed in seeds.Take(24))
+        {
+            Array.Clear(forward);
+            Array.Clear(back);
+            Walk(seed, forward, queue, reverse: false);
+            Walk(seed, back, queue, reverse: true);
+            int main = 0;
+            for (int i = 0; i < n; i++)
+                if (forward[i] && back[i])
+                    main++;
+            if (main < free * 0.4f)
+                continue;
+            bool[] pocket = new bool[n];
+            for (int i = 0; i < n; i++)
+                pocket[i] = forward[i] && !back[i];
+            return pocket;
+        }
+        return null;
+    }
+
+    /// <summary>Breadth-first over the links, from a cell (or, reversed, to it).</summary>
+    private void Walk(int start, bool[] seen, Queue<int> queue, bool reverse)
+    {
+        queue.Clear();
+        seen[start] = true;
+        queue.Enqueue(start);
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue(), x = i % Width, y = i / Width;
+            for (int d = 0; d < 8; d++)
+            {
+                int nx = reverse ? x - Dx[d] : x + Dx[d], ny = reverse ? y - Dy[d] : y + Dy[d];
+                if (IsBlockedCell(nx, ny) || !(reverse ? CanStep(nx, ny, d) : CanStep(x, y, d)))
+                    continue;
+                int j = ny * Width + nx;
+                if (!seen[j])
+                {
+                    seen[j] = true;
+                    queue.Enqueue(j);
+                }
+            }
+        }
+    }
+
     public bool IsBlockedCell(int cx, int cy) =>
         (uint)cx >= (uint)Width || (uint)cy >= (uint)Height || _blocked[cy * Width + cx] != 0;
 
@@ -303,16 +414,74 @@ public sealed class GridMap
     public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes = 40000) =>
         FindPath(from, to, path, maxNodes, CancellationToken.None);
 
+    /// <summary>Returns free grid cell indices overlapping the oriented bounding box (in brain coordinates).</summary>
+    public int[] CellsInObb(Vector3 center, Vector3 halfExtents, float yaw)
+    {
+        float cos = MathF.Cos(yaw), sin = MathF.Sin(yaw);
+        float hx = halfExtents.X + BodyRadius, hy = halfExtents.Y + BodyRadius;
+        float ex = hx * MathF.Abs(cos) + hy * MathF.Abs(sin);
+        float ey = hx * MathF.Abs(sin) + hy * MathF.Abs(cos);
+        int x0 = Math.Max(0, CellX(center.X - ex)), x1 = Math.Min(Width - 1, CellX(center.X + ex));
+        int y0 = Math.Max(0, CellY(center.Y - ey)), y1 = Math.Min(Height - 1, CellY(center.Y + ey));
+        List<int> cells = [];
+        for (int cy = y0; cy <= y1; cy++)
+        {
+            for (int cx = x0; cx <= x1; cx++)
+            {
+                if (IsBlockedCell(cx, cy))
+                    continue;
+                Vector2 p = CellCenter(cx, cy);
+                float dx = p.X - center.X, dy = p.Y - center.Y;
+                float lx = dx * cos + dy * sin;
+                float ly = -dx * sin + dy * cos;
+                if (MathF.Abs(lx) <= hx && MathF.Abs(ly) <= hy)
+                    cells.Add(cy * Width + cx);
+            }
+        }
+        return [.. cells];
+    }
+
+    /// <summary>Returns free grid cell indices overlapping the cylinder footprint (in brain coordinates).</summary>
+    public int[] CellsInCylinder(Vector3 center, float radiusM)
+    {
+        float r = radiusM + BodyRadius;
+        int x0 = Math.Max(0, CellX(center.X - r)), x1 = Math.Min(Width - 1, CellX(center.X + r));
+        int y0 = Math.Max(0, CellY(center.Y - r)), y1 = Math.Min(Height - 1, CellY(center.Y + r));
+        float rSq = r * r;
+        List<int> cells = [];
+        for (int cy = y0; cy <= y1; cy++)
+        {
+            for (int cx = x0; cx <= x1; cx++)
+            {
+                if (IsBlockedCell(cx, cy))
+                    continue;
+                Vector2 p = CellCenter(cx, cy);
+                float dx = p.X - center.X, dy = p.Y - center.Y;
+                if (dx * dx + dy * dy <= rSq)
+                    cells.Add(cy * Width + cx);
+            }
+        }
+        return [.. cells];
+    }
+
     /// <summary>
     /// A* from a to b, then shortened so each leg is a straight walk, cancellable via <paramref name="ct"/>.
     /// </summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes, CancellationToken ct)
+    public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes, CancellationToken ct) =>
+        FindPath(from, to, path, maxNodes, ct, null);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    public bool FindPath(Vector2 from, Vector2 to, List<Vector2> path, int maxNodes, CancellationToken ct, NavOverlaySnapshot? overlay, bool allowBreachable = false)
     {
         path.Clear();
         if (ct.IsCancellationRequested)
             return false;
         if (!NearestFree(from, out int sx, out int sy) || !NearestFree(to, out int tx, out int ty))
+            return false;
+        bool hasOverlay = overlay is { IsEmpty: false };
+        int start = sy * Width + sx, goal = ty * Width + tx;
+        if (hasOverlay && overlay!.IsCellBlocked(goal, allowBreachable))
             return false;
         Search search = _search.Value!;
         int[] cost = search.G ??= new int[Width * Height];
@@ -322,13 +491,13 @@ public sealed class GridMap
         PriorityQueue<int, int> open = search.Open;
         List<int> cells = search.Cells;
         open.Clear();
-        int start = sy * Width + sx, goal = ty * Width + tx;
         cost[start] = 0;
         stamp[start] = generation;
         parent[start] = -1;
         open.Enqueue(start, Octile(sx, sy, tx, ty));
         bool found = false;
         int expanded = 0;
+        int breachCost = (int)MathF.Round(2000f / MathF.Max(0.1f, CellSize));
         while (open.TryDequeue(out int current, out int priority))
         {
             if (current == goal)
@@ -350,7 +519,15 @@ public sealed class GridMap
                     continue;
                 int nx = cx + Dx[d], ny = cy + Dy[d];
                 int n = ny * Width + nx;
-                int ng = g + (d < 4 ? 10 : 14);
+                int stepExtra = 0;
+                if (hasOverlay)
+                {
+                    if (overlay!.IsCellBlocked(n, allowBreachable))
+                        continue;
+                    if (allowBreachable && overlay.CellAreas.TryGetValue(n, out byte area) && area == NavArea.Breachable)
+                        stepExtra = breachCost;
+                }
+                int ng = g + (d < 4 ? 10 : 14) + stepExtra;
                 if (stamp[n] == generation && cost[n] <= ng)
                     continue;
                 stamp[n] = generation;
@@ -408,12 +585,16 @@ public sealed class GridMap
 
     /// <summary>Walking distance from every cell to a target, shared by everyone heading there.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    public FlowField BuildFlowField(Vector2 target)
+    public FlowField BuildFlowField(Vector2 target) => BuildFlowField(target, null);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    public FlowField BuildFlowField(Vector2 target, NavOverlaySnapshot? overlay)
     {
         int[] dist = new int[Width * Height];
         Array.Fill(dist, int.MaxValue);
         if (!NearestFree(target, out int tx, out int ty))
             return new GridFlowField(this, dist, target);
+        bool hasOverlay = overlay is { IsEmpty: false };
         PriorityQueue<int, int> queue = new();
         int goal = ty * Width + tx;
         dist[goal] = 0;
@@ -430,6 +611,8 @@ public sealed class GridMap
                 if (IsBlockedCell(nx, ny) || !CanStep(nx, ny, Opposite[d]))
                     continue;
                 int n = ny * Width + nx;
+                if (hasOverlay && overlay!.IsCellBlocked(n))
+                    continue;
                 int nd = priority + (d < 4 ? 10 : 14);
                 if (nd >= dist[n])
                     continue;
@@ -551,15 +734,20 @@ public sealed class GridMap
     public Vector3 OnGround(Vector2 p) => new(p, HasGround ? GroundAt(p) : 0);
 
     /// <summary>Distances to a target from everywhere: over the mesh by floor, or over the grid.</summary>
-    public FlowField BuildFlowField(Vector3 target) =>
-        Nav is { } nav ? nav.BuildFlowField(target, OnGround) : BuildFlowField(new Vector2(target.X, target.Y));
+    public FlowField BuildFlowField(Vector3 target) => BuildFlowField(target, null);
+
+    public FlowField BuildFlowField(Vector3 target, NavOverlaySnapshot? overlay) =>
+        Nav is { } nav ? nav.BuildFlowField(target, OnGround, overlay) : BuildFlowField(new Vector2(target.X, target.Y), overlay);
 
     /// <summary>A route between two points as its waypoints, with heights; false when there is none.</summary>
     public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes = 40000) =>
-        FindPath(from, to, path, maxNodes, CancellationToken.None);
+        FindPath(from, to, path, maxNodes, CancellationToken.None, null);
 
     /// <summary>A route between two points as its waypoints, with heights, cancellable via <paramref name="ct"/>.</summary>
-    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, CancellationToken ct)
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, CancellationToken ct) =>
+        FindPath(from, to, path, maxNodes, ct, null);
+
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, CancellationToken ct, NavOverlaySnapshot? overlay, bool allowBreachable = false, float breachableCost = 200f)
     {
         if (ct.IsCancellationRequested)
         {
@@ -567,10 +755,10 @@ public sealed class GridMap
             return false;
         }
         if (Nav is { } nav)
-            return nav.FindPath(from, to, path, ct);
+            return nav.FindPath(from, to, path, ct, overlay, allowBreachable, breachableCost);
         List<Vector2> flat = [];
         path.Clear();
-        if (!FindPath(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y), flat, maxNodes, ct))
+        if (!FindPath(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y), flat, maxNodes, ct, overlay, allowBreachable))
             return false;
         foreach (Vector2 p in flat)
             path.Add(OnGround(p));
@@ -578,31 +766,49 @@ public sealed class GridMap
     }
 
     /// <summary>Whether a body can walk straight from one point to the other (on the mesh: along the floor it stands on).</summary>
-    public bool ClearPath(Vector3 a, Vector3 b) =>
-        Nav is { } nav ? nav.StraightWalk(a, b) : ClearPath(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y));
+    public bool ClearPath(Vector3 a, Vector3 b) => ClearPath(a, b, null);
+
+    public bool ClearPath(Vector3 a, Vector3 b, NavOverlaySnapshot? overlay) =>
+        Nav is { } nav
+            ? nav.StraightWalk(a, b, overlay)
+            : ClearPath(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y)) && (overlay is null or { IsEmpty: true } || !overlay.SegmentIntersectsBlocked(a, b, BodyRadius));
 
     /// <summary>Whether the way between two points is open at ground level (the grid's line of sight; on the mesh, a straight walk).</summary>
-    public bool OpenLine(Vector3 a, Vector3 b) =>
-        Nav is { } nav ? nav.StraightWalk(a, b) : LineOfSight(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y));
+    public bool OpenLine(Vector3 a, Vector3 b) => OpenLine(a, b, null);
+
+    public bool OpenLine(Vector3 a, Vector3 b, NavOverlaySnapshot? overlay) =>
+        Nav is { } nav
+            ? nav.StraightWalk(a, b, overlay)
+            : LineOfSight(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y)) && (overlay is null or { IsEmpty: true } || !overlay.SegmentIntersectsBlocked(a, b, BodyRadius));
 
     /// <summary>Whether a body can stand at a point.</summary>
-    public bool Standable(Vector3 feet) =>
-        Nav is { } nav ? nav.Standable(feet) : !Collides(feet.X, feet.Y, BodyRadius);
+    public bool Standable(Vector3 feet) => Standable(feet, null);
+
+    public bool Standable(Vector3 feet, NavOverlaySnapshot? overlay) =>
+        Nav is { } nav
+            ? nav.Standable(feet, overlay)
+            : !Collides(feet.X, feet.Y, BodyRadius) && (overlay is null or { IsEmpty: true } || !overlay.PointBlocked(feet, BodyRadius));
 
     /// <summary>Whether there is walkable floor at a point (on the grid: the cell is free, whatever room a body has).</summary>
-    public bool OnFloor(Vector3 feet) =>
-        Nav is { } nav ? nav.Standable(feet) : !IsBlocked(new Vector2(feet.X, feet.Y));
+    public bool OnFloor(Vector3 feet) => OnFloor(feet, null);
+
+    public bool OnFloor(Vector3 feet, NavOverlaySnapshot? overlay) =>
+        Nav is { } nav
+            ? nav.Standable(feet, overlay)
+            : !IsBlocked(new Vector2(feet.X, feet.Y)) && (overlay is null or { IsEmpty: true } || !overlay.PointBlocked(feet, 0f));
 
     /// <summary>The floor nearest a point (on the grid: the nearest free cell, a few cells out).</summary>
-    public bool SnapToFloor(Vector3 point, out Vector3 floor)
+    public bool SnapToFloor(Vector3 point, out Vector3 floor) => SnapToFloor(point, out floor, null);
+
+    public bool SnapToFloor(Vector3 point, out Vector3 floor, NavOverlaySnapshot? overlay)
     {
         if (Nav is { } nav)
-            return nav.Snap(point, 4f, out floor);
+            return nav.Snap(point, 4f, out floor, overlay);
         floor = default;
         if (!NearestFree(new Vector2(point.X, point.Y), out int cx, out int cy))
             return false;
         floor = OnGround(CellCenter(cx, cy));
-        return true;
+        return overlay is null or { IsEmpty: true } || !overlay.PointBlocked(floor, BodyRadius);
     }
 
     /// <summary>

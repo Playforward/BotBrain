@@ -142,10 +142,21 @@ internal sealed partial class Simulation
             Slot = p.Slot,
             Kind = "spawn_point",
             Current = current,
-            Options = [.. offer.Select(f => new ChoiceOption
+            Options = [.. offer.Select(f =>
             {
-                Position = f is null ? [home.X, home.Y, home.Z] : [f.X, f.Y, f.Z],
-                Label = f is null ? "main" : $"drop {f.OpensWith}",
+                Vector3 pos = f is null ? home : new Vector3(f.X, f.Y, f.Z);
+                bool contested = Players.Any(o => o.Alive && o.Team != p.Team && Vector2.DistanceSquared(o.Position, new Vector2(pos.X, pos.Y)) < 35f * 35f);
+                return new ChoiceOption
+                {
+                    Position = [pos.X, pos.Y, pos.Z],
+                    X = pos.X,
+                    Y = pos.Y,
+                    Z = pos.Z,
+                    Kind = f is null ? "base" : "forward",
+                    Contested = contested,
+                    DelayS = Waves is null ? null : MathF.Max(0f, _nextWave[Math.Min((int)p.Team, _nextWave.Length - 1)] - Now),
+                    Label = f is null ? "main" : $"drop {f.OpensWith}",
+                };
             })],
         });
         SpawnChoicesOffered++;

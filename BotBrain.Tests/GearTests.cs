@@ -229,7 +229,7 @@ public sealed class GearTests
             sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(15 + 4 * i, 20), yaw: 0);
         sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(50, 55), yaw: 0); // the other side's: not its structure
         float firstWork = 0;
-        World world = Run(sim, 40 * Simulation.TickHz, (s, _) =>
+        World world = Run(sim, 60 * Simulation.TickHz, (s, _) =>
         {
             if (firstWork == 0 && gear.Structures[0].RepairSeconds > 0)
                 firstWork = s.Tick / (float)Simulation.TickHz;
@@ -493,6 +493,45 @@ public sealed class GearTests
         Assert.True(gear.RocketsFired >= 1, "nobody fired at two enemies standing together");
         Assert.True(hits.Count(h => Vector2.Distance(new Vector2(h.X, h.Y), new Vector2(40.7f, 30.5f)) < 8f) >= hits.Count / 2,
             $"rockets went off at {string.Join("; ", hits)}");
+    }
+
+    /// <summary>
+    /// 2026-12-15 (the owner, live: "deadly accurate with them"): a rocket at
+    /// one person standing 32 m off misses as a person's does: some go off
+    /// on the target, many sail past, not nearly all dead on.
+    /// </summary>
+    [Fact]
+    public void A_rocket_at_one_person_misses_by_a_persons_margin()
+    {
+        List<float> misses = [];
+        for (ulong seed = 1; seed <= 16; seed++)
+        {
+            SandboxGear gear = Gear("""
+                { "regen": false, "damage": { "15": 200 },
+                  "items": [ { "id": 15, "class": "launcher", "use": "aim_fire", "effects": ["blast"], "count": 6, "projectile_ms": 80, "blast_m": 5, "blast_half_m": 2, "reload_s": 3,
+                               "targets": ["person", "vehicle", "structure"] } ],
+                  "loadouts": [ { "label": "heavy", "items": [1, 15] } ] }
+                """);
+            Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), seed) { Gear = gear };
+            for (int i = 0; i < 4; i++)
+                sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(8, 14 + 8 * i), yaw: 0);
+            SimPlayer target = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(40, 30));
+            HashSet<Vector3> seen = [];
+            Run(sim, 40 * Simulation.TickHz, (s, _) =>
+            {
+                target.Health = 100;
+                target.Alive = true;
+                foreach (SandboxGear.SimThrown t in gear.Thrown)
+                    if (t.Spec.Id == 15 && seen.Add(t.To))
+                        misses.Add(Vector2.Distance(new Vector2(t.To.X, t.To.Y), new Vector2(40, 30)));
+            }, seed: seed);
+        }
+        // The sandbox's rocket goes off by anyone it passes close to, else flies on: a miss lands well behind.
+        // Without the miss (before 2026-12-15) 6 of 7 went off within 1 m; with it about half do [guess at the bars].
+        string all = string.Join(", ", misses.Select(m => m.ToString("F1")));
+        Assert.True(misses.Count >= 6, $"only {misses.Count} rockets at a lone standing enemy over 16 matches: {all}");
+        float dead = misses.Count(m => m < 1f) / (float)misses.Count;
+        Assert.InRange(dead, 0.15f, 0.7f);
     }
 
     /// <summary>

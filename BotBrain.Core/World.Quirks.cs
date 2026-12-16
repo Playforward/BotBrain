@@ -42,13 +42,13 @@ public sealed partial class World
         ReadOnlySpan<float> weight = [3f, 2f, 1f];
         for (int k = 0; k < reach.Length; k++)
         {
-            if (!_map.Standable(new Vector3(position + right * reach[k], z)))
+            if (!MapStandable(new Vector3(position + right * reach[k], z)))
             {
                 rightScore += weight[k];
                 if (k == 1) blocked4 = true;
                 if (k == 2) blocked8++;
             }
-            if (!_map.Standable(new Vector3(position - right * reach[k], z)))
+            if (!MapStandable(new Vector3(position - right * reach[k], z)))
             {
                 leftScore += weight[k];
                 if (k == 1) blocked4 = true;

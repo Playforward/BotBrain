@@ -16,6 +16,8 @@ internal sealed class MatchRecorder : IDisposable
     public const byte BlockFloors = 9;
     /// <summary>What each bot is thinking, twice a second (World.Recording.cs).</summary>
     public const byte BlockThought = 15;
+    /// <summary>Per-team enemy flow heat cells, every few seconds (World.Flow.cs).</summary>
+    public const byte BlockFlow = 19;
 
     private Stream? _recording;
     private FileStream? _recordingFile;

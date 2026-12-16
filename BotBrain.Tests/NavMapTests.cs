@@ -162,11 +162,11 @@ public class NavMapTests
         NavMap nav = NavMeshBuild.Build(mesh, NavMeshBuild.Default, fresh.WaysOff([spawn], landings, mesh.LineOfSight), out _);
         nav.KeepReachable([spawn, landings[0]]);
         List<Vector3> route = [];
-        Assert.True(nav.FindPath(landings[0], spawn, route), "down from the landing floor");
+        Assert.True(nav.FindPath(landings[0], spawn, route, TestContext.Current.CancellationToken), "down from the landing floor");
         Assert.NotEmpty(route);
-        Assert.False(nav.FindPath(spawn, landings[0], route), "no way up to it");
+        Assert.False(nav.FindPath(spawn, landings[0], route, TestContext.Current.CancellationToken), "no way up to it");
         Assert.Empty(route);
-        Assert.True(nav.FindPath(spawn, new Vector3(25, 33, 3f), route), "the ramp is still reached from the ground");
+        Assert.True(nav.FindPath(spawn, new Vector3(25, 33, 3f), route, TestContext.Current.CancellationToken), "the ramp is still reached from the ground");
     }
 
     /// <summary>
@@ -226,7 +226,7 @@ public class NavMapTests
         Vector3 start = new(5, 5, 0), upstairs = new(20, 20, 4);
         FlowField field = map.BuildFlowField(upstairs);
         List<Vector3> searched = [], read = [];
-        Assert.True(map.FindPath(start, upstairs, searched));
+        Assert.True(map.FindPath(start, upstairs, searched, 40000, TestContext.Current.CancellationToken));
         Assert.True(field.Route(start, read));
         Assert.InRange(Vector3.Distance(read[^1], searched[^1]), 0f, 0.5f);
         Assert.InRange(read[^1].Z, 3.7f, 4.3f);
@@ -250,7 +250,7 @@ public class NavMapTests
             blocked[y * 30 + 15] = 1;
         GridMap grid = new("wall", 30, 30, 1f, blocked, []);
         Vector3 west = new(5.5f, 5.5f, 0), east = new(25.5f, 5.5f, 0);
-        Assert.True(grid.FindPath(west, east, searched));
+        Assert.True(grid.FindPath(west, east, searched, 40000, TestContext.Current.CancellationToken));
         Assert.True(grid.BuildFlowField(east).Route(west, read));
         Assert.Equal(new Vector2(east.X, east.Y), new Vector2(read[^1].X, read[^1].Y));
         Assert.Contains(read, c => c.Y >= 24f); // round the wall's end, not through it

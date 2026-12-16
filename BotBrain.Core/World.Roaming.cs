@@ -57,10 +57,12 @@ public sealed partial class World
         if (_roamFlow is not null)
             return _roamFlow.Length > 0;
         long start = Stopwatch.GetTimestamp();
-        _roamPoints = [.. _map.PointsOf(MapPointKind.Interest)];
+        // Not inside a one-way pocket (GridMap.InOneWayPocket): every route leads in and none out (2026-12-14).
+        _roamPoints = [.. _map.PointsOf(MapPointKind.Interest).Where(p => !_map.InOneWayPocket(p.Position))];
         // One field per core: each a walk over the whole map, each into its own slot.
         FlowField[] roamFlow = new FlowField[_roamPoints.Length];
-        Parallel.For(0, roamFlow.Length, i => roamFlow[i] = _map.BuildFlowField(_map.PointAt(_roamPoints[i])));
+        NavOverlaySnapshot? snap = NavOverlay;
+        Parallel.For(0, roamFlow.Length, i => roamFlow[i] = _map.BuildFlowField(_map.PointAt(_roamPoints[i]), snap));
         _roamFlow = roamFlow;
         Stats.FlowFieldMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         return _roamFlow.Length > 0;
@@ -604,8 +606,10 @@ public sealed partial class World
     }
 
     /// <summary>Remembers, for a team, that an enemy was at a place just now.</summary>
-    internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f)
+    internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f, float? z = null, float? flowWeight = null)
     {
+        // Part A enemy flow: every contact sighting, gunshot, or sensor report feeds the per-team flow grid.
+        ReportFlow(team, position, z, flowWeight ?? (seen ? FlowT.SeenWeight : FlowT.HeardWeight));
         // 2026-11-24: an enemy SEEN near an objective ends its
         // quiet. A guessed position (heard fire) does not: the fire itself
         // is what NoteSiteFire counts, and the guess of a far shooter
@@ -665,7 +669,7 @@ public sealed partial class World
         // vengeance are personal: their targets are not bent.
         if (a.Party >= 0 && reason == HuntReason.Gunfire && PartyCentroid(a) is { } centroid)
             target = Vector2.Lerp(target, centroid, PartyHuntBias);
-        if (!_map.SnapToFloor(new Vector3(target, targetZ), out Vector3 floor))
+        if (!MapSnapToFloor(new Vector3(target, targetZ), out Vector3 floor))
             return;
         target = Flat(floor);
         a.Hunt = reason;
@@ -708,7 +712,7 @@ public sealed partial class World
         {
             float s = attempt == 0 ? first : -first;
             Vector2 candidate = target - forward * reach * 0.4f + side * s * reach;
-            if (!_map.SnapToFloor(new Vector3(candidate, a.HuntZ), out Vector3 floor))
+            if (!MapSnapToFloor(new Vector3(candidate, a.HuntZ), out Vector3 floor))
                 continue;
             Vector2 cell = Flat(floor);
             // Snapping must not have dragged it back onto the direct line or far from where it was meant to be.
@@ -830,7 +834,7 @@ public sealed partial class World
             float turn = a.SimRng.Range(0.5f, 1.7f) * (a.SimRng.NextFloat() < 0.5f ? -1f : 1f);
             float angle = heading + turn;
             Vector2 candidate = position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * a.SimRng.Range(8f, 18f);
-            if (!_map.Standable(new Vector3(candidate, z)))
+            if (!MapStandable(new Vector3(candidate, z)))
                 continue;
             a.ArsPoint = candidate;
             a.ArsNextAt = _now + a.SimRng.Range(0.7f, 1.4f);
@@ -880,7 +884,7 @@ public sealed partial class World
         {
             _pathBudget--;
             Stats.PathRequests++;
-            if (_map.FindPath(feet, new Vector3(leg, legZ), a.Path, _options.MaxPathNodes))
+            if (MapFindPath(feet, new Vector3(leg, legZ), a.Path, _options.MaxPathNodes))
             {
                 a.PathIndex = 0;
                 a.PathGoal = leg;
@@ -930,11 +934,15 @@ public sealed partial class World
         // Killed at its spot: the enemy knows it now.
         EndCamp(a, burned: a.AtCamp);
         if (a.LastAttacker == 0 || _now - a.LastAttackedAt > 4 || !_entityIndex.TryGetValue(a.LastAttacker, out int killer))
+        {
+            if (_now - a.LastAttackedAt <= 4 && a.ThreatLookUntil > 0 && a.EntityIndex >= 0)
+                ReportFlow(a.Team, Flat(a.ThreatPoint), a.ThreatPoint.Z - ChestHeight, FlowT.DeathWeight * 0.7f);
             return;
+        }
         if (!_hostile[a.Team * 256 + _entities[killer].Team])
             return;
         Vector2 at = PositionOf(killer);
-        AddContact(a.Team, at);
+        AddContact(a.Team, at, seen: true, z: _entities[killer].Z, flowWeight: FlowT.DeathWeight);
         // Avenging (World.Parties.cs): the death is a callout to
         // the party, and to the strong friends the web knows about. The web
         // (World.Relations.cs) also takes the grudge from here: the
@@ -1007,7 +1015,7 @@ public sealed partial class World
         // offer so it cannot fire a stray pick half a match later.
         if (a.Party >= 0 && !a.LoneWolf && PartyCentroid(a) is not null)
             a.RegroupUntil = _now + PartyRegroupWindow;
-        a.NextQuirkLookBackAt = _now + PersonaHash.Float(a.P.Seed, "quirk_look_back", 3f, 7f);
+        a.NextQuirkLookBackAt = _now + PersonaHash.Float(a.P.Seed, "quirk_look_back", FlowT.ChecksBehindMinS, FlowT.ChecksBehindMaxS);
         a.NextGazerAt = _now + PersonaHash.Float(a.P.Seed, "quirk_gazer", 30f, 70f);
         a.SprintSince = 0;
         a.SprintRestUntil = 0;

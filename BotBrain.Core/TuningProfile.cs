@@ -34,6 +34,12 @@ public sealed class TuningProfile
     public LoadoutTuning Loadouts { get; set; } = new();
     /// <summary>The 4-layer individuality work order (2026-12-10): sessions, agendas, hands, startles.</summary>
     public IndividualityTuning Individuality { get; set; } = new();
+    /// <summary>Runtime dynamic nav barriers and obstacles (WO-2026-12-14). All [guess].</summary>
+    public NavigationTuning Navigation { get; set; } = new();
+    /// <summary>Full human match-lifecycle choices and phase transitions (WO-2026-12-14). All [guess].</summary>
+    public LifecycleTuning Lifecycle { get; set; } = new();
+    /// <summary>Team enemy-flow awareness, smart gaze sweep, and marksman overwatch (WO-2026-12-15). All [guess].</summary>
+    public FlowTuning Flow { get; set; } = new();
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? Titles { get; set; }
@@ -87,6 +93,9 @@ public sealed class TuningProfile
         profile.Individuality.Agenda ??= new AgendaTuning();
         profile.Individuality.Hands ??= new HandsTuning();
         profile.Individuality.Tells ??= new TellsTuning();
+        profile.Navigation ??= new NavigationTuning();
+        profile.Lifecycle ??= new LifecycleTuning();
+        profile.Flow ??= new FlowTuning();
         profile.Titles = null;
         return profile;
     }
@@ -219,6 +228,13 @@ public sealed class LoadoutTuning
     public float FlexChance { get; set; } = 0.70f;
     /// <summary>How many best items per category the builder weighs (plus the cheapest).</summary>
     public int TopCandidates { get; set; } = 4;
+    /// <summary>
+    /// Chance a player grinding a challenge tonight (World.Agendas.cs
+    /// GrindFocus) opens the match on the saved slot that serves it best
+    /// rather than the signature slot [guess]. Only the preferred slot moves:
+    /// what is built in each slot is unchanged.
+    /// </summary>
+    public float GrindSlotChance { get; set; } = 0.75f;
 }
 
 public sealed class DrivingTuning
@@ -354,6 +370,8 @@ public sealed class TellsTuning
     public float StartleClosingMS { get; set; } = 2.5f;
     /// <summary>Base chance of a startle double-take, before composure and tonight's condition.</summary>
     public float StartleChance { get; set; } = 0.35f;
+    /// <summary>Where the game has friendly fire: the share of startles that let off a reflex shot, before composure [guess].</summary>
+    public float StartleShotChance { get; set; } = 0.12f;
     public float StartleMinS { get; set; } = 0.15f;
     public float StartleMaxS { get; set; } = 0.24f;
     /// <summary>A quiet travel leg longer than this, seconds, gets fidgets.</summary>
@@ -371,4 +389,78 @@ public sealed class TellsTuning
     public float ClanStackChance { get; set; } = 0.35f;
     /// <summary>A clan stack's mates count as this good a friend for rescues (a party's own seed is 0.7).</summary>
     public float ClanStackFriend { get; set; } = 0.9f;
+}
+
+/// <summary>Runtime nav barrier and dynamic obstacle routing parameters. All [guess].</summary>
+public sealed class NavigationTuning
+{
+    public float BreachableCostM { get; set; } = 200f;
+    public float BarrierReplanRadiusM { get; set; } = 25f;
+    public uint UrgentDriveRerouteTicks { get; set; } = 6;
+}
+
+/// <summary>Universal spawn choice, vote, ready, and rematch parameters. All [guess].</summary>
+public sealed class LifecycleTuning
+{
+    public float SpawnDefaultWeight { get; set; } = 3f;
+    public float SpawnVehicleDevoteeMult { get; set; } = 3.5f;
+    public float SpawnContestedCautiousMult { get; set; } = 0.08f;
+    public float SpawnObjectiveProximityBoost { get; set; } = 1.5f;
+    public float SpawnPartyProximityBoost { get; set; } = 0.8f;
+    public float SpawnSquadProximityBoost { get; set; } = 0.35f;
+    public float VoteRepeatPenalty { get; set; } = 0.35f;
+    public float VotePartyBoost { get; set; } = 4.5f;
+    public float VoteDelayMinS { get; set; } = 1.0f;
+    public float VoteDelayMaxS { get; set; } = 6.0f;
+    public float ReadyDelayMinS { get; set; } = 1.0f;
+    public float ReadyDelayMaxS { get; set; } = 8.0f;
+    public float RematchDelayMinS { get; set; } = 1.0f;
+    public float RematchDelayMaxS { get; set; } = 8.0f;
+    public float RematchBaseDeclineChance { get; set; } = 0.08f;
+    public float RematchTiredDeclineBonus { get; set; } = 0.55f;
+    public float RematchTiltedDeclineBonus { get; set; } = 0.40f;
+    public float RematchPartyFollowBoost { get; set; } = 0.45f;
+}
+
+/// <summary>Team enemy-flow picture, smart sweep, and marksman overwatch parameters (WO-2026-12-15). All [guess].</summary>
+public sealed class FlowTuning
+{
+    public float CellM { get; set; } = 8f;
+    public float RecentHalfLifeS { get; set; } = 45f;
+    public float HabitHalfLifeS { get; set; } = 240f;
+    public float SeenWeight { get; set; } = 1.0f;
+    public float HeardWeight { get; set; } = 0.5f;
+    public float SensorWeight { get; set; } = 0.7f;
+    public float DeathWeight { get; set; } = 1.0f;
+    public float KillWeight { get; set; } = 0.5f;
+    public float PriorWeight { get; set; } = 0.2f;
+    public float ObjectiveFlipDampenRadiusM { get; set; } = 65f;
+    public float ObjectiveFlipDampenFactor { get; set; } = 0.15f;
+    public float CacheTtlS { get; set; } = 5f;
+    public float CacheZStepM { get; set; } = 3f;
+    public int MaxFlowRebuildsPerTick { get; set; } = 8;
+    public float RecordIntervalS { get; set; } = 5f;
+    public float DefaultReachMinM { get; set; } = 60f;
+    public float DefaultReachMaxM { get; set; } = 150f;
+    public float MarksmanReachMult { get; set; } = 2f;
+    public float MarksmanReachMaxM { get; set; } = 150f;
+    public float WallClearanceM { get; set; } = 3f;
+    public float GlanceSaccadeRad { get; set; } = 0.15f;
+    public float RearMateRadiusM { get; set; } = 25f;
+    public float RearThreatWindowS { get; set; } = 10f;
+    public float ChecksBehindMinS { get; set; } = 10f;
+    public float ChecksBehindMaxS { get; set; } = 25f;
+    public float RubberneckCooldownS { get; set; } = 6f;
+    public float OverwatchMinM { get; set; } = 60f;
+    public float OverwatchMaxM { get; set; } = 150f;
+    public float OverwatchRescoreS { get; set; } = 45f;
+    public float OverwatchShiftDeg { get; set; } = 60f;
+    public float CrouchEyeRatio { get; set; } = 0.68f;
+    public float ProneEyeRatio { get; set; } = 0.25f;
+    public float CoverRayM { get; set; } = 3f;
+    public int OverwatchShiftKillsMin { get; set; } = 2;
+    public int OverwatchShiftKillsMax { get; set; } = 3;
+    public float MountStallTimeoutS { get; set; } = 8f;
+    public float MountBanS { get; set; } = 30f;
+    public float MountProgressDeltaM { get; set; } = 1.5f;
 }

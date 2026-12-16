@@ -198,6 +198,10 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     /// <summary>Layer 3: what it wants this match.</summary>
     public MatchAgenda Agenda;
     public GrindFocus Grind;
+    /// <summary>The weapon tag a <see cref="GrindFocus.Weapon"/> grind is for (or launcher/frag/mines for explosives), and the award picked.</summary>
+    public string? GrindTag, GrindAward;
+    /// <summary>Matches played on this map, as the game said (LOADOUT_STATE map_matches); null until it does.</summary>
+    public int? MapMatches;
     public int GrudgeLivesLeft;
     public uint GrudgeEntity;
     public CollapseResponse Collapse;
@@ -220,6 +224,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double StartleUntil, NextStartleAt, StartleCheckAt;
     public Vector3 StartlePoint;
     public uint StartleEntity;
+    /// <summary>Friendly fire (World.FriendlyFire.cs): when the line of fire is next looked at, whether a teammate is in it, whether this bot fires through anyway, and when a startle's reflex shot goes.</summary>
+    public double MateCheckAt, StartleShotAt = -1;
+    public bool MateBlocked, FireThrough;
     public double RubberneckUntil;
     public Vector3 RubberneckPoint;
     public double FidgetUntil, NextFidgetAt;
@@ -247,6 +254,10 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public int Ammo, Reserve;
     /// <summary>The most reserve it has carried on the primary this life: what "full" is (World.Supply.cs).</summary>
     public int ReserveFull;
+    /// <summary>When the gun in its hands last read no rounds at all (magazine and reserve); NaN while it has some (World.Supply.cs).</summary>
+    public double DryAt = double.NaN;
+    /// <summary>The sidearm has been seen with no rounds at all this life, so swapping to it is no way out (World.Supply.cs).</summary>
+    public bool SidearmDry;
 
     public Tier Tier = Tier.Full;
     public double TierHoldUntil;
@@ -349,6 +360,19 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double NextTrailMineAt;
     /// <summary>When it next weighs pushing up to the enemy's spawn (World.Pushes.cs).</summary>
     public double NextPressThinkAt;
+    /// <summary>Keyed draw counter for match-lifecycle decisions (World.Lifecycle.cs).</summary>
+    public int LifecycleDraws;
+    /// <summary>Enemy-flow awareness &amp; smart sweep state (World.Flow.cs, World.Camping.cs, World.Objectives.cs).</summary>
+    public double LastRearThreatAt = double.NegativeInfinity, RubberneckNextAt;
+    public bool WatchingHotLane;
+    public int OverwatchKills;
+    public bool OverwatchHit;
+    public double OverwatchRescoreAt;
+    public float OverwatchLastBearing;
+    public int NoRouteObjectiveSite = -1;
+    public double NoRouteObjectiveUntil;
+    /// <summary>Keyed draw counter for flow smart-sweep and quirk look-back glances (World.Flow.cs).</summary>
+    public int FlowDraws;
 
     // ---- Zero-overhead ref forwarding properties into components ----
 
@@ -588,6 +612,8 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref uint DriveJobTick => ref Vehicle.DriveJobTick;
     public ref long DriveJobStartedAt => ref Vehicle.DriveJobStartedAt;
     public ref bool DriveJobReroute => ref Vehicle.DriveJobReroute;
+    public ref int DriveJobOverlayVersion => ref Vehicle.DriveJobOverlayVersion;
+    public ref bool DriveNeedsReroute => ref Vehicle.DriveNeedsReroute;
     public ref bool DriveNoPlan => ref Vehicle.DriveNoPlan;
     public ref bool DriveBuddyWaitExtended => ref Vehicle.DriveBuddyWaitExtended;
 
@@ -730,13 +756,28 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         FlockUntil = 0;
         SupplyEntity = 0;
         ReserveFull = 0;
+        DryAt = double.NaN;
+        SidearmDry = false;
         SupplyAtSince = double.NaN;
         NextSupplyThinkAt = 0;
         DistractedUntil = 0;
         SessionNote = null;
         PanicUntil = StartleUntil = RubberneckUntil = FidgetUntil = OrientUntil = 0;
         StartleEntity = 0;
+        MateCheckAt = 0;
+        StartleShotAt = -1;
+        MateBlocked = FireThrough = false;
         AimNoiseMult = 1f;
+        LastRearThreatAt = double.NegativeInfinity;
+        RubberneckNextAt = 0;
+        WatchingHotLane = false;
+        OverwatchKills = 0;
+        OverwatchHit = false;
+        OverwatchRescoreAt = 0;
+        OverwatchLastBearing = 0;
+        NoRouteObjectiveSite = -1;
+        NoRouteObjectiveUntil = 0;
+        FlowDraws = 0;
         FlickPast = 0;
     }
 }

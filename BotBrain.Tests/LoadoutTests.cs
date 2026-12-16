@@ -98,7 +98,7 @@ public sealed class LoadoutTests
             client.SendSeats(new SeatsMessage { Slots = [new SeatInfo { Slot = 0, Team = 0 }] });
             Assert.True(client.WaitForSeats(1));
             client.SendLoadoutState(State(level: 4, currency: 2000));
-            bool arrived = answered.Wait(3000);
+            bool arrived = answered.Wait(3000, TestContext.Current.CancellationToken);
             Assert.Equal(withRules, arrived);
             if (withRules)
             {
@@ -281,6 +281,38 @@ public sealed class LoadoutTests
         Assert.Contains("reddot_smg", server.Records[0].Owned);       // the group came with it
     }
 
+    // ---- tonight's challenge (WO-2026-12-14 Part A.2) ----
+
+    [Fact]
+    public void A_challenge_grinder_opens_on_the_slot_that_serves_the_grind_and_no_slot_is_rebuilt_for_it()
+    {
+        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        LoadoutCatalog catalog = new(rules);
+        Persona p = OneOf(x => x.Archetype == PlayArchetype.Duelist);
+        LoadoutTuning always = new() { GrindSlotChance = 1f };
+        static CustomLoadoutSpec L(int index, params string[] gear) =>
+            new() { Index = index, Slots = { ["primary"] = ["rifle_starter"], ["gear"] = [.. gear] } };
+        List<CustomLoadoutSpec> slots = [L(0, "frag"), L(1, "medkit"), L(2)];
+
+        Assert.Equal(1, LoadoutMind.GrindSlot(catalog, slots, GrindFocus.Medic, p, 7, always));
+        Assert.Equal(0, LoadoutMind.GrindSlot(catalog, slots, GrindFocus.Explosives, p, 7, always)); // the signature already serves it
+        Assert.Equal(0, LoadoutMind.GrindSlot(catalog, slots, GrindFocus.Repair, p, 7, always));     // nothing serves it: stay on the signature
+        Assert.Equal(0, LoadoutMind.GrindSlot(catalog, slots, GrindFocus.None, p, 7, always));
+        Assert.Equal(0, LoadoutMind.GrindSlot(catalog, slots, GrindFocus.Medic, p, 7, new LoadoutTuning { GrindSlotChance = 0f }));
+
+        // Through the whole plan: the builds are the same whatever the grind; only the opening slot may move.
+        LoadoutStateMessage state = State(level: 12, currency: 6000, skillPoints: 6, "medkit", "rifle_pro");
+        LoadoutUpdateMessage plain = LoadoutMind.Plan(rules, state, p, 0, always);
+        LoadoutUpdateMessage medic = LoadoutMind.Plan(rules, state, p, 0, always, GrindFocus.Medic);
+        Assert.Equal(0, plain.PreferredSlot);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(plain.Loadouts), System.Text.Json.JsonSerializer.Serialize(medic.Loadouts));
+        Assert.Equal(plain.BuyIds, medic.BuyIds);
+        AssertAllLegal(rules, state, medic);
+        CustomLoadoutSpec opening = Assert.Single(medic.Loadouts, l => l.Index == medic.PreferredSlot);
+        if (medic.PreferredSlot != 0)
+            Assert.Contains("medkit", opening.Slots.Values.SelectMany(v => v));
+    }
+
     // ---- across matches: a server-owned record grows ----
 
     [Fact]
@@ -291,7 +323,7 @@ public sealed class LoadoutTests
         SandboxLoadouts.StandInServer server = new(rules);
         server.Join(0, 0);
         LoadoutUpdateMessage first = LoadoutMind.Plan(rules, server.StateOf(0), medic, 0);
-        Assert.Empty(first.BuyIds.Where(id => rules.Catalog.First(i => i.Id == id).Price > 0));
+        Assert.DoesNotContain(first.BuyIds, id => rules.Catalog.First(i => i.Id == id).Price > 0);
         server.Apply(first);
         CustomLoadoutSpec start = server.Records[0].Loadouts[0];
         Assert.All(start.Slots.Values.SelectMany(v => v), id => Assert.Equal(0, rules.Catalog.First(i => i.Id == id).Price));

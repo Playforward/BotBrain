@@ -301,13 +301,23 @@ public sealed partial class World
         return false;
     }
 
-    /// <summary>Whether a site its team defends lies near a place.</summary>
+    /// <summary>
+    /// Whether a site its team defends lies near a place: its own and still
+    /// in play (being guarded, held, or calm). Not a site locked for good,
+    /// nor one of the enemy's: until 2026-12-15 anything but "take it"
+    /// counted, so an attacking side's defender seats manned every fixed gun
+    /// near the sites they had already taken (locked, nothing to defend) and
+    /// near enemy sites not yet open. Live, 2026-12-15: the attackers
+    /// had 15–25 bots on guns at a time, the defenders 3–5, and the attack
+    /// stalled at the last pair for 24 minutes.
+    /// </summary>
     private bool DefendsNear(Agent a, Vector2 at, float range)
     {
         if (a.Role != Role.Defender)
             return false;
         for (int i = 0; i < _sites.Length; i++)
-            if (StanceOf(i, a.Team) != Stance.Take && Vector2.DistanceSquared(_sites[i].Position, at) < range * range)
+            if (StanceOf(i, a.Team) is Stance.Guard or Stance.Hold or Stance.Calm
+                && Vector2.DistanceSquared(_sites[i].Position, at) < range * range)
                 return true;
         return false;
     }
@@ -396,7 +406,8 @@ public sealed partial class World
                 if (!rideAlong && !defend && !useful)
                     continue;
                 // [guess throughout] riding with a person/buddy is the strongest pull, then a gun by its own objective.
-                float gunLove = Math.Clamp(a.P.GunLove + (a.Mood == Mood.Sulky ? 0.35f : 0f) + (a.P.Archetype == PlayArchetype.Gearhead ? 0.2f : 0f), 0f, 1.25f);
+                float gunLove = Math.Clamp(a.P.GunLove + (a.Mood == Mood.Sulky ? 0.35f : 0f) + (a.P.Archetype == PlayArchetype.Gearhead ? 0.2f : 0f)
+                    + (TurretGrind(a) ? 0.6f : 0f), 0f, 1.25f); // grinding gun kills (World.Challenges.cs)
                 want = gunLove * (rideAlong ? (buddyDriver ? 1.8f : 1.4f) : holds ? 1.6f : defend ? 1.1f : 0.8f) * (1f - 0.5f * d / MountSearchRange)
                     * (v.Class.Spec.Moves ? VehicleDevoteeMult(a) : 1f);
             }
@@ -429,6 +440,8 @@ public sealed partial class World
         a.MountStand = stand;
         a.MountStandZ = standZ;
         a.MountSince = _now;
+        a.Vehicle.MountBestDist = float.MaxValue;
+        a.Vehicle.MountBestAt = _now;
         a.HasSteer = false;
         a.Path.Clear();
         a.HuntFlow = null;
@@ -454,7 +467,7 @@ public sealed partial class World
         if (ban && a.MountVehicle != 0)
         {
             a.LeftVehicle = a.MountVehicle;
-            a.LeftVehicleUntil = _now + 30;
+            a.LeftVehicleUntil = _now + FlowT.MountBanS;
         }
         a.MountVehicle = 0;
         a.MountSeat = -1;
@@ -491,6 +504,17 @@ public sealed partial class World
         Vector3 place = VehicleAt(v);
         float d = Vector2.Distance(position, Flat(place));
         float reach = v.Class.Spec.ReachM;
+        if (d < a.Vehicle.MountBestDist - FlowT.MountProgressDeltaM)
+        {
+            a.Vehicle.MountBestDist = d;
+            a.Vehicle.MountBestAt = _now;
+        }
+        else if (d > reach && _now - a.Vehicle.MountBestAt >= FlowT.MountStallTimeoutS)
+        {
+            Stats.MountStalls++;
+            EndMount(a, ban: true);
+            return;
+        }
         if (d <= reach * 0.85f || (d <= reach && Vector2.Distance(position, a.MountStand) < 0.8f))
         {
             a.Intent.Move = default;

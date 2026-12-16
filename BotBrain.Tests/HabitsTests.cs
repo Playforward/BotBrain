@@ -161,6 +161,35 @@ public sealed class HabitsTests
         Assert.True(world.Stats.SupplyTrips > 0);
     }
 
+    [Fact]
+    public void A_bot_with_no_rounds_at_all_and_an_enemy_in_sight_walks_to_a_resupply_point()
+    {
+        // No swap action in this game: an empty gun with no reserve is the end of its shooting.
+        (World world, Agent bot, GridMap map) = Open(p => p.Savvy > 0.5f, SupplySpec());
+        Vector2 me = new(30, 64), crate = new(60, 70), enemyAt = new(48, 58);
+        EntityRecord enemy = new() { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive, X = enemyAt.X, Y = enemyAt.Y, Z = map.GroundAt(enemyAt), Health = 200 };
+        // Armed: it learns what full is, sees the enemy and fights it.
+        bool fought = Run(world, 0, 240, _ => [Me(map, me), enemy, Supply(map, crate)], _ => Armed(150), () => bot.Goal == Goal.Engage);
+        Assert.True(fought, $"an armed bot never engaged the enemy in front of it (goal {bot.Goal}, why '{bot.Why}')");
+        Run(world, 240, 60, _ => [Me(map, me), enemy, Supply(map, crate)], _ => Armed(150), () => false);
+        Assert.NotEqual(Goal.Resupply, bot.Goal);
+        // Now nothing in the magazine and nothing in reserve, the enemy still in sight.
+        AgentRecord Dry(int _) => new() { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 0, AmmoReserve = 0 };
+        bool seeing = false;
+        bool went = Run(world, 300, 300, _ => [Me(map, me), enemy, Supply(map, crate)], Dry, () =>
+        {
+            seeing = World.SeesAnyone(bot);
+            return bot.Goal == Goal.Resupply;
+        });
+        Assert.True(went, $"a bot with no rounds at all and an enemy in sight never went for the resupply point (goal {bot.Goal}, why '{bot.Why}')");
+        Assert.True(seeing, "the enemy was out of sight when it went: the visible-enemy preemption was not what it got past");
+        Assert.Equal(50u, bot.SupplyEntity);
+        Assert.True(world.Stats.DryToSupply > 0);
+        // And it keeps walking there while the enemy stays in view, not back to strafing with nothing to shoot.
+        bool backToFight = Run(world, 600, 150, _ => [Me(map, me), enemy, Supply(map, crate)], Dry, () => bot.Goal == Goal.Engage);
+        Assert.False(backToFight, $"the dry bot went back to fighting with nothing to shoot (why '{bot.Why}')");
+    }
+
     // ---- spawn choice ----
 
     private static ChoiceMessage SpawnOffer(int slot) => new()

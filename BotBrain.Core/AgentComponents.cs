@@ -341,8 +341,12 @@ internal struct AgentVehicleState
     public uint DriveJobTick;
     public long DriveJobStartedAt;
     public bool DriveJobReroute;
+    public int DriveJobOverlayVersion;
+    public bool DriveNeedsReroute;
     public bool DriveNoPlan;
     public bool DriveBuddyWaitExtended;
+    public float MountBestDist;
+    public double MountBestAt;
 
     public AgentVehicleState() { }
 
@@ -362,6 +366,8 @@ internal struct AgentVehicleState
         DriveStick = default;
         WheelDecided = false;
         DriveBuddyWaitExtended = false;
+        MountBestDist = float.MaxValue;
+        MountBestAt = 0;
         if (DriveJob is { } pending)
         {
             if (pending.IsFaulted)
@@ -371,6 +377,8 @@ internal struct AgentVehicleState
             DriveJob = null;
         }
         DriveJobStartedAt = 0;
+        DriveJobOverlayVersion = 0;
+        DriveNeedsReroute = false;
         DriveNoPlan = false;
     }
 

@@ -81,7 +81,7 @@ public sealed partial class World
                     continue;
                 told[team] = 1;
                 // A blip, not a sighting: a couple of metres off, and not "seen" (it opens no fight on its own).
-                AddContact(team, at + new Vector2(_sensorRng.Gaussian(), _sensorRng.Gaussian()) * 3f, seen: false, fire: firing ? 1f : 0f);
+                AddContact(team, at + new Vector2(_sensorRng.Gaussian(), _sensorRng.Gaussian()) * 3f, seen: false, fire: firing ? 1f : 0f, z: e.Z, flowWeight: FlowT.SensorWeight);
                 Stats.SensorReveals++;
             }
         }

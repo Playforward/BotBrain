@@ -212,11 +212,23 @@ internal sealed partial class Simulation
         p.Sprinting = sprinting;
         p.Velocity = motor.StepVelocity(p.Velocity, wanted, Dt);
 
+        Vector2 oldPosition = p.Position;
+        float oldZ = p.Z;
+        long oldPolygon = p.Polygon;
         Vector2 wantedPosition = p.Position + p.Velocity * Dt;
         if (Map.Nav is { } nav)
         {
-            p.Distance += motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,
+            float walked = motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,
                 wantedPosition, Dt, applyVelocityProjection: true, immediateDrop: true);
+            if (PointBlockedByBarrier(new Vector3(p.Position, p.Z), Map.BodyRadius) && !PointBlockedByBarrier(new Vector3(oldPosition, oldZ), Map.BodyRadius))
+            {
+                p.Position = oldPosition;
+                p.Z = oldZ;
+                p.Polygon = oldPolygon;
+                p.Velocity = default;
+                return;
+            }
+            p.Distance += walked;
             return;
         }
         Vector2 next = Map.Move(p.Position, wantedPosition);
@@ -225,6 +237,11 @@ internal sealed partial class Simulation
             && !Map.Collides(wantedPosition.X, wantedPosition.Y, Map.BodyRadius)
             && NoWayOut(p.Position))
             next = wantedPosition;
+        if (PointBlockedByBarrier(new Vector3(next, p.Z), Map.BodyRadius) && !PointBlockedByBarrier(new Vector3(oldPosition, oldZ), Map.BodyRadius))
+        {
+            p.Velocity = default;
+            return;
+        }
         if (next.X != wantedPosition.X)
             p.Velocity.X = 0;
         if (next.Y != wantedPosition.Y)

@@ -148,7 +148,54 @@ internal sealed partial class Simulation
     public SandboxLeaders? Leaders;
     public readonly List<ChoiceMessage> PendingChoices = [];
     public readonly List<PhaseMessage> PendingPhases = [];
+    public readonly List<BarrierSpec> Barriers = [];
+    public readonly Dictionary<int, bool> BarrierStates = [];
+    public readonly List<DynamicObstacleSpec> DynamicObstacles = [];
+    public NavBarriersMessage? PendingNavBarriers;
+    public bool SendPostMatchOnOver;
     public int GaveUp;
+
+    public void AddBarrier(BarrierSpec barrier)
+    {
+        Barriers.Add(barrier);
+        BarrierStates[barrier.Id] = barrier.InitiallyBlocked;
+    }
+
+    public void SetBarrierBlocked(int id, bool blocked)
+    {
+        bool prev = BarrierStates.GetValueOrDefault(id);
+        if (prev == blocked && BarrierStates.ContainsKey(id))
+            return;
+        BarrierStates[id] = blocked;
+        PendingNavBarriers ??= new NavBarriersMessage();
+        PendingNavBarriers.States ??= [];
+        PendingNavBarriers.States[id] = blocked;
+    }
+
+    public void SetDynamicObstacles(List<DynamicObstacleSpec> obstacles)
+    {
+        DynamicObstacles.Clear();
+        DynamicObstacles.AddRange(obstacles);
+        PendingNavBarriers ??= new NavBarriersMessage();
+        PendingNavBarriers.Obstacles = [.. obstacles];
+    }
+
+    internal bool PointBlockedByBarrier(Vector3 point, float radius)
+    {
+        foreach (BarrierSpec b in Barriers)
+        {
+            if (!BarrierStates.GetValueOrDefault(b.Id, b.InitiallyBlocked))
+                continue;
+            if (BlockedVolume.Box(new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, b.ObjectiveId).ContainsPoint(point, radius))
+                return true;
+        }
+        foreach (DynamicObstacleSpec o in DynamicObstacles)
+        {
+            if (BlockedVolume.Cylinder(new Vector3(o.X, o.Y, o.Z), o.RadiusM, o.HeightM).ContainsPoint(point, radius))
+                return true;
+        }
+        return false;
+    }
 
     private readonly List<EventRecord> _actEvents = [];
     private float Now => Tick / (float)TickHz;
@@ -202,6 +249,8 @@ internal sealed partial class Simulation
     public Manifest BuildManifest()
     {
         Manifest manifest = BaseManifest();
+        if (Barriers.Count > 0)
+            manifest.Barriers = [.. Barriers];
         Vehicles?.AddTo(manifest);
         Leaders?.AddTo(manifest);
         return manifest;
@@ -359,7 +408,7 @@ internal sealed partial class Simulation
         if (Vehicles is not null)
         {
             _objectivePoints ??= Interacts?.Infos().Where(o => o.Tool is null).Select(o => new Vector2(o.X, o.Y)).ToList() ?? [];
-            Vehicles.StepVehicles(Players, Now, Dt, Map, _objectivePoints, Damage);
+            Vehicles.StepVehicles(Players, Now, Dt, Map, _objectivePoints, Damage, PointBlockedByBarrier);
         }
         foreach (SimPlayer p in Players)
         {

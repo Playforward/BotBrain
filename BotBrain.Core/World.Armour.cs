@@ -388,7 +388,7 @@ public sealed partial class World
         float len = side.Length();
         side = len > 0.1f ? side / len : new Vector2(1, 0);
         float off = 0.5f * (v.Class.Spec.Drive?.WidthM ?? 2.5f) + 0.9f;
-        if (_map.SnapToFloor(new Vector3(from + side * off, at.Z), out Vector3 floor))
+        if (MapSnapToFloor(new Vector3(from + side * off, at.Z), out Vector3 floor))
         {
             stand = Flat(floor);
             z = floor.Z;
@@ -553,6 +553,7 @@ public sealed partial class World
                     s *= _tuning.Objectives.HolderDefuse;
                 if (current && a.ChargeDefuse)
                     s *= 1.6f;
+                s *= GrindChargeMult(a, defuse: true); // grinding defuses (World.Challenges.cs)
                 if (s > best)
                 {
                     best = s;
@@ -572,6 +573,7 @@ public sealed partial class World
                     * (a.P.Archetype == PlayArchetype.Flanker ? 1.55f : a.P.Archetype == PlayArchetype.Breacher ? 1.35f : 1f);
                 if (d < 25f)
                     s *= 1.45f;
+                s *= GrindChargeMult(a, defuse: false); // grinding plants or structures (World.Challenges.cs)
                 if (vehicleBlocked)
                     s *= 2.2f;
                 if (i == marked)

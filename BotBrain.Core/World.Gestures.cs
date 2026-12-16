@@ -284,7 +284,7 @@ public sealed partial class World
         if (dist <= TagAlongFollowMin || dist >= TagAlongFollowMax)
             return;
         Vector2 steered = Vector2.Normalize(direction * 0.35f + (toHuman / dist) * 0.65f);
-        if (_map.OnFloor(new Vector3(position + steered * 2f, me.Z)))
+        if (MapOnFloor(new Vector3(position + steered * 2f, me.Z)))
             direction = steered;
     }
 

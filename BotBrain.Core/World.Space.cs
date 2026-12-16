@@ -1,4 +1,5 @@
 using System.Numerics;
+using BotBrain.Maps;
 using BotBrain.Protocol;
 
 namespace BotBrain.Core;
@@ -111,7 +112,7 @@ public sealed partial class World
             float side = a.P.PassingSide != 0 ? a.P.PassingSide : (a.Slot & 1) == 0 ? 1f : -1f;
             Vector2 move = Vector2.Normalize(a.Intent.Move);
             Vector2 aside = Vector2.Normalize(move + new Vector2(-move.Y, move.X) * (0.8f * side));
-            if (_map.OnFloor(new Vector3(position + aside * 1.5f, me.Z)))
+            if (MapOnFloor(new Vector3(position + aside * 1.5f, me.Z)))
                 a.Intent.Move = aside;
         }
         float push = a.Space.Length();
@@ -127,7 +128,7 @@ public sealed partial class World
                 return;
             direction = Vector2.Normalize(blended);
             // A wall on that side: half the push, which still opens a gap.
-            if (!_map.OnFloor(new Vector3(position + direction * 1f, me.Z)))
+            if (!MapOnFloor(new Vector3(position + direction * 1f, me.Z)))
                 direction = Vector2.Normalize(a.Intent.Move + a.Space * (strength * 0.4f));
         }
         else
@@ -142,7 +143,7 @@ public sealed partial class World
         // Objective stucks worse (386 → 533 → 574, seed 1): a sideways step
         // out of the crowd's way walks the holder off its post and the crowd
         // across itself. The give-way stays as it was.
-        if (!_map.OnFloor(new Vector3(position + direction * 1f, me.Z)))
+        if (!MapOnFloor(new Vector3(position + direction * 1f, me.Z)))
             return;
         a.Intent.Move = direction;
         a.LastMoveSource = MoveSource.PersonalSpace;
@@ -153,6 +154,47 @@ public sealed partial class World
             a.StuckReference = position;
             a.StuckCheckAt = _now + 1;
         }
+    }
+
+    /// <summary>
+    /// The last word on a step: never into a one-way pocket (floor the main
+    /// ground drops into with no way back, <see cref="GridMap.InOneWayPocket"/>).
+    /// Routes never go there, but the wander, a corner cut, a shove or
+    /// footwork could step off the edge, and the bot then stood there for the
+    /// rest of the match (2026-12-14, sandbox seeds 1 and 2). A player keeps
+    /// back from a drop they can't climb out of: the step turns along the
+    /// edge, or stops. A bot already in one moves freely.
+    /// </summary>
+    internal void KeepOffPockets(Agent a, Vector2 position)
+    {
+        if (a.Intent.Speed <= 0f || a.Intent.Move.LengthSquared() < 1e-4f || _map.InOneWayPocket(position))
+            return;
+        Vector2 move = a.Intent.Move;
+        if (!StepsIntoPocket(position, move))
+            return;
+        Stats.PocketVetoes++;
+        float angle = MathF.Atan2(move.Y, move.X), length = move.Length();
+        foreach (float turn in PocketTurns)
+        {
+            Vector2 aside = new Vector2(MathF.Cos(angle + turn), MathF.Sin(angle + turn)) * length;
+            if (!StepsIntoPocket(position, aside) && !_map.IsBlocked(position + Vector2.Normalize(aside)))
+            {
+                a.Intent.Move = aside;
+                return;
+            }
+        }
+        a.Intent.Move = default;
+        a.Intent.Speed = 0f;
+        a.Intent.Sprint = false;
+    }
+
+    private static readonly float[] PocketTurns = [0.5f, -0.5f, 1.0f, -1.0f, 1.57f, -1.57f];
+
+    /// <summary>Whether a step that way puts the body in a pocket within the next stride (0.6 and 1.2 m) [guess: reach].</summary>
+    private bool StepsIntoPocket(Vector2 position, Vector2 move)
+    {
+        Vector2 d = Vector2.Normalize(move);
+        return _map.InOneWayPocket(position + d * 0.6f) || _map.InOneWayPocket(position + d * 1.2f);
     }
 
     /// <summary>Whether a teammate already holds, or is on the way to, a post near this spot; or a vehicle stands on it.</summary>

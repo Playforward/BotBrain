@@ -52,6 +52,8 @@ public sealed class Manifest
     /// for a seat and the brain answers with <see cref="LoadoutUpdateMessage"/>.
     /// </summary>
     public LoadoutRulesSpec? LoadoutRules { get; set; }
+    /// <summary>Optional static toggleable volumes (gates, bridges, roadblocks) whose blocked state changes mid-match.</summary>
+    public List<BarrierSpec>? Barriers { get; set; }
 }
 
 public sealed class ControlModeSpec
@@ -90,6 +92,12 @@ public sealed class TeamsSpec
     public List<int[]> Hostile { get; set; } = [];
     /// <summary>Squad size for grouping teams; absent/null defaults to 8 (or <c>objectives.squad_size</c> in tuning).</summary>
     public int? SquadSize { get; set; }
+    /// <summary>
+    /// The share of a hit's damage a teammate takes (0 none, 1 all), when the
+    /// game lets teammates hurt each other (2026-12-15). Absent/null: the game
+    /// does not say, and the brain plays as if teammates cannot be hurt.
+    /// </summary>
+    public float? FriendlyFireShare { get; set; }
 }
 
 public sealed class ItemSpec
@@ -321,6 +329,16 @@ public sealed class ChoiceOption
     public List<string>? Without { get; set; }
     /// <summary>A name for logs and the viewer only; the brain never reasons about it.</summary>
     public string? Label { get; set; }
+    /// <summary>Optional spatial coordinates (x, y, z in the brain's frame) for spawn_point or spatial choices.</summary>
+    public float? X { get; set; }
+    public float? Y { get; set; }
+    public float? Z { get; set; }
+    /// <summary>Optional option kind (e.g. "base"|"forward"|"vehicle"|"parachute" for spawn_point, or vote/ready/rematch option kind).</summary>
+    public string? Kind { get; set; }
+    /// <summary>Whether the option is actively contested (e.g. enemies near a spawn point).</summary>
+    public bool? Contested { get; set; }
+    /// <summary>Seconds before taking effect (e.g. wave respawn delay).</summary>
+    public float? DelayS { get; set; }
 }
 
 /// <summary>The brain's pick: brain to body.</summary>
@@ -456,4 +474,37 @@ public sealed class ObjectiveInfo
     /// members work and defend there first. Absent (null) for everyone's.
     /// </summary>
     public List<int>? Squads { get; set; }
+}
+
+/// <summary>A toggleable volume declared in <see cref="Manifest.Barriers"/> (destructible gates, roadblocks, bridges).</summary>
+public sealed class BarrierSpec
+{
+    public int Id { get; set; }
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Z { get; set; }
+    public float HalfX { get; set; }
+    public float HalfY { get; set; }
+    public float HalfZ { get; set; }
+    public float Yaw { get; set; }
+    public bool InitiallyBlocked { get; set; }
+    public int? ObjectiveId { get; set; }
+}
+
+/// <summary>A transient dynamic obstacle cylinder (e.g. a parked or wrecked vehicle hull).</summary>
+public sealed class DynamicObstacleSpec
+{
+    public uint Id { get; set; }
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Z { get; set; }
+    public float RadiusM { get; set; }
+    public float HeightM { get; set; }
+}
+
+/// <summary>Body to brain (<see cref="MessageType.NavBarriers"/>): changed barrier states and active dynamic obstacles.</summary>
+public sealed class NavBarriersMessage
+{
+    public Dictionary<int, bool>? States { get; set; }
+    public List<DynamicObstacleSpec>? Obstacles { get; set; }
 }

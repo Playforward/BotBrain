@@ -198,6 +198,19 @@ public sealed class LoadoutStateMessage
     public List<string>? RecentUnlocks { get; set; }
     /// <summary>Career totals by the body's own stat names, for flavour; the brain assumes no names.</summary>
     public Dictionary<string, long>? CareerSummary { get; set; }
+    /// <summary>
+    /// Awards this soldier can still work toward, in the brain's words (2026-12-15): a player
+    /// grinding a challenge picks one and plays for it. The body leaves out what play cannot aim at
+    /// (deaths, wins, most valuable player) and what is already won.
+    /// </summary>
+    public List<ChallengeSpec>? Challenges { get; set; }
+    /// <summary>
+    /// The matches this soldier has played on each map, as the game keeps them,
+    /// by map id (the map package's id) (2026-12-15): how well the player knows
+    /// the map it is on. The game owns the count (Rule 10); without it the brain
+    /// draws a familiarity from the persona.
+    /// </summary>
+    public Dictionary<string, int>? MapMatches { get; set; }
     /// <summary>The account-wide cosmetics worn now: profile category id → catalog ids.</summary>
     public Dictionary<string, List<string>>? CurrentProfileSlots { get; set; }
     public List<CustomLoadoutSpec> CurrentLoadouts { get; set; } = [];
@@ -225,4 +238,30 @@ public sealed class LoadoutUpdateMessage
     public List<CustomLoadoutSpec> Loadouts { get; set; } = [];
     /// <summary>The loadout the player means to spawn with by default (its signature build).</summary>
     public int PreferredSlot { get; set; }
+}
+
+/// <summary>
+/// One award to work toward (body to brain, in <see cref="LoadoutStateMessage.Challenges"/>):
+/// what it needs in the brain's own words (<see cref="ChallengeKinds"/>), and how far along it is.
+/// </summary>
+public sealed class ChallengeSpec
+{
+    /// <summary>The body's own name for it, for logs and the viewer; the brain never reads meaning into it.</summary>
+    public string Id { get; set; } = "";
+    /// <summary>What counts toward it: one of <see cref="ChallengeKinds"/>.</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>For <see cref="ChallengeKinds.KillsWith"/>: the catalog tag of the weapon (sidearm, sniper, smg, frag, launcher, melee …).</summary>
+    public string? Tag { get; set; }
+    /// <summary>A career award (counted over every match) rather than one won within a single match.</summary>
+    public bool Career { get; set; }
+    public long Progress { get; set; }
+    public long Target { get; set; }
+}
+
+/// <summary>The kinds of challenge the brain knows how to play for (2026-12-15).</summary>
+public static class ChallengeKinds
+{
+    public const string Kills = "kills", KillsWith = "kills_with", Headshots = "headshots", LongKills = "long_kills",
+        Heals = "heals", Revives = "revives", Repairs = "repairs", PlantCharges = "plant_charges", DefuseCharges = "defuse_charges",
+        DestroyStructures = "destroy_structures", VehicleKills = "vehicle_kills", TurretKills = "turret_kills", Mines = "mines", Assists = "assists";
 }

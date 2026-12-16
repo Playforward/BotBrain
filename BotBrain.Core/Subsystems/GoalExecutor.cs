@@ -16,6 +16,7 @@ internal sealed class GoalExecutor
     {
         Vector2 position = new(me.X, me.Y);
         a.Intent = default;
+        a.WatchingHotLane = false;
 
         if (a.Mode != ControlMode.FootShooter)
         {
@@ -100,7 +101,7 @@ internal sealed class GoalExecutor
                 && Vector2.DistanceSquared(position, a.CornerAt) < World.CornerReach * World.CornerReach;
             GazePriority baseGaze = a.Goal == Goal.Engage ? GazePriority.CombatAim
                 : a.Intent.UseItem ? GazePriority.ActiveAction
-                : (a.Goal == Goal.Cover || a.Intent.Interact || a.Interacting || cornerLooking) ? GazePriority.TaskLook
+                : (a.Goal == Goal.Cover || a.Intent.Interact || a.Interacting || cornerLooking || a.WatchingHotLane) ? GazePriority.TaskLook
                 : GazePriority.IdleWatch;
             GazeSource baseSource = a.Goal == Goal.Engage ? GazeSource.CombatAim
                 : a.Goal == Goal.None ? GazeSource.IdleWatch
@@ -117,12 +118,18 @@ internal sealed class GoalExecutor
         if (a.P.Has("checks_behind") && a.Goal is not (Goal.Engage or Goal.Cover)
             && !a.Interacting && !a.GazerPause && now >= a.NextQuirkLookBackAt)
         {
-            a.NextQuirkLookBackAt = now + PersonaHash.Float(a.P.Seed, "quirk_look_back", 3f, 7f);
-            float swing = MathF.PI / MathF.Max(a.P.Sensitivity * world.MaxTurnRate, 0.5f);
-            a.QuirkLookBackUntil = now + MathF.Min(1.5f, swing + a.SimRng.Range(0.3f, 0.5f));
-            Vector2 heading = a.Intent.Move.LengthSquared() > 0.01f
-                ? a.Intent.Move : new(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw));
-            a.LookBackYaw = MathF.Atan2(heading.Y, heading.X) + MathF.PI + a.SimRng.Gaussian() * 0.3f;
+            FlowTuning ft = world.Tuning.Flow;
+            a.NextQuirkLookBackAt = now + PersonaHash.Float(a.P.Seed, "quirk_look_back", ft.ChecksBehindMinS, ft.ChecksBehindMaxS);
+            float forwardYaw = a.Intent.Move.LengthSquared() > 0.01f
+                ? MathF.Atan2(a.Intent.Move.Y, a.Intent.Move.X) : me.Yaw;
+            float rearYaw = World.WrapAngle(forwardYaw + MathF.PI + world.FlowGaussian(a) * 0.25f);
+            Vector3 eye = new(position, me.Z + World.EyeHeight);
+            if (world.IsRearOpen(a, position, forwardYaw) && world.WallClearAt(eye, rearYaw, ft.WallClearanceM))
+            {
+                float swing = MathF.PI / MathF.Max(a.P.Sensitivity * world.MaxTurnRate, 0.5f);
+                a.QuirkLookBackUntil = now + MathF.Min(1.5f, swing + world.FlowRange(a, 0.3f, 0.5f));
+                a.LookBackYaw = rearYaw;
+            }
         }
         if (a.P.Has("checks_behind") && now < a.QuirkLookBackUntil
             && a.Goal is not (Goal.Engage or Goal.Cover) && !a.Interacting)
@@ -182,11 +189,21 @@ internal sealed class GoalExecutor
             a.Intent.Prone = false;
         }
 
-        if (world.HasSwapWeaponBit && a.UsingSidearm && a.Goal is not (Goal.Engage or Goal.Cover) && !World.SeesAnyone(a) && now >= a.NextSwapAt)
+        bool sidearmGrind = world.SidearmGrind(a);
+        if (world.HasSwapWeaponBit && a.UsingSidearm && now >= a.NextSwapAt
+            && (sidearmGrind ? a.Ammo == 0 && a.Reserve == 0 : a.Goal is not (Goal.Engage or Goal.Cover) && !World.SeesAnyone(a)))
+        {
+            a.SwapWeaponUntil = now + 0.12;
+            a.NextSwapAt = now + (sidearmGrind ? 30.0 : 2.0); // a grinder out of pistol rounds fights on with the rifle a while
+            a.UsingSidearm = false;
+        }
+        // Grinding sidearm kills (World.Challenges.cs): out of a fight, the pistol comes out, and stays out while it has rounds.
+        else if (world.HasSwapWeaponBit && sidearmGrind && !a.UsingSidearm && now >= a.NextSwapAt
+            && a.Goal is not (Goal.Engage or Goal.Cover) && !World.SeesAnyone(a))
         {
             a.SwapWeaponUntil = now + 0.12;
             a.NextSwapAt = now + 2.0;
-            a.UsingSidearm = false;
+            a.UsingSidearm = true;
         }
         if (now < a.SwapWeaponUntil && world.HasSwapWeaponBit)
         {
@@ -207,5 +224,6 @@ internal sealed class GoalExecutor
 
         world.RunGear(a, ref me, position);
         world.ApplyBodySpace(a, ref me, position);
+        world.KeepOffPockets(a, position); // never a step off into a drop with no way back
     }
 }

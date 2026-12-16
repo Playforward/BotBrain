@@ -25,10 +25,11 @@ public sealed partial class World
     {
         if (_campPoints is null)
         {
-            _campPoints = [.. _map.PointsOf(MapPointKind.Vantage)];
+            // No spot inside a one-way pocket: a bot routed there could not walk out (2026-12-14).
+            _campPoints = [.. _map.PointsOf(MapPointKind.Vantage).Where(p => !_map.InOneWayPocket(p.Position))];
             if (_campPoints.Length == 0)
             {
-                _campPoints = [.. _map.PointsOf(MapPointKind.Interest)];
+                _campPoints = [.. _map.PointsOf(MapPointKind.Interest).Where(p => !_map.InOneWayPocket(p.Position))]; // the roam points, index for index
                 _campOnInterest = EnsureRoamFields();
             }
         }
@@ -253,6 +254,12 @@ public sealed partial class World
                     z = (Vector2.Distance(at, _sites[a.Site].Stand) - sitBack) / 45f;
                 weight[i] *= MathF.Exp(-z * z);
             }
+            // Attacking/defending marksmen also score visible enemy flow at 60–150 m and cover toward flow.
+            if (marksman)
+            {
+                float ow = OverwatchSpotScore(a, _map.PointAt(_campPoints[i]), PlaysSite(a) ? _sites[a.Site].Position : null);
+                weight[i] *= ow;
+            }
             // The open sight line toward the approach: a closed spot keeps a fifth of its pull [guess].
             if (sight is not null)
             {
@@ -302,7 +309,16 @@ public sealed partial class World
         a.AtCamp = false;
         a.CampStaySet = false;
         a.CampUntil = _now + 60; // to get there; the stay is set on arrival
-        a.CampWatch = WatchFor(a.Team)[spot];
+        Vector3 spotEye = _map.PointAt(_campPoints[spot]) + new Vector3(0f, 0f, EyeHeight);
+        float minR = marksman ? FlowT.OverwatchMinM : 0f;
+        float maxR = AgentFlowReach(a);
+        a.CampWatch = _flowTeams.TryGetValue(a.Team, out TeamFlowGrid? fg) && fg.ReportCount > 0
+            && FlowBearing(a.Team, spotEye, minR, maxR, out float campFlowYaw, out float str) && str > 0.05f
+            ? campFlowYaw : WatchFor(a.Team)[spot];
+        a.OverwatchKills = 0;
+        a.OverwatchHit = false;
+        a.OverwatchRescoreAt = _now + FlowT.OverwatchRescoreS;
+        a.OverwatchLastBearing = a.CampWatch;
         a.HuntFlow = null;
         a.Path.Clear();
         a.HasSteer = false;
@@ -430,10 +446,15 @@ public sealed partial class World
                 a.CampLookUntil = 0;
                 a.CampSawAt = _now;
                 a.CampReLooked = false;
-                // Watch a lane, not a compass bearing: aim at where the team
-                // last knows an enemy to be, falling back to the spot's default.
-                if (ContactBearing(a.Team, spot, out float yaw))
+                // Aim down live enemy flow when reports exist, else last contact, else spot's default.
+                float minR = a.Gear?.Kit.Role == KitRole.Marksman ? FlowT.OverwatchMinM : 0f;
+                float reach = AgentFlowReach(a);
+                if (_flowTeams.TryGetValue(a.Team, out TeamFlowGrid? fg) && fg.ReportCount > 0
+                    && FlowBearing(a.Team, new Vector3(spot, me.Z + EyeHeight), minR, reach, out float fy, out float str) && str > 0.05f)
+                    a.CampWatch = fy;
+                else if (ContactBearing(a.Team, spot, out float yaw))
                     a.CampWatch = WrapAngle(yaw + a.SimRng.Gaussian() * 0.2f);
+                a.OverwatchLastBearing = a.CampWatch;
             }
             else
             {
@@ -447,6 +468,26 @@ public sealed partial class World
         // that, the spot is given up and the player moves on.
         if (a.AtCamp)
         {
+            // Smart repositioning: shift perch after 2–3 kills from here or when hit/pinned, never mid-duel.
+            int shiftKills = Math.Max(1, (int)MathF.Round(PersonaHash.Float(a.P.Seed, "ow_shift_kills", FlowT.OverwatchShiftKillsMin, FlowT.OverwatchShiftKillsMax)));
+            if (a.Goal != Goal.Engage && (a.OverwatchKills >= shiftKills || a.OverwatchHit))
+            {
+                EndCamp(a, burned: a.OverwatchHit);
+                return;
+            }
+            if (_now >= a.OverwatchRescoreAt)
+            {
+                a.OverwatchRescoreAt = _now + FlowT.OverwatchRescoreS;
+                float minR = a.Gear?.Kit.Role == KitRole.Marksman ? FlowT.OverwatchMinM : 0f;
+                if (_flowTeams.TryGetValue(a.Team, out TeamFlowGrid? fg) && fg.ReportCount > 0
+                    && FlowBearing(a.Team, new Vector3(position, me.Z + EyeHeight), minR, AgentFlowReach(a), out float fy, out float str) && str > 0.08f
+                    && MathF.Abs(WrapAngle(fy - a.OverwatchLastBearing)) > FlowT.OverwatchShiftDeg * (MathF.PI / 180f))
+                {
+                    a.CampWatch = fy;
+                    a.OverwatchLastBearing = fy;
+                    a.CampLookUntil = 0;
+                }
+            }
             bool sawSomething = false;
             for (int t = 0; t < MaxTracks; t++)
             {
@@ -487,16 +528,19 @@ public sealed partial class World
                 }
             }
         }
+        float minRange = a.Gear?.Kit.Role == KitRole.Marksman ? FlowT.OverwatchMinM : 0f;
+        float maxRange = AgentFlowReach(a);
         if (_now >= a.CampLookUntil)
         {
-            a.CampLook = a.SimRng.NextFloat() < 0.05f
-                ? a.CampWatch + MathF.PI + a.SimRng.Range(-0.5f, 0.5f)
-                : a.CampWatch + Math.Clamp(a.SimRng.Gaussian() * 0.45f * a.P.ScanHabit, -0.9f, 0.9f);
+            _ = a.SimRng.NextFloat();
+            float campFallback = WrapAngle(a.CampWatch + Math.Clamp(a.SimRng.Gaussian() * 0.45f * a.P.ScanHabit, -0.9f, 0.9f));
+            a.CampLook = PickFlowGlance(a, ref me, position, a.CampWatch, minRange, maxRange, fallbackYaw: campFallback);
             a.CampLookUntil = _now + a.SimRng.Range(1.2f, 3.5f);
             // From a spot with a long view the eyes are on the ground it
             // watches: down from a roof, up a hill.
             a.ScanPitch = ScanPitchFor(a, position, me.Z, a.CampLook, 25f);
         }
+        a.WatchingHotLane = true;
         a.Intent.HasLook = true;
         a.Intent.LookPoint = LookAlong(position, me.Z, a.CampLook, a.ScanPitch);
         // Drifted off the spot (pushed, or after a fight): step back onto it.
@@ -506,10 +550,90 @@ public sealed partial class World
             a.Intent.Speed = 0.5f;
         }
         else if (a.AtCamp)
+            ApplyOverwatchStance(a, position, me.Z, a.CampWatch);
+    }
+
+    internal float OverwatchSpotScore(Agent a, Vector3 groundPos, Vector2? attackObjective = null)
+    {
+        FlowTuning ft = FlowT;
+        Vector3 standEye = groundPos + new Vector3(0f, 0f, EyeHeight);
+        Span<float> sectors = stackalloc float[FlowSectors];
+        bool hasFlow = FlowView(a.Team, standEye, ft.OverwatchMinM, ft.OverwatchMaxM, sectors);
+        float flowSum = 0f, bestW = 0f;
+        int bestSec = 0;
+        if (hasFlow)
         {
-            if (_bitProne != 0 && (a.P.Camper >= 0.7f || a.Gear?.Kit.Role == KitRole.Marksman))
+            for (int k = 0; k < FlowSectors; k++)
+            {
+                flowSum += sectors[k];
+                if (sectors[k] > bestW)
+                {
+                    bestW = sectors[k];
+                    bestSec = k;
+                }
+            }
+        }
+        float score = 0.25f + MathF.Min(3f, flowSum * 1.5f);
+        float checkYaw = YawOfSector(bestSec);
+
+        // Role-aware: attacking marksman overwatch checks line of sight over the target objective or its defence.
+        if (attackObjective is { } objPos && a.Role == Role.Attacker)
+        {
+            Vector3 objTarget = new(objPos, ((uint)a.Site < (uint)_sites.Length ? _sites[a.Site].StandZ : groundPos.Z) + EyeHeight);
+            if (_map.LineOfSight(standEye, objTarget))
+                score *= 1.5f;
+            if (!hasFlow)
+                checkYaw = MathF.Atan2(objPos.Y - groundPos.Y, objPos.X - groundPos.X);
+        }
+
+        // Cover toward flow: low chest blocked within CoverRayM while higher eye clears -> duck-and-peek cover.
+        Vector3 dir = new(MathF.Cos(checkYaw), MathF.Sin(checkYaw), 0f);
+        Vector3 crouchEye = groundPos + new Vector3(0f, 0f, EyeHeight * ft.CrouchEyeRatio);
+        Vector3 proneEye = groundPos + new Vector3(0f, 0f, EyeHeight * ft.ProneEyeRatio);
+        bool standClear = _map.LineOfSight(standEye, standEye + dir * ft.CoverRayM);
+        bool proneClear = _map.LineOfSight(proneEye, proneEye + dir * ft.CoverRayM);
+        if (standClear && !proneClear)
+            score *= 1.35f; // waist/chest cover facing the lane
+
+        if (crouchEye != standEye && !hasFlow && _map.LineOfSight(crouchEye, crouchEye + dir * 20f))
+            score *= 1.15f;
+
+        // Avoid perches lying directly inside heavy enemy habit traffic.
+        float localHabit = FlowHabitHeat(a.Team, new Vector2(groundPos.X, groundPos.Y));
+        score /= 1f + 0.8f * localHabit;
+        return MathF.Max(0.1f, score);
+    }
+
+    internal void ApplyOverwatchStance(Agent a, Vector2 position, float z, float lookYaw, Vector3? sightTarget = null)
+    {
+        FlowTuning ft = FlowT;
+        float probeDist = a.Gear?.Kit.Role == KitRole.Marksman ? 40f : 15f;
+        Vector2 dir2 = new(MathF.Cos(lookYaw), MathF.Sin(lookYaw));
+        Vector2 probeXY = position + dir2 * probeDist;
+        Vector3 farTarget = sightTarget ?? new Vector3(
+            probeXY.X,
+            probeXY.Y,
+            (_map.HasGround ? _map.GroundAt(probeXY) : z) + ChestHeight);
+        Vector3 standEye = new(position, z + EyeHeight);
+        bool standSeesFar = _map.LineOfSight(standEye, farTarget);
+        Vector2 nearXY = position + dir2 * ft.CoverRayM;
+        Vector3 nearTarget = new(nearXY.X, nearXY.Y, (_map.HasGround ? _map.GroundAt(nearXY) : z) + EyeHeight * ft.CrouchEyeRatio);
+        Vector3 checkTarget = standSeesFar ? farTarget : nearTarget;
+
+        bool proneRole = _bitProne != 0 && (a.Gear?.Kit.Role == KitRole.Marksman || a.P.Camper >= 0.7f);
+        if (proneRole)
+        {
+            Vector3 proneEye = new(position, z + EyeHeight * ft.ProneEyeRatio);
+            if (_map.LineOfSight(proneEye, checkTarget))
+            {
                 a.Intent.Prone = true;
-            else if (_bitCrouch != 0 && (a.P.Patience > 0f || a.P.Discipline > 0.3f))
+                return;
+            }
+        }
+        if (_bitCrouch != 0 && (a.Gear?.Kit.Role == KitRole.Marksman || a.P.Camper >= 0.5f || a.P.Patience > 0f || a.P.Discipline > 0.3f))
+        {
+            Vector3 crouchEye = new(position, z + EyeHeight * ft.CrouchEyeRatio);
+            if (_map.LineOfSight(crouchEye, checkTarget))
                 a.Intent.Crouch = true;
         }
     }

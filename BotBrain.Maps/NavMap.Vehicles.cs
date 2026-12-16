@@ -110,6 +110,32 @@ public sealed partial class NavMap
             new(tile.data.verts[poly.verts[k] * 3], tile.data.verts[poly.verts[k] * 3 + 1], tile.data.verts[poly.verts[k] * 3 + 2]);
     }
 
+    /// <summary>Per-world runtime vehicle filter applying a <see cref="NavOverlaySnapshot"/> with hull padding.</summary>
+    private sealed class OverlayVehicleFilter(NavMap map, VehicleFilter inner, NavOverlaySnapshot overlay, float extraPad, long allowStartPoly) : IDtQueryFilter
+    {
+        public bool PassFilter(long polyRef, DtMeshTile tile, DtPoly poly)
+        {
+            if (!inner.PassFilter(polyRef, tile, poly))
+                return false;
+            if (polyRef == allowStartPoly)
+                return true;
+            if (overlay.IsPolyBlocked(polyRef, allowBreachable: false))
+                return false;
+            if (extraPad > 0f && tile is not null && poly is not null)
+            {
+                float pad = map.BuiltFor.Radius + extraPad;
+                for (int i = 0; i < overlay.ActiveVolumes.Count; i++)
+                    if (overlay.ActiveVolumes[i].OverlapsPolygon(tile, poly, pad))
+                        return false;
+            }
+            return true;
+        }
+
+        public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly,
+            long nextRef, DtMeshTile nextTile, DtPoly nextPoly) =>
+            inner.GetCost(pa, pb, prevRef, prevTile, prevPoly, curRef, curTile, curPoly, nextRef, nextTile, nextPoly);
+    }
+
     private readonly ConcurrentDictionary<int, VehicleFilter> _vehicleFilters = new();
 
     /// <summary>What a vehicle route pays to go through an opening narrower than the hull, metres.</summary>
@@ -140,15 +166,24 @@ public sealed partial class NavMap
     /// through.
     /// </summary>
     public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners) =>
-        VehicleRoute(from, to, halfWidth, corners, CancellationToken.None);
+        VehicleRoute(from, to, halfWidth, corners, CancellationToken.None, null);
 
-    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct)
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct) =>
+        VehicleRoute(from, to, halfWidth, corners, ct, null);
+
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay)
     {
         corners.Clear();
         if (ct.IsCancellationRequested)
             return false;
-        VehicleFilter filter = VehicleFilterFor(halfWidth);
-        if (!Floor(from, out long start, out Vector3 a, across: 3f, below: 2f, above: 2f) || !Floor(to, out long end, out Vector3 b, across: 4f, below: 3f, above: 2f))
+        VehicleFilter baseFilter = VehicleFilterFor(halfWidth);
+        if (!Floor(from, out long start, out Vector3 a, _filter, across: 3f, below: 2f, above: 2f))
+            return false;
+        float extraPad = MathF.Max(0f, halfWidth - BuiltFor.Radius);
+        IDtQueryFilter filter = overlay is { IsEmpty: false }
+            ? new OverlayVehicleFilter(this, baseFilter, overlay, extraPad, start)
+            : baseFilter;
+        if (!Floor(to, out long end, out Vector3 b, filter, across: 4f, below: 3f, above: 2f))
             return false;
         Scratch s = _scratch.Value!;
         // A bounded search: a target only reached through a costly opening makes an open search cover
@@ -189,7 +224,7 @@ public sealed partial class NavMap
             for (int k = 1; k <= steps; k++)
             {
                 Vector3 point = Vector3.Lerp(previous, corner, k / (float)steps);
-                corners.Add(AwayFromWalls(point, need));
+                corners.Add(AwayFromWalls(point, need, overlay));
             }
             previous = corner;
         }
@@ -200,12 +235,13 @@ public sealed partial class NavMap
 
     /// <summary>A point moved out from the nearest wall until it is <paramref name="need"/> metres clear, where the floor goes that far; else as far as it goes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private Vector3 AwayFromWalls(Vector3 point, float need)
+    private Vector3 AwayFromWalls(Vector3 point, float need, NavOverlaySnapshot? overlay)
     {
-        if (!Floor(point, out long polygon, out Vector3 floor, across: 1f, below: 1.5f, above: 1.5f))
+        IDtQueryFilter filter = overlay is { IsEmpty: false } ? new OverlayFilter(overlay) : _filter;
+        if (!Floor(point, out long polygon, out Vector3 floor, filter, across: 1f, below: 1.5f, above: 1.5f))
             return point;
         Scratch s = _scratch.Value!;
-        if (!s.Query.FindDistanceToWall(polygon, ToRecast(floor), need, _filter, out float hit, out _, out RcVec3f normal).Succeeded() || hit >= need)
+        if (!s.Query.FindDistanceToWall(polygon, ToRecast(floor), need, filter, out float hit, out _, out RcVec3f normal).Succeeded() || hit >= need)
             return point;
         Vector2 away = new(normal.X, normal.Z);
         if (away.LengthSquared() < 1e-6f)
@@ -214,7 +250,7 @@ public sealed partial class NavMap
         for (float push = need - hit + 0.2f; push > 0.15f; push *= 0.5f)
         {
             Vector3 moved = new(floor.X + away.X * push, floor.Y + away.Y * push, floor.Z);
-            if (StraightWalk(floor, moved))
+            if (StraightWalk(floor, moved, overlay))
                 return moved;
         }
         return point;

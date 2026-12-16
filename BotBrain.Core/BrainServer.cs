@@ -60,8 +60,6 @@ public sealed class BrainServer : IDisposable
             _sharedRoster = new RosterStore(options.RosterPath, options.RosterSize, options.RosterSeed);
             _ownsSharedRoster = true;
         }
-        if (options.ResetRosterProgression)
-            _sharedRoster?.ResetProgression();
         _director = new PopulationDirector(_sharedRoster);
     }
 
@@ -232,6 +230,9 @@ public sealed class BrainServer : IDisposable
                     case MessageType.Players:
                         world?.SetPlayers(Json.Decode<PlayersMessage>(payload.Span));
                         break;
+                    case MessageType.NavBarriers:
+                        world?.SetNavBarriers(Json.Decode<NavBarriersMessage>(payload.Span));
+                        break;
                     case MessageType.Event:
                     {
                         long start = Stopwatch.GetTimestamp();
@@ -268,6 +269,8 @@ public sealed class BrainServer : IDisposable
                                 EmitSeatBurst(frames, world, pendingBursts.Dequeue());
                                 nextBurstAt = world.Now + StaggerBurstIntervalS;
                             }
+                            while (world.TryDequeueChoiceReply(out ChoiceReply delayedReply))
+                                frames.WriteJson(MessageType.ChoiceReply, delayedReply);
                             while (world.TryDequeueBrainLeave(out int leaveSlot, out string leaveReason))
                             {
                                 world.RemoveAgent(leaveSlot);
@@ -430,13 +433,9 @@ public sealed class BrainServer : IDisposable
     public WorldParties? PartiesFor(int worldId) =>
         _worlds.TryGetValue(worldId, out World? world) ? world.PartySnapshot() : null;
 
-    /// <summary>Persistent level for <paramref name="accountId"/> on <paramref name="title"/> when a shared SQLite roster is configured; otherwise null.</summary>
-    public int? RosterLevelFor(string accountId, string title) =>
-        _sharedRoster?.GetLevel(accountId, title);
-
-    /// <summary>Aggregate bot progression summary for <paramref name="title"/> when a shared SQLite roster is configured; otherwise null.</summary>
-    public (int Players, int MaxLevel, double AvgLevel, long TotalMatches)? RosterSummaryFor(string title) =>
-        _sharedRoster?.GetTitleSummary(title);
+    /// <summary>The shared roster's size, for the sandbox's report: regulars kept and relationships carried; null with no roster.</summary>
+    public (int Regulars, int Relations)? RosterSummary() =>
+        _sharedRoster is { } roster ? (roster.PersonaCount(), roster.RelationCount()) : null;
 
     /// <summary>
     /// <see cref="Shutdown"/> with five seconds for the open worlds to close.

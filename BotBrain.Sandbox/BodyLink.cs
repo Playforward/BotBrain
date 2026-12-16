@@ -153,6 +153,8 @@ internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? 
         result.WallSeconds = wall.Elapsed.TotalSeconds;
         result.SimMsPerTick = Stopwatch.GetElapsedTime(0, simTicks).TotalMilliseconds / Math.Max(1, result.Ticks);
         result.SeatsTaken = Volatile.Read(ref seatsTaken);
+        if (sim.Over && sim.SendPostMatchOnOver)
+            client.SendPhase(new PhaseMessage { Phase = "post_match" });
         lock (_gate)
             sim.FillFinalScoreEvents(events);
         client.SendEvents(events, ref buffer);
@@ -162,6 +164,11 @@ internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? 
     /// <summary>Loadout choices and phases the match raised, sent before the tick's observation.</summary>
     private static void SendChoices(AttachClient client, Simulation sim)
     {
+        if (sim.PendingNavBarriers is { } barriers)
+        {
+            client.SendNavBarriers(barriers);
+            sim.PendingNavBarriers = null;
+        }
         foreach (ChoiceMessage choice in sim.PendingChoices)
             client.SendChoice(choice);
         sim.PendingChoices.Clear();

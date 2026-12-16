@@ -21,8 +21,8 @@ public sealed class HostOptions
           --record DIR           record every match into this folder for the replay viewer
           --seed N               master RNG seed
           --tuning PATH          optional JSON tuning profile (M6)
-          --roster PATH          optional shared SQLite community roster DB
-          --reset-roster         reset roster progression (levels/XP) to Level 1 on start
+          --roster PATH          optional shared SQLite roster: the regulars, how well each plays,
+                                 and their friendships and grudges (careers are the game's)
           --inspect [PORT]       watch matches live in the viewer at http://127.0.0.1:PORT/ (default 24801)
           --inspect-bind ADDR    address the inspector listens on (default 127.0.0.1; "any" for the LAN:
                                  it shows every player's position, so only on a network you trust)
@@ -79,7 +79,6 @@ public sealed class HostOptions
                     case "--seed": b.Seed = ulong.Parse(Next("--seed"), CultureInfo.InvariantCulture); break;
                     case "--tuning": b.TuningPath = Next("--tuning"); break;
                     case "--roster": b.RosterPath = Next("--roster"); break;
-                    case "--reset-roster": b.ResetRosterProgression = true; break;
                     case "--inspect":
                         b.InspectPort = 24801;
                         if (i + 1 < args.Count && int.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int inspectPort))

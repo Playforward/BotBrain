@@ -59,11 +59,12 @@ public sealed partial class World
         // Read back from each objective's flow field, one objective per core (World.Objectives.cs SetApproaches).
         SetApproaches([.. _map.PointsOf(MapPointKind.Spawn).Select(p => p.Team).Distinct()]);
         FlowField[] zoneFlow = new FlowField[_zones.Length];
-        Parallel.For(0, zoneFlow.Length, i => zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height)));
+        NavOverlaySnapshot? snap = NavOverlay;
+        Parallel.For(0, zoneFlow.Length, i => zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height), snap));
         _zoneFlow = zoneFlow;
         // One route search now, so its compile and scratch buffers are paid for before the match.
         if (_zones.Length > 1)
-            _map.FindPath(_zones[0].Position, _zones[^1].Position, [], _options.MaxPathNodes);
+            MapFindPath(new Vector3(_zones[0].Position, _zones[0].Height), new Vector3(_zones[^1].Position, _zones[^1].Height), [], _options.MaxPathNodes);
         Stats.FlowFieldMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         foreach (Squad squad in _squads)
             squad.Zone = -1;
@@ -82,7 +83,12 @@ public sealed partial class World
         for (int i = 0; i < _zones.Length; i++)
         {
             if (_zones[i].Id == id)
+            {
+                int was = _zones[i].Owner;
                 _zones[i].Owner = owner;
+                if (owner != was && owner != 255)
+                    OnFlowObjectiveFlip((byte)owner, _zones[i].Position);
+            }
         }
     }
 
@@ -405,6 +411,9 @@ public sealed partial class World
         if (visible >= 0)
         {
             ref Track held = ref a.Tracks[visible];
+            // Out of rounds, nothing to fall back on: off for ammunition, or out of sight (World.Supply.cs).
+            if (DryBreakOff(a, position, ref held))
+                return;
             if (HolderBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest)
                 || (a.Collapse != CollapseResponse.DesperatePush && VeteranBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest))
                 || StatProtectorBreakOff(a, nearest))
@@ -426,7 +435,7 @@ public sealed partial class World
                 SetGoal(a, Goal.Assist);
                 return;
             }
-            AddContact(a.Team, a.Tracks[visible].Position);
+            AddContact(a.Team, a.Tracks[visible].Position, seen: true, z: a.Tracks[visible].Height);
             a.Why = "enemy in sight";
             SetGoal(a, Goal.Engage);
             a.TargetTrack = visible;
@@ -613,7 +622,7 @@ public sealed partial class World
                 }
                 _pathBudget--;
                 Stats.PathRequests++;
-                if (!_map.FindPath(Feet(a), new Vector3(track.Position, track.Height), a.Path, _options.MaxPathNodes))
+                if (!MapFindPath(Feet(a), new Vector3(track.Position, track.Height), a.Path, _options.MaxPathNodes))
                 {
                     Stats.PathFailures++;
                     track.State = TrackState.Free;

@@ -12,8 +12,8 @@ sensible next step and has not been done.
 
 ## 1. The loop
 
-1. **Record** a match (`--record` in the sandbox, `Bots.RecordDirectory` in
-   MAG's title.json).
+1. **Record** a match (`--record` in the sandbox or on `BotBrain.Host`; MAG's
+   test server's `botbrain-host` service records into `medius-testserver/recordings`).
 2. **Look** at it in `viewer/index.html`. Select a bot and compare it with
    a person: the turn-rate chart, the speed chart, the turn histogram.
 3. **Find** the behaviour in the table in section 2 and change it.
@@ -434,7 +434,7 @@ the squad's point; each bot picks its own when it arrives
 (`PickRoamTarget`).
 
 - **Qualitative mood arcs (`World.Moods.cs`).** Event-driven `Mood` states (`Steady`, `WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire`) shape decision biases, risk appetite, loadout loyalty, and throw frequency over a match.
-- **Living relationships & community persistence (Phase 4, `World.Relations.cs`, `RosterStore.cs`, `PopulationDirector.cs`).** `Friend`, `Anger`, and `Respect` edges feed directly into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue priority, buddy/party site cohesion, shared vehicle boarding waits, and payback closure. Pass `--roster <path>` (`--reset-roster` for a Level-1 progression reset) to persist regulars, friend cliques, bot + human career XP/levels per title, and decayed relationships across matches via SQLite, with opt-in `brain_seat_leave` rage-quits and solo-first human seat yielding.
+- **Living relationships & community persistence (Phase 4, `World.Relations.cs`, `RosterStore.cs`, `PopulationDirector.cs`).** `Friend`, `Anger`, and `Respect` edges feed directly into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue priority, buddy/party site cohesion, shared vehicle boarding waits, and payback closure. Pass `--roster <path>` to persist regulars, friend cliques, each regular's skill drift and decayed relationships across matches via SQLite (minds only since 2026-12-15, Rule 10: no careers, levels or stats; map familiarity comes from the game's LOADOUT_STATE `map_matches`), with opt-in `brain_seat_leave` rage-quits and solo-first human seat yielding.
 - **Habits added 2026-12-10 (all [guess] unless marked; every draw is a keyed hash of the persona and a per-bot count, `World.HabitFloat`, so no older random stream moves).**
   - *Finishing off the downed* (`World.Finishing.cs`): `FinishHabit` = hash(−0.1–0.25) + 0.45 × Savvy + 0.55 × (Aggression − 0.55) + 0.06 × Boldness + 0.15, clamped 0.03–0.9; one draw per downed enemy (renewed every 30 s). Only with nobody upright in sight, not hit for 2 s, not suppressed; `FinishRange` 30 m, `FinishPatience` 4 s, looks every `FinishLookEvery` 0.6 s, aims at `DownedHeight` 0.35 m. An upright enemy counts as 4 × nearer than the body.
   - *Parachutists* (same file): an enemy `airborne` and falling faster than 1 m/s, or 3 m above the floor under it. Held aim error × `ChuteAimSpread` 2.8, walked in `ChuteWalkInSlower` 2.5 × slower. Marksman kits, campers and holders fire at one out to 150 m past their hold-fire range.
@@ -443,6 +443,7 @@ the squad's point; each bot picks its own when it arrives
   - *Flocking* (same file): on an enemy claim against one of its side's objectives, at most max(2, side / 8) bots go; each eligible one (not fighting or busy, no post unless Discipline ≤ −0.5, 12–160 m away) with 0.28 − 0.14 × Discipline + 0.12 × Boldness + 0.25 × (Aggression − 0.55) + 0.15 if idle − 0.25 × distance / 160 (0.02–0.7). Objective players switch site for 45 s (× 0.7–1.3); others hunt there (`HuntReason.Flock`, want 0.85 + 0.3 × Rush).
   - *Spawn push* (same file): "winning" = over the last `WinWindowS` 120 s at least `WinLeastKills` 8 kills on a side and `WinRatio` 1.6 × its kills back. Every 8–16 s a bot owing no objective and not camping or helping draws 0.1 + 0.2 × Boldness + 0.5 × (Aggression − 0.55) + 0.15 × Rush (0–0.55); the hunt (`HuntReason.SpawnPress`, want 0.6 + 0.4 × Rush, 45–90 s) goes to `SpawnEdgeM` 28 m + the spawn's radius short of the enemy spawn nearest it, 12 m either side.
   - *Resupply* (`World.Supply.cs`): need = 1 − reserve / the most it carried this life (1 on the sidearm). Goes at need ≥ 0.85 − 0.35 × Savvy; score (0.5 + 0.9 × need) × (1 − (d / 180)^1.5) × (0.7 + 0.5 × Savvy); a point near shooting is skipped by veterans, sometimes taken by rookies. Stands within 0.7 × `area_m` until refilled or 12 s.
+    Out of rounds in a fight (2026-12-15): no rounds in the magazine or reserve, and no sidearm (no `swap_weapon` action, already on it, or it was seen dry this life, judged 1.5 s after a swap), only once it carried rounds this life: an enemy in sight no longer holds it (`DryBreakOff`, first in Decide's visible-enemy preemption). After (1 − Savvy) × 2.5 s × a persona hash it goes for a resupply point (no think wait; a point near shooting counts half, never skipped), or with none known takes cover from the enemy with no peeks (8 s between tries). At knife reach (< 4 m, a game with `melee`) it knifes instead. Counters `DryToSupply`, `DryToCover` on the habits line [guess, all].
   - *Spawn choice* (`World.SpawnChoice.cs`): the offered spawn weighs 3, others 1; a death within 15 s of spawning counts against spawns within 30 m for 240 s; two or more such deaths multiply the weight by 0.08^(deaths − 1) unless the persona is stubborn (hash < 0.2 + 0.1 × Grudge − 0.08 × Discipline, 0.05–0.45).
   - *Passive gear* (`World.Gear.Passive.cs`): a sweep every 2 s; `reveal` shows enemies moving faster than 1.2 m/s or firing within the item's `reach_m` (default 40 m) as a team contact, 3 m off; `jam` hides its side within its reach.
   - *Mines on vehicle routes* (`World.Gear.Throw.cs`): a point every 12 m where the side saw an enemy vehicle moving faster than 2 m/s, kept 240 s (64 a side); a bot within 5 m of one with an anti-vehicle mine (a placed `blast` whose `targets` are `vehicle`) and nobody in sight lays it with 0.25 + 0.5 × max(Engineer, Thrower), then waits 25 s.
@@ -666,3 +667,158 @@ If the settings class changed, also `Plugin.Medius.dll` and `.pdb` from
 If the server is running, do not copy over a file it has loaded. Copy to a
 new name in the same folder and rename it over the old one; the running
 server keeps the old file and the new one loads at the next start.
+
+## One-way pockets (2026-12-14)
+
+A grid map's links can let a body drop off a ledge into floor it cannot
+walk back out of. `GridMap.InOneWayPocket` marks those cells: the main
+ground is the largest set of cells that all walk to each other, and a
+pocket cell is one the main ground walks to but that cannot walk back. It
+is worked out once per map, from the links, when a `World` is made. A map
+without links, or a navigation mesh, has none.
+
+Routes never enter a pocket (nothing in one reaches anywhere else), but
+the wander, a corner cut, a shove or combat footwork can step off the
+edge. `World.KeepOffPockets` (`World.Space.cs`, called last in
+`GoalExecutor`) refuses any step that would land in a pocket within 0.6 or
+1.2 m: it turns the step up to 90° along the edge, or stops. A bot already
+in a pocket moves freely. Roam points and camp spots inside pockets are
+left out (`EnsureRoamFields`, `EnsureCampPoints`). The sandbox's paths
+line counts the refused steps ("steps kept out of one-way pockets").
+
+Measured (sver, 31+1, 180 s, seeds 1–6): path failures 198 → 138, enemies
+noticed 3245 → 3507, kills 462 → 461, accuracy 30.4 → 30.7%, stuck
+recoveries 182 → 217. One frozen bot per affected match is gone (seed 2's
+slot 9 stood 150 s in a pocket at (202, 325)). Things that were tried and
+dropped: refusing only shoves off ledges (+32% stucks) and stepping out of
+the pocket cell (the body cannot leave by the map's own links).
+
+## Rockets at people, and guns by sites (2026-12-15)
+
+After a live Baku match ("they really love rockets and are deadly accurate with them"):
+
+- `PlanRocket` (`World.Gear.Throw.cs`) reaches for a launcher at people at
+  `RocketAtPeopleMult` (0.5) of the old chance, and at a target moving faster
+  than `RocketMovingMs` (2 m/s) at `RocketMovingMult` (0.5) of that again.
+  Each shot at a person draws a miss once, when the launcher is raised:
+  Gaussian, σ = range × (`RocketMissPerM` 0.025 + `RocketMissNoisePerM` 0.08
+  × the persona's AimNoise) in x and y, a third of that in height. The bot
+  lines up on the point plus the miss. Rockets at vehicles take neither.
+  All [guess]. Sandbox (sver, `--gear iteration/gear/mag-kits.json`, seeds
+  1–3): rockets 23 → 9, kills 223 → 222.
+- `DefendsNear` (`World.Guns.cs`), the "a site we defend is near this gun"
+  reason to man a fixed gun, counts only sites whose stance for the bot's
+  side is Guard, Hold or Calm. Locked sites (Done) and enemy sites (Take,
+  Stop, Locked) no longer count.
+
+## Friendly fire (2026-12-15)
+
+Only in a game whose manifest says teammates can be hurt
+(`teams.friendly_fire_share` > 0; MAG sends its levels'
+FriendlyFireDamageMultiplier, 0.5). `World.FriendlyFire.cs`:
+
+- **A friend in the line of fire.** When a bot would fire, it checks whether
+  a living teammate on foot stands on the line from its eye to the aim point,
+  short of the target: within 0.65 m of the line, the line passing below the
+  friend's top (1.8 m standing, 1.2 crouched, 0.5 prone). It looks again only
+  every `Persona.Reaction` (clamped 0.12–0.6 s), so a friend who steps in
+  mid-burst takes rounds. A newly blocked line is fired through by chance
+  0.03 + 0.3 × max(0, 0.5 − BurstDiscipline), ×2.5 while panicking, reckless or
+  on a tilted night, at most 0.6 [guess, all].
+- **Startle reflex shot.** A startle (World.Tells.cs) lets a round off as the
+  gun jumps onto the friend with chance `tells.startle_shot_chance` (0.12) ×
+  (1 + max(0, −Composure)), at most 0.6 [guess].
+- **Hit by a teammate.** No alert or cover from it: a look at the friend and
+  the friendship stings (World.Perception.cs). This holds in every game.
+
+The body decides what a shot hits. MAG's bot bullets now hit whoever is first
+in the line, teammates included (`BotCombat.Shoot`), and MAG applies its share.
+Brain summary line `friendly`.
+
+## Challenge grinders chase the game's awards (2026-12-15)
+
+A bot whose agenda is ChallengeGrinder picks an award from its soldier's
+`challenges` (World.Challenges.cs `ChooseChallenge`). Weight: a career medal
+0.25 + 2 × done², a one-match ribbon 1 / (1 + target / 8), times a persona fit
+(medics to heals and revives ×3, gearheads to repairs ×3, campers to sniper
+×2.5, rushers/breachers/flankers to SMG, shotgun and knife ×2, duelists and
+pistol swappers to sidearm ×2.5 …) [guess, all]. What it then does:
+
+| Grind | Play |
+|---|---|
+| `kills_with` sidearm | the pistol comes out between fights and stays out while it has rounds; out of rounds, the rifle for 30 s |
+| `kills_with` melee | rushes in for the knife within 10 m, never gives ground up close |
+| `kills_with` frag / `destroy_structures` | throws 1.5× (as the persona's explosives focus did) |
+| `kills_with` launcher | rockets at people at twice the old rate (4× the new one) |
+| `kills_with` other weapons | the loadout slot carrying that weapon |
+| `headshots` | aims 0.3 m higher (the head) |
+| `long_kills` | fires out to 1.8 × its usual hold-fire range; a scoped slot |
+| `heals`, `revives` / `repairs` | assist / repair scores ×1.6, as before |
+| `plant_charges` / `defuse_charges` | charge or defuse scores ×1.8; pushes 1.25× |
+| `vehicle_kills` / `turret_kills` | as a vehicle devotee / gun love +0.6 |
+| `kills`, `assists` | pushes 1.25× |
+
+The opening loadout slot follows the grind (`LoadoutMind.WantsFor`). A game
+that sends no `challenges` keeps the persona's own medic, repair or
+explosives focus. MAG builds the list from its award table
+(`BotChallenges.cs`: 48 ribbons and 66 medals, minus the ones play can't aim
+at and the medals won).
+
+## Dynamic navigation barriers (`NavigationTuning`, 2026-12-15)
+
+`TuningProfile.Navigation` (all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `BreachableCostM` | `200` | Equivalent extra route distance applied to barriers linked to a destroyable `ObjectiveId` (`NavArea.Breachable`). |
+| `BarrierReplanRadiusM` | `25` | Radius around a newly changed barrier where active foot paths / vehicle routes trigger reroutes. |
+| `UrgentDriveRerouteTicks` | `6` | Delay ticks for urgent mid-drive reroute when a dynamic barrier blocks the route. |
+
+## Universal spawn choice & match lifecycle (`LifecycleTuning`, 2026-12-15)
+
+`TuningProfile.Lifecycle` (all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `SpawnDefaultWeight` | `3` | Base score weight for standard open spawns. |
+| `SpawnVehicleDevoteeMult` | `3.5` | Preference multiplier on `vehicle` spawns for `VehicleDevotee` agendas. |
+| `SpawnContestedCautiousMult` | `0.08` | Penalty multiplier on `contested` spawns for `StatProtector` / cautious bots. |
+| `SpawnObjectiveProximityBoost` | `1.5` | Score bonus toward active FRAGO / team objective proximity. |
+| `SpawnPartyProximityBoost` | `0.8` | Score bonus toward living party mates' centroid. |
+| `SpawnSquadProximityBoost` | `0.35` | Score bonus toward living squadmates' centroid. |
+| `VoteRepeatPenalty` | `0.35` | Multiplier reducing score of repeating the map just played. |
+| `VotePartyBoost` | `4.5` | Bonus toward options already picked by party mates in the same world. |
+| `VoteDelayMinS` / `VoteDelayMaxS` | `1.0` / `6.0` | Staggered human reply window for `"vote"` choices, seconds. |
+| `ReadyDelayMinS` / `ReadyDelayMaxS` | `1.0` / `8.0` | Staggered human reply window for `"ready"` choices, seconds. |
+| `RematchDelayMinS` / `RematchDelayMaxS` | `1.0` / `8.0` | Staggered human reply window for `"rematch"` choices, seconds. |
+| `RematchBaseDeclineChance` | `0.08` | Baseline chance to decline a rematch and leave (`left_post_match`). |
+| `RematchTiredDeclineBonus` | `0.55` | Added decline probability when `SessionCondition` is `Tired` (`logged_off_tired`). |
+| `RematchTiltedDeclineBonus` | `0.40` | Added decline probability when `SessionCondition` is `AlreadyTilted`. |
+| `RematchPartyFollowBoost` | `0.45` | Correlation push toward matching party mates' stay/decline decision. |
+
+## Enemy-flow awareness, smart sweep & marksman overwatch (`FlowTuning`, 2026-12-15)
+
+Work order `WO-2026-12-15-enemy-flow-awareness.md` (no wire change). Gives bots a team-level picture of where enemies are coming from (`World.Flow.cs`), eliminates wall-staring and excessive rear-spinning sweeps (`PickFlowGlance`), upgrades marksman overwatch/stance/repositioning (`World.Camping.cs`, `World.Objectives.cs`), and prevents unreachable-mount / standing-attacker stalls (`World.Guns.cs`, `World.Skills.cs`, `World.Objectives.cs`).
+
+- **Per-team enemy-flow grid (`World.Flow.cs`):** Coarse spatial cells (`CellM = 8 m`) per team holding strictly team-known enemy traffic across two decaying layers — `Recent` (`45 s` half-life) and `Habit` (`240 s` half-life) from visible sightings (`SeenWeight = 1.0`), heard gunfire (`HeardWeight = 0.5`), sensor reveals (`SensorWeight = 0.7`), teammate deaths (`DeathWeight = 1.0`), and kills (`KillWeight = 0.5`) — seeded with static approach/route priors (`PriorWeight = 0.2`) before contact. Capturing an objective dampens recent/habit heat near the site (`ObjectiveFlipDampenRadiusM = 65 m`, `ObjectiveFlipDampenFactor = 0.15`) so defenders rotate toward incoming counter-attacks instead of staring back down their own assault route.
+- **3D-cached budgeted `FlowView` & resting facing:** Evaluates 24 compass sectors between `[minRange, maxRange]` clamped to weapon/kit reach (`DefaultReachMinM = 60 m`, `DefaultReachMaxM = 150 m`, marksman × `2` up to `150 m`), cached by 3D cell `(team, cx, cy, cz, rangeBucket)` (`CacheZStepM = 3 m`, `CacheTtlS = 5 s`) with `MaxFlowRebuildsPerTick = 8` raycast rebuilds per tick. Used by `LookAround`, `Guard`, `Post`, `Camp`, and `HoldBack` so resting eyes anchor on active enemy flow (`WatchingHotLane` elevates active lane watching to `GazePriority.TaskLook`). Recorded every `RecordIntervalS = 5 s` as Block `19` (`flow`) and streamed live (`LiveInspector`), drawn under the viewer's `#tFlow` overlay.
+- **Smart sweep & gaze hygiene:** `PickFlowGlance` weights visible flow sectors (`×2.5`), proximity to center/current scan, or (when flow is absent) open `15 m` lanes/doorways (`WatchDirections = 12`, `LaneReach = 15 m`) and local contacts, preserving `a.SimRng` draw parity on open ground while isolating glance RNG in `FlowFloat` (`FlowDraws`). Every candidate glance must pass `WallClearAt(..., WallClearanceM = 3 m)`, and rear sectors (`> 120°`) are gated by `IsRearOpen` (allowed only when no teammate is within `RearMateRadiusM = 25 m` behind, enemy flow heat lies behind, or rear damage/near-miss occurred within `RearThreatWindowS = 10 s`). `checks_behind` is unified in `GoalExecutor.cs` (widened to `10–25 s` [guess] with `IsRearOpen` + `WallClearAt`) and removed from `Post`, while `Rubberneck` is demoted to `GazePriority.QuirkGlance` with `RubberneckCooldownS = 6 s` and `WallClearAt` wall-rejection.
+- **Marksman overwatch & Part E stall guards:** `OverwatchSpotScore` scores perches for `60–150 m` flow visibility, attacking-marksman LOS onto the target objective, chest-height peek cover (`CoverRayM = 3 m`), and avoids heavy enemy-habit traffic; `ApplyOverwatchStance` selects prone (`ProneEyeRatio = 0.25`) or crouch (`CrouchEyeRatio = 0.68`) when sight to the target/lane holds; campers/overwatches reposition after `2–3` kills or when hit (`OverwatchShiftKillsMin..Max`, `OverwatchRescoreS = 45 s`, `OverwatchShiftDeg = 60°`). Unreachable `Mount` walks abort after `MountStallTimeoutS = 8 s` without `MountProgressDeltaM = 1.5 m` progress (`MountBanS = 30 s` cooldown), and stalled `Goal.Objective` attackers fall back to `WayOffReaches` (`3.0 m` tier) and direct A* or temporary site skip (`NoRouteObjectiveUntil`).
+
+`TuningProfile.Flow` (`FlowTuning`, all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `CellM` | `8` | Flow grid cell edge size, metres. |
+| `RecentHalfLifeS` / `HabitHalfLifeS` | `45` / `240` | Exponential decay half-lives for recent combat vs. habitual routes, seconds. |
+| `SeenWeight` / `HeardWeight` / `SensorWeight` / `DeathWeight` / `KillWeight` | `1.0` / `0.5` / `0.7` / `1.0` / `0.5` | Weights added per team-known enemy event. |
+| `PriorWeight` | `0.2` | Seed weight along objective/repair/front route priors before contact. |
+| `ObjectiveFlipDampenRadiusM` / `ObjectiveFlipDampenFactor` | `65` / `0.15` | Radius and multiplier dampening old heat around newly captured objectives. |
+| `CacheTtlS` / `CacheZStepM` / `MaxFlowRebuildsPerTick` | `5` / `3` / `8` | 3D `FlowView` cache lifetime, vertical quantization, and per-tick raycast cap. |
+| `DefaultReachMinM` / `DefaultReachMaxM` / `MarksmanReachMult` / `MarksmanReachMaxM` | `60` / `150` / `2` / `150` | Weapon-reach clamp bounds and marksman multiplier for `AgentFlowReach`. |
+| `WallClearanceM` / `GlanceSaccadeRad` | `3` / `0.15` | Minimum wall clearance for glances/rubbernecks, and saccade jitter radians. |
+| `RearMateRadiusM` / `RearThreatWindowS` / `ChecksBehindMinS`..`MaxS` | `25` / `10` / `10`..`25` | Rear-open mate guard, rear threat memory window, and `checks_behind` cadence. |
+| `RubberneckCooldownS` | `6` | Minimum seconds between ambient rubberneck turns per bot. |
+| `OverwatchMinM` / `OverwatchMaxM` / `OverwatchRescoreS` / `OverwatchShiftDeg` | `60` / `150` / `45` / `60` | Marksman overwatch distance band and bearing-shift rescore cadence. |
+| `CrouchEyeRatio` / `ProneEyeRatio` / `CoverRayM` / `OverwatchShiftKillsMin`..`Max` | `0.68` / `0.25` / `3` / `2`..`3` | Overwatch stance eye ratios, chest-cover probe distance, and kill reposition count. |
+| `MountStallTimeoutS` / `MountBanS` / `MountProgressDeltaM` | `8` / `30` / `1.5` | Abort timeout, cooldown ban, and progress delta for unreachable `Mount` walks. |

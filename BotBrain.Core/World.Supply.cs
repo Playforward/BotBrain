@@ -29,6 +29,12 @@ public sealed partial class World
     private const float SupplyWalkM = 180f;
     /// <summary>Longest it stands at a point waiting to fill up, seconds [guess: MAG refills 10% a second].</summary>
     private const float SupplyStandS = 12f;
+    /// <summary>A dry bot this close to the enemy, in a game with a knife, goes in with the knife rather than turn its back, metres [guess].</summary>
+    private const float DryKnifeM = 4f;
+    /// <summary>Longest a rookie fights on (or just stands there) with an empty gun before it thinks of going; a veteran goes at once, seconds [guess].</summary>
+    private const float DryHesitateS = 2.5f;
+    /// <summary>After a swap, how long the body's rounds may still be the other gun's, seconds [guess].</summary>
+    private const float SwapSettleS = 1.5f;
 
     private Dictionary<int, float> SupplyItems()
     {
@@ -48,6 +54,84 @@ public sealed partial class World
             a.ReserveFull = a.Reserve;
     }
 
+    /// <summary>Notes when the gun in its hands has no rounds at all, and when that gun is the sidearm (on foot, alive).</summary>
+    private void NoteDry(Agent a, ControlMode mode)
+    {
+        if (mode != ControlMode.FootShooter)
+            return;
+        if (a.Ammo != 0 || a.Reserve != 0)
+        {
+            a.DryAt = double.NaN;
+            return;
+        }
+        if (double.IsNaN(a.DryAt))
+            a.DryAt = _now;
+        // Only once the swap has settled: just after it, the rounds read may still be the primary's.
+        if (a.UsingSidearm && _now >= a.SwapWeaponUntil + SwapSettleS)
+            a.SidearmDry = true;
+    }
+
+    /// <summary>
+    /// No rounds at all and nothing to fall back on: the gun in its hands is
+    /// empty with no reserve, and there is no sidearm to swap to (the game
+    /// has no swap, it is on the sidearm already, or the sidearm was seen
+    /// dry this life). Only once it has carried rounds this life, so a body
+    /// that sends no ammunition never reads as dry.
+    /// </summary>
+    internal bool OutOfRounds(Agent a)
+    {
+        if (a.ReserveFull <= 0 || a.Ammo != 0 || a.Reserve != 0)
+            return false;
+        if (_bitSwapWeapon == 0)
+            return true;
+        return a.UsingSidearm ? _now >= a.SwapWeaponUntil + SwapSettleS : a.SidearmDry;
+    }
+
+    /// <summary>
+    /// Decide's visible-enemy preemption, first: out of rounds with nothing
+    /// to fall back on, an enemy in sight is no reason to stay. It goes for
+    /// a resupply point, or, with none known, out of the enemy's sight.
+    /// A rookie fights on a moment with the empty gun first; a veteran goes
+    /// at once. Cornered at knife reach (a game with a knife), it knifes.
+    /// True when it broke off (the goal is set).
+    /// </summary>
+    private bool DryBreakOff(Agent a, Vector2 position, ref Track held)
+    {
+        if (!OutOfRounds(a))
+            return false;
+        if (_bitMelee != 0 && held.Distance < DryKnifeM)
+            return false;
+        float savvy = Math.Clamp(a.P.Savvy, 0f, 1f);
+        float hesitate = DryHesitateS * (1f - savvy) * PersonaHash.Unit(a.P.Seed, "dry_hesitate");
+        if (!double.IsNaN(a.DryAt) && _now - a.DryAt < hesitate)
+            return false;
+        float supply = SupplyScore(a, position, out uint point, desperate: true);
+        if (supply > 0 && point != 0)
+        {
+            if (a.Goal != Goal.Resupply)
+                Stats.DryToSupply++;
+            StartSupply(a, point);
+            a.Why = "out of rounds, enemy in sight, going for ammunition";
+            return true;
+        }
+        // No point known: out of its sight, rather than strafe with nothing to shoot.
+        if (a.Goal == Goal.Cover && a.HasCover)
+        {
+            a.Why = "out of rounds, enemy in sight, staying hidden";
+            return true;
+        }
+        if (_now < a.BreakOffAt || _now < a.CoverSearchAt)
+            return false;
+        a.BreakOffAt = _now + 8;
+        if (!TakeCoverFrom(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity))
+            return false;
+        a.CoverPeeksLeft = 0; // nothing to peek out and shoot with
+        SetGoal(a, Goal.Cover);
+        Stats.DryToCover++;
+        a.Why = "out of rounds, enemy in sight, breaking off";
+        return true;
+    }
+
     /// <summary>How short of ammunition it is, 0 (full) to 1 (nothing left for the primary).</summary>
     private static float AmmoNeed(Agent a)
     {
@@ -61,11 +145,13 @@ public sealed partial class World
     /// <summary>
     /// How much it wants to go and resupply, compared like the other goals in
     /// Decide, and where (the pickup entity); 0 when it doesn't.
+    /// <paramref name="desperate"/>: out of rounds in a fight (DryBreakOff):
+    /// it thinks of it now, and a point near the fight only counts for less.
     /// </summary>
-    private float SupplyScore(Agent a, Vector2 position, out uint point)
+    private float SupplyScore(Agent a, Vector2 position, out uint point, bool desperate = false)
     {
         point = 0;
-        if (a.Goal != Goal.Resupply && _now < a.NextSupplyThinkAt)
+        if (!desperate && a.Goal != Goal.Resupply && _now < a.NextSupplyThinkAt)
             return 0;
         a.NextSupplyThinkAt = _now + HabitRange(a, 1.5f, 3f);
         Dictionary<int, float> items = SupplyItems();
@@ -89,9 +175,12 @@ public sealed partial class World
             float d = Vector2.Distance(position, at);
             if (d > SupplyWalkM)
                 continue;
-            if (Dangerous(a, at) && HabitFloat(a) > 0.2f + 0.3f * (1f - savvy))
+            bool dangerous = Dangerous(a, at);
+            if (dangerous && !desperate && HabitFloat(a) > 0.2f + 0.3f * (1f - savvy))
                 continue; // a veteran won't walk into the fight for rounds; a rookie might
             float score = (0.5f + 0.9f * need) * (1f - MathF.Pow(d / SupplyWalkM, 1.5f)) * (0.7f + 0.5f * savvy);
+            if (dangerous && desperate)
+                score *= 0.5f; // with nothing to shoot, any point will do, a quiet one first [guess]
             if (a.SupplyEntity == e.Id && a.Goal == Goal.Resupply)
                 score *= 1.5f; // a walk begun is kept
             if (score > best)
@@ -153,6 +242,7 @@ public sealed partial class World
         if (double.IsNaN(a.SupplyAtSince))
         {
             a.SupplyAtSince = _now;
+            a.SidearmDry = false; // the point refills the sidearm too [guess]
             Stats.SupplyArrivals++;
         }
         a.StuckReference = position;

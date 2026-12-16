@@ -41,7 +41,7 @@ public class GridMapTests
         GridMap map = Walled();
         List<Vector2> path = [];
         Vector2 from = new(10.5f, 10.5f), to = new(30.5f, 10.5f);
-        Assert.True(map.FindPath(from, to, path));
+        Assert.True(map.FindPath(from, to, path, 40000, TestContext.Current.CancellationToken));
         Assert.True(Vector2.Distance(path[^1], to) < 1f);
         Vector2 previous = from;
         float length = 0;
@@ -59,7 +59,7 @@ public class GridMapTests
     public void No_path_through_a_solid_wall()
     {
         GridMap map = Walled(gap: false);
-        Assert.False(map.FindPath(new Vector2(10.5f, 10.5f), new Vector2(30.5f, 10.5f), []));
+        Assert.False(map.FindPath(new Vector2(10.5f, 10.5f), new Vector2(30.5f, 10.5f), [], 40000, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -90,5 +90,37 @@ public class GridMapTests
         Assert.Equal(map.Points[0], copy.Points[0]);
         Assert.True(copy.IsBlockedCell(20, 10));
         Assert.False(copy.IsBlockedCell(20, 35));
+    }
+
+    /// <summary>
+    /// A 20 m square of linked floor with a 2 x 2 hollow at (15, 15) that the
+    /// floor around it steps down into and none of whose cells step back out
+    /// (a drop off a ledge): the hollow is a one-way pocket, the rest is not;
+    /// and a map without links has none (2026-12-14).
+    /// </summary>
+    [Fact]
+    public void A_hollow_with_no_way_back_out_is_a_one_way_pocket()
+    {
+        const int size = 20;
+        int[] dx = [1, -1, 0, 0, 1, 1, -1, -1], dy = [0, 0, 1, -1, 1, -1, 1, -1];
+        static bool InHollow(int x, int y) => x is 15 or 16 && y is 15 or 16;
+        byte[] links = new byte[size * size];
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                for (int d = 0; d < 8; d++)
+                    if (!InHollow(x, y) || InHollow(x + dx[d], y + dy[d]))
+                        links[y * size + x] |= (byte)(1 << d);
+        GridMap map = new("hollow", size, size, 1f, new byte[size * size], [], ground: new float[size * size], links: links);
+
+        Assert.Equal(4, map.OneWayPocketCells);
+        Assert.True(map.InOneWayPocket(new Vector2(15.5f, 16.5f)));
+        Assert.False(map.InOneWayPocket(new Vector2(14.5f, 15.5f)));
+        Assert.False(map.InOneWayPocket(new Vector2(3.5f, 3.5f)));
+        Assert.False(map.InOneWayPocket(new Vector2(-5f, 3f)));
+        // Routes still reach into it (it is floor), but nothing routes out of it.
+        Assert.True(map.FindPath(new Vector2(5.5f, 5.5f), new Vector2(15.5f, 15.5f), [], 40000, TestContext.Current.CancellationToken));
+        Assert.False(map.FindPath(new Vector2(15.5f, 15.5f), new Vector2(5.5f, 5.5f), [], 40000, TestContext.Current.CancellationToken));
+
+        Assert.Equal(0, Walled().OneWayPocketCells);
     }
 }

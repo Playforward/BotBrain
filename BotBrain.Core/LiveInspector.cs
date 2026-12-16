@@ -357,7 +357,7 @@ internal sealed class LiveViewer
 /// </summary>
 internal sealed class LiveFeed
 {
-    private const byte KindFrame = 3, KindEvents = 4, KindThought = 15;
+    private const byte KindFrame = 3, KindEvents = 4, KindThought = 15, KindFlow = 19;
     private const byte EventObjective = 5;
     private const int EventSize = 29;
 
@@ -410,7 +410,7 @@ internal sealed class LiveFeed
                 return;
             if (kind == KindFrame && block.Length >= 13)
                 _lastFrameAt = BinaryPrimitives.ReadUInt32LittleEndian(block[9..]) / 1000.0;
-            if (kind is KindFrame or KindEvents or KindThought)
+            if (kind is KindFrame or KindEvents or KindThought or KindFlow)
             {
                 _recent.Enqueue((_lastFrameAt, copy));
                 while (_recent.Count > 0 && _recent.Peek().At < _lastFrameAt - _window)

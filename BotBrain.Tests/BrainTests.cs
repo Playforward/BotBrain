@@ -1358,20 +1358,27 @@ public class BrainTests
     [Fact]
     public void A_bot_that_checks_behind_looks_round_on_ordinary_roam_legs()
     {
-        var (with, without) = QuirkPair("checks_behind", p => p.ScanHabit < 0.45f && p.Camper < 0.2f && p.Sensitivity >= 0.70f);
-        // Both run-dry of long-run look-backs (ScanHabit low), so the extra
-        // look-rounds on ordinary legs are the quirk's alone.
-        // 2026-11-18 (repair): the counter now measures look-round
-        // time — frames with the body's yaw more than 120° off its walking
-        // heading — and skips the second after a ≥90° velocity-heading
-        // reversal, the signature of the turn-round at a roam point. The old
-        // episode counter saturated: on this field's 3–8 s legs the quirk's
-        // look (every 3–7 s) merges with those turn-rounds into single
-        // episodes, and since the opening-camp stagger even a
-        // plain low-camper bot stays roaming instead of camping early, both
-        // bots read ~12–14 "episodes" however often the quirk fires. Time
-        // spent looking round, away from turn-rounds, is the quirk's own
-        // signal; carriers vs controls in the wild are measured separately.
+        // WO-2026-12-15 Part C widened checks_behind from 3–7 s to 10–25 s and gated rear checks
+        // by IsRearOpen; evaluate across the first 3 disjoint matching seed pairs over 120 s each.
+        bool Eligible(Persona p) => p.ScanHabit < 0.45f && p.Camper < 0.2f && p.Sensitivity >= 0.70f;
+        List<(ulong With, ulong Without)> pairs = [];
+        for (ulong simSeed = 1; simSeed < 40_000 && pairs.Count < 3; simSeed++)
+        {
+            Persona a = Persona.Generate(PersonaSeedOf(simSeed)), b = Persona.Generate(PersonaSeedOf(simSeed + 1));
+            if (!Eligible(a) || !Eligible(b))
+                continue;
+            if (a.Has("checks_behind") && !b.Has("checks_behind"))
+            {
+                pairs.Add((simSeed, simSeed + 1));
+                simSeed++;
+            }
+            else if (b.Has("checks_behind") && !a.Has("checks_behind"))
+            {
+                pairs.Add((simSeed + 1, simSeed));
+                simSeed++;
+            }
+        }
+        Assert.Equal(3, pairs.Count);
         int Count(ulong simSeed, int seconds)
         {
             Simulation sim = new(RoamingField(), simSeed);
@@ -1399,13 +1406,15 @@ public class BrainTests
             Assert.True(moving > 400, $"seed {simSeed}: barely moved ({moving} ticks)");
             return frames;
         }
-        int quirk = Count(with, 70), plain = Count(without, 70);
-        string text = $"the quirk bot looked round {quirk} ticks, a plain bot {plain} in 70 quiet seconds";
-        // 120 ticks = 4 s of looking round in 70 s: at the quirk's 3–7 s
-        // cadence and ~0.7 s a look, that is about six looks — the spec'd
-        // "every few seconds of quiet".
-        Assert.True(quirk >= 120, text);
-        Assert.True(quirk >= 2 * plain, text);
+        int totalQuirk = 0, totalPlain = 0;
+        foreach ((ulong with, ulong without) in pairs)
+        {
+            totalQuirk += Count(with, 120);
+            totalPlain += Count(without, 120);
+        }
+        string text = $"the quirk bots looked round {totalQuirk} ticks, plain bots {totalPlain} across 3x120 quiet seconds";
+        Assert.True(totalQuirk >= 240, text);
+        Assert.True(totalQuirk >= (int)(totalPlain * 1.4f), text);
     }
 
     /// <summary>

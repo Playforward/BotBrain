@@ -81,7 +81,7 @@ public sealed class HostHardeningTests
     }
 
     [Fact]
-    public void Shutdown_closes_open_worlds_with_recording_roster_and_sessions_written()
+    public async Task Shutdown_closes_open_worlds_with_recording_roster_and_sessions_written()
     {
         string dir = TempDir();
         string dbPath = Path.Combine(dir, "roster.db");
@@ -102,10 +102,14 @@ public sealed class HostHardeningTests
         List<string> accounts = [];
         using ManualResetEventSlim worldOpen = new(false);
         using ManualResetEventSlim closed = new(false);
+        long openedUtc = 0;
         server.Log += line =>
         {
-            if (line.StartsWith("world 1:", StringComparison.Ordinal))
+            if (line.StartsWith("world 1:", StringComparison.Ordinal) && !worldOpen.IsSet)
+            {
+                openedUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 worldOpen.Set();
+            }
         };
         server.WorldClosed += world =>
         {
@@ -123,15 +127,15 @@ public sealed class HostHardeningTests
         {
             try { new BodyLink("127.0.0.1", port).Run(sim, ticks: 100_000, lockstep: true); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException or TimeoutException) { } // the brain went mid-tick
-        });
-        Assert.True(worldOpen.Wait(10_000), "the world never opened");
+        }, TestContext.Current.CancellationToken);
+        Assert.True(worldOpen.Wait(10_000, TestContext.Current.CancellationToken), "the world never opened");
         Thread.Sleep(1500); // some ticks into the match
         Assert.Equal(1, server.OpenLinks);
 
         Assert.True(server.Shutdown(TimeSpan.FromSeconds(10)), "a world did not close in time");
         Assert.True(closed.IsSet);
         Assert.Equal(0, server.OpenLinks);
-        Assert.True(body.Wait(10_000), "the body did not hear the brain go");
+        Assert.True(await Task.WhenAny(body, Task.Delay(10_000, TestContext.Current.CancellationToken)) == body, "the body did not hear the brain go");
         Assert.True(server.Shutdown(TimeSpan.FromSeconds(1)), "a second shutdown is a no-op");
         server.Dispose();
 
@@ -147,10 +151,11 @@ public sealed class HostHardeningTests
             Assert.True(bytes > 1000, $"recording holds only {bytes} bytes");
         }
 
-        // The roster has the match: every seated regular's career counts it.
+        // The roster has the match: every seated regular was written at the close, at least
+        // a second after the world opened (the match ran 1.5 s), so after the roster was made.
         Assert.NotEmpty(accounts);
         using (RosterStore verify = new(dbPath, poolSize: 32, seed: 41))
-            Assert.All(accounts, acc => Assert.Equal(1, verify.GetCareer(acc, "hosttest")?.Matches));
+            Assert.All(accounts, acc => Assert.True(verify.FindByAccount(acc)!.LastSeenUtc >= openedUtc + 1, $"{acc} was not written at the close"));
 
         // Each account's night moved on one match (SessionDirector.EndMatch).
         SessionTuning t = new TuningProfile().Individuality.Session;
@@ -201,15 +206,15 @@ public sealed class HostHardeningTests
         Assert.True(body.WaitForSeats(2, 5000));
 
         Assert.True(first.Shutdown(TimeSpan.FromSeconds(5)));
-        Assert.True(lost.Wait(5000), "the body did not see the brain go");
+        Assert.True(lost.Wait(5000, TestContext.Current.CancellationToken), "the body did not see the brain go");
         Assert.False(body.Connected);
         // Tries fail while no brain listens (waited for, not timed: a loaded machine is slow).
-        Assert.True(triedAndFailed.Wait(5000), "expected a failed try while the brain was down");
+        Assert.True(triedAndFailed.Wait(5000, TestContext.Current.CancellationToken), "expected a failed try while the brain was down");
         Assert.True(body.Reconnecting);
 
         using BrainServer second = new(maps, new BrainOptions { Seed = 6 });
         Assert.Equal(port, second.Start(IPAddress.Loopback, port));
-        Assert.True(back.Wait(5000), "the link did not come back");
+        Assert.True(back.Wait(5000, TestContext.Current.CancellationToken), "the link did not come back");
         Assert.NotNull(again);
         Assert.True(again!.MapLoaded);
         Assert.True(body.WaitForSeats(2, 5000), "the new world did not seat the offered slots");
@@ -236,7 +241,7 @@ public sealed class HostHardeningTests
             body.ReconnectGaveUp += gaveUp.Set;
             body.Connect("127.0.0.1", port, new Simulation(map, 9).BuildManifest());
             brain.Shutdown(TimeSpan.FromSeconds(5));
-            Assert.True(gaveUp.Wait(5000), "never gave up");
+            Assert.True(gaveUp.Wait(5000, TestContext.Current.CancellationToken), "never gave up");
             Assert.Equal(2, Volatile.Read(ref failures));
             Assert.False(body.Reconnecting);
         }
@@ -249,7 +254,7 @@ public sealed class HostHardeningTests
         leaver.Disconnected += _ => gone.Set();
         leaver.Connect("127.0.0.1", port2, new Simulation(map, 10).BuildManifest());
         leaver.SendBye();
-        Assert.True(gone.Wait(5000));
+        Assert.True(gone.Wait(5000, TestContext.Current.CancellationToken));
         Thread.Sleep(150);
         Assert.False(leaver.Reconnecting);
         Assert.Equal(0, leaver.Reconnects);

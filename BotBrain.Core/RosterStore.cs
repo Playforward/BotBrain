@@ -13,34 +13,8 @@ public sealed record RosterEntry(
     string? ClanTag,
     long LastSeenUtc);
 
-public sealed record PlayerCareerRecord(
-    string AccountId,
-    string Title,
-    bool IsBot,
-    string DisplayName,
-    long Xp,
-    int Level,
-    int Matches,
-    int Kills,
-    int Deaths,
-    int Assists,
-    int Revives,
-    int Objectives,
-    int Wins,
-    string? FavoriteRole,
-    long UpdatedUtc);
-
-public readonly record struct MatchPlayerDelta(
-    string AccountId,
-    bool IsBot,
-    string DisplayName,
-    int Kills,
-    int Deaths,
-    int Assists,
-    int Revives,
-    int Objectives,
-    bool Won,
-    string? Role);
+/// <summary>A bot's match, for the slow drift of how well its persona plays (<c>roster_personas.skill_offset</c>).</summary>
+public readonly record struct MatchPlayerDelta(string AccountId, int Kills, int Deaths);
 
 public readonly record struct PersistedRelation(
     string FromAccount,
@@ -51,10 +25,13 @@ public readonly record struct PersistedRelation(
     long UpdatedUtc);
 
 /// <summary>
-/// Shared cross-title SQLite community database: maintains a persistent pool of
-/// bot regulars with recurring cliques & clan tags, per-title career stats and
-/// Level-1-start XP/rank progression for bots and human players, and decayed
+/// Shared cross-title SQLite community database of minds, not player records
+/// (Rule 10, 2026-12-15): a persistent pool of bot regulars with recurring
+/// cliques and clan tags, the slow drift of how well each plays, and decayed
 /// cross-match relationships (<c>Friend</c>, <c>Anger</c>, <c>Respect</c>).
+/// Careers, levels and stats are the game server's. A roster file made before
+/// 2026-12-15 may still hold a <c>player_records</c> table: it is left there,
+/// unread.
 /// </summary>
 public sealed class RosterStore : IDisposable
 {
@@ -113,25 +90,6 @@ public sealed class RosterStore : IDisposable
                 last_seen_utc INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_roster_clique ON roster_personas(clique_id);
-
-            CREATE TABLE IF NOT EXISTS player_records (
-                account_id    TEXT    NOT NULL,
-                title         TEXT    NOT NULL,
-                is_bot        INTEGER NOT NULL,
-                display_name  TEXT    NOT NULL,
-                xp            INTEGER NOT NULL DEFAULT 0,
-                level         INTEGER NOT NULL DEFAULT 1,
-                matches       INTEGER NOT NULL DEFAULT 0,
-                kills         INTEGER NOT NULL DEFAULT 0,
-                deaths        INTEGER NOT NULL DEFAULT 0,
-                assists       INTEGER NOT NULL DEFAULT 0,
-                revives       INTEGER NOT NULL DEFAULT 0,
-                objectives    INTEGER NOT NULL DEFAULT 0,
-                wins          INTEGER NOT NULL DEFAULT 0,
-                favorite_role TEXT    NULL,
-                updated_utc   INTEGER NOT NULL,
-                PRIMARY KEY (account_id, title)
-            );
 
             CREATE TABLE IF NOT EXISTS relation_edges (
                 from_account TEXT    NOT NULL,
@@ -240,12 +198,6 @@ public sealed class RosterStore : IDisposable
             tx.Commit();
         }
     }
-
-    /// <summary>Starts at Level 1 (0 XP), advancing smoothly as XP accumulates across matches.</summary>
-    public static int LevelForXp(long xp) => xp <= 0 ? 1 : 1 + (int)Math.Floor(Math.Sqrt(xp / 250.0));
-
-    public static long ComputeMatchXp(in MatchPlayerDelta d) =>
-        100L + d.Kills * 25L + d.Assists * 10L + d.Revives * 30L + d.Objectives * 40L + (d.Won ? 150L : 0L);
 
     public int PersonaCount()
     {
@@ -377,83 +329,14 @@ public sealed class RosterStore : IDisposable
         }
     }
 
-    public PlayerCareerRecord? GetCareer(string accountId, string title)
-    {
-        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(title))
-            return null;
-        lock (_gate)
-        {
-            using SqliteCommand cmd = _db.CreateCommand();
-            cmd.CommandText = """
-                SELECT account_id, title, is_bot, display_name, xp, level, matches, kills, deaths, assists, revives, objectives, wins, favorite_role, updated_utc
-                FROM player_records
-                WHERE account_id = $acc AND title = $title;
-                """;
-            cmd.Parameters.AddWithValue("$acc", accountId);
-            cmd.Parameters.AddWithValue("$title", title);
-            using SqliteDataReader r = cmd.ExecuteReader();
-            if (!r.Read())
-                return null;
-            return new PlayerCareerRecord(
-                r.GetString(0),
-                r.GetString(1),
-                r.GetInt32(2) != 0,
-                r.GetString(3),
-                r.GetInt64(4),
-                r.GetInt32(5),
-                r.GetInt32(6),
-                r.GetInt32(7),
-                r.GetInt32(8),
-                r.GetInt32(9),
-                r.GetInt32(10),
-                r.GetInt32(11),
-                r.GetInt32(12),
-                r.IsDBNull(13) ? null : r.GetString(13),
-                r.GetInt64(14));
-        }
-    }
-
-    public int GetLevel(string accountId, string title) => GetCareer(accountId, title)?.Level ?? 1;
-
-    /// <summary>Aggregate bot progression stats for one title across all recorded bots.</summary>
-    public (int Players, int MaxLevel, double AvgLevel, long TotalMatches) GetTitleSummary(string title)
-    {
-        if (string.IsNullOrEmpty(title))
-            return (0, 0, 0.0, 0);
-        lock (_gate)
-        {
-            using SqliteCommand cmd = _db.CreateCommand();
-            cmd.CommandText = """
-                SELECT COUNT(*), COALESCE(MAX(level), 0), COALESCE(AVG(level), 0.0), COALESCE(SUM(matches), 0)
-                FROM player_records
-                WHERE title = $title AND is_bot = 1;
-                """;
-            cmd.Parameters.AddWithValue("$title", title);
-            using SqliteDataReader r = cmd.ExecuteReader();
-            if (!r.Read())
-                return (0, 0, 0.0, 0);
-            return (r.GetInt32(0), r.GetInt32(1), r.GetDouble(2), r.GetInt64(3));
-        }
-    }
-
-    /// <summary>
-    /// Major progression reset: sets all bot and human players back to Level 1 / 0 XP
-    /// and clears match stats (for <paramref name="title"/> or all titles when null),
-    /// while preserving persistent persona identities, cliques, and clan tags.
-    /// </summary>
-    public void ResetProgression(string? title = null)
+    /// <summary>How many relationships the roster carries between matches.</summary>
+    public int RelationCount()
     {
         lock (_gate)
         {
-            long nowUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             using SqliteCommand cmd = _db.CreateCommand();
-            cmd.CommandText = title is null
-                ? "UPDATE player_records SET xp = 0, level = 1, matches = 0, kills = 0, deaths = 0, assists = 0, revives = 0, objectives = 0, wins = 0, updated_utc = $now;"
-                : "UPDATE player_records SET xp = 0, level = 1, matches = 0, kills = 0, deaths = 0, assists = 0, revives = 0, objectives = 0, wins = 0, updated_utc = $now WHERE title = $title;";
-            cmd.Parameters.AddWithValue("$now", nowUtc);
-            if (title is not null)
-                cmd.Parameters.AddWithValue("$title", title);
-            cmd.ExecuteNonQuery();
+            cmd.CommandText = "SELECT COUNT(*) FROM relation_edges;";
+            return Convert.ToInt32(cmd.ExecuteScalar());
         }
     }
 
@@ -507,47 +390,6 @@ public sealed class RosterStore : IDisposable
         {
             using SqliteTransaction tx = _db.BeginTransaction();
 
-            using SqliteCommand selRec = _db.CreateCommand();
-            selRec.Transaction = tx;
-            selRec.CommandText = "SELECT xp, matches, kills, deaths, assists, revives, objectives, wins, favorite_role FROM player_records WHERE account_id = $acc AND title = $title;";
-            var selAcc = selRec.Parameters.Add("$acc", SqliteType.Text);
-            selRec.Parameters.AddWithValue("$title", title);
-
-            using SqliteCommand upsertRec = _db.CreateCommand();
-            upsertRec.Transaction = tx;
-            upsertRec.CommandText = """
-                INSERT INTO player_records(account_id, title, is_bot, display_name, xp, level, matches, kills, deaths, assists, revives, objectives, wins, favorite_role, updated_utc)
-                VALUES ($acc, $title, $bot, $name, $xp, $lvl, $m, $k, $d, $a, $r, $o, $w, $role, $now)
-                ON CONFLICT(account_id, title) DO UPDATE SET
-                    display_name = excluded.display_name,
-                    xp = excluded.xp,
-                    level = excluded.level,
-                    matches = excluded.matches,
-                    kills = excluded.kills,
-                    deaths = excluded.deaths,
-                    assists = excluded.assists,
-                    revives = excluded.revives,
-                    objectives = excluded.objectives,
-                    wins = excluded.wins,
-                    favorite_role = excluded.favorite_role,
-                    updated_utc = excluded.updated_utc;
-                """;
-            var uAcc = upsertRec.Parameters.Add("$acc", SqliteType.Text);
-            upsertRec.Parameters.AddWithValue("$title", title);
-            var uBot = upsertRec.Parameters.Add("$bot", SqliteType.Integer);
-            var uName = upsertRec.Parameters.Add("$name", SqliteType.Text);
-            var uXp = upsertRec.Parameters.Add("$xp", SqliteType.Integer);
-            var uLvl = upsertRec.Parameters.Add("$lvl", SqliteType.Integer);
-            var uMatches = upsertRec.Parameters.Add("$m", SqliteType.Integer);
-            var uKills = upsertRec.Parameters.Add("$k", SqliteType.Integer);
-            var uDeaths = upsertRec.Parameters.Add("$d", SqliteType.Integer);
-            var uAssists = upsertRec.Parameters.Add("$a", SqliteType.Integer);
-            var uRevives = upsertRec.Parameters.Add("$r", SqliteType.Integer);
-            var uObjectives = upsertRec.Parameters.Add("$o", SqliteType.Integer);
-            var uWins = upsertRec.Parameters.Add("$w", SqliteType.Integer);
-            var uRole = upsertRec.Parameters.Add("$role", SqliteType.Text);
-            upsertRec.Parameters.AddWithValue("$now", now);
-
             using SqliteCommand driftSkill = _db.CreateCommand();
             driftSkill.Transaction = tx;
             driftSkill.CommandText = "UPDATE roster_personas SET skill_offset = MIN(0.25, MAX(-0.25, skill_offset + $delta)), last_seen_utc = $now WHERE account_id = $acc;";
@@ -559,61 +401,13 @@ public sealed class RosterStore : IDisposable
             {
                 if (string.IsNullOrEmpty(delta.AccountId))
                     continue;
-                long xp = 0;
-                int matches = 0, kills = 0, deaths = 0, assists = 0, revives = 0, objectives = 0, wins = 0;
-                string? role = delta.Role;
-
-                selAcc.Value = delta.AccountId;
-                using (SqliteDataReader r = selRec.ExecuteReader())
-                {
-                    if (r.Read())
-                    {
-                        xp = r.GetInt64(0);
-                        matches = r.GetInt32(1);
-                        kills = r.GetInt32(2);
-                        deaths = r.GetInt32(3);
-                        assists = r.GetInt32(4);
-                        revives = r.GetInt32(5);
-                        objectives = r.GetInt32(6);
-                        wins = r.GetInt32(7);
-                        role ??= r.IsDBNull(8) ? null : r.GetString(8);
-                    }
-                }
-
-                xp += ComputeMatchXp(delta);
-                matches += 1;
-                kills += delta.Kills;
-                deaths += delta.Deaths;
-                assists += delta.Assists;
-                revives += delta.Revives;
-                objectives += delta.Objectives;
-                wins += delta.Won ? 1 : 0;
-
-                uAcc.Value = delta.AccountId;
-                uBot.Value = delta.IsBot ? 1 : 0;
-                uName.Value = delta.DisplayName;
-                uXp.Value = xp;
-                uLvl.Value = LevelForXp(xp);
-                uMatches.Value = matches;
-                uKills.Value = kills;
-                uDeaths.Value = deaths;
-                uAssists.Value = assists;
-                uRevives.Value = revives;
-                uObjectives.Value = objectives;
-                uWins.Value = wins;
-                uRole.Value = role is not null ? role : DBNull.Value;
-                upsertRec.ExecuteNonQuery();
-
-                if (delta.IsBot)
-                {
-                    float kd = delta.Kills / MathF.Max(1f, delta.Deaths);
-                    float skillStep = (delta.Kills + delta.Deaths) >= 2
-                        ? (kd >= 1.5f ? 0.015f : kd <= 0.5f ? -0.015f : 0f)
-                        : 0f;
-                    dDelta.Value = skillStep;
-                    dAcc.Value = delta.AccountId;
-                    driftSkill.ExecuteNonQuery();
-                }
+                float kd = delta.Kills / MathF.Max(1f, delta.Deaths);
+                float skillStep = (delta.Kills + delta.Deaths) >= 2
+                    ? (kd >= 1.5f ? 0.015f : kd <= 0.5f ? -0.015f : 0f)
+                    : 0f;
+                dDelta.Value = skillStep;
+                dAcc.Value = delta.AccountId;
+                driftSkill.ExecuteNonQuery();
             }
 
             if (relations.Count > 0)

@@ -20,14 +20,27 @@ public sealed partial class World
     /// <summary>The answer to a seat's <see cref="LoadoutStateMessage"/>; null when the body declared no rules or the slot is not seated.</summary>
     public LoadoutUpdateMessage? OnLoadoutState(LoadoutStateMessage state)
     {
-        if (_loadoutRules is not { } rules)
-            return null;
         Agent? a = state.Slot >= 0 && state.Slot < _agentBySlot.Length ? _agentBySlot[state.Slot] : null;
         if (a is null)
             return null;
+        // How well this player knows the map, from the game's own count (World.Session.cs FamiliarityOf).
+        if (state.MapMatches is { } maps && maps.TryGetValue(_map.Id, out int played))
+        {
+            a.MapMatches = Math.Max(0, played);
+            a.Familiarity = FamiliarityOf(a);
+            if (IndividualityOn && a.Individual)
+                RecordIndividual(a, "familiarity", $"{a.Familiarity:F2}", $"{played} matches on this map");
+        }
+        if (_loadoutRules is not { } rules)
+            return null;
         try
         {
-            LoadoutUpdateMessage update = LoadoutMind.Plan(rules, state, a.P, a.Team, _tuning.Loadouts);
+            // A challenge grinder picks the award it works toward from the ones its soldier can still earn (World.Challenges.cs).
+            if (IndividualityOn && a.Individual && a.Agenda == MatchAgenda.ChallengeGrinder && state.Challenges is { Count: > 0 } challenges)
+                ChooseChallenge(a, challenges);
+            bool grinding = IndividualityOn && a.Individual;
+            LoadoutUpdateMessage update = LoadoutMind.Plan(rules, state, a.P, a.Team, _tuning.Loadouts,
+                grinding ? a.Grind : GrindFocus.None, grinding ? a.GrindTag : null); // tonight's challenge picks the opening slot (a hint)
             Stats.LoadoutPlans++;
             Stats.LoadoutBuys += update.BuyIds.Count;
             return update;

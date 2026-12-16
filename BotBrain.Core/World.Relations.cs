@@ -86,16 +86,7 @@ public sealed partial class World
         public int Kills, Deaths, Streak;
     }
 
-    private sealed class HumanMatchCounter
-    {
-        public string AccountId = "";
-        public string Name = "";
-        public byte Team;
-        public int Kills, Deaths, Assists, Revives, Objectives;
-    }
-
     private readonly Dictionary<uint, EntityPerf> _entityPerf = [];
-    private readonly Dictionary<string, HumanMatchCounter> _humanStats = new(StringComparer.Ordinal);
     private readonly Dictionary<byte, float> _teamScores = [];
     private readonly List<MatchPlayerDelta> _departedDeltas = [];
     private readonly List<PersistedRelation> _departedRelations = [];
@@ -682,32 +673,12 @@ public sealed partial class World
         }
     }
 
-    private HumanMatchCounter? EnsureHumanCounter(uint entityId)
-    {
-        if (!_players.TryGetValue(entityId, out PlayerIdentity p) || string.IsNullOrEmpty(p.AccountId))
-            return null;
-        if (!_humanStats.TryGetValue(p.AccountId, out HumanMatchCounter? c))
-        {
-            c = new HumanMatchCounter { AccountId = p.AccountId, Name = string.IsNullOrEmpty(p.Name) ? p.AccountId : p.Name };
-            _humanStats[p.AccountId] = c;
-        }
-        if (!string.IsNullOrEmpty(p.Name))
-            c.Name = p.Name;
-        if (p.Team is int team)
-            c.Team = (byte)team;
-        else if (_entityIndex.TryGetValue(entityId, out int idx))
-            c.Team = _entities[idx].Team;
-        return c;
-    }
-
     internal void TrackKillStats(uint killerEntity, uint victimEntity, int killerIndex, int victimIndex)
     {
         if (_roster is null)
             return;
         if (_agentOfEntity[killerIndex] >= 0)
             _agents[_agentOfEntity[killerIndex]].MatchKills++;
-        else if (EnsureHumanCounter(killerEntity) is { } hk)
-            hk.Kills++;
 
         if (_agentOfEntity[victimIndex] >= 0)
         {
@@ -723,12 +694,8 @@ public sealed partial class World
                     continue;
                 if (_agentOfEntity[helper] >= 0)
                     _agents[_agentOfEntity[helper]].MatchAssists++;
-                else if (EnsureHumanCounter(entity) is { } ha)
-                    ha.Assists++;
             }
         }
-        else if (EnsureHumanCounter(victimEntity) is { } hv)
-            hv.Deaths++;
     }
 
     internal void TrackReviveStats(uint medicEntity)
@@ -737,8 +704,6 @@ public sealed partial class World
             return;
         if (_agentOfEntity[mIdx] >= 0)
             _agents[_agentOfEntity[mIdx]].MatchRevives++;
-        else if (EnsureHumanCounter(medicEntity) is { } hm)
-            hm.Revives++;
     }
 
     internal void TrackObjectiveWinStats(int site, byte team)
@@ -750,24 +715,13 @@ public sealed partial class World
             if (m.Team == team && m.Site == site && m.EntityIndex >= 0)
                 m.MatchObjectives++;
         }
-        Vector2 sPos = _sites[site].Position;
-        foreach ((uint entityId, _) in _players)
-        {
-            if (!_entityIndex.TryGetValue(entityId, out int idx) || _entities[idx].Team != team || (_entities[idx].Flags & EntityFlags.Alive) == 0)
-                continue;
-            if (Vector2.DistanceSquared(PositionOf(idx), sPos) <= 25f * 25f && EnsureHumanCounter(entityId) is { } ho)
-                ho.Objectives++;
-        }
     }
 
     private void ArchiveLeavingAgent(Agent a)
     {
         if (_roster is null || string.IsNullOrEmpty(a.AccountId))
             return;
-        _departedDeltas.Add(new MatchPlayerDelta(
-            a.AccountId, true, a.P.Name,
-            a.MatchKills, a.MatchDeaths, a.MatchAssists, a.MatchRevives, a.MatchObjectives,
-            false, a.P.Style));
+        _departedDeltas.Add(new MatchPlayerDelta(a.AccountId, a.MatchKills, a.MatchDeaths));
         for (int i = 0; i < a.EdgeCount; i++)
         {
             ref RelationEdge e = ref a.Edges[i];
@@ -780,44 +734,12 @@ public sealed partial class World
     {
         if (_roster is null)
             return;
-        byte? winningTeam = null;
-        if (_teamScores.Count >= 2)
-        {
-            float bestScore = float.MinValue;
-            bool tied = false;
-            foreach ((byte team, float sc) in _teamScores)
-            {
-                if (sc > bestScore)
-                {
-                    bestScore = sc;
-                    winningTeam = team;
-                    tied = false;
-                }
-                else if (MathF.Abs(sc - bestScore) < 1e-4f)
-                    tied = true;
-            }
-            if (tied)
-                winningTeam = null;
-        }
-
-        List<MatchPlayerDelta> deltas = new(_agents.Count + _humanStats.Count + _departedDeltas.Count);
+        // The roster keeps minds, not careers (Rule 10): bots' kills and deaths for their skill drift, and relationships.
+        List<MatchPlayerDelta> deltas = new(_agents.Count + _departedDeltas.Count);
         deltas.AddRange(_departedDeltas);
         foreach (Agent a in _agents)
-        {
-            if (string.IsNullOrEmpty(a.AccountId))
-                continue;
-            deltas.Add(new MatchPlayerDelta(
-                a.AccountId, true, a.P.Name,
-                a.MatchKills, a.MatchDeaths, a.MatchAssists, a.MatchRevives, a.MatchObjectives,
-                winningTeam is byte wt && a.Team == wt, a.P.Style));
-        }
-        foreach (HumanMatchCounter h in _humanStats.Values)
-        {
-            deltas.Add(new MatchPlayerDelta(
-                h.AccountId, false, h.Name,
-                h.Kills, h.Deaths, h.Assists, h.Revives, h.Objectives,
-                winningTeam is byte wt && h.Team == wt, null));
-        }
+            if (!string.IsNullOrEmpty(a.AccountId))
+                deltas.Add(new MatchPlayerDelta(a.AccountId, a.MatchKills, a.MatchDeaths));
 
         List<PersistedRelation> rels = new(_departedRelations.Count + _agents.Count * MaxEdges);
         rels.AddRange(_departedRelations);

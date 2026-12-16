@@ -509,9 +509,17 @@ public sealed partial class World
             Stats.Mistakes++;
         float distance = 25f;
         bool known = _entityIndex.TryGetValue(e.B, out int attacker);
-        // A teammate's bullet stings the friendship (World.Relations.cs).
-        if (known && _entities[attacker].Team == _entities[victim].Team)
+        // A teammate's bullet stings the friendship (World.Relations.cs), and it
+        // is no enemy (2026-12-15, friendly fire): a look at the friend, no
+        // alert sending the team that way, no cover from it.
+        if (known && _entities[attacker].Team == _entities[victim].Team && attacker != victim)
+        {
             RelateFriendlyFire(a, attacker);
+            Stats.FriendlyHits++;
+            if (!numb)
+                LookToward(a, new Vector3(PositionOf(attacker), _entities[attacker].Z + ChestHeight));
+            return;
+        }
         if (known)
             distance = Vector2.Distance(position, PositionOf(attacker));
         distance = Math.Clamp(distance * a.SimRng.Range(0.6f, 1.4f), 5f, 80f);
@@ -525,6 +533,15 @@ public sealed partial class World
         bool sees = FindTrack(a, e.B) is int t && t >= 0 && a.Tracks[t].State == TrackState.Visible;
         if (!sees && !numb)
             LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
+        Vector2 toSrc = Flat(from) - position;
+        if (toSrc.LengthSquared() > 1f)
+        {
+            Vector2 fwd = new(MathF.Cos(_entities[victim].Yaw), MathF.Sin(_entities[victim].Yaw));
+            if (Vector2.Dot(Vector2.Normalize(toSrc), fwd) < -0.35f)
+                a.LastRearThreatAt = _now;
+        }
+        if (a.AtCamp || a.BackHold)
+            a.OverwatchHit = true;
         AddSuppression(a, SuppressionPerShot, from, sees, e.B);
     }
 
@@ -540,6 +557,7 @@ public sealed partial class World
         byte killerTeam = _entities[killer].Team;
         if (!_hostile[killerTeam * 256 + _entities[victim].Team])
             return;
+        ReportFlow(killerTeam, new Vector2(_entities[victim].X, _entities[victim].Y), _entities[victim].Z, FlowT.KillWeight);
         CountKillForWinning(killerTeam, _entities[victim].Team); // who is winning (World.Pushes.cs)
         _matchKills[killerTeam]++; // the whole match's scoreboard (World.Agendas.cs)
         Rubberneck(new Vector3(_entities[victim].X, _entities[victim].Y, _entities[victim].Z), _entities[victim].Team, anyTeam: false); // World.Tells.cs
@@ -567,6 +585,8 @@ public sealed partial class World
         a.PostKillUntil = a.Mood == Mood.OnFire
             ? _now + a.SimRng.Range(0.10f, 0.25f)
             : _now + a.SimRng.Range(0.7f, 1.1f) + (1f - a.P.Aggression) * a.SimRng.Range(0.6f, 1.4f);
+        if (a.AtCamp || a.BackHold)
+            a.OverwatchKills++;
         RememberGoodKill(a); // memory (World.Memory.cs): the spot it won at becomes a good place
         // Relationship web (World.Relations.cs): killing them back
         // settles the anger; a helper made the play together; so did a
@@ -702,6 +722,7 @@ public sealed partial class World
                 continue;
             // Heard: roughly where, and the head turns there.
             Vector2 guess = new Vector2(other.X, other.Y) + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * 1.5f;
+            a.LastRearThreatAt = _now;
             Alert(a, other.Id, guess);
             LookToward(a, new Vector3(guess, other.Z + ChestHeight));
             // Long enough to turn right round (the near-miss glance is shorter).

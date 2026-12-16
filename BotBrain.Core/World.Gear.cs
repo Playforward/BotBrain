@@ -129,6 +129,8 @@ public sealed partial class World
     {
         if (choice.Kind == "spawn_point")
             return OnSpawnChoice(choice); // World.SpawnChoice.cs
+        if (choice.Kind is "vote" or "ready" or "rematch")
+            return OnLifecycleChoice(choice); // World.Lifecycle.cs
         if (choice.Kind != "loadout" || choice.Options.Count == 0)
             return null;
         Agent? a = choice.Slot >= 0 && choice.Slot < _agentBySlot.Length ? _agentBySlot[choice.Slot] : null;
@@ -653,7 +655,7 @@ public sealed partial class World
             return false;
         // A body down against a wall lies where routes cannot end: aim for the walkable spot nearest it.
         Vector3 to = new(PositionOf(i), _entities[i].Z);
-        if (_map.SnapToFloor(to, out Vector3 floor))
+        if (MapSnapToFloor(to, out Vector3 floor))
             to = floor;
         Vector2 at = Flat(to);
         if (a.PathGoal != at && Vector2.DistanceSquared(a.PathGoal, at) > 4f)
@@ -1023,10 +1025,10 @@ public sealed partial class World
     /// <summary>How close the next wave must be to give up for it, s [guess]; how near a teammate who can revive must be to wait for them [guess].</summary>
     private const float WaveCloseS = 5f, MedicNearM = 40f;
 
-    /// <summary>A PHASE message from the body. "downed" carries how long to the seat's team's next wave.</summary>
-    public void OnPhase(PhaseMessage phase)
+    /// <summary>Downed phase handler (World.Lifecycle.cs routes "downed" here).</summary>
+    private void OnDownedPhase(PhaseMessage phase)
     {
-        if (phase.Phase != "downed" || phase.Slot is not int slot || slot < 0 || slot >= _agentBySlot.Length || _agentBySlot[slot] is not { } a)
+        if (phase.Slot is not int slot || slot < 0 || slot >= _agentBySlot.Length || _agentBySlot[slot] is not { } a)
             return;
         a.DownedAt = _now;
         a.WaveAt = phase.RespawnInS is float s ? _now + s : double.NaN;

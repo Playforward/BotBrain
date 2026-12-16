@@ -209,6 +209,14 @@ public sealed partial class World
                     a.DrivePhase = DrivePhase.Going;
                 return;
             case DrivePhase.Going:
+                if (a.DriveNeedsReroute && a.DriveJob is null)
+                {
+                    if (a.HasDrivePark)
+                        RequestReroute(a, VehicleAt(v), DriveOf(v.Class), urgent: true);
+                    else
+                        RequestDrive(a, v);
+                    return;
+                }
                 if (a.DriveStucks >= 2 && BlockingEnemyStructure(vehicle.Team, Flat(VehicleAt(v)), 20f) is int blocker and >= 0)
                 {
                     // Stopped by an enemy roadblock or gate: get out and blow it up rather than wedging here.
@@ -386,15 +394,17 @@ public sealed partial class World
             float halfWidth = drive.WidthM / 2;
             int nodes = _options.MaxPathNodes;
             GridMap routeMap = _map;
+            NavOverlaySnapshot? carryOverlay = NavOverlay;
             _pathBudget--;
             Stats.PathRequests++;
             a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            a.DriveJobOverlayVersion = carryOverlay?.Version ?? 0;
             a.DriveJob = System.Threading.Tasks.Task.Run(() =>
             {
                 if (ct.IsCancellationRequested)
                     return null;
                 List<Vector3> path = [];
-                bool found = routeMap.Nav is { } nav ? nav.VehicleRoute(from, into, halfWidth, path, ct) : routeMap.FindPath(from, into, path, nodes, ct);
+                bool found = routeMap.Nav is { } nav ? nav.VehicleRoute(from, into, halfWidth, path, ct, carryOverlay) : routeMap.FindPath(from, into, path, nodes, ct, carryOverlay);
                 return !ct.IsCancellationRequested && found && path.Count > 0 ? new DrivePlan(carry, into, path) : null;
             }, ct);
             a.DriveJobTick = _tick + DriveJobTicks;
@@ -428,18 +438,20 @@ public sealed partial class World
         _pathBudget -= 2;
         Stats.PathRequests += 2 * targets.Length;
         GridMap map = _map;
+        NavOverlaySnapshot? overlay = NavOverlay;
         int maxNodes = _options.MaxPathNodes;
         a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-        a.DriveJob = System.Threading.Tasks.Task.Run(() => ComputeDrive(map, from, targets, want, drive.WidthM / 2, [.. others], maxNodes, ct), ct);
+        a.DriveJobOverlayVersion = overlay?.Version ?? 0;
+        a.DriveJob = System.Threading.Tasks.Task.Run(() => ComputeDrive(map, overlay, from, targets, want, drive.WidthM / 2, [.. others], maxNodes, ct), ct);
         a.DriveJobTick = _tick + DriveJobTicks;
         a.DriveJobReroute = false;
         return true;
     }
 
     /// <summary>A route again to the same parking spot from where the vehicle is (after backing off), on the worker thread.</summary>
-    private void RequestReroute(Agent a, Vector3 at, DriveSpec drive)
+    private void RequestReroute(Agent a, Vector3 at, DriveSpec drive, bool urgent = false)
     {
-        if (_closed || a.DriveJob is not null || !a.HasDrivePark || _pathBudget <= 0)
+        if (_closed || a.DriveJob is not null || !a.HasDrivePark || (!urgent && _pathBudget <= 0))
             return;
         CancellationToken ct;
         try
@@ -450,22 +462,25 @@ public sealed partial class World
         {
             return;
         }
-        _pathBudget--;
+        if (!urgent)
+            _pathBudget--;
         Stats.PathRequests++;
         GridMap map = _map;
+        NavOverlaySnapshot? overlay = NavOverlay;
         Vector3 park = a.DrivePark;
         int site = a.DriveSite, maxNodes = _options.MaxPathNodes;
         float half = drive.WidthM / 2;
         a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        a.DriveJobOverlayVersion = overlay?.Version ?? 0;
         a.DriveJob = System.Threading.Tasks.Task.Run(() =>
         {
             if (ct.IsCancellationRequested)
                 return null;
             List<Vector3> path = [];
-            bool found = map.Nav is { } nav ? nav.VehicleRoute(at, park, half, path, ct) : map.FindPath(at, park, path, maxNodes, ct);
+            bool found = map.Nav is { } nav ? nav.VehicleRoute(at, park, half, path, ct, overlay) : map.FindPath(at, park, path, maxNodes, ct, overlay);
             return !ct.IsCancellationRequested && found && path.Count > 0 ? new DrivePlan(site, park, path) : null;
         }, ct);
-        a.DriveJobTick = _tick + DriveJobTicks;
+        a.DriveJobTick = _tick + (urgent ? _tuning.Navigation.UrgentDriveRerouteTicks : DriveJobTicks);
         a.DriveJobReroute = true;
     }
 
@@ -509,14 +524,25 @@ public sealed partial class World
         Stats.DrivePlanMs += ms;
         Stats.DrivePlanMsMax = Math.Max(Stats.DrivePlanMsMax, ms);
         a.DriveJob = null;
+        if (a.DriveJobOverlayVersion != (NavOverlay?.Version ?? 0))
+        {
+            a.DriveNeedsReroute = true;
+            a.NeedsDecision = true;
+            return;
+        }
         if (a.DriveJobReroute)
         {
+            a.DriveNeedsReroute = false;
             if (plan is not null && a.HasDrivePark)
             {
                 a.DrivePath.Clear();
                 a.DrivePath.AddRange(plan.Path);
                 EndAtPark(a);
                 a.DrivePathIndex = 0;
+            }
+            else if (a.HasDrivePark)
+            {
+                a.DriveNoPlan = true;
             }
             return;
         }
@@ -539,6 +565,7 @@ public sealed partial class World
         a.DriveStuckSince = double.NaN;
         a.DriveBestAt = double.NaN;
         a.DriveNoPlan = false;
+        a.DriveNeedsReroute = false;
         Stats.DrivesPlanned++;
     }
 
@@ -562,26 +589,26 @@ public sealed partial class World
     /// distance, out of the objective's sight, with room for the hull, clear
     /// of the other vehicles), and a route fit for the hull to the spot.
     /// </summary>
-    private static DrivePlan? ComputeDrive(GridMap map, Vector3 from, DriveTarget[] targets, float want, float halfWidth, Vector2[] others, int maxNodes, CancellationToken ct)
+    private static DrivePlan? ComputeDrive(GridMap map, NavOverlaySnapshot? overlay, Vector3 from, DriveTarget[] targets, float want, float halfWidth, Vector2[] others, int maxNodes, CancellationToken ct)
     {
         List<Vector3> walk = [];
         foreach (DriveTarget target in targets)
         {
             if (ct.IsCancellationRequested)
                 return null;
-            if (!map.FindPath(from, target.Stand, walk, maxNodes, ct) || walk.Count == 0)
+            if (!map.FindPath(from, target.Stand, walk, maxNodes, ct, overlay) || walk.Count == 0)
                 continue;
-            if (ChooseParking(map, walk, from, target, want, halfWidth + 0.6f, others, ct) is not { } park)
+            if (ChooseParking(map, overlay, walk, from, target, want, halfWidth + 0.6f, others, ct) is not { } park)
                 continue;
             List<Vector3> path = [];
-            bool found = map.Nav is { } nav ? nav.VehicleRoute(from, park, halfWidth, path, ct) : map.FindPath(from, park, path, maxNodes, ct);
+            bool found = map.Nav is { } nav ? nav.VehicleRoute(from, park, halfWidth, path, ct, overlay) : map.FindPath(from, park, path, maxNodes, ct, overlay);
             if (!ct.IsCancellationRequested && found && path.Count > 0)
                 return new DrivePlan(target.Site, park, path);
         }
         return null;
     }
 
-    private static Vector3? ChooseParking(GridMap map, List<Vector3> route, Vector3 from, DriveTarget target, float want, float room, Vector2[] others, CancellationToken ct)
+    private static Vector3? ChooseParking(GridMap map, NavOverlaySnapshot? overlay, List<Vector3> route, Vector3 from, DriveTarget target, float want, float room, Vector2[] others, CancellationToken ct)
     {
         Vector2 post = Flat(target.Eye);
         float best = float.MaxValue;
@@ -600,6 +627,8 @@ public sealed partial class World
                     continue;
                 float cost = MathF.Abs(d - want);
                 if (cost >= best)
+                    continue;
+                if (overlay is { IsEmpty: false } && overlay.PointBlocked(at, room))
                     continue;
                 if (map.Nav is { } nav && nav.Clearance(at, room) < room - 0.01f)
                     continue; // no room for the hull here
@@ -701,8 +730,8 @@ public sealed partial class World
         {
             Vector2 dir = Vector2.Normalize(aim - at), side = new(dir.Y, -dir.X);
             float half = 0.9f * drive.WidthM / 2;
-            bool rightOpen = _map.ClearPath(new Vector3(at, z), new Vector3(aim + side * half, z));
-            bool leftOpen = _map.ClearPath(new Vector3(at, z), new Vector3(aim - side * half, z));
+            bool rightOpen = MapClearPath(new Vector3(at, z), new Vector3(aim + side * half, z));
+            bool leftOpen = MapClearPath(new Vector3(at, z), new Vector3(aim - side * half, z));
             if (rightOpen != leftOpen)
                 aim += side * (rightOpen ? 1.5f : -1.5f);
         }
@@ -782,7 +811,7 @@ public sealed partial class World
                 for (int attempt = 0; attempt < 2 && !open; attempt++)
                 {
                     round = Flat(_entities[blocker.EntityIndex].X, _entities[blocker.EntityIndex].Y) + r * a.DrivePassSide * width + f * 4f;
-                    open = _map.ClearPath(new Vector3(at, z), new Vector3(round, z));
+                    open = MapClearPath(new Vector3(at, z), new Vector3(round, z));
                     if (!open)
                         a.DrivePassSide = -a.DrivePassSide;
                 }

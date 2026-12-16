@@ -1019,7 +1019,7 @@ public sealed partial class World
         }
         if (bestScore < 1.5f)
             return;
-        float z = _map.SnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
+        float z = MapSnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
         a.AbilityReadyAt[ability] = _now + MathF.Max(spec.CooldownS, 10f);
         if (_strikeShared > 0)
             _teamStrikeReadyAt[a.Team] = _now + _strikeShared;
@@ -1115,7 +1115,7 @@ public sealed partial class World
         float need = 1f + 1.6f * sense;
         if (best < need)
             return;
-        float z = _map.SnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
+        float z = MapSnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
         if (onStructure)
             Stats.StructureStrikes++;
         Vector2 aim = bestAt + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (2f + 6f * (1f - sense));
@@ -1179,7 +1179,7 @@ public sealed partial class World
             return false;
         }
         dir = d > 0.1f ? off / d : new Vector2(1, 0);
-        for (int k = 0; k < 3 && !_map.OnFloor(new Vector3(position + dir * 2f, z)); k++)
+        for (int k = 0; k < 3 && !MapOnFloor(new Vector3(position + dir * 2f, z)); k++)
             dir = new Vector2(-dir.Y, dir.X) * (k == 1 ? -1 : 1);
         Stats.StrikeEscapeTicks++;
         return true;

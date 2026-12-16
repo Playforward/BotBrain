@@ -113,7 +113,7 @@ public sealed class BodyKitTests
         Assert.Equal(7, welcome.WorldId);
 
         client.SendSeats(new SeatsMessage { Slots = [new SeatInfo { Slot = 0, Team = 0 }, new SeatInfo { Slot = 1, Team = 1 }] });
-        Assert.True(seatsAsked.Wait(2000));
+        Assert.True(seatsAsked.Wait(2000, TestContext.Current.CancellationToken));
 
         // Staggered seat takes + mid-match leave arrive asynchronously on the reader thread.
         server.Send(MessageType.SeatTake, new SeatTake { Slot = 0, Name = "Alpha", AccountId = "a0", PartyId = 3 });
@@ -143,7 +143,7 @@ public sealed class BodyKitTests
 
         client.Dispose();
         client.Dispose(); // idempotent
-        Assert.True(server.ByeReceived.Wait(2000));
+        Assert.True(server.ByeReceived.Wait(2000, TestContext.Current.CancellationToken));
         lock (server.Received)
         {
             (MessageType t, byte[] p) = server.Received.Last(x => x.Type == MessageType.Bye);

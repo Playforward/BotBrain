@@ -57,7 +57,7 @@ public sealed partial class World
         SessionPause(a, ref me, position, ref gaze, ref move);
         Startle(a, ref me, position, ref gaze);
         if (_now < a.RubberneckUntil && a.Goal is not (Goal.Engage or Goal.Cover) && !SeesAnyone(a))
-            gaze.Submit(GazePriority.SocialGesture, GazeSource.Rubberneck, a.RubberneckPoint);
+            gaze.Submit(GazePriority.QuirkGlance, GazeSource.Rubberneck, a.RubberneckPoint);
         Orient(a, position, ref move);
     }
 
@@ -67,6 +67,12 @@ public sealed partial class World
         if (!IndividualityOn)
             return;
         if (_now < a.PanicUntil && a.Goal == Goal.Engage && a.Ammo > 0 && !a.Intent.SwapWeapon && !a.Intent.Melee)
+        {
+            a.Intent.Fire = true;
+            a.Intent.Reload = false;
+        }
+        // A startle's reflex shot (friendly fire games only): one squeeze as the gun jumps onto the friend.
+        if (_now >= a.StartleShotAt && _now < a.StartleShotAt + 0.1 && a.Ammo > 0 && !a.Intent.SwapWeapon && !a.Intent.Melee)
         {
             a.Intent.Fire = true;
             a.Intent.Reload = false;
@@ -157,6 +163,13 @@ public sealed partial class World
             gaze.Submit(GazePriority.ActiveAction, GazeSource.Startle, a.StartlePoint);
             a.NextPlanAt = _now;
             RecordIndividual(a, "startle", mate.Id.ToString(), $"teammate at {d:F1} m round a corner, closing {closing:F1} m/s");
+            // Where friends can be hurt, some startles let a round off as the gun jumps (the owner, 2026-12-15).
+            if (_friendlyFire && a.Ammo > 0 && IndivFloat(a) < Math.Clamp(tt.StartleShotChance * (1f + MathF.Max(0f, -a.P.Composure)), 0f, 0.6f))
+            {
+                a.StartleShotAt = a.StartleUntil - 0.02;
+                Stats.StartleShots++;
+                RecordIndividual(a, "startle_shot", mate.Id.ToString(), "a reflex round at a friend");
+            }
             return;
         }
     }
@@ -177,15 +190,23 @@ public sealed partial class World
         foreach (Agent a in _agents)
         {
             if (!a.Alive || a.EntityIndex < 0 || (!anyTeam && a.Team != team) || a.Goal is Goal.Engage or Goal.Cover
-                || a.Mode != ControlMode.FootShooter || _now < a.RubberneckUntil + 4)
+                || a.Mode != ControlMode.FootShooter || _now < a.RubberneckUntil + 4 || _now < a.RubberneckNextAt)
                 continue;
             Vector2 p = PositionOf(a.EntityIndex);
             float d2 = Vector2.DistanceSquared(p, new Vector2(at.X, at.Y));
             if (d2 > r2 || d2 < 9f || SeesAnyone(a))
                 continue;
+            Vector3 eye = new(p, _entities[a.EntityIndex].Z + EyeHeight);
+            float yawTo = MathF.Atan2(at.Y - p.Y, at.X - p.X);
+            if (!WallClearAt(eye, yawTo, MathF.Min(FlowT.WallClearanceM, MathF.Sqrt(d2))))
+            {
+                Stats.RubberneckWallBlocked++;
+                continue;
+            }
             if (IndivFloat(a) >= tt.RubberneckChance * (0.6f + 0.4f * a.P.Curiosity))
                 continue;
             a.RubberneckUntil = _now + IndivRange(a, 0.6f, 1.0f);
+            a.RubberneckNextAt = _now + FlowT.RubberneckCooldownS;
             a.RubberneckPoint = at + new Vector3(0, 0, ChestHeight);
             Stats.Rubbernecks++;
         }
@@ -275,7 +296,7 @@ public sealed partial class World
         if (best == float.MaxValue)
             return;
         Vector2 leaned = Vector2.Normalize(dir * (1f - pull) + toward * pull);
-        if (_map.OnFloor(new Vector3(position + leaned * 2f, me.Z)))
+        if (MapOnFloor(new Vector3(position + leaned * 2f, me.Z)))
         {
             a.Intent.Move = leaned;
             Stats.CrowdLeanTicks++;

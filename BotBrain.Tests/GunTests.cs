@@ -406,6 +406,37 @@ public sealed class GunTests
     }
 
     /// <summary>
+    /// 2026-12-15 (live Baku): a fixed gun by a site its side took and that
+    /// is now locked for good is not one to defend. With no fight anywhere,
+    /// bots by their own live objective walk to the bunker's gun; the same
+    /// bots by the same objective locked do not.
+    /// </summary>
+    [Fact]
+    public void A_gun_by_a_site_locked_for_good_is_no_reason_to_sit_on_it()
+    {
+        int Mounts(bool locked)
+        {
+            int total = 0;
+            for (ulong seed = 1; seed <= 3; seed++)
+            {
+                Simulation sim = Field(seed);
+                sim.Vehicles = Bunker(sim, 40, 32, team: 1);
+                for (int i = 0; i < 6; i++)
+                    sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(30 + 2 * i, 20), yaw: 0);
+                ObjectivesMessage site = Defended(36, 30);
+                site.Objectives[0].Id = 50; // the sandbox bunker reports itself as objective 0
+                site.Objectives[0].Locked = locked;
+                World world = Run(sim, 60 * Simulation.TickHz, objectives: site, seed: seed);
+                Assert.Equal(0, world.Stats.Faults);
+                total += (int)world.Stats.MountsStarted;
+            }
+            return total;
+        }
+        Assert.True(Mounts(locked: false) >= 1, "nobody set off for the gun by their live objective");
+        Assert.Equal(0, Mounts(locked: true));
+    }
+
+    /// <summary>
     /// Riding along: a person in the driver's seat of their side's vehicle
     /// gets a gunner and passengers from the bots close by, though no fight
     /// is near; the other side never asks.

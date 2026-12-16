@@ -74,12 +74,15 @@ namespace BotBrain.Core;
 ///                 World.Agendas.cs, World.Tells.cs) — "seated" (value: the session; note: night, agenda,
 ///                 hands, map familiarity), "pause"/"pause_end", "startle" (value: the teammate's entity),
 ///                 "panic", "grudge"/"grudge_end", "collapse" (value: the response), "left" (value: the reason)
+///  17 barriers    JSON: tick, barriers (optional initial Manifest.Barriers), states, obstacles (World.Barriers.cs)
+///  18 lifecycle   JSON: tick, phase ("live", "lobby", "scoreboard", "post_match") (World.Lifecycle.cs)
+///  19 flow        JSON: tick, cell_m, teams [{team, cells [[x, y, heat], ...]}] (World.Flow.cs, every 5 s)
 /// Readers skip block kinds they do not know, so these leave version 1 readable.
 /// </code>
 /// </summary>
 public sealed partial class World
 {
-    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13, BlockPlayer = 14;
+    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13, BlockPlayer = 14, BlockBarriers = 17, BlockLifecycle = 18;
 
     /// <summary>The file this match is being recorded to, or null.</summary>
     public string? RecordingPath => _recorder.RecordingPath;

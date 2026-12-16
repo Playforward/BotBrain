@@ -462,7 +462,7 @@ internal sealed class SandboxVehicles
     /// stop), then anyone on foot it runs into: hurt by its speed as MAG
     /// does it, and pushed out of the hull.
     /// </summary>
-    public void StepVehicles(List<SimPlayer> players, float now, float dt, GridMap map, IReadOnlyList<Vector2> objectives, Action<SimPlayer, SimPlayer, float> damage)
+    public void StepVehicles(List<SimPlayer> players, float now, float dt, GridMap map, IReadOnlyList<Vector2> objectives, Action<SimPlayer, SimPlayer, float> damage, Func<Vector3, float, bool>? barrierBlocked = null)
     {
         _clock = now;
         Span<GroundVehicle.Hull> others = stackalloc GroundVehicle.Hull[All.Count];
@@ -482,7 +482,19 @@ internal sealed class SandboxVehicles
             bool hands = driver is { Kind: PlayerKind.Bot };
             float steer = hands ? driver!.MoveX : 0, pedal = hands ? driver!.MoveY : 0;
             Vector2 before = new(m.Position.X, m.Position.Y);
+            Vector3 prevPos = m.Position;
+            float prevYaw = m.Yaw;
+            long prevPoly = m.Polygon;
             m.Step(map, steer, pedal, dt, others[..n]);
+            if (barrierBlocked is not null && barrierBlocked(m.Position, m.Spec.HalfWidth) && !barrierBlocked(prevPos, m.Spec.HalfWidth))
+            {
+                m.Position = prevPos;
+                m.Yaw = prevYaw;
+                m.Polygon = prevPoly;
+                m.Speed = 0f;
+                m.Blocked = true;
+                m.BlockedBy = "barrier";
+            }
             v.Position = m.Position;
             v.Yaw = m.Yaw;
             if (driver is not null)

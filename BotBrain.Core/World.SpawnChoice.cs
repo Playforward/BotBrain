@@ -4,12 +4,10 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Where to spawn (a <c>spawn_point</c> CHOICE, agreed 2026-12-10). People
-/// mostly took the spawn the game offered first; one who kept getting killed
-/// on or right after a drop moved to another spawn, and a stubborn few kept
-/// coming back to the same one. So: the body's default is liked, and a spawn
-/// where this bot died soon after spawning, twice or more lately, is avoided,
-/// by persona. A body that offers no such choice never reaches this.
+/// Where to spawn (a <c>spawn_point</c> CHOICE). Combines spawn-trap avoidance
+/// with universal tactical scoring from persona, <see cref="MatchAgenda"/>,
+/// FRAGO/objective proximity, enemy threat heat, and party/squad proximity.
+/// All tactical weights are [guess] in <see cref="LifecycleTuning"/>.
 /// </summary>
 public sealed partial class World
 {
@@ -40,7 +38,72 @@ public sealed partial class World
     private static bool StubbornSpawner(Persona p) =>
         PersonaHash.Unit(p.Seed, "spawn_stubborn") < Math.Clamp(0.2f + 0.1f * p.Grudge - 0.08f * p.Discipline, 0.05f, 0.45f);
 
-    /// <summary>Picks a spawn point: the offered default unless it has been a death trap lately.</summary>
+    private static bool TryGetOptionPosition(ChoiceOption opt, out Vector3 pos)
+    {
+        if (opt.X is float x && opt.Y is float y)
+        {
+            pos = new Vector3(x, y, opt.Z ?? 0f);
+            return true;
+        }
+        if (opt.Position is { Length: >= 2 } p)
+        {
+            pos = new Vector3(p[0], p[1], p.Length >= 3 ? p[2] : 0f);
+            return true;
+        }
+        pos = default;
+        return false;
+    }
+
+    private Vector2? SpawnGoalPoint(Agent a)
+    {
+        if ((uint)a.Squad < (uint)_squads.Count)
+        {
+            Squad s = _squads[a.Squad];
+            LeadOrder order = s.Order.Active ? s.Order : s.PlatoonOrder;
+            if (order.Active)
+            {
+                if (order.Kind == OrderKinds.Point)
+                    return order.Point;
+                if (order.Kind == OrderKinds.Objective)
+                {
+                    if ((uint)order.Site < (uint)_sites.Length)
+                        return _sites[order.Site].Position;
+                    if ((uint)order.Zone < (uint)_zones.Length)
+                        return _zones[order.Zone].Position;
+                    if ((uint)order.Structure < (uint)_repairs.Length)
+                        return _repairs[order.Structure].Position;
+                }
+                if (order.Kind == OrderKinds.Entity && _entityIndex.TryGetValue(order.Entity, out int ei))
+                    return PositionOf(ei);
+            }
+        }
+        if ((uint)a.Site < (uint)_sites.Length)
+            return _sites[a.Site].Position;
+        if ((uint)a.Zone < (uint)_zones.Length)
+            return _zones[a.Zone].Position;
+        return null;
+    }
+
+    private float SpawnThreatHeat(Agent a, Vector2 at)
+    {
+        float heat = 0f;
+        float rSq = 40f * 40f;
+        for (int i = 0; i < _entityCount; i++)
+        {
+            if (_entitySeenTick[i] != _tick)
+                continue;
+            ref EntityRecord e = ref _entities[i];
+            if (e.Kind != EntityKind.Player || (e.Flags & EntityFlags.Alive) == 0 || !HostileTo(a.Team, e.Team))
+                continue;
+            if (Vector2.DistanceSquared(new Vector2(e.X, e.Y), at) <= rSq)
+                heat += 1f;
+        }
+        if (ContactNear(a.Team, at, 45f))
+            heat += 0.75f;
+        return heat;
+    }
+
+    /// <summary>Picks a spawn point from persona, agenda, threat heat, objective/FRAGO proximity, and party/squadmates.</summary>
     private ChoiceReply? OnSpawnChoice(ChoiceMessage choice)
     {
         Agent? a = choice.Slot >= 0 && choice.Slot < _agentBySlot.Length ? _agentBySlot[choice.Slot] : null;
@@ -48,24 +111,107 @@ public sealed partial class World
             return null;
         a.SpawnDeaths.RemoveAll(d => _now - d.When > SpawnDeathMemoryS);
         bool stubborn = StubbornSpawner(a.P);
+        LifecycleTuning lt = _tuning.Lifecycle;
         int first = choice.Current >= 0 && choice.Current < choice.Options.Count ? choice.Current : 0;
+
+        bool rusher = a.P.Archetype is PlayArchetype.Rusher or PlayArchetype.Breacher or PlayArchetype.Flanker
+            || a.P.Cast == CastKind.Rusher;
+        bool cautious = a.Agenda is MatchAgenda.StatProtector or MatchAgenda.BacklineDuelist
+            || a.P.Archetype == PlayArchetype.Camper || a.P.Cast == CastKind.StatPadder;
+        bool vehicleDevotee = a.Agenda == MatchAgenda.VehicleDevotee
+            || a.P.Archetype == PlayArchetype.Gearhead || a.P.DriveLove > 0.65f;
+        Vector2? objectiveTarget = SpawnGoalPoint(a);
+
         Span<float> weights = choice.Options.Count <= 32 ? stackalloc float[choice.Options.Count] : new float[choice.Options.Count];
         float total = 0;
         for (int i = 0; i < choice.Options.Count; i++)
         {
-            float w = i == first ? 3f : 1f; // most take what the game offers
-            if (choice.Options[i].Position is { Length: >= 2 } p)
+            ChoiceOption opt = choice.Options[i];
+            float w = i == first ? lt.SpawnDefaultWeight : 1f;
+
+            // Spawn kind preference [guess]
+            if (!string.IsNullOrEmpty(opt.Kind))
             {
-                Vector2 at = new(p[0], p[1]);
+                w *= opt.Kind switch
+                {
+                    "vehicle" => vehicleDevotee ? lt.SpawnVehicleDevoteeMult : rusher ? 1.5f : 0.85f,
+                    "forward" or "parachute" => rusher
+                        ? 2.4f
+                        : cautious ? 0.35f : Math.Clamp(1.0f + 0.4f * a.P.Boldness + 0.3f * a.P.Aggression, 0.45f, 2.0f),
+                    "base" => cautious ? 1.6f : rusher ? 0.65f : 1.0f,
+                    _ => 1f,
+                };
+            }
+
+            if (TryGetOptionPosition(opt, out Vector3 pos3))
+            {
+                Vector2 at = new(pos3.X, pos3.Y);
+
+                // Recent quick-death trap avoidance
                 int deaths = 0;
                 foreach ((Vector2 spawn, double _) in a.SpawnDeaths)
                     if (Vector2.DistanceSquared(spawn, at) < SpawnDeathNearM * SpawnDeathNearM)
                         deaths++;
                 if (deaths >= 2 && !stubborn)
-                    w *= MathF.Pow(0.08f, deaths - 1); // most adapt: about four in five move [guess]
+                    w *= MathF.Pow(0.08f, deaths - 1);
+
+                // Contested / enemy threat heat [guess]
+                float heat = SpawnThreatHeat(a, at);
+                if (opt.Contested == true)
+                    heat += 2f;
+                if (heat > 0f)
+                {
+                    if (cautious || a.P.Boldness < 0f)
+                        w *= opt.Contested == true ? lt.SpawnContestedCautiousMult : MathF.Max(lt.SpawnContestedCautiousMult, 1f / (1f + heat * 1.5f));
+                    else if (rusher || a.P.Aggression > 0.5f)
+                        w *= opt.Contested == true ? 0.75f : 0.9f;
+                    else
+                        w *= opt.Contested == true ? 0.45f : 1f / (1f + heat * 0.4f);
+                }
+
+                // FRAGO / objective proximity [guess]
+                if (objectiveTarget is { } target)
+                {
+                    float dist = Vector2.Distance(at, target);
+                    float prox = 1f / (1f + dist / 120f);
+                    float objScale = a.Agenda == MatchAgenda.PlayToWin || a.P.Obedience > 0.4f || rusher ? 1.3f : 0.8f;
+                    w *= 1f + lt.SpawnObjectiveProximityBoost * prox * objScale;
+                }
+
+                // Party & squadmate proximity [guess]
+                if (!a.LoneWolf)
+                {
+                    float bestParty = float.MaxValue;
+                    float bestSquad = float.MaxValue;
+                    foreach (Agent m in _agents)
+                    {
+                        if (m == a || !m.Alive || m.EntityIndex < 0 || m.Team != a.Team)
+                            continue;
+                        float d = Vector2.Distance(at, PositionOf(m.EntityIndex));
+                        if (a.Party >= 0 && m.Party == a.Party && d < bestParty)
+                            bestParty = d;
+                        else if (m.Squad == a.Squad && d < bestSquad)
+                            bestSquad = d;
+                    }
+                    if (bestParty < 50f)
+                        w *= 1f + lt.SpawnPartyProximityBoost * (1f - bestParty / 50f);
+                    else if (bestSquad < 40f)
+                        w *= 1f + lt.SpawnSquadProximityBoost * (1f - bestSquad / 40f);
+                }
             }
+            else if (opt.Contested == true)
+            {
+                w *= cautious || a.P.Boldness < 0f ? lt.SpawnContestedCautiousMult : rusher ? 0.75f : 0.45f;
+            }
+
+            // Delay penalty [guess]
+            if (opt.DelayS is > 0f)
+                w *= 1f / (1f + opt.DelayS.Value * 0.04f * (1.2f - PatienceShare(a)));
+
+            w = MathF.Max(0.001f, w);
             total += weights[i] = w;
         }
+
         float roll = HabitFloat(a) * total;
         int pick = choice.Options.Count - 1;
         for (int i = 0; i < choice.Options.Count; i++)

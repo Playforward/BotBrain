@@ -203,13 +203,15 @@ public sealed partial class World
             {
                 float yaw = toward + a.SimRng.Gaussian() * 0.9f;
                 Vector2 candidate = centre + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * a.SimRng.Range(fromStand ? _tuning.Objectives.HoldInner : _tuning.Objectives.HoldInner + 4f, _tuning.Objectives.HoldOuter + (fromStand ? 0f : 4f));
-                if (!_map.SnapToFloor(new Vector3(candidate, r.StandZ + 1f), out Vector3 floor) || MathF.Abs(floor.Z - r.StandZ) > 3f
-                    || !_map.Standable(floor) || PostTaken(a, candidate) || !Connected(floor)
-                    || fromStand && !_map.ClearPath(new Vector3(r.Stand, r.StandZ), floor))
+                if (!MapSnapToFloor(new Vector3(candidate, r.StandZ + 1f), out Vector3 floor) || MathF.Abs(floor.Z - r.StandZ) > 3f
+                    || !MapStandable(floor) || PostTaken(a, candidate) || !Connected(floor)
+                    || fromStand && !MapClearPath(new Vector3(r.Stand, r.StandZ), floor))
                     continue;
                 a.PostPoint = new Vector2(floor.X, floor.Y);
                 a.PostZ = floor.Z;
-                a.PostLook = MathF.Atan2(enemy.Y - floor.Y, enemy.X - floor.X);
+                float spawnYaw = MathF.Atan2(enemy.Y - floor.Y, enemy.X - floor.X);
+                a.PostLook = FlowBearing(a.Team, new Vector3(a.PostPoint, a.PostZ + EyeHeight), 0f, AgentFlowReach(a), out float postFlowYaw, out float str) && str > 0.05f
+                    ? postFlowYaw : spawnYaw;
                 a.HasPost = true;
                 a.PostDeep = false;
             }
@@ -245,14 +247,17 @@ public sealed partial class World
         a.Intent.Move = default;
         a.Intent.Speed = 0;
         a.Intent.Sprint = false;
+        float reach = AgentFlowReach(a);
+        Vector3 eye = new(position, me.Z + EyeHeight);
+        bool hasFlow = FlowBearing(a.Team, eye, 0f, reach, out float flowYaw, out float flowStr) && flowStr > 0.05f;
         if (_now >= a.ScanUntil)
         {
-            a.ScanYaw = WrapAngle(a.PostLook + Math.Clamp(a.SimRng.Gaussian() * 0.6f * a.P.ScanHabit, -1.4f, 1.4f));
+            float center = hasFlow ? flowYaw : a.PostLook;
+            a.ScanYaw = PickFlowGlance(a, ref me, position, center, 0f, reach);
             a.ScanUntil = _now + a.SimRng.Range(1f, 3f) / (0.5f + a.P.ScanHabit);
-            if (a.SimRng.NextFloat() < 0.25f)
-                a.ScanYaw = PickWatch(a, ref me, position, a.ScanYaw);
             NewScanPitch(a, position, me.Z, 20f);
         }
+        a.WatchingHotLane = hasFlow;
         Vector2 drift = EyeDrift(a);
         a.Intent.HasLook = true;
         a.Intent.LookPoint = LookAlong(position, me.Z, a.ScanYaw + drift.X, a.ScanPitch + drift.Y);

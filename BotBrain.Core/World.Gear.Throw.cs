@@ -243,7 +243,7 @@ public sealed partial class World
         Vector2 dir = off.LengthSquared() > 1e-4f ? Vector2.Normalize(off)
             : new Vector2(MathF.Cos(me.Yaw + MathF.PI), MathF.Sin(me.Yaw + MathF.PI));
         // Off the floor's edge or into a wall is no way out: try the sides.
-        for (int k = 0; k < 3 && !_map.OnFloor(new Vector3(position + dir * 2f, me.Z)); k++)
+        for (int k = 0; k < 3 && !MapOnFloor(new Vector3(position + dir * 2f, me.Z)); k++)
             dir = new Vector2(-dir.Y, dir.X) * (k == 1 ? -1 : 1);
         g.DodgeDir = dir;
         g.Dodging = true;
@@ -771,7 +771,7 @@ public sealed partial class World
             Vector2 to = Flat(trail[near].At) - position;
             float reach = MathF.Max(1f, c.Item.Spec.ReachM) * 0.8f;
             Vector3 at = new(to.Length() > reach ? position + Vector2.Normalize(to) * reach : Flat(trail[near].At), me.Z);
-            if (!_map.OnFloor(at))
+            if (!MapOnFloor(at))
                 return false;
             Use(a, g, k, 0, at);
             Stats.TrailMines++;
@@ -798,7 +798,7 @@ public sealed partial class World
             Vector2 dir = new(MathF.Cos(watch), MathF.Sin(watch));
             float reach = MathF.Max(1f, c.Item.Spec.ReachM);
             Vector2 at = position + dir * reach * 0.8f;
-            if (!_map.OnFloor(new Vector3(at, me.Z)))
+            if (!MapOnFloor(new Vector3(at, me.Z)))
                 return false;
             Use(a, g, k, 0, new Vector3(at, me.Z));
             return true;
@@ -854,6 +854,18 @@ public sealed partial class World
 
     /// <summary>How long a raised launcher takes before it can fire, and how close the aim must be, radians [guess].</summary>
     private const float RaiseS = 0.7f, RocketAimRad = 0.03f;
+
+    /// <summary>
+    /// Rockets at people (2026-12-15, the owner after a live Baku match: "they
+    /// really love rockets and are deadly accurate with them"): how much
+    /// rarer than before a bot reaches for one at people, how much rarer
+    /// again at a target on the move (faster than <see cref="RocketMovingMs"/>),
+    /// and each shot's miss: a spread of this many metres per metre of range,
+    /// plus more with the bot's own aim noise [guess, all]. Rockets at
+    /// vehicles are unchanged.
+    /// </summary>
+    private const float RocketAtPeopleMult = 0.5f, RocketMovingMult = 0.5f, RocketMovingMs = 2f,
+        RocketMissPerM = 0.025f, RocketMissNoisePerM = 0.08f;
 
     /// <summary>
     /// Whether to bring the launcher up, and at whom: when it is the best
@@ -914,6 +926,8 @@ public sealed partial class World
                 : hidden ? 0.7f                             // round the cover
                 : d is > 20f and < 70f && track.Velocity.LengthSquared() < 4f ? 0.45f   // a sure kill on someone standing
                 : 0;
+            if (track.Velocity.LengthSquared() > RocketMovingMs * RocketMovingMs)
+                score *= RocketMovingMult; // someone walking or running about is a poor rocket target
             if (score <= 0 || TeammateNear(a, track.Position, blast + 2f))
                 continue;
             if (score > bestScore)
@@ -928,9 +942,14 @@ public sealed partial class World
             + (a.P.Archetype is PlayArchetype.Menace or PlayArchetype.Gearhead or PlayArchetype.Breacher ? 0.25f : 0f)
             + 0.15f * (a.P.Aggression - 0.55f)
             + (a.Mood == Mood.Reckless ? 0.25f : 0f);
-        if (bestScore <= 0 || g.Rng.NextFloat() >= bestScore * (0.06f + rocketeer))
+        float grind = RocketGrind(a) ? 4f : 1f; // grinding launcher kills: twice the old rate at people (World.Challenges.cs)
+        if (bestScore <= 0 || g.Rng.NextFloat() >= bestScore * (0.06f + rocketeer) * RocketAtPeopleMult * grind)
             return false;
         RaiseLauncher(a, g, k, best, at);
+        // The miss this shot will have, as a person's: wider further out and with shakier hands.
+        float range = Vector2.Distance(position, new Vector2(at.X, at.Y));
+        float sigma = range * (RocketMissPerM + RocketMissNoisePerM * a.P.AimNoise);
+        g.RocketMiss = new Vector3(g.Rng.Gaussian() * sigma, g.Rng.Gaussian() * sigma, g.Rng.Gaussian() * sigma * 0.3f);
         return true;
     }
 
@@ -940,6 +959,7 @@ public sealed partial class World
         g.RocketItem = k;
         g.RocketEntity = best;
         g.RocketAt = at;
+        g.RocketMiss = default; // a person target sets its own (PlanRocket)
         g.RocketRaisedAt = _now;
         g.RocketUntil = _now + 4;
         g.RocketFireUntil = 0;
@@ -970,7 +990,7 @@ public sealed partial class World
         if (t >= 0 && a.Tracks[t].State == TrackState.Visible)
             g.RocketAt = new Vector3(a.Tracks[t].Position, a.Tracks[t].Height + (g.RocketAt.Z - a.Tracks[t].Height > 1f ? ChestHeight : 0.4f));
         a.Intent.HasLook = true;
-        a.Intent.LookPoint = g.RocketAt;
+        a.Intent.LookPoint = g.RocketAt + g.RocketMiss;
         a.Intent.Sprint = false;
         a.Intent.Reload = false;
         a.Intent.Speed = MathF.Min(a.Intent.Speed, 0.3f);
@@ -993,7 +1013,7 @@ public sealed partial class World
             return true;
         }
         Vector3 eye = new(position, me.Z + EyeHeight);
-        Vector3 d = g.RocketAt - eye;
+        Vector3 d = g.RocketAt + g.RocketMiss - eye;
         float yawError = MathF.Abs(WrapAngle(MathF.Atan2(d.Y, d.X) - me.Yaw));
         float pitchError = MathF.Abs(MathF.Atan2(d.Z, MathF.Sqrt(d.X * d.X + d.Y * d.Y)) - me.Pitch);
         if (_now - g.RocketRaisedAt >= RaiseS && yawError < RocketAimRad * (1 + a.P.AimNoise * 4) && pitchError < RocketAimRad * 2)
