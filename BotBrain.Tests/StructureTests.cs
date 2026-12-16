@@ -5,7 +5,7 @@ namespace BotBrain.Tests;
 /// <summary>What a structure is worth and who goes for it (World.Structures.cs, 2026-12-03).</summary>
 public sealed class StructureTests
 {
-    /// <summary>The scouts are the owner's 15-20% of bots ("roughly 15-20%", 2026-12-03).</summary>
+    /// <summary>The scouts are 15-20% of bots ("roughly 15-20%", 2026-12-03).</summary>
     [Fact]
     public void About_a_sixth_of_bots_are_scouts()
     {

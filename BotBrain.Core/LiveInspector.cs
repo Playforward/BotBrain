@@ -357,7 +357,11 @@ internal sealed class LiveViewer
 /// </summary>
 internal sealed class LiveFeed
 {
-    private const byte KindFrame = 3, KindEvents = 4, KindThought = 15, KindFlow = 19;
+    private const byte KindFrame = 3, KindEvents = 4, KindThought = 15, KindFlow = 19, KindTraversal = 20, KindCallout = 21;
+
+    /// <summary>Whether a traversal block is the map's links (kept for late joiners) rather than a moment's rows.</summary>
+    private static bool IsTraversalLinks(ReadOnlySpan<byte> block) =>
+        block.Length > 5 && block[5..Math.Min(block.Length, 64)].IndexOf("\"links\""u8) >= 0;
     private const byte EventObjective = 5;
     private const int EventSize = 29;
 
@@ -410,7 +414,7 @@ internal sealed class LiveFeed
                 return;
             if (kind == KindFrame && block.Length >= 13)
                 _lastFrameAt = BinaryPrimitives.ReadUInt32LittleEndian(block[9..]) / 1000.0;
-            if (kind is KindFrame or KindEvents or KindThought or KindFlow)
+            if (kind is KindFrame or KindEvents or KindThought or KindFlow or KindCallout || (kind == KindTraversal && !IsTraversalLinks(block)))
             {
                 _recent.Enqueue((_lastFrameAt, copy));
                 while (_recent.Count > 0 && _recent.Peek().At < _lastFrameAt - _window)

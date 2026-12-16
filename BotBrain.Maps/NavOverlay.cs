@@ -236,7 +236,7 @@ public sealed record NavOverlayChange(bool Changed, IReadOnlyList<BlockedVolume>
 /// </summary>
 public sealed class NavOverlaySnapshot
 {
-    public static readonly NavOverlaySnapshot Empty = new(0, new Dictionary<long, byte>(), new Dictionary<int, byte>(), new Dictionary<long, int>(), []);
+    public static readonly NavOverlaySnapshot Empty = new(0, new Dictionary<long, byte>(), new Dictionary<int, byte>(), new Dictionary<long, int>(), [], NavTraversal.Default);
 
     public int Version { get; }
     public IReadOnlyDictionary<long, byte> PolyAreas { get; }
@@ -246,18 +246,27 @@ public sealed class NavOverlaySnapshot
 
     public bool IsEmpty => PolyAreas.Count == 0 && CellAreas.Count == 0 && ActiveVolumes.Count == 0;
 
+    /// <summary>This world's area costs and gates for routes over the navigation mesh.</summary>
+    public NavTraversal Traversal { get; }
+
+    /// <summary>Whether a mesh query must use a filter of this snapshot's (something blocked, or costs and gates not the map's own).</summary>
+    public bool NeedsFilter { get; }
+
     internal NavOverlaySnapshot(
         int version,
         Dictionary<long, byte> polyAreas,
         Dictionary<int, byte> cellAreas,
         Dictionary<long, int> breachablePolyObjectives,
-        List<BlockedVolume> activeVolumes)
+        List<BlockedVolume> activeVolumes,
+        NavTraversal traversal)
     {
         Version = version;
+        Traversal = traversal;
         PolyAreas = polyAreas;
         CellAreas = cellAreas;
         BreachablePolyObjectives = breachablePolyObjectives;
         ActiveVolumes = activeVolumes;
+        NeedsFilter = !IsEmpty || !traversal.IsDefault;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -471,6 +480,19 @@ public sealed class NavOverlay
                 cellAreas[c] = NavArea.Blocked;
         }
 
-        _snapshot = new NavOverlaySnapshot(++_version, polyAreas, cellAreas, breachablePolyObjectives, activeVolumes);
+        _snapshot = new NavOverlaySnapshot(++_version, polyAreas, cellAreas, breachablePolyObjectives, activeVolumes, _traversal);
+    }
+
+    private NavTraversal _traversal = NavTraversal.Default;
+
+    /// <summary>
+    /// This world's area costs and gates (no vaults for a game
+    /// without the action, ladders off, swimming dearer). Published with the next
+    /// snapshot, at once.
+    /// </summary>
+    public void SetTraversal(NavTraversal traversal)
+    {
+        _traversal = traversal;
+        RebuildSnapshot();
     }
 }

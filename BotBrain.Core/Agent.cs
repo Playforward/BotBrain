@@ -154,6 +154,8 @@ internal struct Track
     public double VisibleSince;
     public float Distance;
     public bool Touched;
+    /// <summary>Lost behind opaque soft concealment while solid LOS stayed clear.</summary>
+    public bool ConcealedLost;
 }
 
 /// <summary>What a skill wants the hands to do. The motor model decides how.</summary>
@@ -167,6 +169,8 @@ internal struct Intent
     public float Speed;
     public bool Fire, Sprint, Reload, Interact, UseItem;
     public bool Aim, Crouch, Prone, Jump, Melee, SwapWeapon;
+    /// <summary>Traversal presses: over low cover, onto a ladder.</summary>
+    public bool Vault, Climb;
 }
 
 internal sealed class Agent(int slot, byte team, Persona persona)
@@ -174,12 +178,14 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public readonly int Slot = slot;
     public readonly byte Team = team;
     public readonly Persona P = persona;
+    /// <summary>Ladders, vaults, swimming and the canopy (World.Traversal.cs).</summary>
+    public readonly TraversalMind Traversal = new();
     public Rng PersonaRng = new(persona.Seed ^ 0x5157A1E5UL);
     public Rng SimRng = new(persona.Seed ^ 0xA5A5A5A5UL);
     /// <summary>How many draws the 2026-12-10 habits (pushes, flocking, resupply, spawn choice) have made: a keyed hash, not a third stream (World.HabitFloat), so no older draw moves.</summary>
     public int HabitDraws;
 
-    // The 4-layer individuality work order (WO-2026-12-10; World.Session.cs,
+    // The four individuality layers (World.Session.cs,
     // World.Agendas.cs, World.Tells.cs). Draws go through World.IndivFloat, a
     // keyed hash of its own, so no older stream moves.
     public int IndivDraws;
@@ -345,6 +351,13 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double NextFinishLookAt;
     /// <summary>A teammate's grenade or smoke went into the objective it attacks: it pushes in until then (World.Pushes.cs).</summary>
     public double PushCueUntil;
+    /// <summary>Stick-interact threat glance, side-skirmish bypass suppression, and cover-the-planter flag.</summary>
+    public Vector3 StickThreatPoint;
+    public double StickThreatUntil;
+    public uint BypassFireEntity;
+    public Vector3 BypassFirePoint;
+    public double BypassFireUntil;
+    public bool CoveringPlanter;
     /// <summary>Drawn to one of its side's objectives under attack (World.Pushes.cs): which (index into the sites, -1 none) and until when.</summary>
     public int FlockSite = -1;
     public double FlockUntil;
@@ -373,6 +386,24 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public double NoRouteObjectiveUntil;
     /// <summary>Keyed draw counter for flow smart-sweep and quirk look-back glances (World.Flow.cs).</summary>
     public int FlowDraws;
+    /// <summary>Non-verbal callout &amp; ping state (World.Callouts.cs): keyed draw counter, cooldowns, active claimed request/mark, and pickup pauses.</summary>
+    public int CalloutDraws;
+    public double NextCalloutAt, NextCalloutThinkAt, LastThanksSentAt;
+    public bool DownedCalloutSent;
+    public double DownedCalloutAt = double.NaN;
+    public byte LastObservedHealth = 255;
+    public uint PendingThanksTarget;
+    public double PendingThanksAt = double.NaN;
+    public int ClaimedCalloutId;
+    public double CalloutReadyAt, CalloutGlanceAt, CalloutGlanceUntil;
+    public Vector3 CalloutGlancePoint;
+    public double CalloutMarkUntil;
+    public CalloutKind CalloutMarkKind;
+    public Vector2 CalloutMarkPoint;
+    public float CalloutMarkZ;
+    public uint PickupCallerEntity;
+    public double PickupPauseUntil, PickupPauseCooldownUntil;
+    public string? CalloutNote;
 
     // ---- Zero-overhead ref forwarding properties into components ----
 
@@ -446,6 +477,10 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref int SpawnHopsLeft => ref Combat.SpawnHopsLeft;
     public ref double CornerSuppressUntil => ref Combat.CornerSuppressUntil;
     public ref uint CornerSuppressEntity => ref Combat.CornerSuppressEntity;
+    public ref double BushSuppressUntil => ref Combat.BushSuppressUntil;
+    public ref uint BushSuppressEntity => ref Combat.BushSuppressEntity;
+    public ref Vector3 BushSuppressPoint => ref Combat.BushSuppressPoint;
+    public ref int BushSuppressBurstIdx => ref Combat.BushSuppressBurstIdx;
 
     // NavState
     public ref FlowField? Flow => ref Nav.Flow;
@@ -752,6 +787,12 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         FinishEntity = 0;
         FinishUntil = NextFinishLookAt = 0;
         PushCueUntil = 0;
+        StickThreatPoint = default;
+        StickThreatUntil = 0;
+        BypassFireEntity = 0;
+        BypassFirePoint = default;
+        BypassFireUntil = 0;
+        CoveringPlanter = false;
         FlockSite = -1;
         FlockUntil = 0;
         SupplyEntity = 0;
@@ -779,5 +820,19 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         NoRouteObjectiveUntil = 0;
         FlowDraws = 0;
         FlickPast = 0;
+        DownedCalloutSent = false;
+        DownedCalloutAt = double.NaN;
+        LastObservedHealth = 255;
+        PendingThanksTarget = 0;
+        PendingThanksAt = double.NaN;
+        ClaimedCalloutId = 0;
+        CalloutGlanceAt = CalloutGlanceUntil = 0;
+        CalloutMarkUntil = 0;
+        CalloutMarkKind = default;
+        CalloutMarkPoint = default;
+        CalloutMarkZ = 0;
+        PickupCallerEntity = 0;
+        PickupPauseUntil = 0;
+        CalloutNote = null;
     }
 }

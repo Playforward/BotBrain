@@ -254,7 +254,7 @@ public sealed class ArmourTests
     /// <summary>
     /// A charge set on the side's structure 60 m off: someone sets off to pull
     /// it within about three seconds, not at the next routine look for charge
-    /// work (3-6 s: a third of a bunker's 15 s fuse; the owner, 2026-12-04:
+    /// work (3-6 s: a third of a bunker's 15 s fuse; a playtest, 2026-12-04:
     /// "the defenders suck at disarming bombs").
     /// </summary>
     [Fact]
@@ -525,7 +525,7 @@ public sealed class ArmourTests
     /// <summary>
     /// The front line (World.Front.cs, 2026-12-05): a side defending an objective
     /// at its rear with a bunker out front. Most of its defenders hold the bunker,
-    /// not the objective (the owner, live on Panama: the defence "sat with the
+    /// not the objective (live on Panama: the defence "sat with the
     /// hands in pocket in the back by the target cars").
     /// </summary>
     [Fact]

@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-public sealed class Phase3Wave2Tests
+public sealed class ArchetypeSignatureTests
 {
     private static GridMap OpenArena()
     {

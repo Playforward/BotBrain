@@ -237,14 +237,8 @@ public sealed partial class World
             RememberOpenMistake(a);
         if (a.HasCover || a.Interacting)
             return;
-        // (2026-11-24 review): a rusher on its drive does not duck
-        // for the fire it runs through — the drive is the point, the work
-        // order's "go straight back at the objective". Tried without this
-        // (h2-press-c, darien seed 1): fighting at objectives 2.3% and within
-        // 10 m 0.7% against 5.0%/1.7% with it — the pinned-cover it died in
-        // short of the ring is not a rusher's way of living, so the drive
-        // pushes through; the fire still rattles it.
-        if (RusherDriving(a, PositionOf(a.EntityIndex)))
+        byte health = _entities[a.EntityIndex].Health;
+        if (Pushing(a) && (health == 255 || health >= CommitT.PushBreakOffHealth * 254f))
             return;
         // The duck threshold scales with the bot's stable
         // propensity — except when it is already hurt: a bot losing the duel
@@ -256,7 +250,6 @@ public sealed partial class World
         // put; with Nerve's own hold on how much fire rattles (above) the
         // per-bot take-cover rate spans well over 3× p10 to p90, measured in
         // the repair sim.
-        byte health = _entities[a.EntityIndex].Health;
         bool hurt = health < 255 && health < 254 * 0.5f; // 255 is "not known"
         // Mood (World.Moods.cs): the threshold scales with tilt at
         // consumption — a reckless bot needs more rattling before it moves,
@@ -305,9 +298,9 @@ public sealed partial class World
     /// cast, which breaks off hurt on its own rather than waiting to be
     /// pinned. False when no cover is in reach.
     /// </summary>
-    private bool TakeCoverFrom(Agent a, Vector3 from, uint shooter)
+    private bool TakeCoverFrom(Agent a, Vector3 from, uint shooter, bool fromBush = false)
     {
-        if (!FindCover(a, from, out Vector3 cover))
+        if (!FindCover(a, from, out Vector3 cover, fromBush))
         {
             // Nothing to hide behind here: it fights on, and does not look again for a moment.
             a.CoverSearchAt = _now + 1.5;
@@ -356,14 +349,16 @@ public sealed partial class World
     /// straight to and the shooter cannot see its chest from, not toward the
     /// shooter.
     /// </summary>
-    private bool FindCover(Agent a, Vector3 from, out Vector3 cover)
+    private bool FindCover(Agent a, Vector3 from, out Vector3 cover, bool fromBush = false)
     {
         cover = default;
         Vector3 feet = Feet(a);
         Vector2 me = new(feet.X, feet.Y);
         Vector2 away = me - new Vector2(from.X, from.Y);
         away = away.LengthSquared() > 0.01f ? Vector2.Normalize(away) : Vector2.UnitX;
-        ReadOnlySpan<float> rings = [1.5f, 3f, 4.5f, 6.5f];
+        ReadOnlySpan<float> rings = fromBush
+            ? [1.5f, 3f, 4.5f, 6.5f, 9f, 12f]
+            : [1.5f, 3f, 4.5f, 6.5f];
         float turn = a.SimRng.Range(0f, MathF.PI / 6);
         foreach (float ring in rings)
         {

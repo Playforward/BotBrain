@@ -29,6 +29,17 @@ sensible next step and has not been done.
    recoveries and time per goal. Those four catch most regressions. Use the
    same `--seed` before and after to compare like with like.
 5. **Deploy** (section 4) and play.
+6. **Audit the crowd** before and after, on recordings of the same kind:
+   `python3 tools/audit-population.py <recordings> --json before.json`,
+   then `--compare before.json` on the new ones (`--ci-exit` exits 1 on a
+   FAIL). It flags uncanny outliers, clone clusters (mode collapse), niches
+   that empty out, and metrics that left their human band. The generic
+   bands are in `tools/baselines/human-bands-2010.json`; a game's own
+   measured band file goes in through `--baselines`, and
+   `python3 tools/test-audit-population.py` runs its tests. Tune toward
+   the **bands and the spread**, never toward one player's numbers: the
+   people column is informational below 3 people, and bots are never
+   fitted to a single person.
 
 The sandbox's bots only ever fight other bots. It tells you whether a
 change broke something and what it did to the numbers. Only a recording of
@@ -75,7 +86,7 @@ reproduces the old baseline exactly; seeds 1–3 in ATTACH-PROTOCOL.md 14.10).
 
 ### 2.1 Who a bot is: `Persona.cs`, `Persona.Generate`
 
-Each bot gets a persona from a seed. Drawn first (Phase 3) is one of ten
+Each bot gets a persona from a seed. Drawn first is one of ten
 **`PlayArchetype` corners**, then `Skill` and the five temperaments
 (`Boldness`, `Patience`, `Discipline`, `Curiosity`, `Composure`) are drawn tightly
 around that archetype's centre (`StyleSpread = 0.40`, `SkillSpread = 0.85` clamped ±2.6;
@@ -96,7 +107,7 @@ lowercase name is on `Persona.Style` and enum on `Persona.Archetype`:
 | `casual` | 12% | −0.65 | −0.35 | −0.95 | +0.55 | −0.85 | −1.05 | 12–34 m |
 | `wildcard` | 8% | 0.00 | 0.00 | 0.00 | +0.25 | 0.00 | +0.05 | 12–32 m |
 
-**Phase 3 additions on `Persona`:**
+**Play-Persona fields on `Persona`:**
 - **Combat & movement signatures** (`DrawSignatures`): 1–2 habits weighted by archetype (`spawn_hopper`, `drop_shotter`, `jump_peeker`, `corner_suppressor`, `nade_opener`, `pistol_swapper`, `wingman_waiter`), driving real verb choices when advertised by the body.
 - **Causal rookie mistakes:** low-skill bots exhibit concrete mistakes (panicked hipfire / hesitation on aim settle, over-peeking, forgetting gear or open-healing) rather than pure artificial noise.
 - **2010 global gamertags & party `ClanTag`:** `Persona.Name` draws across 2010 PSN/Xbox-era gamertag patterns; `World.Parties.cs` assigns each multi-member party an optional short `ClanTag` emitted on `SeatTake.ClanTag` (`clan_tag` JSON, omitted when null; `Manifest.ProtocolVersion = 0`).
@@ -159,7 +170,7 @@ trait drew independently, and `Grudge`, `Rush`, `FrontLine`, `SpotDistance`,
 that second stream so adding them did not change any older trait for a
 given seed — the latents re-rolled all of that on 2026-11-18 on purpose. Per-life noise (spawn dawdle and beat, first-roam
 lane pick, wander, heading wobble, glances, post slices) comes from a
-a third stream (`LifeRng`, now consolidated into `SimRng` alongside `PersonaRng` in Phase 2), so it never shifted the bot's main stream either. **Fixed 2026-11-18:** `LifeRng` was declared `readonly`, and
+a third stream (`LifeRng`, now consolidated into `SimRng` alongside `PersonaRng`), so it never shifted the bot's main stream either. **Fixed 2026-11-18:** `LifeRng` was declared `readonly`, and
 `Rng` is a struct, so every call drew from a fresh copy and the stream
 never advanced — until that fix each bot drew the same
 dawdle every life, its heading "wobble" was a fixed tilt and its wander
@@ -434,7 +445,7 @@ the squad's point; each bot picks its own when it arrives
 (`PickRoamTarget`).
 
 - **Qualitative mood arcs (`World.Moods.cs`).** Event-driven `Mood` states (`Steady`, `WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire`) shape decision biases, risk appetite, loadout loyalty, and throw frequency over a match.
-- **Living relationships & community persistence (Phase 4, `World.Relations.cs`, `RosterStore.cs`, `PopulationDirector.cs`).** `Friend`, `Anger`, and `Respect` edges feed directly into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue priority, buddy/party site cohesion, shared vehicle boarding waits, and payback closure. Pass `--roster <path>` to persist regulars, friend cliques, each regular's skill drift and decayed relationships across matches via SQLite (minds only since 2026-12-15, Rule 10: no careers, levels or stats; map familiarity comes from the game's LOADOUT_STATE `map_matches`), with opt-in `brain_seat_leave` rage-quits and solo-first human seat yielding.
+- **Living relationships & community persistence (`World.Relations.cs`, `RosterStore.cs`, `PopulationDirector.cs`).** `Friend`, `Anger`, and `Respect` edges feed directly into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue priority, buddy/party site cohesion, shared vehicle boarding waits, and payback closure. Pass `--roster <path>` to persist regulars, friend cliques, each regular's skill drift and decayed relationships across matches via SQLite (minds only since 2026-12-15, the body owns player records: no careers, levels or stats; map familiarity comes from the game's LOADOUT_STATE `map_matches`), with opt-in `brain_seat_leave` rage-quits and solo-first human seat yielding.
 - **Habits added 2026-12-10 (all [guess] unless marked; every draw is a keyed hash of the persona and a per-bot count, `World.HabitFloat`, so no older random stream moves).**
   - *Finishing off the downed* (`World.Finishing.cs`): `FinishHabit` = hash(−0.1–0.25) + 0.45 × Savvy + 0.55 × (Aggression − 0.55) + 0.06 × Boldness + 0.15, clamped 0.03–0.9; one draw per downed enemy (renewed every 30 s). Only with nobody upright in sight, not hit for 2 s, not suppressed; `FinishRange` 30 m, `FinishPatience` 4 s, looks every `FinishLookEvery` 0.6 s, aims at `DownedHeight` 0.35 m. An upright enemy counts as 4 × nearer than the body.
   - *Parachutists* (same file): an enemy `airborne` and falling faster than 1 m/s, or 3 m above the floor under it. Held aim error × `ChuteAimSpread` 2.8, walked in `ChuteWalkInSlower` 2.5 × slower. Marksman kits, campers and holders fire at one out to 150 m past their hold-fire range.
@@ -542,7 +553,7 @@ brain tests, so that half needs its own look later.
 - *Strafers read late.* The target's sideways sweep is read through a lag
   of 0.06–0.26 s by skill (`LagYawRate` in `Engage`), so a strafer who
   turns back is overshot and caught up with.
-- **Recoil compensation (Phase 3):** when the body supplies optional `ItemSpec` recoil fields (`RecoilPitchDeg`, `RecoilYawDeg`, `RecoilRecoverS`), per-shot kick accumulates on `World.Perception.cs` (`OnShot`) and `HumanMotor.RunMotor` pulls against it proportional to `Skill` once `RecoilShots >= 2`, resetting after `RecoilLastShotAt` settles.
+- **Recoil compensation:** when the body supplies optional `ItemSpec` recoil fields (`RecoilPitchDeg`, `RecoilYawDeg`, `RecoilRecoverS`), per-shot kick accumulates on `World.Perception.cs` (`OnShot`) and `HumanMotor.RunMotor` pulls against it proportional to `Skill` once `RecoilShots >= 2`, resetting after `RecoilLastShotAt` settles.
 - Fires on the believed target, not the overshoot point: crossing a
   target can pull the trigger, as people do.
 
@@ -704,7 +715,7 @@ After a live Baku match ("they really love rockets and are deadly accurate with 
   Gaussian, σ = range × (`RocketMissPerM` 0.025 + `RocketMissNoisePerM` 0.08
   × the persona's AimNoise) in x and y, a third of that in height. The bot
   lines up on the point plus the miss. Rockets at vehicles take neither.
-  All [guess]. Sandbox (sver, `--gear iteration/gear/mag-kits.json`, seeds
+  All [guess]. Sandbox (sver, MAG's kits as `--gear`, seeds
   1–3): rockets 23 → 9, kills 223 → 222.
 - `DefendsNear` (`World.Guns.cs`), the "a site we defend is near this gun"
   reason to man a fixed gun, counts only sites whose stance for the bot's
@@ -798,7 +809,7 @@ at and the medals won).
 
 ## Enemy-flow awareness, smart sweep & marksman overwatch (`FlowTuning`, 2026-12-15)
 
-Work order `WO-2026-12-15-enemy-flow-awareness.md` (no wire change). Gives bots a team-level picture of where enemies are coming from (`World.Flow.cs`), eliminates wall-staring and excessive rear-spinning sweeps (`PickFlowGlance`), upgrades marksman overwatch/stance/repositioning (`World.Camping.cs`, `World.Objectives.cs`), and prevents unreachable-mount / standing-attacker stalls (`World.Guns.cs`, `World.Skills.cs`, `World.Objectives.cs`).
+No wire change. Gives bots a team-level picture of where enemies are coming from (`World.Flow.cs`), eliminates wall-staring and excessive rear-spinning sweeps (`PickFlowGlance`), upgrades marksman overwatch/stance/repositioning (`World.Camping.cs`, `World.Objectives.cs`), and prevents unreachable-mount / standing-attacker stalls (`World.Guns.cs`, `World.Skills.cs`, `World.Objectives.cs`).
 
 - **Per-team enemy-flow grid (`World.Flow.cs`):** Coarse spatial cells (`CellM = 8 m`) per team holding strictly team-known enemy traffic across two decaying layers — `Recent` (`45 s` half-life) and `Habit` (`240 s` half-life) from visible sightings (`SeenWeight = 1.0`), heard gunfire (`HeardWeight = 0.5`), sensor reveals (`SensorWeight = 0.7`), teammate deaths (`DeathWeight = 1.0`), and kills (`KillWeight = 0.5`) — seeded with static approach/route priors (`PriorWeight = 0.2`) before contact. Capturing an objective dampens recent/habit heat near the site (`ObjectiveFlipDampenRadiusM = 65 m`, `ObjectiveFlipDampenFactor = 0.15`) so defenders rotate toward incoming counter-attacks instead of staring back down their own assault route.
 - **3D-cached budgeted `FlowView` & resting facing:** Evaluates 24 compass sectors between `[minRange, maxRange]` clamped to weapon/kit reach (`DefaultReachMinM = 60 m`, `DefaultReachMaxM = 150 m`, marksman × `2` up to `150 m`), cached by 3D cell `(team, cx, cy, cz, rangeBucket)` (`CacheZStepM = 3 m`, `CacheTtlS = 5 s`) with `MaxFlowRebuildsPerTick = 8` raycast rebuilds per tick. Used by `LookAround`, `Guard`, `Post`, `Camp`, and `HoldBack` so resting eyes anchor on active enemy flow (`WatchingHotLane` elevates active lane watching to `GazePriority.TaskLook`). Recorded every `RecordIntervalS = 5 s` as Block `19` (`flow`) and streamed live (`LiveInspector`), drawn under the viewer's `#tFlow` overlay.
@@ -822,3 +833,118 @@ Work order `WO-2026-12-15-enemy-flow-awareness.md` (no wire change). Gives bots 
 | `OverwatchMinM` / `OverwatchMaxM` / `OverwatchRescoreS` / `OverwatchShiftDeg` | `60` / `150` / `45` / `60` | Marksman overwatch distance band and bearing-shift rescore cadence. |
 | `CrouchEyeRatio` / `ProneEyeRatio` / `CoverRayM` / `OverwatchShiftKillsMin`..`Max` | `0.68` / `0.25` / `3` / `2`..`3` | Overwatch stance eye ratios, chest-cover probe distance, and kill reposition count. |
 | `MountStallTimeoutS` / `MountBanS` / `MountProgressDeltaM` | `8` / `30` / `1.5` | Abort timeout, cooldown ban, and progress delta for unreachable `Mount` walks. |
+
+## Attack commitment under fire (`CommitTuning`, 2026-12-16)
+
+No wire change. Fixes objective-play stalls where attackers stopped short of consoles under distant fire, dropped plants/defuses on sight of distant enemies, ignored smoke/flash/room-clear cues, or locked out an entire team after one bot wedged:
+
+- **Stick plant/defuse & refusal isolation (`World.Decision.cs`, `World.Objectives.cs`):** `StickInteract` keeps a worker holding `Interact` on `Stance.Take`/`Stop` against distant/occluded enemies or when teammates cover within `StickCoverRadiusM` (`12 m`), while keeping crouch/prone alert posture and glancing toward `StickThreatPoint`. Workers bail immediately to `Goal.Engage` when an enemy closes inside `StickBailRangeM` (`12 m`, persona-scaled `9–18 m`), deals fresh damage (`<= 1.2 s`) dropping health below `StickBailHealth` (`0.55`), fires in clear LOF without cover teammates, or when an uncovered `StatPadder`/`StatProtector` spots an enemy. Single-bot `GiveUpWorkSeconds` sets only a personal `InteractCooldownUntil`; `_refused` team-wide lockout requires `RefuseDistinctWorkers` (`2`) distinct workers within `RefuseWindowS` (`60 s`).
+- **Broadened push cues & coordinated wave entry (`World.Pushes.cs`, `World.Gear.Throw.cs`, `World.Perception.cs`, `World.Suppression.cs`):** Four triggers set distance-scaled `PushCueUntil` (`Clamp(dist / 3.5 + 3, 6, 14) s`): friendly ordnance (`blast`/`blind`/`gas`), friendly `smoke` clouds/throws (`SmokeSurgeRadiusM = 25 m`, `SmokeSurgeBehindM = 10 m`), teammate kills within `KillCueSiteRadiusM` (`20 m`) of a `Take` site (`KillCueHearM = 45 m`), and 1 Hz `ConsiderWavePush` when `>= 3` attackers are staged `12–60 m` outside an empty `Take` site for `WaveStallS` (`6 s`, `25 s` wave cooldown via `_lastWavePushAt`). Throwers follow their own throws (`0.75 + 0.20 * Boldness`). Active pushes suppress `ConsiderGun`, `VeteranBreakOff` / pinning unless health `< 0.30`, and sprint down to `4 m`. `IsOverwatchOnly` excludes `Camper`, `StatPadder`, `BacklineDuelist`, `StatProtector`, and `Marksman` kits.
+- **Assault advance & cover-the-planter (`World.Skills.cs`, `World.Objectives.cs`):** Replaces binary mute `RusherDriving` with `AssaultAdvancing`: attackers that are `Pushing(a)`, `InSmokeSurge`, or `Rush` within `AssaultEngageRadiusM` (`45 m`) keep firing (`Goal.Engage`) while biasing `FightMove` along the objective flow field (`AssaultAdvanceBias = 1.25`), suppressing the `< 6 m` backpedal and `PreferredRange` standoff; `ShouldBypassSideSkirmish` lets `Rush`/`Breacher` pushers within `15 m` of an unworked console run onto it while hip-firing at distant (`> 20 m` off-line) skirmishers. When `someoneElse` is working a site, up to `CoverPlanterMax` (`2`) nearby attackers within `15 m` hold tight `4–9 m` flow-facing cover posts (`CoveringPlanter`) ready to step onto the console immediately. Low-Skill (`<= -0.5`) bots get `LowSkillSitePullBonus` (`0.25`) and `LowSkillPushBonus` (`0.15`) to keep the support rail `>= 1.0×`.
+- **Diagnostics (`BrainStats.cs`):** Breaks down `PushCues` into `PushOrdnance`/`PushSmoke`/`PushKill`/`PushWave` plus `InteractStuck`, `InteractBailed`, and `AssaultAdvanceTicks` (`commit` summary line).
+
+Sandbox verification (`mag_cosmodrome_final`, 600 s, seed 1, `63+1`, live kits, Before -> After): `A` & `B` locked + **`C` armed and attackers won at `583 s`** (`C` opened at `134 s` vs `547 s`; `38` player-seconds `< 10 m` of `C` vs `0 s`); `M5` unfollowed bursts `< 20 s` dropped **`87.5% -> 50.0%`**; `M4` manner `< 10 m` **`rush 1.5% > middle 0.7% > hang-back 0.1%`**; attackers `< 10 m` on takeable objective working **`6.4% -> 12.7%`**; low/middle support rail **`4.37×`** (`>= 1.0×`). `mag_sver_sup_final` baseline (`180 s`, seed 1, `31+1`): `91` kills, `36.9%` accuracy, `15%` still, `43` stucks (unchanged), `1.793 ms/tick`.
+
+`TuningProfile.Commit` (`CommitTuning`, all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `StickBailRangeM` / `StickBailRangeBoldDeltaM` | `12` / `1.5` | Base enemy bail distance while interacting and boldness reduction per unit. |
+| `StickBailRangeMinM` / `StickBailRangeMaxM` | `9` / `18` | Clamp bounds for dynamic stick-interact bail distance, metres. |
+| `StickRecentHitWindowS` / `StickBailHealth` / `StickCoverRadiusM` | `1.2` / `0.55` / `12` | Recent-damage window, health bail threshold, and covering-teammate radius. |
+| `RefuseDistinctWorkers` / `RefuseWindowS` | `2` / `60` | Distinct failed workers within window required before team-wide `_refused` lockout. |
+| `CueAreaM` / `CueHearM` | `18` / `80` | Site radius for ordnance/smoke push cues and attacker hearing reach, metres. |
+| `SelfThrowFollowBase` / `SelfThrowFollowBold` | `0.75` / `0.20` | Probability base and boldness weight for throwers following their own throw. |
+| `KillCueSiteRadiusM` / `KillCueHearM` | `20` / `45` | Defender-death radius from a `Take` site and attacker hearing reach for kill push cues. |
+| `WaveMinStaged` / `WaveStagedMinM`..`MaxM` / `WaveInsideClearM` | `3` / `12`..`60` / `10` | Minimum staged attackers, staging ring, and inner-clear check for wave pushes. |
+| `WaveStallS` / `WaveCooldownS` / `WavePusherMin`..`Max` | `6` / `25` / `2`..`4` | Stall duration, wave cooldown, and synchronized wave pusher count. |
+| `SmokeSurgeRadiusM` / `SmokeSurgeBehindM` | `25` / `10` | Site radius and friendly-smoke proximity for smoke-cover surge cues. |
+| `PushMinS`..`MaxS` / `PushSpeedMps` / `PushPadS` | `6`..`14` / `3.5` / `3` | Distance-scaled push window `Clamp(dist / PushSpeedMps + PushPadS, Min, Max)`. |
+| `PushBreakOffHealth` / `PushSprintStopM` | `0.30` / `4` | Health threshold below which pushers may break off, and sprint cut-off radius. |
+| `AssaultEngageRadiusM` / `AssaultAdvanceBias` | `45` / `1.25` | `Rush` assault-advance radius from `Take` site and forward flow bias in `Engage`. |
+| `AssaultBypassSiteDistM` / `AssaultBypassSideDistM` | `15` / `20` | Max console distance and min off-line enemy offset to bypass side skirmishes. |
+| `CoverPlanterRangeM` / `CoverPlanterMax` / `CoverPlanterInnerM`..`OuterM` | `15` / `2` / `4`..`9` | Range, max backups, and cover-ring bounds around an active planter. |
+| `LowSkillSitePullBonus` / `LowSkillPushBonus` | `0.25` / `0.15` | Objective pull and push-cue bonuses for low-Skill (`<= -0.5`) bots. |
+
+## Vertical & non-walk traversal (`TraversalTuning`, 2026-12-16)
+
+Additive protocol: `EntityFlags` `Climbing`/`Swimming`/`Parachuting`, `MoveSpec` traversal speeds, `vault`/`climb` actions, `.bbmap` areas 7–9, `.bbrec` block 20. Brain `World.Traversal.cs`; map areas and costs in ATTACH-PROTOCOL 9.2.
+
+- **Canopy (`RunParachute`).** Under `Parachuting` the goal waits and no new decision is made. A landing zone is picked once per drop inside the glide footprint (radius = height ÷ descent × glide, from the manifest's speeds, else `FallbackGlideRatio` × height) and looked at again every `LzReviewS`; dropped for a new one when its score falls by `LzCompromisedDrop`. Score: minus `LzHeatWeight` × the team's enemy-flow heat h/(1+h), minus `LzSeenWeight` for each known enemy within `LzEnemyRangeM` that sees it (up to six), plus `LzCoverBonus` for a spot within `LzCoverRadiusM` out of the threat's sight, minus the role's misfit (rushers/breachers `RusherLand*`, marksmen/campers `MarksmanLand*` plus height, others `DefaultLand*`; supports lose `LzMatesWeight` per 15 m from their nearest mate), minus `LzSteerCostPerM` a metre. It turns to the likely threat (flow bearing, else the nearest known enemy, else the objective) early enough, at its own turn rate, to be facing it for the last `LandReadyS`.
+- **Ladders (`RunLadder`, `ApproachLadder`).** A route over a ladder link is queued for within `LadderQueueM` of its foot: nobody going the other way, at most `LadderMaxClimbers` going this way, the next `LadderSpacingM` behind; the nearer of two at the foot goes first. After `LadderWaitMaxS` it gives the ladder up for `LadderAvoidS` and decides again. On the rungs: stick forward up, back down, no gun. Hit within `LadderBailNearFootM` of the foot or below `LadderBailHealth`, it lets go (a jump, where the game has one), keeps off ladders for `LadderBailCooldownS` and takes cover from its attacker.
+- **Vaults (`ConsiderVault`).** Within `VaultReachM` of a vault link on its route, facing within `VaultFacingDeg`, it presses `vault` (no more than once per `VaultCooldownS`; aim, crouch and prone off for `VaultBusyS`). Rushers, flankers and breachers go straight over; campers, marksmen and the unaggressive (`Aggression` < 0.35) hold crouched behind it up to `VaultHesitateMaxS` while the far side's heat is at least `VaultHotHeat`.
+- **Swimming (`RunSwim`).** No fire, aim, reload, crouch, prone, sprint, melee, gear or interact in the water. Hit within `SwimUnderFireS`, it makes for the nearest dry floor within `SwimShoreSearchM`, a shore away from the shooter counting nearer. A straight walk from dry land never enters water (`NavMap.StraightWalk`): the route decides whether to swim.
+
+Measured in `BrainStats` (`traversal` line: canopy landings and metres steered, ladder climbs/bails/give-ups/queued ticks, vaults and hesitant ticks, swimming ticks and shore escapes) and recorded in block 20.
+
+`TuningProfile.Traversal` (`TraversalTuning`, all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `DropCost` / `JumpCost` / `VaultCost` / `LadderCost` / `SwimCost` | `1.2` / `1.6` / `1.4` / `2.4` / `3.2` | Route length multiplier through each area (floor 1). A world with these defaults and no gate uses the map's own filter. |
+| `AllowLadders` / `AllowSwimming` | `true` / `true` | Off: no route uses that area. (Vaults are off for a game without the `vault` action.) |
+| `FallbackGlideRatio` / `FallbackDescentMS` | `1.15` / `5.5` | Footprint radius per metre of height, and descent rate, when the game gives no canopy speeds. |
+| `LzReviewS` / `LzCompromisedDrop` | `2` / `1.5` | How often the landing zone is re-scored, and the score drop that makes it pick again. |
+| `RusherLandMinM`..`MaxM` / `MarksmanLandMinM`..`MaxM` / `DefaultLandMinM`..`MaxM` | `15`..`30` / `45`..`80` / `20`..`45` | Each role's distance band round the objective. |
+| `LzCoverRadiusM` / `LzEnemyRangeM` / `LandReadyS` | `8` / `120` / `2` | Cover reach round a landing zone, enemies that count, seconds facing the threat before touchdown. |
+| `LzHeatWeight` / `LzSeenWeight` / `LzCoverBonus` / `LzRoleWeight` / `LzMatesWeight` / `LzSteerCostPerM` | `3` / `2.5` / `1.5` / `1` / `1` / `0.01` | Landing-zone score weights. |
+| `LadderMaxClimbers` / `LadderSpacingM` / `LadderQueueM` | `2` / `2.2` / `2.5` | Climbers one way at once, gap behind the first, queueing reach. |
+| `LadderWaitMaxS` / `LadderAvoidS` | `4` / `20` | Longest wait at a busy ladder, and how long it is then left. |
+| `LadderBailNearFootM` / `LadderBailHealth` / `LadderBailCooldownS` | `2.5` / `0.45` / `6` | Bail-out when hit on the rungs. |
+| `VaultReachM` / `VaultFacingDeg` / `VaultCooldownS` / `VaultBusyS` | `1.3` / `35` / `1.5` / `0.9` | The vault press. |
+| `VaultHotHeat` / `VaultHesitateMaxS` | `0.6` / `3` | The cautious hold behind hot cover. |
+| `SwimUnderFireS` / `SwimShoreSearchM` | `3` / `25` | Shore escape under fire. |
+| `FallbackClimbMS` / `FallbackSwimMS` | `2.2` / `2.4` | Speeds assumed when the game gives none (reference; bodies use their own). |
+| `RecordIntervalS` | `1` | Block 20's period. |
+
+## Soft concealment & foliage occlusion (`ConcealmentTuning`, 2026-12-16)
+
+`.bbmap` v5 and `.bbrec` block `22`; no wire change. On maps without a `ConcealmentMap`, `Look()` and `FoliageSight()` take a zero-allocation fast-path no-op.
+
+- **Beer-Lambert foliage attenuation & posture (`BotBrain.Maps/ConcealmentMap.cs`, `World.Perception.cs`):** Parallel `Look()` casts solid `LineOfSight` to posture-scaled chest/head heights (`Prone` at `0.35 m`, `Crouched` at `0.85 m` / `1.05 m`, standing at `1.20 m` / `1.55 m`) and evaluates `RayTransmittance` ($T = e^{-\sum \sigma_i \Delta L_i}$, taking the clearer of chest and head). Standing enemies in `1.0 m` tall grass protrude cleanly while prone stationary enemies disappear.
+- **Breakthroughs & partial awareness:** Point-blank distance (`< 4.5 m`) reveals linearly; firing (`Firing` flag or `_shotAt` within `1.4 s`) floors transmittance to `0.65`; sprinting/jogging (`> 2.2 m/s`) scales optical depth by `0.55`; active squad entity/point pings floor transmittance to `0.30`. Below `OpaqueThreshold` (`0.15`), passive sight is blocked (`ConcealedLost` latched on `Visible -> Lost`); partial brush (`0.15..0.95`) slows awareness buildup (`1 / Clamp(t, 0.20, 1.0)`).
+- **Loose bush suppression & soft-vs-hard cover (`World.Skills.cs`, `World.Camping.cs`, `World.Objectives.cs`, `World.Suppression.cs`):** Aggressive/non-marksman bots whose target vanished into opaque foliage (or fired inside opaque foliage within `45 m`) fire a short loose burst (`1.5–3.0 s`, `±3.5°` scatter via `PersonaHash`) at the **frozen last-seen spot** without tracking silent crawls. Marksmen/campers/flankers score `ConcealmentSpotBonus` (`+0.45`) for crouch/prone foliage cover with clear outward sight (`>= 0.45`), while taking hits inside foliage breaks immediately to solid wall cover (`FindCover` expanded out to `12 m`).
+
+`TuningProfile.Concealment` (`ConcealmentTuning`, all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `OpaqueThreshold` | `0.15` | Transmittance below which passive sight is blocked. |
+| `CloseRevealM` | `4.5` | Distance within which foliage reveals linearly up to 1.0. |
+| `MuzzleRevealS` / `MuzzleMinTransmittance` | `1.4` / `0.65` | Muzzle-flash reveal duration (s) and transmittance floor while firing. |
+| `MoveSpeedMps` / `MoveOpticalScale` | `2.2` / `0.55` | Speed threshold for movement breakthrough and optical-depth scale. |
+| `SpottedMinTransmittance` / `SpottedWindowS` | `0.30` / `8.0` | Transmittance floor and recency window for squad-pinged targets. |
+| `PartialClampMin` | `0.20` | Minimum transmittance divisor slowing awareness buildup in partial brush. |
+| `ProneChestHeight` / `CrouchChestHeight` / `CrouchHeadHeight` | `0.35` / `0.85` / `1.05` | Posture sample heights above ground, metres. |
+| `BushSuppressRangeM` / `BushSuppressMinS`..`MaxS` / `BushSuppressScatterDeg` | `45` / `1.5`..`3.0` / `3.5` | Max range, burst duration range (s), and aim scatter (deg) for loose bush suppression. |
+| `BushSuppressMinAggression` | `0.40` | Minimum aggression for generalist riflemen to suppress bushes. |
+| `ConcealmentBonus` / `OutwardMinTransmittance` / `OutwardProbeM` | `0.45` / `0.45` / `20` | Max camp/post/overwatch bonus, outward sight floor, and probe distance (m). |
+
+## Non-verbal tactical pings & callouts (`CalloutTuning`, 2026-12-16)
+
+Brain, Sandbox harness and `CalloutTests` (2026-12-16); `.bbrec` block `21` `callouts`, `BrainStats` `callouts` counters, and `callout_note` in thought block `15`. Bodies opt into outbound `CommandKind.Callout` commands by listing snake_case names in `Manifest.Callouts`; bodies with null/empty `Manifest.Callouts` receive zero `CommandKind.Callout` commands while still honoring inbound `EventKind.Callout` events.
+
+- **Outbound bot callouts (`World.Callouts.cs`):** Legal perception only (`SpotEnemy` on `Awareness >= 0.75` or `SeesVehicle` for vehicles, turrets, snipers `> 40 m`, flankers `> 20 m`, suppressed `< 10 m`), per-bot `8–16 s` cooldown, `10 s` team target dedup on `SpotEnemy`, `35 m / 4 s` local radio bubble cap, downed `NeedRevive` after `1.2–3.0 s`, hurt `NeedHeal` (`< 45%` HP), `NeedRepair` (`< 65%` vehicle HP or damaged structure), `NeedAmmo` (dry weapon), `NeedPickup` (`> 70 m` from objective near moving transport), and delayed `Thanks` (`0.6–1.6 s`) after revive/heal/repair/pickup.
+- **Inbound reactions & anti-swarming:** Fixed-capacity `64`-entry zero-GC ring ledger assigns at most `1–2` nearest willing responders (`1` for `NeedPickup`/`NeedAmmo`, `2–3` for `AttackMark`/`DefendMark`), boosting human callers (`HumanPriority = 1.6×`) and `Friend`/`Respect` buddies with a `0.35–1.1 s` reaction delay while strongly filtering out `LoneWolf` responders on distant non-emergency pings. `SpotEnemy` freezes coordinates at callout time (never wallhack-tracks relocated targets after expiry), feeds `World.Flow` + glances, and speeds `Noticing` only within `8 m` of the spotted point. `NeedPickup` pauses a nearby bot APC driver (`4.5–7.0 s`) unless seats are full or the vehicle takes lethal AT fire. `Thanks` and answered requests boost `World.Relations` (`Friend`/`Respect`) and trigger safe `World.Gestures` crouch-nods.
+
+`TuningProfile.Callouts` (`CalloutTuning`, all `[guess]`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `CooldownMinS` / `CooldownMaxS` | `8` / `16` | Per-bot outbound callout cooldown range scaled by persona teamplay, s. |
+| `SpotDedupS` / `BubbleRadiusM` / `BubbleIntervalS` | `10` / `35` / `4` | Team `SpotEnemy` target dedup window (s) and non-spot radio bubble radius/interval. |
+| `SpotAwarenessMin` / `SpotSniperMinM` / `SpotFlankMinM` / `SpotPointBlankM` | `0.75` / `40` / `20` / `10` | Minimum noticing awareness, sniper/flank range gates, and point-blank suppression, m. |
+| `NeedHealBelow` / `NeedHealRangeM` / `NeedReviveRangeM` | `0.45` / `30` / `45` | Health share trigger and nearest medic/human proximity checks, m. |
+| `NeedReviveDelayMinS`..`MaxS` / `ThanksDelayMinS`..`MaxS` | `1.2`..`3.0` / `0.6`..`1.6` | Human-like delay before calling `NeedRevive` or `Thanks`, s. |
+| `NeedRepairVehicleBelow` / `NeedRepairRangeM` / `NeedAmmoRangeM` | `0.65` / `40` / `25` | Vehicle HP repair threshold and teammate proximity gates, m. |
+| `NeedPickupObjectiveMinM` / `NeedPickupTransportRangeM` | `70` / `40` | Min objective distance and passing transport radius for `NeedPickup`, m. |
+| `ThanksHealDelta` / `ThanksChanceHuman` / `ThanksChanceBot` | `0.20` / `0.85` / `0.60` | Health restoration share for automatic thanks and emit probabilities. |
+| `HumanPriority` / `ReactionDelayMinS`..`MaxS` | `1.6` / `0.35`..`1.1` | Scoring multiplier for `EntityFlags.Human` callers and responder reaction delay, s. |
+| `MaxRequestResponders` / `MaxMarkResponders` | `2` / `3` | Hard anti-swarming cap on claimed bots per request or tactical mark. |
+| `SpotTtlS` / `SpotGlanceRangeM` / `SpotGlanceDurationS` / `SpotFlowWeight` | `10` / `65` / `1.8` / `2.4` | Spot lifetime, teammate glance distance/duration, and `World.Flow` heat injection. |
+| `SpotRelocateToleranceM` / `SpotNoticeMult` | `8` / `0.55` | Radius around frozen spot granting faster noticing (prevents wallhack tracking). |
+| `HealReviveRangeM` / `HealReviveTtlS` / `AssistBoost` / `AssistOverflowDampen` | `50` / `14` / `2.6` / `0.12` | Inbound heal/revive range, ledger TTL, claimed score boost, and overflow dampen. |
+| `RepairRangeM` / `RepairTtlS` / `RepairBoost` / `RepairOverflowDampen` | `45` / `16` / `2.8` / `0.18` | Inbound repair range, ledger TTL, claimed score boost, and overflow dampen. |
+| `PickupRangeM` / `PickupPauseMinS`..`MaxS` / `PickupAbortDamage` / `PickupAbortHealthBelow` | `55` / `4.5`..`7.0` / `25` / `0.45` | APC pickup pause hail radius, stop window, and lethal AT fire abort thresholds. |
+| `AmmoRangeM` / `AmmoTtlS` / `MarkRangeM` / `MarkTtlMinS`..`MaxS` / `MarkScoreBoost` | `35` / `14` / `65` / `15`..`25` / `1.15` | Ammo carrier and `AttackMark`/`DefendMark` responder bounds and TTLs. |
+| `ThanksFriend` / `ThanksRespect` / `AnswerFriend` / `AnswerRespect` / `ThanksNodChance` | `0.08` / `0.05` / `0.10` / `0.04` / `0.45` | `World.Relations` gains on `Thanks` and answered requests, plus safe nod chance. |

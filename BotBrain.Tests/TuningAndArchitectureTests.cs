@@ -10,7 +10,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-public sealed class Phase2ArchitectureTests
+public sealed class TuningAndArchitectureTests
 {
     private static Manifest BaseManifest(GridMap map) => new()
     {

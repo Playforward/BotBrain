@@ -29,6 +29,7 @@ internal enum GazeSource : byte
     Distracted,
     Startle,
     Rubberneck,
+    CalloutGlance,
 }
 
 internal enum MovePriority : byte

@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Layer 2 of the individuality work order (WO-2026-12-10): how each bot
+/// Layer 2 of individuality: how each bot
 /// feels tonight (<see cref="SessionCondition"/>). The night itself lives in
 /// <see cref="SessionDirector"/> on the brain server, across matches; a world
 /// with no director (the sandbox, a bare world) draws a fresh night per bot.
@@ -87,7 +87,7 @@ public sealed partial class World
         int cap = Math.Max(1, h.FamiliarityMatchesCap);
         float matches;
         if (a.MapMatches is int played)
-            matches = played; // the game's own count for this map (Rule 10)
+            matches = played; // the game's own count for this map
         else
             matches = cap * Math.Clamp(PersonaHash.Unit(a.P.Seed, "familiarity_career") * (0.7f + 0.25f * a.P.Skill), 0f, 1.2f);
         float f = 0.30f + h.FamiliaritySkillWeight * a.P.Skill + 0.45f * MathF.Min(matches, cap) / cap

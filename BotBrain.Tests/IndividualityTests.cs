@@ -7,11 +7,11 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// The 4-layer individuality work order (WO-2026-12-10): tonight's session,
+/// The four individuality layers: tonight's session,
 /// this match's agenda and the late collapse, the hands on the pad, and the
 /// split-second tells. Worlds are driven frame by frame as HabitsTests does.
 /// </summary>
-public sealed class Phase5IndividualityTests
+public sealed class IndividualityTests
 {
     private static Manifest Foot(GridMap map, bool vehicles = false)
     {

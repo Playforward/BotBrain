@@ -6,7 +6,7 @@ namespace BotBrain.Tests;
 internal static class Fixtures
 {
     /// <summary>
-    /// A tuning with the individuality layers off (WO-2026-12-10), for the
+    /// A tuning with the individuality layers off, for the
     /// fixtures that pin one older mechanism (warm-up timing, lone-wolf
     /// spacing, leaders' timing) under the conditions it was pinned under —
     /// as <see cref="BrainOptions.DecisionSkill"/> off does for K3.

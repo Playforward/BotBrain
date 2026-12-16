@@ -54,7 +54,7 @@ internal static class Program
     {
         int agents = 255, humans = 1, seconds = 60, mapSize = 512, matches = 1;
         ulong seed = 1;
-        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false;
+        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false, traversal = false, foliageArena = false;
         int humanTeam = -1;
         int? inspect = null;
         List<string> appoint = [];
@@ -91,6 +91,8 @@ internal static class Program
                 case "--title": title = args[++i]; break;
                 case "--matches": matches = int.Parse(args[++i]); break;
                 case "--verbs": extendedVerbs = true; break;
+                case "--traversal": traversal = true; break;
+                case "--foliage-arena": foliageArena = true; break;
                 case "--loadout-demo": loadoutDemo = args[++i]; break;
                 case "--inspect":
                     inspect = 24801;
@@ -118,7 +120,9 @@ internal static class Program
             return 2;
         }
 
-        GridMap map = mapFile is null ? MapGenerator.Generate(seed, mapSize) : GridMap.Deserialize(File.ReadAllBytes(mapFile));
+        GridMap map = foliageArena
+            ? FoliageArena.Build()
+            : mapFile is null ? MapGenerator.Generate(seed, mapSize) : GridMap.Deserialize(File.ReadAllBytes(mapFile));
         if (exportMap is not null)
             Console.WriteLine($"map package written to {new DirectoryMapStore(exportMap).Save(map)}");
 
@@ -129,6 +133,7 @@ internal static class Program
                 Title = title,
                 HumansSit = humansSit,
                 ExtendedVerbs = extendedVerbs,
+                Traversal = traversal,
                 SupplyOn = supply,
                 SpawnChoiceOn = spawnChoice,
             };

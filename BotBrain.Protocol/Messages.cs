@@ -54,6 +54,8 @@ public sealed class Manifest
     public LoadoutRulesSpec? LoadoutRules { get; set; }
     /// <summary>Optional static toggleable volumes (gates, bridges, roadblocks) whose blocked state changes mid-match.</summary>
     public List<BarrierSpec>? Barriers { get; set; }
+    /// <summary>Optional snake_case <see cref="CalloutNames"/> supported by this game body; absent or empty emits zero <see cref="CommandKind.Callout"/> commands.</summary>
+    public List<string>? Callouts { get; set; }
 }
 
 public sealed class ControlModeSpec
@@ -83,6 +85,26 @@ public sealed class MoveSpec
     public float WalkMS { get; set; } = 4.2f;
     public float SprintMS { get; set; } = 6.5f;
     public float CrouchMS { get; set; } = 2.0f;
+    // Traversal speeds (agreed 2026-12-16, WO vertical traversal). 0 (or absent): the game does not say;
+    // the brain uses its own [guess] where a map has the links that need one.
+    /// <summary>Up or down a ladder, m/s.</summary>
+    public float ClimbMS { get; set; }
+    /// <summary>Swimming at the surface, m/s.</summary>
+    public float SwimMS { get; set; }
+    /// <summary>Across under an open canopy, m/s.</summary>
+    public float ParachuteGlideMS { get; set; }
+    /// <summary>Down under an open canopy, m/s.</summary>
+    public float ParachuteDescentMS { get; set; }
+}
+
+/// <summary>
+/// Optional <c>foot_shooter</c> / <c>foot_melee_stealth</c> action names for non-walk traversal
+/// (agreed 2026-12-16): <see cref="Vault"/> over low cover, <see cref="Climb"/> onto or off a
+/// ladder for a game that needs a press to mount (a body that mounts on contact leaves it out).
+/// </summary>
+public static class TraversalActions
+{
+    public const string Vault = "vault", Climb = "climb";
 }
 
 public sealed class TeamsSpec

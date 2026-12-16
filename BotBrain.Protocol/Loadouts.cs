@@ -5,7 +5,7 @@ namespace BotBrain.Protocol;
 // declares no Manifest.LoadoutRules never sees any of this, and an older
 // brain ignores the two message types it does not know.
 //
-// Who owns what (Rule 10): the body (the game server) owns every player's
+// Who owns what: the body (the game server) owns every player's
 // record — level, currency, skill points, what is owned, stats, awards and
 // the saved loadouts — for bots exactly as for people, and it is the only
 // judge of what is legal. The brain is the player's mind: it is told what
@@ -207,7 +207,7 @@ public sealed class LoadoutStateMessage
     /// <summary>
     /// The matches this soldier has played on each map, as the game keeps them,
     /// by map id (the map package's id) (2026-12-15): how well the player knows
-    /// the map it is on. The game owns the count (Rule 10); without it the brain
+    /// the map it is on. The game owns the count; without it the brain
     /// draws a familiarity from the persona.
     /// </summary>
     public Dictionary<string, int>? MapMatches { get; set; }

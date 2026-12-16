@@ -64,7 +64,7 @@ internal struct CombatState
     public double LastAttackedAt;
     public double NumbUntil;
 
-    // Phase 3 Part A & Part C: recoil feedback, optional FPS verbs, and 7 combat/movement signatures.
+    // Recoil feedback, optional FPS verbs, and 7 combat/movement signatures.
     public float RecoilKickPitch, RecoilKickYaw, RecoilRecoverS;
     public int RecoilShots;
     public double RecoilLastShotAt;
@@ -81,6 +81,10 @@ internal struct CombatState
     public int SpawnHopsLeft;
     public double CornerSuppressUntil;
     public uint CornerSuppressEntity;
+    public double BushSuppressUntil;
+    public uint BushSuppressEntity;
+    public Vector3 BushSuppressPoint;
+    public int BushSuppressBurstIdx;
 
     public CombatState() { }
 
@@ -118,6 +122,9 @@ internal struct CombatState
         SpawnHopsLeft = 0;
         CornerSuppressUntil = 0;
         CornerSuppressEntity = 0;
+        BushSuppressUntil = 0;
+        BushSuppressEntity = 0;
+        BushSuppressPoint = default;
     }
 }
 

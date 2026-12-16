@@ -115,7 +115,7 @@ public sealed class DefenceTests
             list.Add(band);
         }
         float onPct = 100f * on / 4000, offPct = 100f * off / 4000, forwardPct = 100f * forward / 4000;
-        // Phase 3 archetypes + Holder cast distribute across all three bands cleanly.
+        // The archetypes + Holder cast distribute across all three bands cleanly.
         Assert.True(onPct is >= 25f and <= 65f, $"on {onPct:F1}%");
         Assert.True(offPct is >= 18f and <= 55f, $"off {offPct:F1}%");
         Assert.True(forwardPct is >= 10f and <= 40f, $"forward {forwardPct:F1}%");

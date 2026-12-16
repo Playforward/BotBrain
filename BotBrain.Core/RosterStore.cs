@@ -26,7 +26,7 @@ public readonly record struct PersistedRelation(
 
 /// <summary>
 /// Shared cross-title SQLite community database of minds, not player records
-/// (Rule 10, 2026-12-15): a persistent pool of bot regulars with recurring
+/// (2026-12-15; the body owns player records): a persistent pool of bot regulars with recurring
 /// cliques and clan tags, the slow drift of how well each plays, and decayed
 /// cross-match relationships (<c>Friend</c>, <c>Anger</c>, <c>Respect</c>).
 /// Careers, levels and stats are the game server's. A roster file made before

@@ -3,7 +3,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Challenge grinders chase the game's own awards (2026-12-15, the owner:
+/// Challenge grinders chase the game's own awards (2026-12-15, from a playtest:
 /// "make sure all the challenge grinders go for all medals and ribbons, even
 /// using the pistol"). A bot whose agenda this match is
 /// <see cref="MatchAgenda.ChallengeGrinder"/> reads the awards its soldier

@@ -5,7 +5,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Part A–C of enemy-flow awareness (WO-2026-12-15): maintains a per-team coarse spatial
+/// Enemy-flow awareness: maintains a per-team coarse spatial
 /// picture of where enemies are now (Recent) and where they repeatedly move through (Habit),
 /// plus route priors and budgeted 3D directional visibility (<see cref="FlowView"/>).
 /// All reports come strictly from team knowledge (sightings, heard shots, sensors, kills,
@@ -132,7 +132,7 @@ public sealed partial class World
 
     /// <summary>
     /// Dampens old combat/habit heat around a newly captured objective and on the newly friendly side
-    /// so defenders do not stare backward at their own assault routes (WO-2026-12-15 Part A guard).
+    /// so defenders do not stare backward at their own assault routes.
     /// </summary>
     internal void OnFlowObjectiveFlip(byte newOwner, Vector2 sitePos)
     {

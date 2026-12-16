@@ -158,7 +158,7 @@ public sealed partial class World
     private readonly bool[] _hostile = new bool[256 * 256];
 
     private readonly uint _bitFire, _bitSprint, _bitReload, _bitInteract, _bitUseItem, _bitGiveUp;
-    private readonly uint _bitAim, _bitCrouch, _bitProne, _bitJump, _bitMelee, _bitSwapWeapon;
+    private readonly uint _bitAim, _bitCrouch, _bitProne, _bitJump, _bitMelee, _bitSwapWeapon, _bitVault, _bitClimb;
     private readonly HashSet<string> _usedNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly float _maxTurn, _maxPitch, _deadzone, _inverseExponent, _sprintHeard;
 
@@ -254,6 +254,8 @@ public sealed partial class World
         _bitJump = mode is not null ? BitOf(mode, "jump") : 0;
         _bitMelee = mode is not null ? BitOf(mode, "melee") : 0;
         _bitSwapWeapon = mode is not null ? BitOf(mode, "swap_weapon") : 0;
+        _bitVault = mode is not null ? BitOf(mode, TraversalActions.Vault) : 0;
+        _bitClimb = mode is not null ? BitOf(mode, TraversalActions.Climb) : 0;
         foreach (int team in manifest.Teams.Ids)
             _teamIds.Add((byte)team);
         ControlModeSpec? lookMode = mode ?? (manifest.ControlModes.TryGetValue("turret", out ControlModeSpec? turretMode) ? turretMode : null);
@@ -281,8 +283,10 @@ public sealed partial class World
         ReadGear(manifest);
         ReadVehicles(manifest, mode); // guns and seats (World.Guns.cs)
         ReadAbilities(manifest); // leaders' orders, tags and strikes (World.Leaders.cs)
+        InitCallouts(manifest);
         StartRecording(manifest);
         InitBarriers(manifest);
+        InitTraversal(mode?.Move ?? new MoveSpec()); // ladders, vaults, swimming, the canopy (World.Traversal.cs)
     }
 
     private static uint BitOf(ControlModeSpec mode, string action)
@@ -520,6 +524,8 @@ public sealed partial class World
             UpdateSquads();
             UpdateContacts();
             UpdateFlow();
+            UpdateSmokePushCues();
+            ConsiderWavePush();
             SweepSensors(); // passive gear (World.Gear.Passive.cs)
             UpdateScoreboard(); // the late-match collapse (World.Agendas.cs)
         }
@@ -531,11 +537,12 @@ public sealed partial class World
         long t1 = Stopwatch.GetTimestamp();
 
         _perception.RunTick(this, _tick, dt, _agents);
+        UpdateCallouts();
         long t2 = Stopwatch.GetTimestamp();
 
         foreach (Agent a in _agents)
         {
-            if (a.Alive && (a.NeedsDecision || (_tick + (uint)a.Slot * 3) % 8 == 0))
+            if (a.Alive && (a.NeedsDecision || (_tick + (uint)a.Slot * 3) % 8 == 0) && !InTransit(a))
             {
                 try
                 {
@@ -596,9 +603,11 @@ public sealed partial class World
         }
         if (LeadershipActive)
             EmitLeadCommands(act);
+        EmitCalloutCommands(act);
         long t4 = Stopwatch.GetTimestamp();
         RecordFrame(frame);
         RecordThoughts();
+        RecordTraversal();
         Stats.RecordMs += Stopwatch.GetElapsedTime(t4).TotalMilliseconds;
 
         Stats.Rays += _map.RaysCast + (_map.Mesh?.RaysCast ?? 0) - raysBefore;
@@ -636,6 +645,7 @@ public sealed partial class World
             agent.Ammo = record.AmmoInMag;
             agent.Reserve = record.AmmoReserve;
             bool alive = (_entities[index].Flags & EntityFlags.Alive) != 0;
+            byte newHealth = _entities[index].Health;
             if (!alive && agent.Alive)
             {
                 NoteSpawnDeath(agent); // a quick death counts against the spawn (World.SpawnChoice.cs)
@@ -656,6 +666,11 @@ public sealed partial class World
                     NoteSpawn(agent);
                 }
             }
+            else if (alive && agent.Alive)
+            {
+                CheckHealthJumpThanks(agent, agent.LastObservedHealth, newHealth);
+            }
+            agent.LastObservedHealth = alive ? newHealth : (byte)255;
             // In the turret mode the cooldown bytes are the gun's heat (World.Guns.cs), not the gear's.
             if (agent.Gear is { } gear && record.ControlMode == ControlMode.FootShooter)
                 ReadCooldowns(gear, record.Cooldowns, _now);

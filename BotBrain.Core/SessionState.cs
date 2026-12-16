@@ -1,7 +1,7 @@
 namespace BotBrain.Core;
 
 /// <summary>
-/// Layer 2 of the individuality work order (WO-2026-12-10): how a player
+/// Layer 2 of individuality: how a player
 /// feels tonight. Every person logs on in some state and drifts from match to
 /// match through a night. Game-agnostic; the effects are small multipliers on
 /// terms the skills already use (World.Session.cs).

@@ -26,6 +26,10 @@ public sealed partial class World
                 break;
             case Goal.Objective:
                 a.Interacting = false;
+                a.StickThreatUntil = 0;
+                a.BypassFireUntil = 0;
+                a.BypassFireEntity = 0;
+                a.CoveringPlanter = false;
                 break;
             case Goal.Guard:
                 a.HasPost = false;

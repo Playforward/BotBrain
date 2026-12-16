@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Layer 4 of the individuality work order (WO-2026-12-10): split-second
+/// Layer 4 of individuality: split-second
 /// "human hands" tells, and the per-tick part of layers 1–3. Run from the
 /// goal executor inside its gaze and move arbitration
 /// (<see cref="RunIndividuality"/>, before the arbitrators apply) and once
@@ -163,7 +163,7 @@ public sealed partial class World
             gaze.Submit(GazePriority.ActiveAction, GazeSource.Startle, a.StartlePoint);
             a.NextPlanAt = _now;
             RecordIndividual(a, "startle", mate.Id.ToString(), $"teammate at {d:F1} m round a corner, closing {closing:F1} m/s");
-            // Where friends can be hurt, some startles let a round off as the gun jumps (the owner, 2026-12-15).
+            // Where friends can be hurt, some startles let a round off as the gun jumps (from a playtest, 2026-12-15).
             if (_friendlyFire && a.Ammo > 0 && IndivFloat(a) < Math.Clamp(tt.StartleShotChance * (1f + MathF.Max(0f, -a.P.Composure)), 0f, 0.6f))
             {
                 a.StartleShotAt = a.StartleUntil - 0.02;

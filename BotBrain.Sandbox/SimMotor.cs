@@ -67,10 +67,88 @@ internal sealed partial class Simulation
 
     private bool LandingUnder(Vector3 at, out float height, out long polygon) => Map.LandingUnder(at, out height, out polygon);
 
+    /// <summary>Puts a player under a canopy at <paramref name="z"/> over where it stands (tests, the traversal arena).</summary>
+    public bool StartParachute(SimPlayer p, float z)
+    {
+        if (!LandingUnder(new Vector3(p.Position, z), out float land, out long polygon) || z < land + 2f)
+            return false;
+        p.Z = z;
+        p.Parachuting = true;
+        p.LandZ = land;
+        p.LandPolygon = polygon;
+        p.Velocity = default;
+        p.FallSpeed = 0;
+        return true;
+    }
+
+    /// <summary>Under a canopy with traversal on: the body kit's glide, steered by the stick (centred: straight down, as the sandbox always came down).</summary>
+    private void SteerChute(SimPlayer p)
+    {
+        p.Sprinting = false;
+        if (!Motor().StepParachute(Map, ref p.Position, ref p.Velocity, ref p.Z, ref p.LandZ, ref p.LandPolygon, p.MoveX, p.MoveY, p.Yaw, Dt,
+            blocked: at => Map.Collides(at.X, at.Y, Map.BodyRadius) && Map.Nav is null, glideByDefault: false))
+            return;
+        p.Polygon = p.LandPolygon;
+        p.FallSpeed = 0;
+        p.Parachuting = false;
+    }
+
+    /// <summary>
+    /// Traversal on a navigation mesh: a ladder or vault under way is
+    /// stepped; otherwise one is started when the stick pushes into a ladder's foot (or
+    /// "climb" is pressed, with <see cref="ClimbPress"/>) or "vault" is pressed at low cover.
+    /// Returns true when the tick's movement is taken.
+    /// </summary>
+    private bool StepTraversal(SimPlayer p, FootBodyMotor motor, NavMap nav)
+    {
+        if (p.Step.OnLadder)
+        {
+            if (ExtendedVerbs && (p.Held & BitJump) != 0)
+            {
+                FootBodyMotor.LetGoOfLadder(ref p.Step, ref p.Position, ref p.Velocity, ref p.FallSpeed, ref p.Polygon);
+                return true;
+            }
+            float z0 = p.Z;
+            motor.StepLadder(nav, ref p.Step, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon, p.MoveY, Dt);
+            p.LadderVz = (p.Z - z0) / Dt;
+            p.Sprinting = false;
+            return true;
+        }
+        if (p.Step.Vaulting)
+        {
+            motor.StepVault(nav, ref p.Step, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon, Dt);
+            p.Sprinting = false;
+            return true;
+        }
+        if (p.FallSpeed != 0)
+            return false;
+        Vector2 forward = new(MathF.Cos(p.Yaw), MathF.Sin(p.Yaw));
+        Vector2 right = new(forward.Y, -forward.X);
+        Vector2 heading = forward * p.MoveY + right * p.MoveX;
+        Vector3 feet = new(p.Position, p.Z);
+        if (motor.TryMountLadder(nav, feet, heading, ClimbPress, (p.Held & _bitClimb) != 0 && _bitClimb != 0, out TraversalStep ladder))
+        {
+            p.Step = ladder;
+            p.Velocity = default;
+            p.LadderClimbs++;
+            return true;
+        }
+        if (_bitVault != 0 && motor.TryStartVault(nav, feet, heading, (p.Held & _bitVault) != 0, out TraversalStep vault))
+        {
+            p.Step = vault;
+            p.Vaults++;
+            p.Crouched = p.Prone = p.Aiming = false;
+            return true;
+        }
+        return false;
+    }
+
     private void Spawn(SimPlayer p)
     {
         ForwardSpawnSpec? forward = null;
         p.Parachuting = false;
+        p.Step = default;
+        p.Swimming = false;
         SandboxVehicles.Vacate(p);
         if (p.FixedSpawn is { } fixedPosition)
         {
@@ -199,6 +277,17 @@ internal sealed partial class Simulation
             p.CrouchTicks++;
 
         FootBodyMotor motor = Motor();
+        if (Traversal && Map.Nav is { } tnav)
+        {
+            if (StepTraversal(p, motor, tnav))
+                return;
+            p.Swimming = FootBodyMotor.InWater(tnav, p.Polygon);
+            if (p.Swimming)
+            {
+                p.Crouched = p.Prone = p.Aiming = false;
+                p.SwimTicks++;
+            }
+        }
         float stickLimit = 1f;
         if (Gear is not null && Now < p.BusyUntil)
         {
@@ -207,6 +296,11 @@ internal sealed partial class Simulation
         }
         bool sprintReq = (p.Held & BitSprint) != 0 && p.ReloadTimer <= 0 && (p.Held & BitFire) == 0 && !p.Aiming;
         Vector2 wanted = motor.ComputeWantedVelocity(p.MoveX, p.MoveY, p.Yaw, sprintReq, p.Crouched, p.Prone, p.Aiming, out bool sprinting, stickLimit);
+        if (Traversal && p.Swimming)
+        {
+            wanted = motor.SwimVelocity(p.MoveX, p.MoveY, p.Yaw, stickLimit);
+            sprinting = false;
+        }
         if (Profile is not null)
             wanted *= Profile.File.Bodies[p.Body].Speed;
         p.Sprinting = sprinting;

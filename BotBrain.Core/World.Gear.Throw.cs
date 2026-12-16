@@ -828,7 +828,9 @@ public sealed partial class World
         g.ThrowItem = -1;
         if (k < g.Carried.Count && g.Carried[k].Left != 0)
         {
+            GearEffect thrownFx = g.Carried[k].Item.Effects;
             Use(a, g, k, 0, at);
+            OnSelfThrowPush(a, Flat(at), thrownFx);
             if (g.ThrowAimKind == (byte)BlastAim.Clump)
             {
                 Stats.FragsAtClump++;
@@ -856,7 +858,7 @@ public sealed partial class World
     private const float RaiseS = 0.7f, RocketAimRad = 0.03f;
 
     /// <summary>
-    /// Rockets at people (2026-12-15, the owner after a live Baku match: "they
+    /// Rockets at people (2026-12-15, after a live Baku match: "they
     /// really love rockets and are deadly accurate with them"): how much
     /// rarer than before a bot reaches for one at people, how much rarer
     /// again at a target on the move (faster than <see cref="RocketMovingMs"/>),

@@ -6,7 +6,7 @@ namespace BotBrain.Sandbox;
 
 /// <summary>
 /// Reusable two-corridor breachable-gate and wrecked-vehicle scenario for
-/// <see cref="Simulation"/> and tests (WO-2026-12-14 Part A).
+/// <see cref="Simulation"/> and tests.
 /// </summary>
 internal static class SandboxBarriers
 {

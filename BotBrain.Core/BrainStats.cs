@@ -60,8 +60,13 @@ public sealed class BrainStats
     public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, WaitedForMedic;
     /// <summary>World.Finishing.cs: downed enemies a bot set about finishing; parachutists taken as a target.</summary>
     public long FinishesStarted, ChuteTargets;
+    /// <summary>World.Traversal.cs: canopy landings and the metres steered across under them; ladder climbs, bail-outs, give-ups and ticks queued; vaults and cautious holds before one; ticks swimming and escapes to shore under fire.</summary>
+    public long ParachuteLandings, LadderClimbs, LadderBails, LadderGiveUps, LadderWaitTicks, Vaults, VaultHesitations, SwimTicks, SwimShoreEscapes;
+    public double ParachuteSteeredM;
     /// <summary>World.Pushes.cs: pushes in on a teammate's grenade or smoke, bots drawn to a contested objective of their own, enemy-spawn pushes; World.Gear.Passive.cs: enemies revealed by sensors.</summary>
-    public long PushCues, Flocks, SpawnPushes, SensorReveals;
+    public long PushCues, PushOrdnance, PushSmoke, PushKill, PushWave, Flocks, SpawnPushes, SensorReveals;
+    /// <summary>Attack commitment: stuck plant/defuse under distant fire, bailed to fight, and assault-advance ticks.</summary>
+    public long InteractStuck, InteractBailed, AssaultAdvanceTicks;
     /// <summary>World.Supply.cs: walks to a resupply point, arrivals; World.SpawnChoice.cs: spawn choices answered, of them away from the spawn the body offered first.</summary>
     public long SupplyTrips, SupplyArrivals, SpawnChoices, SpawnMoves;
     /// <summary>World.Supply.cs: out of rounds with no sidearm left and an enemy in sight, broke off for a resupply point, or for cover when none was known.</summary>
@@ -70,9 +75,14 @@ public sealed class BrainStats
     public long BarrierUpdates, BarrierRepaths, BarrierDriveReroutes, PhaseTransitions, VoteChoices, ReadyChoices, RematchChoices, RematchDeclines;
     /// <summary>World.Flow.cs: team flow cache stats, rest awareness, wall-glance rejections, mount stalls, and objective fallbacks.</summary>
     public long FlowViewHits, FlowViewMisses, FlowRays, RestSamples, RestFacingEnemy, RestLookingBehind, GlanceWallBlocked, RubberneckWallBlocked, MountStalls, ObjectiveNoRouteFallbacks;
+    /// <summary>Soft concealment &amp; foliage occlusion: sight rays blocked by opaque foliage, muzzle-flash breakthroughs, and loose suppressive bursts into bushes.</summary>
+    public long ConcealmentBlockedLooks, ConcealmentMuzzleBreaks, ConcealmentSuppressBursts;
+    /// <summary>Non-verbal tactical callouts: outbound callouts sent by <see cref="BotBrain.Protocol.CalloutKind"/>, inbound received, answered, and APC pickup pauses.</summary>
+    public readonly long[] CalloutsSent = new long[10];
+    public long CalloutsReceived, CalloutsAnswered, PickupPauses;
     /// <summary>World.Gear.Throw.cs: anti-vehicle mines laid on a route enemy vehicles use.</summary>
     public long TrailMines;
-    /// <summary>The individuality work order (WO-2026-12-10): tonight's conditions, agendas and hands as seated, and the tells.</summary>
+    /// <summary>The individuality layers: tonight's conditions, agendas and hands as seated, and the tells.</summary>
     public readonly long[] Sessions = new long[6], Agendas = new long[8], Hands = new long[4], CollapseResponses = new long[4];
     /// <summary>Friendly fire (World.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
     public long MateInLine, FiredThrough, MateHoldTicks, FriendlyHits, StartleShots;
@@ -230,8 +240,10 @@ public sealed class BrainStats
                 + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called, {StrikesLanded} landed: "
                 + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
         if (FinishesStarted + ChuteTargets + PushCues + Flocks + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
-            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes on a teammate's throw, {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
+            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes ({PushOrdnance} ordnance, {PushSmoke} smoke, {PushKill} kill, {PushWave} wave), {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
                 + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived; out of rounds in a fight: {DryToSupply} broke off for one, {DryToCover} for cover); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
+        if (InteractStuck + InteractBailed + AssaultAdvanceTicks > 0)
+            s.AppendLine($"  commit     {InteractStuck} stick-interact holds, {InteractBailed} bailed to fight, {AssaultAdvanceTicks} assault-advance ticks");
         if (Sessions.Sum() > 0)
             s.AppendLine($"  people     tonight {string.Join(", ", Sessions.Select((c, i) => c == 0 ? null : $"{c} {(SessionCondition)i}").Where(x => x is not null))}; "
                 + $"agendas {string.Join(", ", Agendas.Select((c, i) => c == 0 ? null : $"{c} {(MatchAgenda)i}").Where(x => x is not null))}; "
@@ -249,6 +261,18 @@ public sealed class BrainStats
             s.AppendLine($"  flow       views {FlowViewHits} hits / {FlowViewMisses} misses ({FlowRays} rays); rest facing enemy "
                 + $"{(RestSamples > 0 ? 100.0 * RestFacingEnemy / RestSamples : 0):F1}%, behind {(RestSamples > 0 ? 100.0 * RestLookingBehind / RestSamples : 0):F1}%; "
                 + $"wall-blocked: {GlanceWallBlocked} glances, {RubberneckWallBlocked} rubbernecks; stalls: {MountStalls} mounts, {ObjectiveNoRouteFallbacks} objective fallbacks");
+        if (ParachuteLandings + LadderClimbs + Vaults + SwimTicks > 0)
+            s.AppendLine($"  traversal  {ParachuteLandings} canopy landings ({ParachuteSteeredM:F0} m steered); {LadderClimbs} ladder climbs ({LadderBails} bailed, {LadderGiveUps} given up, {LadderWaitTicks} ticks queued); "
+                + $"{Vaults} vaults ({VaultHesitations} hesitant ticks); {SwimTicks} ticks swimming ({SwimShoreEscapes} shore escapes)");
+        if (ConcealmentBlockedLooks + ConcealmentMuzzleBreaks + ConcealmentSuppressBursts > 0)
+            s.AppendLine($"  conceal    {ConcealmentBlockedLooks} blocked looks, {ConcealmentMuzzleBreaks} muzzle breaks, {ConcealmentSuppressBursts} bush suppress bursts");
+        long totalSent = CalloutsSent.Sum();
+        if (totalSent + CalloutsReceived + CalloutsAnswered + PickupPauses > 0)
+        {
+            string sentKinds = totalSent == 0 ? "0 sent"
+                : $"{totalSent} sent (" + string.Join(", ", CalloutsSent.Select((c, i) => c == 0 ? null : $"{c} {BotBrain.Protocol.CalloutNames.ToName((BotBrain.Protocol.CalloutKind)i)}").Where(x => x is not null)) + ")";
+            s.AppendLine($"  callouts   {sentKinds}; {CalloutsReceived} received, {CalloutsAnswered} answered, {PickupPauses} pickup pauses");
+        }
         if (Faults > 0)
             s.AppendLine($"  FAULTS    {Faults} agent updates threw and were reset (a bug: read the link log)");
         string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge", "guard", "resupply"];

@@ -136,6 +136,8 @@ public sealed partial class World
     private readonly Dictionary<byte, TeamPlan> _teamPlans = [];
     /// <summary>Until when each team leaves a site alone after the game refused it (team * sites + site).</summary>
     private readonly Dictionary<int, double> _refused = [];
+    /// <summary>First worker to hit GiveUpWorkSeconds on a site (team * sites + site), so a single wedged bot never locks out the team.</summary>
+    private readonly Dictionary<int, (int FirstSlot, double FirstAt)> _refusePending = [];
     private readonly List<byte> _teamIds = [];
     private Rng _roleRng;
 
@@ -187,6 +189,8 @@ public sealed partial class World
             + (WaysIn(i).Length == 0 ? $", {BearingWays(i).Length} fallback bearings ({string.Join(" ", BearingWays(i).Select(w => $"{w.Bearing * 180f / MathF.PI:F0}°"))})" : "")));
         _teamPlans.Clear();
         _refused.Clear();
+        _refusePending.Clear();
+        ResetPushState();
         _approaches.Clear();
         _approachRoutes.Clear();
         foreach (Agent a in _agents)
@@ -303,7 +307,11 @@ public sealed partial class World
         Stats.SiteChanges++;
         LeadersHearSiteChange(); // leadership (World.Leaders.cs)
         foreach (byte team in _teamIds)
-            _refused.Remove(team * _sites.Length + site);
+        {
+            int key = team * _sites.Length + site;
+            _refused.Remove(key);
+            _refusePending.Remove(key);
+        }
         foreach (Agent a in _agents)
         {
             if (a.Role is not (Role.Defender or Role.Attacker))
@@ -877,8 +885,10 @@ public sealed partial class World
         // A push that stalls is a push nobody feeds: attackers weight their
         // own taking a little higher (the B-claim audit, 2026-11-27 [guess]).
         float push = a.Role == Role.Attacker ? 1.25f : 1f;
+        float lowSkill = StanceOf(a.Site, a.Team) is Stance.Take or Stance.Stop && a.P.Skill <= -0.5f
+            ? 1f + CommitT.LowSkillSitePullBonus : 1f;
         float noRoute = a.Site == a.NoRouteObjectiveSite && _now < a.NoRouteObjectiveUntil ? 0.05f : 1f;
-        return (0.5f + 0.3f * a.P.Obedience) * urgency * kit * push * noRoute;
+        return (0.5f + 0.3f * a.P.Obedience) * urgency * kit * push * lowSkill * noRoute;
     }
 
     /// <summary>Whether an agent plays objectives in this match, and has one to play.</summary>
@@ -902,6 +912,124 @@ public sealed partial class World
     /// already at it: stand guard close by. Nothing to work: defenders keep a
     /// post out from it, looking the way the enemy comes; guards stay closer.
     /// </summary>
+    private int CountCoveringMates(Agent a, Vector2 sitePos, float radius)
+    {
+        int n = 0;
+        float r2 = radius * radius;
+        for (int i = 0; i < _agents.Count; i++)
+        {
+            Agent o = _agents[i];
+            if (o == a || !o.Alive || o.EntityIndex < 0 || o.Team != a.Team)
+                continue;
+            if (Vector2.DistanceSquared(PositionOf(o.EntityIndex), sitePos) <= r2)
+                n++;
+        }
+        return n;
+    }
+
+    /// <summary>
+    /// While actively planting/defusing on a Take/Stop site, stick the work against
+    /// distant/occluded/covered threats and only bail to fight when a close danger, fresh heavy hit,
+    /// or exposed StatProtector demands it.
+    /// </summary>
+    private bool StickInteract(Agent a, Vector2 position, ref Track nearestEnemy)
+    {
+        if (!a.Interacting || a.Goal != Goal.Objective || !PlaysSite(a))
+            return false;
+        Stance stance = StanceOf(a.Site, a.Team);
+        if (stance is not (Stance.Take or Stance.Stop))
+            return false;
+        ref Site s = ref _sites[a.Site];
+        float workReach = s.Radius + 0.5f;
+        if (Vector2.DistanceSquared(position, s.Position) > workReach * workReach)
+            return false;
+
+        CommitTuning ct = CommitT;
+        byte hp = _entities[a.EntityIndex].Health;
+        float health = hp == 255 ? 1f : hp / 254f;
+        int coveringMates = CountCoveringMates(a, s.Position, ct.StickCoverRadiusM);
+        float enemyDist = nearestEnemy.Distance;
+
+        Vector3 myEye = new(position, _entities[a.EntityIndex].Z + EyeHeight);
+        Vector3 myChest = new(position, _entities[a.EntityIndex].Z + ChestHeight);
+        Vector3 enemyEye = new(nearestEnemy.Position, nearestEnemy.Height + EyeHeight);
+        Vector3 enemyChest = new(nearestEnemy.Position, nearestEnemy.Height + ChestHeight);
+        bool clearLof = _map.LineOfSight(enemyEye, myChest) && GearSight(a, myEye, enemyChest) >= 0.5f;
+        bool recentHit = _now - a.LastAttackedAt <= ct.StickRecentHitWindowS;
+        bool enemyFiring = _entityIndex.TryGetValue(nearestEnemy.Entity, out int ei)
+            && ((_entities[ei].Flags & EntityFlags.Firing) != 0 || _now - _shotAt[ei] < 0.8);
+
+        if ((a.P.Cast == CastKind.StatPadder || (IndividualityOn && a.Agenda == MatchAgenda.StatProtector)) && coveringMates == 0)
+            return false;
+
+        bool boldRole = a.P.Cast == CastKind.Rusher
+            || a.P.Archetype is PlayArchetype.Rusher or PlayArchetype.Breacher
+            || (IndividualityOn && a.Agenda == MatchAgenda.PlayToWin);
+        float bailRange = Math.Clamp(
+            ct.StickBailRangeM
+            - ct.StickBailRangeBoldDeltaM * Math.Clamp(a.P.Boldness, -1.5f, 1.5f)
+            - (boldRole ? 1f : 0f)
+            - (coveringMates > 0 ? 1f : 0f),
+            ct.StickBailRangeMinM, ct.StickBailRangeMaxM);
+
+        if (enemyDist < ct.StickBailRangeMinM || (clearLof && enemyDist < bailRange))
+            return false;
+        if (recentHit && health < ct.StickBailHealth)
+            return false;
+        if (recentHit && enemyFiring && clearLof && coveringMates == 0 && enemyDist < bailRange * 1.8f)
+            return false;
+
+        AddContact(a.Team, nearestEnemy.Position, seen: true, z: nearestEnemy.Height);
+        a.StickThreatPoint = enemyChest;
+        a.StickThreatUntil = _now + 1.5;
+        Stats.InteractStuck++;
+        a.Why = "sticking objective under distant fire";
+        return true;
+    }
+
+    /// <summary>
+    /// A pushing Rusher/Breacher right outside an unworked Take console bypasses distant
+    /// side skirmishes to step onto the console while laying suppressing hip-fire.
+    /// </summary>
+    private bool ShouldBypassSideSkirmish(Agent a, Vector2 position, ref Track nearestEnemy)
+    {
+        if (!Pushing(a) || !PlaysSite(a) || a.Role != Role.Attacker || IsOverwatchOnly(a))
+            return false;
+        if (MannerOf(a.P) != AttackManner.Rush && a.P.Archetype is not (PlayArchetype.Rusher or PlayArchetype.Breacher))
+            return false;
+        if (StanceOf(a.Site, a.Team) != Stance.Take)
+            return false;
+        ref Site s = ref _sites[a.Site];
+        if (!s.Reachable || s.Carry != 0)
+            return false;
+        if (s.Worker >= 0 && s.WorkerTeam == a.Team && _now - s.WorkerAt < 0.6)
+            return false;
+        CommitTuning ct = CommitT;
+        float distToStand = Vector2.Distance(position, s.Stand);
+        if (distToStand >= ct.AssaultBypassSiteDistM || Vector2.DistanceSquared(position, s.Position) <= s.Radius * s.Radius)
+            return false;
+        if (nearestEnemy.Distance <= ct.StickBailRangeM)
+            return false;
+
+        Vector2 seg = s.Stand - position;
+        float segLen2 = seg.LengthSquared();
+        if (segLen2 < 1e-4f)
+            return false;
+        float t = Math.Clamp(Vector2.Dot(nearestEnemy.Position - position, seg) / segLen2, 0f, 1f);
+        Vector2 proj = position + seg * t;
+        float sideDist = Vector2.Distance(nearestEnemy.Position, proj);
+        if (sideDist <= ct.AssaultBypassSideDistM)
+            return false;
+
+        a.BypassFireEntity = nearestEnemy.Entity;
+        a.BypassFirePoint = new Vector3(nearestEnemy.Position, nearestEnemy.Height + ChestHeight);
+        a.BypassFireUntil = _now + 0.5;
+        SetGoal(a, Goal.Objective);
+        a.Flow = s.Flow;
+        a.Why = "bypassing side skirmish onto console";
+        return true;
+    }
+
     internal void PlaySite(Agent a, ref EntityRecord me, Vector2 position)
     {
         if (!PlaysSite(a))
@@ -931,6 +1059,7 @@ public sealed partial class World
 
         if (work && !someoneElse)
         {
+            a.CoveringPlanter = false;
             // 2026-11-24: a switched way that got its bot in alive is
             // kept by it (the per-agent route memory) and, from now on,
             // weighed higher for its squadmates (the win the pick reads).
@@ -966,8 +1095,19 @@ public sealed partial class World
             {
                 a.Interacting = false;
                 Travel(a, ref me, position);
-                if (straight < 12f)
+                float sprintStop = Pushing(a) || InSmokeSurge(a, position) ? CommitT.PushSprintStopM : 12f;
+                if (straight < sprintStop)
                     a.Intent.Sprint = false;
+                if (_now < a.BypassFireUntil && a.Ammo > 0)
+                {
+                    a.Intent.HasLook = true;
+                    a.Intent.LookPoint = a.BypassFirePoint;
+                    Vector2 toThreat = Flat(a.BypassFirePoint) - position;
+                    float distThreat = toThreat.Length();
+                    float yawErr = MathF.Abs(WrapAngle(MathF.Atan2(toThreat.Y, toThreat.X) - me.Yaw));
+                    if (yawErr < 0.35f && !HoldForMate(a, ref me, position, Flat(a.BypassFirePoint), a.BypassFirePoint.Z, distThreat))
+                        a.Intent.Fire = true;
+                }
                 return;
             }
             s.Worker = a.Slot;
@@ -977,21 +1117,35 @@ public sealed partial class World
             {
                 a.Interacting = true;
                 a.InteractSince = _now;
+                a.Hunt = HuntReason.None;
                 Stats.Interacts++;
             }
             else if (_now - a.InteractSince > GiveUpWorkSeconds)
             {
-                // Nothing happened: the game will not have it. The team leaves it a while.
+                // Single-bot refusal sets only a personal cooldown; require RefuseDistinctWorkers
+                // distinct bots within RefuseWindowS before locking out the entire team.
                 a.Interacting = false;
                 a.InteractCooldownUntil = _now + a.SimRng.Range(4f, 8f);
-                _refused[a.Team * _sites.Length + a.Site] = _now + RefusedSeconds;
-                Stats.Refusals++;
-                a.SiteReviewAt = _now;
                 s.Worker = -1;
+                int key = a.Team * _sites.Length + a.Site;
+                CommitTuning ct = CommitT;
+                if (ct.RefuseDistinctWorkers <= 1
+                    || (_refusePending.TryGetValue(key, out (int FirstSlot, double FirstAt) prev)
+                        && prev.FirstSlot != a.Slot && _now - prev.FirstAt <= ct.RefuseWindowS))
+                {
+                    _refused[key] = _now + RefusedSeconds;
+                    _refusePending.Remove(key);
+                    Stats.Refusals++;
+                    a.SiteReviewAt = _now;
+                }
+                else
+                    _refusePending[key] = (a.Slot, _now);
                 return;
             }
             a.Intent.Interact = true;
-            if (_bitCrouch != 0)
+            if (_now < a.StickThreatUntil && _bitProne != 0 && Vector2.Distance(position, s.Position) <= s.Radius * 0.85f)
+                a.Intent.Prone = true;
+            else if (_bitCrouch != 0)
                 a.Intent.Crouch = true;
             // Creep up on the thing itself, stopping near it — never at the
             // unreachable stand cell.
@@ -999,6 +1153,12 @@ public sealed partial class World
             {
                 a.Intent.Move = Vector2.Normalize(s.Position - position);
                 a.Intent.Speed = 0.3f;
+            }
+            if (_now < a.StickThreatUntil)
+            {
+                a.Intent.HasLook = true;
+                a.Intent.LookPoint = a.StickThreatPoint;
+                return;
             }
             // Eyes on the work, now and then a glance up and round.
             if (_now >= a.ScanUntil)
@@ -1014,6 +1174,46 @@ public sealed partial class World
             return;
         }
         a.Interacting = false;
+        if (work && someoneElse && straight <= CommitT.CoverPlanterRangeM && !IsOverwatchOnly(a))
+        {
+            int coverCount = 0;
+            foreach (Agent o in _agents)
+            {
+                if (o != a && o.Alive && o.Team == a.Team && o.Site == a.Site && o.Slot != s.Worker && o.CoveringPlanter)
+                    coverCount++;
+            }
+            if (a.CoveringPlanter || coverCount < CommitT.CoverPlanterMax)
+            {
+                a.CoveringPlanter = true;
+                float cInner = CommitT.CoverPlanterInnerM, cOuter = CommitT.CoverPlanterOuterM;
+                if (!a.HasPost || Vector2.Distance(a.PostPoint, s.Stand) > cOuter + 1f || _now >= a.PostUntil)
+                {
+                    float threat = FlowBearing(a.Team, new Vector3(s.Stand, s.StandZ + EyeHeight), 0f, AgentFlowReach(a), out float fy, out float fs) && fs > 0.05f
+                        ? fy : ThreatYaw(a.Team, a.Site, s.Stand);
+                    for (int attempt = 0; attempt < 12; attempt++)
+                    {
+                        float yaw = threat + (HabitFloat(a) - 0.5f) * 1.6f;
+                        float r = HabitRange(a, cInner, cOuter);
+                        Vector2 candidate = s.Stand + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * r;
+                        if (!MapStandable(new Vector3(candidate, s.StandZ)) || PostTaken(a, candidate))
+                            continue;
+                        if (!MapClearPath(new Vector3(s.Stand, s.StandZ), new Vector3(candidate, s.StandZ)))
+                            continue;
+                        a.PostPoint = candidate;
+                        a.PostLook = ThreatYaw(a.Team, a.Site, candidate);
+                        a.PostZ = s.StandZ;
+                        a.HasPost = true;
+                        a.PostDeep = false;
+                        a.PeekUntil = 0;
+                        a.PostUntil = _now + HabitRange(a, 4f, 8f);
+                        break;
+                    }
+                }
+                Post(a, ref me, position, ref s, cInner, cOuter, defending: false);
+                return;
+            }
+        }
+        a.CoveringPlanter = false;
         bool defending = stance is Stance.Hold or Stance.Calm;
         bool guarding = stance == Stance.Guard; // a teammate's claim runs: guard posts stay 3–10 m, whatever the bands say
         // [guess] Defenders hang 6 to 22 m out, the bolder further; MAG's developers
@@ -2061,25 +2261,20 @@ public sealed partial class World
     private const float KnownWayKeep = 3f;
     /// <summary>[guess] The fallback ways for an objective that reports none (darien's C): bearings round the stand.</summary>
     private const int BearingWayCount = 8;
-    /// <summary>[guess] : a driving rusher fights only inside the objective's ground — this near the stand the drive ends and it fights normally.</summary>
-    private const float RusherDriveThrough = 8f;
 
     /// <summary>
-    /// Whether this bot is on a rusher's drive (World.Decision.cs gates the
-    /// fight on it, World.Skills.cs the jog): a rusher taking an objective,
-    /// still outside the objective's ground. The route it knows IS the
-    /// point; it does not stop to fight on the way.
+    /// Whether an attacker is in assault-advance mode (fighting its way onto a Take site
+    /// instead of stalling at PreferredRange): active push cue, smoke surge, or Rush manner within
+    /// <see cref="CommitTuning.AssaultEngageRadiusM"/> of the site (excluding overwatch/marksman personas).
     /// </summary>
-    private bool RusherDriving(Agent a, Vector2 position) =>
-        MannerOf(a.P) == AttackManner.Rush
-        // K3 (2026-11-29 fixes): a veteran does not run the gauntlet without shooting back. The
-        // top-skill bot of seed 1 (Skill +2.6, a rush manner) fired 7 shots in 76 contacts and
-        // died 14 times on the way (1,022 of 1,050 decisions with an enemy in view were the drive's
-        // "do not fight"): the drive is the rookie's dumb push [guess: Savvy 0.45 and up].
-        && (_k3Off || a.P.Savvy < VeteranSavvy)
-        && (uint)a.Site < (uint)_sites.Length
+    internal bool AssaultAdvancing(Agent a, Vector2 position) =>
+        PlaysSite(a)
+        && a.Role == Role.Attacker
         && StanceOf(a.Site, a.Team) == Stance.Take
-        && Vector2.DistanceSquared(position, _sites[a.Site].Stand) > RusherDriveThrough * RusherDriveThrough;
+        && !IsOverwatchOnly(a)
+        && (Pushing(a) || InSmokeSurge(a, position)
+            || (MannerOf(a.P) == AttackManner.Rush
+                && Vector2.DistanceSquared(position, _sites[a.Site].Stand) <= CommitT.AssaultEngageRadiusM * CommitT.AssaultEngageRadiusM));
 
     /// <summary>[guess] The funnel beat: a bot wedged twice while pressed on the way to its objective stands this long and lets the room open (World.Skills.cs CheckStuck; the wedged-holder beat, extended to the funnel).</summary>
     internal const float FunnelStandMin = 2f, FunnelStandMax = 5f;
@@ -2591,7 +2786,7 @@ public sealed partial class World
             // Route checks in distance order, unless a marksman wants long sight over the lane.
             float score = a.Gear?.Kit.Role == KitRole.Marksman && !on
                 ? Vector2.DistanceSquared(candidate, position) / MathF.Max(0.25f, OverwatchSpotScore(a, new Vector3(candidate, s.StandZ), s.Position))
-                : Vector2.DistanceSquared(candidate, position);
+                : Vector2.DistanceSquared(candidate, position) / (1f + (!on ? ConcealmentSpotBonus(a, new Vector3(candidate, s.StandZ), yaw) : 0f));
             for (int k = 0; k < bests.Length; k++)
             {
                 if (score < bests[k].Dist)

@@ -126,7 +126,7 @@ in `HELLO`.
 | `body_kind` | `server_side`, `headless` or `real_client`. Informational. |
 | `tick_hz` | Rate at which the body can send `OBSERVE` (30 recommended, 10 minimum). |
 | `truth` | `full` if this link sees the whole match, `partial` if it only sees what one client was told. |
-| `control_modes` | Which modes exist in this title and, for each, its axes, actions and tuning (section 6.1, 6.2). The look tuning gives the stick response: `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone`, `curve_exponent` (where turn rate = max × ((deflection − deadzone) / (1 − deadzone)) ^ exponent), and optional `aim_scale` (multiplier while aiming down sights, default 1). |
+| `control_modes` | Which modes exist in this title and, for each, its axes, actions and tuning (section 6.1, 6.2). The look tuning gives the stick response: `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone`, `curve_exponent` (where turn rate = max × ((deflection − deadzone) / (1 − deadzone)) ^ exponent), and optional `aim_scale` (multiplier while aiming down sights, default 1). The move tuning gives `walk_ms`, `sprint_ms`, `crouch_ms` and, optional since 2026-12-16 (vertical traversal), `climb_ms`, `swim_ms`, `parachute_glide_ms` and `parachute_descent_ms` (0 or absent: the game does not say; the brain falls back to its own [guess] 2.2, 2.4, a glide ratio of 1.15 and 5.5 m/s only where a map or a body needs one). With both canopy speeds the brain knows a chute's exact landing footprint, radius = height above the floor ÷ descent × glide. |
 | `look_output` | `stick`: the brain sends stick deflection and the game turns the view. `angles`: the brain integrates the declared turn curve itself and sends yaw and pitch. |
 | `teams` | Team ids and, per mode, which teams are hostile to which. Not assumed to be two. Optional `squad_size`, and `friendly_fire_share` (2026-12-15): the share of a hit's damage a teammate takes when the game lets teammates hurt each other (MAG: 0.5). Absent or 0, the brain plays as if they cannot: no holding fire for a friend in the line, no startle reflex shot. |
 | `items` | Weapons and tools as data (section 6.4). |
@@ -136,6 +136,7 @@ in `HELLO`.
 | `identity_hidden` | True when players cannot be told from non-player characters by looking (section 6.6). |
 | `map` | Map id and content hash. The brain loads the matching map package (section 9) or reports that it has none. |
 | `barriers` | Optional list of static toggleable barrier volumes (`id`, `x`, `y`, `z`, `half_x`, `half_y`, `half_z`, `yaw`, `initially_blocked`, optional `objective_id`) for gates, roadblocks, and bridges whose blocked state changes mid-match (`NAV_BARRIERS` 18). |
+| `callouts` | Optional list of snake_case `CalloutNames` the body supports (`spot_enemy`, `need_heal`, `need_revive`, `need_repair`, `need_ammo`, `need_pickup`, `attack_mark`, `defend_mark`, `thanks`; agreed 2026-12-16). Absent or empty: the brain emits zero `CommandKind.Callout` commands while still honoring inbound `EventKind.Callout` events. |
 | `capabilities` | Optional things this body can do: `coarse_move`, `abstract_combat`, `los_hint`, `spawn_choice`, `mid_match_join`, `brain_seat_leave`, `staggered_joins`. |
 
 Example, trimmed (values are illustrative, not measured):
@@ -167,12 +168,11 @@ Example, trimmed (values are illustrative, not measured):
 
 ### 5.4 Custom loadouts, unlocks and looks (agreed 2026-12-11)
 
-Optional, for a game whose players build their own kits (WO 2026-12-09
-universal loadouts). Without `loadout_rules` nothing here happens and the
+Optional, for a game whose players build their own kits. Without `loadout_rules` nothing here happens and the
 brain only answers `CHOICE` kind `loadout` as before.
 
 **Who owns what.** The body (the game server) owns every player's record —
-bots' exactly as people's (Rule 10): level, currency, skill points, what is
+bots' exactly as people's: level, currency, skill points, what is
 owned, stats, awards and the saved loadouts. It is the only judge of what is
 legal. The brain is the player's mind: it is told what exists and what this
 soldier has, and answers with what it would buy, build and wear. Nothing of
@@ -218,7 +218,7 @@ shows off), `career_summary` (flavour only), `current_profile_slots`,
 `current_loadouts` (`{index, slots: {category: [ids]}, valid}`),
 `map_matches` (2026-12-15, optional): matches this soldier has played on each
 map, by map id (the map package's id), as the game keeps them; the brain reads
-the entry for the map it is on for how well the player knows it (Rule 10: the
+the entry for the map it is on for how well the player knows it (the
 game owns the count). Read whether or not the game declared `loadout_rules`.
 `challenges` (2026-12-15, optional): awards the soldier can still earn, for a
 player grinding a challenge, each `{id, kind, tag, career, progress, target}`.
@@ -267,7 +267,7 @@ and the body maps them to pad buttons or applies them directly.
 `fire`, `aim`, `reload`, `jump`, `crouch`, `prone`, `sprint`, `melee`,
 `interact`, `swap_weapon`, `throw`, `use_item`, `handbrake`, `boost`, `horn`,
 `enter_exit`, `lock_target`, `high_profile`, `ability_1` … `ability_8`,
-`taunt`.
+`taunt`, `vault`, `climb`.
 
 Each tick an action is either held or not. The brain produces the press and
 release timing. An action that needs a target (an ability aimed at an entity
@@ -281,6 +281,8 @@ Optional `foot_shooter` verbs (all gracefully omitted when absent from
 - `jump`: obstacle-clear / stuck recovery steps.
 - `melee`: point-blank strike inside ~2.4 m or when the magazine runs dry up close.
 - `swap_weapon`: switch to sidearm under close fire with an empty primary magazine, then back when clear.
+- `vault` (agreed 2026-12-16): pressed at low cover on a route over it (a `VaultArea` link, section 9.2). A game without it never routes over vault links; a body that mantles on contact may still list it and ignore the press.
+- `climb` (agreed 2026-12-16): pressed at a ladder's foot or top to get on, for a game that needs a press. A body that mounts ladders on contact leaves it out; the brain then pushes the stick into the rungs.
 
 ### 6.3 Objective primitives
 
@@ -318,7 +320,7 @@ takes it: MAG's Interdiction command posts (2026-11-29) are three of these,
 with no `requires`, which each side then holds or takes back.
 
 **Structures: `interact` with `tool: "repair"` (2026-11-22; charges
-2026-12-01, proposed to the owner, no wire change).** A structure belongs to
+2026-12-01, no wire change).** A structure belongs to
 a side. Whole and untouched, `owner_team` is that side and `progress` 1.
 Destroyed, it is still that side's, with `progress` its integrity (0, rising
 as its side holds `use_item` with a repair item at it). The other side may
@@ -332,7 +334,7 @@ crowd, and leaders may call strikes on it. MAG's Interdiction mortar
 batteries are these (`BotObjectives.Read`); a body whose structures cannot
 be charged simply never reports another side's owner.
 
-**A structure's `value` (2026-12-03, agreed with the owner: the one new
+**A structure's `value` (2026-12-03, the one new
 wire field).** Optional on any objective with `tool: "repair"`: what the
 structure is worth to its side, 0 to 1 (absent weighs as 0.5, the old
 behaviour). Repairs, charges, defuses, leaders' strikes and leaders' marks
@@ -344,8 +346,8 @@ structure works the same way. MAG's body sets it from what the structure
 does (`BotObjectives.StructureValue`: AA 1.0, bunker 0.9, mortar 0.8,
 motor pool and bridge 0.6, gate 0.5, sensor 0.4, roadblock 0.3).
 
-**An objective's `squads` (2026-12-04, agreed with the owner: "Yes squad
-lanes").** Optional on any objective or structure: the body's squad numbers
+**An objective's `squads` (2026-12-04, squad
+lanes).** Optional on any objective or structure: the body's squad numbers
 (as its unit events give them, `B`) whose area it is. A squad with an area
 keeps to it (`World.Lanes.cs`): its leader marks structures only there and
 orders elsewhere only when nothing there needs doing (×0.05), and its members
@@ -358,7 +360,7 @@ each structure the squads of the listed objective nearest it [guess]
 (`BotObjectives.Lanes`, `SetLanes`). The same body spawns each bot at its own
 squad's points while one is open.
 
-**`carry`, as built (2026-12-02, proposed to the owner, no new wire
+**`carry`, as built (2026-12-02, no new wire
 fields).** The thing to carry is the objective's `attached_entity` (a
 vehicle), the destination is the objective's own position, and `radius` is
 how close the vehicle must come. `owner_team` is the side that must stop
@@ -552,6 +554,13 @@ As agreed 2026-11-29:
   its platoon (-1 none).
 - **`strike`** (kind 13): A the caller, C the ability id, XYZ the centre,
   Value the radius. It lands after the ability's delay.
+- **`callout`** (kind 14, agreed 2026-12-16): a non-verbal ping, spot, or
+  context request from a person or bot: A the caller entity (0 the game),
+  B the target entity (0 none), C the `CalloutKind` (`1` = `spot_enemy`,
+  `2` = `need_heal`, `3` = `need_revive`, `4` = `need_repair`, `5` = `need_ammo`,
+  `6` = `need_pickup`, `7` = `attack_mark`, `8` = `defend_mark`, `9` = `thanks`),
+  XYZ a world point (NaN none), Value the audience scope (`0` team, `1` squad,
+  `2` local proximity).
 
 The brain derives footsteps and other continuous sound from entity speed and
 stance. The body does not send them.
@@ -569,7 +578,7 @@ One message per link per tick. Three lists.
 | id | u32 | For players, the match-wide player id, so the brain can merge reports from several partial links. |
 | kind | u8 | Section 6.4. |
 | team | u8 | 255 for none. |
-| flags | u16 | alive, human, downed, crouched, prone, aiming, firing, sprinting, airborne, in_seat. |
+| flags | u16 | alive, human, downed, crouched, prone, aiming, firing, sprinting, airborne, in_seat; since 2026-12-16 climbing (1024: on a ladder or climb), swimming (2048: in swimmable water) and parachuting (4096: under an open canopy or glider; a body may set airborne with it). Bits 13–15 free. |
 | position | 3 × f32 | |
 | velocity | 3 × f32 | |
 | yaw, pitch | 2 × f32 | Where it is looking. |
@@ -610,7 +619,7 @@ last record.
 | from_tick | u32 | The observation this was computed from. |
 | axes | 4 × i16 | Meaning depends on control mode. Normalised to ±32767. With `look_output: angles`, the look axes carry absolute yaw and pitch instead. |
 | held | u32 | Bit set of held actions, in the order the manifest listed them for the mode. |
-| `command` | optional | 21-byte `CommandRecord`: `slot` (`u16`), `kind` (`u8`: `UseItem = 1`, `Ability = 2`, `Seat = 3`), `id` (`u16`: manifest item or ability id, `0` for `Seat`), `target_entity` (`u32`), `x y z` (`3 × f32`). |
+| `command` | optional | 21-byte `CommandRecord`: `slot` (`u16`), `kind` (`u8`: `UseItem = 1`, `Ability = 2`, `Seat = 3`, `Callout = 4`), `id` (`u16`: manifest item, ability, or `CalloutKind` id; `0` for `Seat`), `target_entity` (`u32`), `x y z` (`3 × f32`). |
 
 The body applies the newest record it has. If none arrives for 250 ms it
 sets axes to neutral and releases all actions.
@@ -675,6 +684,31 @@ nothing. A fall of up to 4 m becomes a one-way link. Getting the soup out of
 a game is that game's export tool; the brain's side never sees the game's
 own formats.
 
+### 9.2 Typed navigation areas (agreed 2026-12-16)
+
+The navigation mesh (version 3+) carries Recast area ids; a package built before 2026-12-16 has only the first two and loads unchanged.
+
+| Area | Id | What it is | Route cost [guess, `TuningProfile.traversal`] |
+|---|---|---|---|
+| floor | 0 | walkable polygons | 1.0 |
+| drop | 5 (`NavMap.DropArea`) | one-way off-mesh link down a ledge | 1.2 |
+| jump | 6 (`NavMap.JumpArea`) | one-way off-mesh link a body jumps | 1.6 |
+| ladder | 7 (`NavMap.LadderArea`) | off-mesh link from a ladder's foot to where a climber steps off at the top, two-way unless built one-way | 2.4 |
+| vault | 8 (`NavMap.VaultArea`) | off-mesh link over low cover (0.45–1.35 m tall, ≤ 1.2 m through [guess]), one each way | 1.4 |
+| swim | 9 (`NavMap.SwimArea`) | polygons on a water surface | 3.2 |
+
+The map tool finds vault links itself (`--vault`, for a game whose bodies vault) and takes ladders and water from the game's exporter (`--traversal <file>`: `{"ladders": [{"bottom", "top", "facing_yaw", "bidirectional"}], "water": [{"min", "max", "surface_z"}]}`, brain axes). Each world weighs the areas by its tuning and leaves out what its game cannot do (no `vault` action: no vault links) through its nav overlay; the shared mesh is never changed. Vehicles never route through swim polygons. Bodies step off only drop and jump links when they walk into them (`NavMap.DropAt`); ladders and vaults are taken with the body kit's own steps.
+
+### 9.3 Soft concealment volumes (version 5, agreed 2026-12-16)
+
+Maps without soft concealment (`Concealment is null`) stay version `2` or `4` byte-for-byte. When soft concealment is attached (`BotBrain.MapTool --concealment <file.json>`), `GridMap.Serialize()` writes package version `5`, storing a `hasNav` flag before `Nav` (supporting both grid-only and navmesh packages), point heights, and a trailing `ConcealmentMap` chunk (`"BBCC"` magic, format version `1`) holding compact game-agnostic optical-attenuation volumes:
+
+- `Shape`: `Box` (`0`, yaw-rotated around Z), `Cylinder` (`1`, vertical Z), or `Sphere` (`2`).
+- `Kind`: `Generic` (`0`), `TallGrass` (`1`), `Brush` (`2`), `Canopy` (`3`), or `SoftMesh` (`4`) (advisory for viewer tinting and posture checks).
+- `Center (x, y, z)`, `HalfExtents (hx, hy, hz)` (for cylinder: `hx` = radius, `hz` = half-height; for sphere: `hx` = radius), `Yaw` (radians CCW from `+x`), and `Density` ($\sigma \in (0, 3]\ \text{m}^{-1}$, Beer-Lambert transmittance $T = e^{-\sum \sigma_i \Delta L_i}$).
+
+Volumes are indexed into a 2D ground-plane bucket grid for zero-allocation, thread-safe ray queries in parallel `Look()`. The `--concealment` JSON sidecar schema is `{"volumes": [{"shape", "kind", "center": [x, y, z], "half_extents": [hx, hy, hz], "yaw": 0, "density": 1.6}]}` (or `radius` / `half_height` for cylinders/spheres, brain axes).
+
 ## 10. Body kit
 
 Server-side and headless bodies all need the same three things that a real
@@ -695,6 +729,7 @@ both use it):
 |---|---|
 | `AttachClient` | The body's end of this protocol: `Connect(host, port, manifest)` → `Welcome`; `SendSeats`, `SendObserve`, `SendEvents`, `SendPlayers`, `SendChoice`, `SendPhase`, `SendObjectives`, `SendSeatLeave`, `SendBye`; events `SeatTaken`, `SeatLeft`, `ChoiceReplied`, `ActReceived`, `Disconnected`; `TryGetControl` / `GetControlOrNeutral` give a slot's latest sticks and buttons, neutral after `StaleControlMs` (250) without a fresh ACT. Since 2026-12-14, optional `Reconnect` (`ReconnectPolicy`): a link the brain drops is retried in the background with backoff; `Reconnected(Welcome)` fires when it is back, and the body offers its seats again because the brain's world is new; `ReconnectFailed` and `ReconnectGaveUp` report failures; a `BYE` the body sent itself is never retried. Off by default. |
 | `FootBodyMotor`, `FootMotorConfig` | A player on foot: `StepLook` (the manifest's look curve), `ComputeWantedVelocity` (walk, sprint, crouch, prone, aimed speeds; side speeds), `StepVelocity`, `WalkOnMesh` / `WalkOnGrid` (stays on the map package's floors, steps, drop links, gravity, a jump as a negative fall speed), `StepJump`. `FootMotorConfig.FromSpecs(move, look)` from the manifest's own specs. |
+| Traversal steps (2026-12-16) | `FootBodyMotor.StepParachute` (canopy glide by the stick, descent, walls/out-of-bounds guard; MAG's `BotMotor.Descend` uses it), `TryMountLadder` / `StepLadder` / `LetGoOfLadder`, `TryStartVault` / `StepVault`, `InWater` / `SwimVelocity`, with `FootMotorConfig.ClimbSpeed`, `SwimSpeed`, `ParachuteGlide`, `ParachuteDescent`, `VaultTime`, `VaultRise` (from the manifest's move tuning where given). |
 | `VelocityEstimator`, `TrappedTracker` | People's velocity from their positions (teleports and respawns cut off), and spawn points or bodies with no way off the mesh. |
 | `CoordSpace` | A game's axes, handedness, units and yaw/pitch conventions to and from the brain's (metres, z up, yaw from +x counter-clockwise). |
 | `GameProfile`, `MapPackageResolver` | A game's numbers in the sandbox profile format (look, move, guns), and finding a level's map package in a folder or a resource. |
@@ -1035,19 +1070,21 @@ second, for sight and for steering.
 | Dynamic nav barriers & obstacles (2026-12-15) | Implemented: `Manifest.Barriers` (`BarrierSpec`), `DynamicObstacleSpec`, `NAV_BARRIERS` (18), per-world `NavOverlay` / `NavOverlaySnapshot` using Detour `IDtQueryFilter` (`NavMap.cs`, `NavMap.Vehicles.cs`, `GridMap.cs`) without mutating shared `NavMap`; route/flow-field invalidation & reroute for foot and vehicles (`World.Barriers.cs`, `World.Driving.cs`), `Breachable` objective-linked cost (`NavigationTuning`). Sandbox (`SandboxBarriers.cs`) and MAG (`BotBarriers.cs`: gates, bridges, wrecked moving vehicles); viewer blocks 17 (`barriers`) and 18 (`lifecycle`). |
 | Control modes | `foot_shooter`; `turret` and `ride` since 2026-11-29 (section 6.4: mounted guns, seats, the seat command; brain `World.Guns.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotTurret.cs`); `drive` since 2026-11-30 (6.1, 6.4: brain `World.Driving.cs`, the kinematic vehicle `BotBrain.Maps/GroundVehicle.cs` and hull-fit routes `NavMap.Vehicles.cs`, sandbox `SandboxVehicles.cs`, MAG body `BotDrive.cs`/`BotGame.Drive.cs`). Since 2026-12-08 `BrainServer.Open()` accepts `"drive"` and opens a world when any supported control mode is present. |
 | Objective primitives | `hold_zone`; `interact` with roles (section 14.8); `carry` since 2026-12-02 (6.3: a vehicle driven into the objective; MAG's Acquisition); `score_race` is accepted and ignored. Three teams play the same objectives (MAG's Escalation, 2026-12-02). |
-| Perception | Field of view (about 80 degrees), line of sight against the collision mesh only (bushes and the like do not hide anyone), continuous `Awareness` accumulator (`0..1`) recomputed each perception beat on foot and in turrets with a close-threat reflex within 8 m (`[guess]`) and smooth decay on brief occlusion (`1.5 s` half-life on LOS occlusion inside FOV, `0.25 s` out of FOV `[guess]`), reaction delay that grows with distance, angle off centre and stillness, four tracked enemies, memory that fades, alerts from being hit and from nearby gunfire, distant gunfire out to 160 m, a team's shared memory of where it met the enemy (contacts). |
+| Perception | Field of view (about 80 degrees), line of sight against the collision mesh plus optional `.bbmap` v5 `ConcealmentMap` Beer-Lambert optical attenuation (`RayTransmittance`, posture-aware chest/head heights for standing, crouched, and prone targets; zero overhead on non-concealment maps), close-range reveal (`< 4.5 m`), muzzle-flash (`1.4 s`), sprint (`> 2.2 m/s`), and squad-ping breakthroughs `[guess]`, continuous `Awareness` accumulator (`0..1`) slowed by partial foliage and blocked below `OpaqueThreshold` (`0.15`), smooth decay on brief occlusion (`1.5 s` half-life on LOS occlusion inside FOV, `0.25 s` out of FOV `[guess]`), loose suppressive bursts (`1.5–3.0 s`, `±3.5°`) at the frozen last-seen flash/contact spot without tracking hidden movement, tactical bush-edge preference (`ConcealmentSpotBonus`), immediate bailout from foliage to solid hard cover when hit, reaction delay that grows with distance, angle off centre and stillness, four tracked enemies, memory that fades, alerts from being hit and from nearby gunfire, distant gunfire out to 160 m, a team's shared memory of where it met the enemy (contacts). |
 | Decisions | Fight, chase a remembered enemy, hunt (back to its killer, toward distant gunfire, by persona, some round the side), camp at a vantage point (by persona), go to a zone, hold a zone, roam toward the fight when there is no objective. Squads of eight spread over zones once a second. With `interact` objectives: a role per bot (seeker, defender, attacker), an objective per bot, working it (holding `interact`), guarding a teammate at work, keeping a post round a defended one (14.8). |
 | Motor | Aim re-planned from a noisy error estimate, thumb as a damped spring, tremor, anticipation of moving targets, trigger delay, bursts. Outside fights the look's pitch follows the ground and the bot's crosshair habit, with glances up at high places. Each persona's own top turn rate (sensitivity), flicks that overshoot and come back, strafers read a beat late. |
 | Bodies among bodies | Personal space: give way within 1.5 m, pass on a persona side, shuffle off when crowded, no sprinting up a teammate's back; posts and cover spots never shared. Every life starts with a 0.4–2.5 s beat at spawn. Slowing and looking round blind corners, looks behind, sprinting in bursts; fighting from cover with peeks. Standing eyes rest on lanes, doorways and the last contact and drift; reload habits per persona, giving ground when caught empty; hearing a sprinting enemy within 15 m. |
-| Personas | Generated from a seed: 10 `PlayArchetype` corners (`rusher` .. `wildcard`), combat/movement signatures, moods (`WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire` — block 10), earned memories, and optional `RosterStore` SQLite persistence of minds only (since 2026-12-15, Rule 10: the regulars, their skill drift and relationships, recurring friend cliques with shared `ClanTag`, and `PopulationDirector` staggered bursts / solo-first yielding; careers, levels and stats are the game server's, and an old roster's `player_records` table is left unread). |
+| Personas | Generated from a seed: 10 `PlayArchetype` corners (`rusher` .. `wildcard`), combat/movement signatures, moods (`WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire` — block 10), earned memories, and optional `RosterStore` SQLite persistence of minds only (since 2026-12-15, the body owns player records: the regulars, their skill drift and relationships, recurring friend cliques with shared `ClanTag`, and `PopulationDirector` staggered bursts / solo-first yielding; careers, levels and stats are the game server's, and an old roster's `player_records` table is left unread). |
 | Relationships | Within a match, each bot keeps at most six directed edges (`Friend` / `Anger` / `Respect`, 0–1) fed by kills, assists, savior rescues, ally heals, vehicle repairs, ≥10 s crew time, human crouch/jump greetings, dynamic K/D respect, and vehicle-steal friction. Wired into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue urgency, buddy/party site cohesion, vehicle boarding waits, and nemesis payback closure; recorded as block 11 and persisted across matches/titles with time decay when `RosterStore` is configured. |
 | Fidelity | Full and Reduced. No Coarse. |
 | Worlds | One link per world. Merging several partial links into one world is not built. |
 | Maps | Grid package with heights, one-way links and a triangle mesh for sight (section 9.1). One walkable layer. Built from a triangle soup by `BotBrain.MapTool`. |
 | Bodies | The sandbox, and MAG 2.12 inside its game server (section 14.4). Since 2026-12-04 the sandbox can play at a game's own pace with `--profile` (`SandboxProfile.cs`: look, move, respawn, regen, body types, guns with damage, falloff, pellets, bursts and aimed spread; each gun a loadout the brain picks). Gotham City Impostors' profile is written from its database (ADDING-A-GAME.md 4.1). |
-| Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6), each camp (14.7), each bot's style / temperament / quirks / party in its agent block, its mood changes (block 10), its relationship edges (block 11), since 2026-12-10 what it is thinking twice a second (block 15: why it chose its goal, its options' scores, its planned route; 14.5.1), and since 2026-12-15 dynamic barrier/obstacle updates (block 17), non-live match phase transitions (block 18), and team enemy-flow heat cells every 5 s (block 19 `flow`), all drawn by the viewer. |
+| Recording | Every match can be written to a file and replayed in `viewer/index.html` (section 14.5), including each team's contacts, each hunt (14.6), each camp (14.7), each bot's style / temperament / quirks / party in its agent block, its mood changes (block 10), its relationship edges (block 11), since 2026-12-10 what it is thinking twice a second (block 15: why it chose its goal, its options' scores, its planned route; 14.5.1), and since 2026-12-15 dynamic barrier/obstacle updates (block 17), non-live match phase transitions (block 18), and team enemy-flow heat cells every 5 s (block 19 `flow`), since 2026-12-16 traversal (block 20 `traversal`: once the map's ladder and vault links, then once a second each chute's landing zone, each climber, swimmer and vault in flight), callouts (block 21 `callouts`: direction, kind, caller, slot, target, point, scope, responders), and static soft-concealment volumes once at match start (block 22 `concealment`, drawn under `#tConceal`), all drawn by the viewer. |
+| Non-verbal tactical pings & callouts (2026-12-16) | Implemented in protocol/brain/sandbox: additive `CommandKind.Callout = 4`, `EventKind.Callout = 14`, `CalloutKind` (`1..9`), optional `Manifest.Callouts` (`callouts`), and `.bbrec` block `21` (`callouts`) plus `callout_note` in thought block `15`. Brain `World.Callouts.cs` (`CalloutTuning`): outbound spots/requests/thanks with per-bot cooldowns (`8–16 s`), `10 s` target spot dedup, `35 m / 4 s` bubble cap, and legal perception only; inbound reactions with `1–2` responder caps (`2–3` for marks), `1.6×` human weighting, `0.35–1.1 s` reaction delay, `World.Flow` + non-tracking `SpotEnemy` awareness, APC `NeedPickup` pauses (`4.5–7.0 s`, aborted on full/AT fire), and `World.Relations` / crouch-nod boosts. Sandbox `QueueCallout`/`EchoCallouts`/`CapturedCallouts`; tests `CalloutTests`. MAG body: the squad-message packets are researched but not decoded (`NetMessageSquadMessage`/`NetMessageSquadWaypoint`/`NetMessageUserNote`), so callouts are not wired there yet. |
 | Live inspector | Since 2026-12-10 (`LiveInspector.cs`, `BrainOptions.InspectPort`, `--inspect`): every match the brain plays can be watched in the viewer while it is played, with what each bot is thinking (block 15, live only), barriers/lifecycle/flow blocks (17–19). Section 14.5.1. |
 | Enemy-flow awareness, smart sweep & marksman overwatch (2026-12-15) | Implemented, no wire change (`World.Flow.cs`, `FlowTuning`): per-team decaying Recent (`45 s`) / Habit (`240 s`) grids with route priors, objective-flip dampening, and 3D-cached budgeted `FlowView` (24 sectors); resting gaze anchored within weapon reach; shared `PickFlowGlance` with `3 m` `WallClearAt`, `IsRearOpen` rear gating, unified `checks_behind` (`10–25 s`), and demoted/wall-checked `Rubberneck`; marksman overwatch scoring (`60–150 m`), prone/crouch LOS stance check, and kill/hit repositioning; unreachable `Mount` 8 s stall timeout and standing attacker A* / temporary site-skip fallback. Recorded in block 19 (`flow`), visualised via `#tFlow` in `viewer/index.html`, measured in `BrainStats` and `live-report.py`. |
+| Vertical & non-walk traversal (2026-12-16) | Implemented (additive protocol): typed areas 5–9 (section 9.2) with per-world costs and gates, `EntityFlags` `climbing`/`swimming`/`parachuting`, actions `vault`/`climb`, the move tuning's traversal speeds. Brain `World.Traversal.cs` (`TraversalTuning`): under a canopy a landing zone in the glide footprint scored for safety (team flow heat, known enemies' sightlines, hard cover within 8 m) and the role's fit (rushers 15–30 m from the objective, marksmen 45–80 m and high, supports by their mates), steered to, turned to the likely threat in time to land facing it; ladders queued (one each way, a second 2.2 m behind), mounted, climbed, bailed off when hit low or hurt; low cover vaulted (the cautious hold behind hot cover up to 3 s); swimmers never shoot, crouch or sprint and make for the shore away from a shooter. Bots in the air or on a ladder make no new decisions. Sandbox `--traversal` (ladders, vaults, swimming, steered chutes by the body kit); MAG sends `parachuting` and its canopy speeds and steers by the kit (ladders and vaults not wired yet). Tests `TraversalTests`. |
 | Vehicles | Guns and seats (2026-11-29): bots get on a free gun of their side, aim and fire it through its own curve, arc and heat, ride and get out. Driving since 2026-11-30; since 2026-12-08 background driving jobs are cooperatively cancelled on `World.Close()` and collected non-blockingly on the tick thread. Since 2026-12-01 vehicles and structures are fought over (`World.Armour.cs`): launchers and anti-vehicle guns at the other side's vehicles (by item `targets`), launcher carriers go after a vehicle their side has seen, repair kits on their side's damaged vehicles, charges set on and pulled off structures, leaders' strikes on the other side's structure (6.3, 6.4). |
 | World hygiene | Expired non-player transient entities not seen for 5 s (`EntityEvictSeconds [guess]`) are periodically compacted out of the entity table (`World.cs`), and `Outnumbered()` (`World.Suppression.cs`) counts only live players seen on the current tick. |
 | Leadership | Since 2026-11-29 (brain `World.Leaders.cs`, sandbox `SandboxLeaders.cs` with `--leaders`, MAG body `MagGameComponent.Leaders.cs` and `BotGame.Leaders.cs`): the body appoints squad, platoon and commander leaders (unit events); bot leaders order their squads to objectives (or, with none, to places), platoon leaders order squads, a commander points platoons (inside the brain only); leaders reveal seen enemies and call strikes; followers take an order by Obedience (lone wolves and seekers never). Persona traits `Leadership`, `ReadsFight`, `Initiative`, `StrikeSense`. Recorded as block 13. |
@@ -1193,7 +1230,7 @@ none (a flow field has no points to draw); its stuck count, suppression
 `suppression_pinned`),
 mood, role and objective, hunt, which part of the brain is steering its
 eyes and its feet (`gaze`, `move`), ammo and seat. Since 2026-12-11 (the
-individuality work order, 14.10): `session`, how it feels tonight
+individuality layers, 14.10): `session`, how it feels tonight
 (`SessionCondition`: `Steady`, `LockedIn`, `Tired`, `AlreadyTilted`,
 `Distracted`, `Chilling`); `agenda`, what it wants this match
 (`MatchAgenda`: `PlayToWin`, `ChallengeGrinder`, `LostNewbie`,
@@ -1308,12 +1345,14 @@ distance, angle off centre and stillness, and much less for someone firing
 → 58 m, beyond 90 m 15% → 1%.
 
 **Blocked by objects?** Yes, by everything the level's collision mesh
-holds: walls, buildings, rocks, tree trunks. Not by things with no
-collision. For MAG that most likely means bushes, foliage and grass
-[guess, not checked in game]. MAG keeps its visible geometry in
-`environment_high_*.zrb` (about 70 blocks on Valour), which is not
-decoded. Adding it to the sight mesh is a research task for the MAG side;
-nothing has been started.
+holds: walls, buildings, rocks, tree trunks. Optional soft-concealment
+volumes (bushes, tall grass, foliage, canopies) are now supported in
+`.bbmap` version `5` (`ConcealmentMap`, section 9.3) and evaluated in
+`World.Perception.cs`. MAG keeps its visible geometry in
+`environment_high_*.zrb` (not decoded) and `.clv` / `physics.zrb` exports
+only solid Havok shapes; exporting MAG's non-solid foliage into
+`--concealment` JSON remains a research task before rebuilding MAG
+packages.
 
 **Campers:** the map tool finds vantage points; campers walk to one, face
 its best sight line and wait (CHANGING-BEHAVIOUR.md 2.3 and 2.8). The
@@ -1605,7 +1644,6 @@ far is a hit on a character.
 
 ### 14.10 Human individuality: four layers (2026-12-11)
 
-Work order `iteration/work-orders/WO-2026-12-10-human-individuality-4layer.md`.
 No wire change (`Manifest.ProtocolVersion` stays 0); every number is a
 [guess] in the tuning's `individuality` section (`TuningProfile.cs`), and
 `individuality.enabled: false` turns every layer off. New draws use a keyed
@@ -1665,5 +1703,5 @@ failures 38 → 34, brain time per tick unchanged. Over seeds 1–3: kills
 stuck recoveries 100 → 97, path failures 88 → 112 (seed 2 alone 27 → 55: to
 watch). Party mates share a night and lean to one agenda (65% [guess]), so a
 party stays a party. Tests:
-`Phase5IndividualityTests.cs`, and the live inspector test checks block 15's
+`IndividualityTests.cs`, and the live inspector test checks block 15's
 `session` and `agenda` live and in the file.

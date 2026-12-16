@@ -12,7 +12,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-public sealed class Phase1BugfixTests
+public sealed class BugfixRegressionTests
 {
     private static Manifest FootAndDriveManifest(GridMap map, bool includeFoot = true, bool includeDrive = true)
     {
@@ -73,7 +73,7 @@ public sealed class Phase1BugfixTests
         return new World.RelationEdge { Entity = entity };
     }
 
-    // ---- Part A: Continuous Awareness Accumulator ----
+    // ---- Continuous Awareness Accumulator ----
 
     [Fact]
     public void Peripheral_enemy_closing_and_firing_at_centre_is_spotted_rapidly_on_foot()
@@ -230,7 +230,7 @@ public sealed class Phase1BugfixTests
         Assert.True(proneFar < 0 || proneFar > 45, $"distant stationary prone player spotted too fast at tick {proneFar}");
     }
 
-    // ---- Part B: Accept "drive" in BrainServer.Open() & Relax Mode Gate ----
+    // ---- Accept "drive" in BrainServer.Open() & Relax Mode Gate ----
 
     [Fact]
     public void BrainServer_accepts_drive_control_mode_over_tcp()
@@ -287,7 +287,7 @@ public sealed class Phase1BugfixTests
         world.Close();
     }
 
-    // ---- Part C: Entity Table Eviction & Outnumbered() Bug Fix ----
+    // ---- Entity Table Eviction & Outnumbered() Bug Fix ----
 
     [Fact]
     public void Transient_projectiles_are_evicted_keeping_entity_table_bounded()
@@ -390,7 +390,7 @@ public sealed class Phase1BugfixTests
         world.Close();
     }
 
-    // ---- Part D: Safe Lifecycle for Background Driving Jobs ----
+    // ---- Safe Lifecycle for Background Driving Jobs ----
 
     [Fact]
     public async Task Closing_world_while_drive_job_is_running_completes_cleanly()

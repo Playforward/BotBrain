@@ -608,7 +608,7 @@ public sealed partial class World
     /// <summary>Remembers, for a team, that an enemy was at a place just now.</summary>
     internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f, float? z = null, float? flowWeight = null)
     {
-        // Part A enemy flow: every contact sighting, gunshot, or sensor report feeds the per-team flow grid.
+        // Enemy flow: every contact sighting, gunshot, or sensor report feeds the per-team flow grid.
         ReportFlow(team, position, z, flowWeight ?? (seen ? FlowT.SeenWeight : FlowT.HeardWeight));
         // 2026-11-24: an enemy SEEN near an objective ends its
         // quiet. A guessed position (heard fire) does not: the fire itself

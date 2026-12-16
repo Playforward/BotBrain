@@ -65,7 +65,7 @@ public sealed class BrainServer : IDisposable
 
     internal PopulationDirector Director => _director;
 
-    /// <summary>Each account's night across this server's matches (SessionState.cs, the individuality work order).</summary>
+    /// <summary>Each account's night across this server's matches (SessionState.cs, the individuality layers).</summary>
     private readonly SessionDirector _sessions = new();
     internal SessionDirector Sessions => _sessions;
 

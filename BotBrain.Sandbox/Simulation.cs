@@ -46,6 +46,11 @@ internal sealed class SimPlayer
     public long Polygon;
     /// <summary>Coming down from a drop zone under a canopy, to this floor.</summary>
     public bool Parachuting;
+    /// <summary>Traversal (with Simulation.Traversal): a ladder or vault under way, and whether it is in the water.</summary>
+    public TraversalStep Step;
+    public bool Swimming;
+    public float LadderVz;
+    public int LadderClimbs, Vaults, SwimTicks;
     /// <summary>Spawn choice (SimSupply.cs): the option the brain picked for the next spawn (-1 none), and the one offered as current.</summary>
     public int SpawnPick = -1, SpawnDefault;
     public float LandZ;
@@ -115,6 +120,16 @@ internal sealed partial class Simulation
     public static readonly MoveSpec Move = new();
 
     public bool ExtendedVerbs { get; set; }
+    /// <summary>
+    /// Non-walk traversal (sandbox <c>--traversal</c>): ladders, vaults
+    /// ("vault" action), swimming and canopy steering, by the body kit's shared steps.
+    /// Off, the sandbox's body walks, and drops straight down under a chute, as before.
+    /// </summary>
+    public bool Traversal { get; set; }
+    /// <summary>With <see cref="Traversal"/>: a ladder needs the "climb" action pressed to mount (off: on contact).</summary>
+    public bool ClimbPress { get; set; }
+    private uint _bitVault, _bitClimb;
+    private MoveSpec? _traversalMove;
     public float RifleRecoilPitchDeg { get; set; } = 0.45f;
     public float RifleRecoilYawDeg { get; set; } = 0.20f;
     public float RifleRecoilRecoverS { get; set; } = 0.25f;
@@ -142,8 +157,30 @@ internal sealed partial class Simulation
     public InteractObjectives? Interacts;
     public SandboxGear? Gear;
     public SandboxProfile? Profile;
+    public List<string>? Callouts { get; set; }
+    public bool EchoCallouts { get; set; }
+    public readonly List<CommandRecord> CapturedCallouts = [];
+
+    public void QueueCallout(uint caller, CalloutKind kind, uint target = 0, Vector3? at = null, byte scope = 0)
+    {
+        _actEvents.Add(new EventRecord
+        {
+            Kind = EventKind.Callout,
+            A = caller,
+            B = target,
+            C = (uint)kind,
+            X = at?.X ?? float.NaN,
+            Y = at?.Y ?? float.NaN,
+            Z = at?.Z ?? float.NaN,
+            Value = scope,
+        });
+    }
     private LookSpec FootLook => Profile?.File.Look ?? (ExtendedVerbs ? LookWithAimScale : Look);
-    private MoveSpec FootMove => Profile?.File.Move ?? Move;
+    private MoveSpec FootMove => Profile?.File.Move ?? (Traversal ? _traversalMove ??= new MoveSpec
+    {
+        WalkMS = Move.WalkMS, SprintMS = Move.SprintMS, CrouchMS = Move.CrouchMS,
+        ClimbMS = 2.2f, SwimMS = 2.4f, ParachuteGlideMS = 6f, ParachuteDescentMS = ParachuteSpeed,
+    } : Move);
     public SandboxVehicles? Vehicles;
     public SandboxLeaders? Leaders;
     public readonly List<ChoiceMessage> PendingChoices = [];
@@ -275,6 +312,17 @@ internal sealed partial class Simulation
             actions.Add("melee");
             actions.Add("swap_weapon");
         }
+        _bitVault = _bitClimb = 0;
+        if (Traversal)
+        {
+            _bitVault = 1u << actions.Count;
+            actions.Add(TraversalActions.Vault);
+            if (ClimbPress)
+            {
+                _bitClimb = 1u << actions.Count;
+                actions.Add(TraversalActions.Climb);
+            }
+        }
         List<ItemSpec> items = Profile is not null
             ? [.. Profile.File.Guns.Select(g => g.Item)]
             : [
@@ -311,6 +359,7 @@ internal sealed partial class Simulation
             Items = items,
             Objectives = ["hold_zone", "interact", "score_race"],
             Map = new MapRef { Id = Map.Id, Hash = Map.Hash() },
+            Callouts = Callouts,
         };
     }
 
@@ -381,6 +430,21 @@ internal sealed partial class Simulation
                 case CommandKind.UseItem:
                     Gear?.Use(_bots[c.Slot], c, Now, Players, _actEvents, Map);
                     break;
+                case CommandKind.Callout:
+                    CapturedCallouts.Add(c);
+                    if (EchoCallouts)
+                        _actEvents.Add(new EventRecord
+                        {
+                            Kind = EventKind.Callout,
+                            A = _bots[c.Slot].Id,
+                            B = c.TargetEntity,
+                            C = c.Id,
+                            X = c.X,
+                            Y = c.Y,
+                            Z = c.Z,
+                            Value = 0f,
+                        });
+                    break;
             }
         }
     }
@@ -445,11 +509,17 @@ internal sealed partial class Simulation
             {
                 Turn(p);
                 if (p.Parachuting)
-                    Descend(p);
+                {
+                    if (Traversal)
+                        SteerChute(p);
+                    else
+                        Descend(p);
+                }
                 else
                 {
                     Walk(p);
-                    Weapon(p);
+                    if (!Traversal || !(p.Swimming || p.Step.Active))
+                        Weapon(p); // no gun in the water, on the rungs or mid-vault
                 }
             }
             p.SinceDamage += Dt;

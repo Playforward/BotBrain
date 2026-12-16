@@ -378,44 +378,50 @@ public sealed partial class World
         ApplyIndividualityBias(a, ref a.Bias); // tonight, this match's agenda, a late collapse (World.Agendas.cs)
 
         // Emergency preemption 1: pinned down in cover.
-        bool driving = RusherDriving(a, position);
-        if (a.HasCover && StayInCover(a) && !driving && !Pushing(a) && !(a.CoverPeeking && SeesAnyone(a)))
+        if (a.HasCover && StayInCover(a) && !Pushing(a) && !(a.CoverPeeking && SeesAnyone(a)))
         {
             a.Why = "pinned, staying in cover";
             SetGoal(a, Goal.Cover);
             return;
         }
 
-        // Emergency preemption 2: nearest visible enemy (with break-off and close-support checks).
+        // Emergency preemption 2: nearest visible enemy (with stick-interact, bypass, break-off, and close-support checks).
         int visible = -1;
         float nearest = float.MaxValue;
-        if (!driving)
-            for (int t = 0; t < MaxTracks; t++)
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            ref Track track = ref a.Tracks[t];
+            if (track.State != TrackState.Visible)
+                continue;
+            if (a.P.Cast == CastKind.Holder && a.Role == Role.Defender && track.Distance > _tuning.Combat.HolderEngageRange)
+                continue;
+            float anger = EdgeOf(a, track.Entity, RelationKind.Anger);
+            float d = track.Distance
+                * (a.Goal == Goal.Engage && track.Entity == a.TargetEntity ? 0.6f : 1f)
+                * (Finishing(a, track) ? 4f : 1f) // anyone upright comes before the body on the ground
+                * (1f - 0.45f * anger);
+            if (d < nearest)
             {
-                ref Track track = ref a.Tracks[t];
-                if (track.State != TrackState.Visible)
-                    continue;
-                if (a.P.Cast == CastKind.Holder && a.Role == Role.Defender && track.Distance > _tuning.Combat.HolderEngageRange)
-                    continue;
-                float anger = EdgeOf(a, track.Entity, RelationKind.Anger);
-                float d = track.Distance
-                    * (a.Goal == Goal.Engage && track.Entity == a.TargetEntity ? 0.6f : 1f)
-                    * (Finishing(a, track) ? 4f : 1f) // anyone upright comes before the body on the ground
-                    * (1f - 0.45f * anger);
-                if (d < nearest)
-                {
-                    nearest = d;
-                    visible = t;
-                }
+                nearest = d;
+                visible = t;
             }
+        }
         if (visible >= 0)
         {
             ref Track held = ref a.Tracks[visible];
+            if (StickInteract(a, position, ref held))
+                return;
+            if (a.Interacting && a.Goal == Goal.Objective)
+                Stats.InteractBailed++;
+            if (ShouldBypassSideSkirmish(a, position, ref held))
+                return;
             // Out of rounds, nothing to fall back on: off for ammunition, or out of sight (World.Supply.cs).
             if (DryBreakOff(a, position, ref held))
                 return;
+            byte hp = _entities[a.EntityIndex].Health;
+            bool pushingHealthy = Pushing(a) && (hp == 255 || hp / 254f >= CommitT.PushBreakOffHealth);
             if (HolderBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest)
-                || (a.Collapse != CollapseResponse.DesperatePush && VeteranBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest))
+                || (!pushingHealthy && a.Collapse != CollapseResponse.DesperatePush && VeteranBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest))
                 || StatProtectorBreakOff(a, nearest))
             {
                 a.Why = "enemy in sight, breaking off";
@@ -447,21 +453,26 @@ public sealed partial class World
         if (a.Goal == Goal.Engage && a.TargetEntity != 0)
         {
             int held = FindTrack(a, a.TargetEntity);
-            if (held >= 0 && a.Tracks[held].State is TrackState.Lost or TrackState.Noticing
-                && _now - a.Tracks[held].SeenAt < a.Bias.EngageHoldS)
+            if (held >= 0 && a.Tracks[held].State is TrackState.Lost or TrackState.Noticing)
             {
-                a.Why = "target just out of sight, staying on it";
-                a.TargetTrack = held;
-                return;
+                float holdS = CanBushSuppress(a, ref a.Tracks[held])
+                    ? MathF.Max(a.Bias.EngageHoldS, ConcealT.BushSuppressMaxS)
+                    : a.Bias.EngageHoldS;
+                if (_now - a.Tracks[held].SeenAt < holdS)
+                {
+                    a.Why = "target just out of sight, staying on it";
+                    a.TargetTrack = held;
+                    return;
+                }
             }
         }
 
         // A downed enemy in view, nobody upright in sight: some finish it off (World.Finishing.cs).
-        if (!driving && ConsiderFinish(a, position))
+        if (ConsiderFinish(a, position))
             return;
 
         // Mounted gun of its own side close by.
-        if (VehiclesActive && ConsiderGun(a, position))
+        if (VehiclesActive && !Pushing(a) && ConsiderGun(a, position))
         {
             a.Why = "a gun of its own side close by";
             return;
@@ -504,6 +515,7 @@ public sealed partial class World
 
         ConsiderVehicleHunt(a, position);
         ConsiderSpawnPress(a, position); // a winning side's bold push the enemy spawn (World.Pushes.cs)
+        ApplyCalloutMark(a, position);
         float hunt = HuntScore(a);
         if (site && hunt > 0 && a.Hunt != HuntReason.Vehicle && Vector2.Distance(a.HuntPoint, _sites[a.Site].Stand) > FarFromSite)
             hunt *= 0.35f;
@@ -649,7 +661,7 @@ public sealed partial class World
             return;
         }
 
-        // Objective / Guard / Roam / Zone winner: preserve exact Phase 1 role & zone selection.
+        // Objective / Guard / Roam / Zone winner: preserve the original role & zone selection exactly.
         if (FrontLineActive && site && a.Role == Role.Defender && HoldsStructure(a))
         {
             SetGoal(a, Goal.Guard);

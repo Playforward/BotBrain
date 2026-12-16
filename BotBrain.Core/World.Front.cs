@@ -5,17 +5,17 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Holding the front line (2026-12-05, the owner: "My defending team just
+/// Holding the front line (2026-12-05, from a playtest: "My defending team just
 /// immediately gave up the defending front line and sat with the hands in
 /// pocket in the back by the target cars. We need to build in a better
-/// defensive"; work order WO-2026-12-05-front-line-defence). A defender's
+/// defensive"). A defender's
 /// posts were drawn only round its objective, which in a mode like MAG's
 /// Acquisition stands deep in the rear, so the whole defence stood there and
 /// the structures out front (its spawn bunkers, gates, the AA) were only
 /// repair and charge work.
 ///
 /// Now each defender has a duty, by persona: the front (most), another of
-/// its side's structures, or the objective itself (the owner: 60% at the
+/// its side's structures, or the objective itself (from playtests: 60% at the
 /// front; the other 40% "defending the other objectives like AA bridges and
 /// gates, making repairs, or ignoring everything and only hunting for kills":
 /// the hunters are the team's seekers, and repairing is done by anyone with
@@ -41,7 +41,7 @@ public sealed partial class World
     private const byte DutyFront = 1, DutyGuard = 2, DutyObjective = 3;
     /// <summary>How far below a fixed gun its gunner may stand (a bunker's gun on the bunker) [guess]; the MAG body allows the same.</summary>
     private const float FixedGunBelow = 6f;
-    /// <summary>How much more a holder of an armed structure wants to pull the charge than anyone else near (the owner: defenders "should be trying to kill bomb planters and disarming bombs fast") [guess].</summary>
+    /// <summary>How much more a holder of an armed structure wants to pull the charge than anyone else near (from playtests: defenders "should be trying to kill bomb planters and disarming bombs fast") [guess].</summary>
     private const float HolderDefuse = 3f;
 
     private readonly Dictionary<byte, (double At, bool[] Front)> _frontLines = [];

@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Vehicles and structures fought over (2026-12-01, the owner: bots should
+/// Vehicles and structures fought over (2026-12-01, from playtests: bots should
 /// fight over vehicles "the way people did": blow up the other side's
 /// vehicles and structures, repair their own). Nothing here names a game:
 /// <list type="bullet">
@@ -354,17 +354,19 @@ public sealed partial class World
         for (int k = 0; k < _vehicleList.Count; k++)
         {
             VehicleState v = _vehicleList[k];
-            if (!VehicleAlive(v) || _entities[v.EntityIndex].Team != a.Team || _now - v.HurtAt < notice && _now - v.HurtAt >= 0 && a.RepairSite != VehicleSiteBase + k)
+            float calloutFactor = GetRepairCalloutFactor(a, VehicleSiteBase + k, out bool calloutBypass);
+            if (!VehicleAlive(v) || _entities[v.EntityIndex].Team != a.Team
+                || (!calloutBypass && _now - v.HurtAt < notice && _now - v.HurtAt >= 0 && a.RepairSite != VehicleSiteBase + k))
                 continue;
             float health = VehicleHealth(v);
             bool job = a.Goal == Goal.Repair && a.RepairSite == VehicleSiteBase + k;
-            if (float.IsNaN(health) || health >= (job ? 0.999f : VehicleRepairBelow) || _now - v.MovingAt < 2 || k == a.VehicleIndex
+            if (float.IsNaN(health) || health >= (job ? 0.999f : VehicleRepairBelow) || (!calloutBypass && _now - v.MovingAt < 2) || k == a.VehicleIndex
                 || a.NoRouteSite == VehicleSiteBase + k && _now < a.NoRouteUntil)
                 continue;
             float d = Vector2.Distance(position, PositionOf(v.EntityIndex));
             if (d > VehicleRepairRange)
                 continue;
-            float score = (0.6f + 0.8f * g.Habits.Engineer) * (1.15f - 0.5f * health) * (1f - MathF.Pow(d / (VehicleRepairRange * 1.1f), 1.5f)) * g.Kit.Support;
+            float score = (0.6f + 0.8f * g.Habits.Engineer) * (1.15f - 0.5f * health) * (1f - MathF.Pow(d / (VehicleRepairRange * 1.1f), 1.5f)) * g.Kit.Support * calloutFactor;
             if (Dangerous(a, PositionOf(v.EntityIndex)))
                 score *= g.Habits.UnderFire;
             if (a.RepairSite == VehicleSiteBase + k && _now - a.JobAt < _tuning.Gear.JobMemoryS)
@@ -450,6 +452,7 @@ public sealed partial class World
         a.StuckReference = position;
         a.StuckCheckAt = _now + 1;
         Stats.VehicleRepairTicks++;
+        MarkCalloutAnswered(a, v.Id, CalloutKind.NeedRepair);
         if (_now - a.LastRepairBondAt >= RepairBondCooldown)
         {
             a.LastRepairBondAt = _now;
@@ -462,7 +465,11 @@ public sealed partial class World
                     continue;
                 Relate(a, mate.Id, RepairBondFriend, 0, 0, default, 0);
                 if (_agentOfEntity[occ] >= 0)
-                    Relate(_agents[_agentOfEntity[occ]], a.EntityId, RepairBondFriend, 0, 0, default, 0);
+                {
+                    Agent occupant = _agents[_agentOfEntity[occ]];
+                    Relate(occupant, a.EntityId, RepairBondFriend, 0, 0, default, 0);
+                    ScheduleThanks(occupant, a.EntityId);
+                }
             }
         }
     }

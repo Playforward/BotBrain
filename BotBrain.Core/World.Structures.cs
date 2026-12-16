@@ -4,7 +4,7 @@ using System.Numerics;
 namespace BotBrain.Core;
 
 /// <summary>
-/// What a structure is worth and when (2026-12-03, the owner after a lost
+/// What a structure is worth and when (2026-12-03, after a lost
 /// Domination: the defence "sucks at making repairs especially to important
 /// things", wants scouts that go beyond the line "to target repairs on
 /// defending and blowing things up on attacking", and leaders "marking things
@@ -15,7 +15,7 @@ namespace BotBrain.Core;
 /// before.</item>
 /// <item>A structure near where its team is fighting now counts more than a
 /// far one: the front is where a spawn, a gate or a gun decides the fight.</item>
-/// <item>Scouts: a per-bot habit (about 15-20% of bots, the owner's number)
+/// <item>Scouts: a per-bot habit (about 15-20% of bots, from playtests)
 /// that goes for the other side's structures from further off and for its own
 /// side's downed ones under fire; everyone else sets a charge only when their
 /// leader marks the structure.</item>
@@ -64,7 +64,7 @@ public sealed partial class World
     /// <summary>
     /// Whether a bot is a scout: a fixed habit, likelier for an engineer at
     /// heart, the savvy and the objective-minded, about 15-20% of a team
-    /// (the owner's share, 2026-12-03; was about a quarter as "saboteurs").
+    /// (from playtests, 2026-12-03; was about a quarter as "saboteurs").
     /// </summary>
     internal static bool IsScout(Agent a) => IsScout(a.P);
 

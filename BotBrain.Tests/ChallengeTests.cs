@@ -101,7 +101,7 @@ public sealed class ChallengeTests
     }
 
     /// <summary>
-    /// Map familiarity comes from the game (Rule 10, 2026-12-15): the matches its soldier has
+    /// Map familiarity comes from the game (2026-12-15): the matches its soldier has
     /// played on this map, by map id. Many there, it knows the map better than with none; a count
     /// for another map does not count here.
     /// </summary>

@@ -356,6 +356,7 @@ public sealed partial class World
             return;
         }
         SelfHeal(a, g, ref me);
+        TryRunAmmoCalloutResponse(a, ref me, position);
         if (!g.HasCommand && !PlanMine(a, g, ref me, position) && !PlanTrailMine(a, g, ref me, position) && !PlanRocket(a, g, ref me, position))
             PlanThrow(a, g, ref me, position);
     }
@@ -519,16 +520,25 @@ public sealed partial class World
             bool alive = (e.Flags & EntityFlags.Alive) != 0;
             float d = Vector2.Distance(position, new Vector2(e.X, e.Y));
             float urgency;
+            float calloutFactor = GetAssistCalloutFactor(a, e.Id, d, out bool calloutBypass, out float calloutMaxHp);
+            if (calloutFactor <= 0f)
+                continue;
+            float maxAssistRange = calloutBypass ? MathF.Max(_tuning.Gear.DownedKnownM, CalloutT.HealReviveRangeM) : 0f;
             if (downed && canRevive)
             {
                 bool squadmate = _agentOfEntity[i] >= 0 && _agents[_agentOfEntity[i]].Squad == a.Squad;
-                if (d > (squadmate ? _tuning.Gear.SquadDownedKnownM : _tuning.Gear.DownedKnownM))
+                if (d > MathF.Max(squadmate ? _tuning.Gear.SquadDownedKnownM : _tuning.Gear.DownedKnownM, maxAssistRange))
                     continue;
                 urgency = 1f;
             }
-            else if (alive && canHeal && e.Health != 255 && e.Health < (_k3Off ? HurtShare : TendShare) * 254)
+            else if (alive && canHeal && e.Health != 255)
             {
-                if (d > (_k3Off ? HurtNoticedM : TendNoticedM) || !_map.LineOfSight(eye, new Vector3(e.X, e.Y, e.Z + ChestHeight)))
+                float healthCap = calloutBypass ? MathF.Max(_k3Off ? HurtShare : TendShare, calloutMaxHp) : (_k3Off ? HurtShare : TendShare);
+                if (e.Health >= healthCap * 254)
+                    continue;
+                if (!calloutBypass && (d > (_k3Off ? HurtNoticedM : TendNoticedM) || !_map.LineOfSight(eye, new Vector3(e.X, e.Y, e.Z + ChestHeight))))
+                    continue;
+                if (calloutBypass && d > CalloutT.HealReviveRangeM)
                     continue;
                 urgency = 0.8f * (1f - e.Health / 254f);
             }
@@ -538,8 +548,8 @@ public sealed partial class World
             float friend = EdgeOf(a, e.Id, RelationKind.Friend);
             if (_agentOfEntity[i] >= 0 && a.Party >= 0 && _agents[_agentOfEntity[i]].Party == a.Party)
                 friend = MathF.Max(friend, a.ClanStack && IndividualityOn ? _tuning.Individuality.Tells.ClanStackFriend : PartySeedFriend);
-            float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * (1f - MathF.Pow(d / 90f, 1.5f))
-                * g.Kit.Support * (a.P.Archetype == PlayArchetype.Medic ? 1.65f : 1f) * (1f + 1.8f * friend) * GrindAssistMult(a);
+            float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * MathF.Max(0.1f, 1f - MathF.Pow(d / 90f, 1.5f))
+                * g.Kit.Support * (a.P.Archetype == PlayArchetype.Medic ? 1.65f : 1f) * (1f + 1.8f * friend) * GrindAssistMult(a) * calloutFactor;
             if (Dangerous(a, new Vector2(e.X, e.Y)))
                 score *= friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
             if (downed)
@@ -719,6 +729,7 @@ public sealed partial class World
         if (_now - a.AssistAtSince < 0.25f + 0.5f * g.Habits.HealHesitation || _now < g.Carried[k].ReadyAt || g.Busy(_now))
             return;
         Use(a, g, k, patient.Id, null);
+        MarkCalloutAnswered(a, patient.Id, downed ? CalloutKind.NeedRevive : CalloutKind.NeedHeal);
         if (downed)
             Stats.Revives++;
         else
@@ -730,6 +741,7 @@ public sealed partial class World
                 Agent healedAgent = _agents[_agentOfEntity[i]];
                 Relate(healedAgent, a.EntityId, AllyHealFriend, 0, 0, default, 0);
                 TriggerThankYou(healedAgent, a.EntityId);
+                ScheduleThanks(healedAgent, a.EntityId);
             }
         }
         SetGoal(a, Goal.None);
@@ -779,6 +791,7 @@ public sealed partial class World
             g.HealWantSince = double.NaN;
         }
         TriggerThankYou(a, reviver);
+        ScheduleThanks(a, reviver);
     }
 
     // ---- Item 3: repair  ----
@@ -864,15 +877,16 @@ public sealed partial class World
         for (int i = 0; i < _repairs.Length; i++)
         {
             ref RepairSiteState r = ref _repairs[i];
-            if (r.Owner != a.Team || r.Integrity >= 1 || !r.Reachable || _now - r.BrokeAt < (i == marked ? 0 : notice)
+            float calloutFactor = GetRepairCalloutFactor(a, i, out bool calloutBypass);
+            if (r.Owner != a.Team || r.Integrity >= 1 || !r.Reachable || (!calloutBypass && _now - r.BrokeAt < (i == marked ? 0 : notice))
                 || i == a.NoRouteSite && _now < a.NoRouteUntil)
                 continue;
             float d = Vector2.Distance(position, r.Stand);
-            if (d > reach && i != marked)
+            if (d > reach && i != marked && !calloutBypass)
                 continue;
             // Anyone carrying a kit fixes their side's thing nearby; going far for it is an engineer's habit.
             float score = (0.55f + 0.8f * g.Habits.Engineer) * (1.1f - 0.4f * r.Integrity) * MathF.Max(0.15f, 1f - MathF.Pow(d / (reach * 1.1f), 1.5f))
-                * g.Kit.Support * (a.P.Archetype == PlayArchetype.Gearhead ? 1.65f : 1f);
+                * g.Kit.Support * (a.P.Archetype == PlayArchetype.Gearhead ? 1.65f : 1f) * calloutFactor;
             // What it is worth, and whether it is where the fight is (2026-12-03).
             score *= ValueWeight(r.Value) * FrontWeight(a.Team, i);
             // Its own squad's area first (World.Lanes.cs).
@@ -985,6 +999,7 @@ public sealed partial class World
         a.StuckReference = position;
         a.StuckCheckAt = _now + 1;
         Stats.RepairTicks++;
+        MarkCalloutAnswered(a, 0, CalloutKind.NeedRepair);
     }
 
     /// <summary>How long a repair may be worked with nothing gained before it is given up, and for how long, s [guess].</summary>
@@ -994,7 +1009,7 @@ public sealed partial class World
     /// Whether the repair at work has made no progress for <see cref="RepairStallS"/>:
     /// the body is not taking it (live 2026-12-05, Baku: a bunker's gun 4.6 m up
     /// inside the bunker, out of the body's reach from the ground, "repaired" by
-    /// bots standing at it for the last four minutes of the match; the owner:
+    /// bots standing at it for the last four minutes of the match:
     /// "all the bots just sitting there doing nothing"). Then it is left alone
     /// for a while, as one with no way to it, and the bot thinks again.
     /// </summary>

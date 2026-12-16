@@ -3,7 +3,7 @@ using BotBrain.Protocol;
 
 namespace BotBrain.Core;
 
-/// <summary>What a player wants out of this match (individuality work order, layer 3).</summary>
+/// <summary>What a player wants out of this match (individuality, layer 3).</summary>
 public enum MatchAgenda : byte
 {
     /// <summary>Plays the objective and the role: the default.</summary>
@@ -64,7 +64,7 @@ public enum LeaderCadence : byte
 }
 
 /// <summary>
-/// Layer 3 of the individuality work order (WO-2026-12-10): a personal
+/// Layer 3 of individuality: a personal
 /// agenda drawn per bot at match start from its persona, tonight's session
 /// and what its team already has; the late-match scoreboard collapse; and
 /// uneven leaders. Game-agnostic: the score is read from kills, the body's

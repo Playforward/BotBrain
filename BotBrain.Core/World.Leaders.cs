@@ -35,7 +35,7 @@ internal struct LeadOrder
 /// lone wolf and a seeker never take one; most others do. Heeding pulls its
 /// objective choice hard toward the order and keeps it there; it does not
 /// make the bot leave a fight, a chase or a revive.</para>
-/// <para>Leaders are uneven on purpose (owner's rule): a poor reader orders
+/// <para>Leaders are uneven on purpose: a poor reader orders
 /// the objective nearest itself and keeps an order after it went stale; a
 /// poor platoon leader sends every squad to one place; a poor striker calls a
 /// strike on an old contact or near its own men. About a third of leaders
@@ -456,7 +456,7 @@ public sealed partial class World
 
     /// <summary>
     /// How likely a follower takes an order [guess]: none for a lone wolf or a
-    /// seeker (the owner's "some will just ignore"), about three in four at
+    /// seeker ("some will just ignore"), about three in four at
     /// the middle of Obedience, nearly all of the most obedient.
     /// </summary>
     internal static float HeedChance(Agent a) =>

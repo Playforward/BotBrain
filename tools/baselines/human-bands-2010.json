@@ -1,0 +1,99 @@
+{
+  "schema": "botbrain-human-bands/1",
+  "name": "generic 2010 console shooter",
+  "description": "Broad, anonymized human bands for a 2010-era console shooter lobby. Every band is a range a crowd of people falls in, never a single point to hit and never one player's numbers. A value between ok_low and ok_high is PASS, between a warn edge and an ok edge is WARN, beyond a warn edge is FAIL; null leaves that side open. Read by audit-population.py (one folder up). A game's own measured band file can start from this one and override the bands it measured, keeping the rest.",
+  "sources_legend": {
+    "measured:video-data": "measured from real 2010 gameplay footage (the uploaders' own rows left out unless the note says otherwise)",
+    "measured:live-multi": "measured from live recordings with 3 or more distinct people, as an anonymized cohort",
+    "design-rail": "a design rule for the brain, not a measurement",
+    "[guess]": "our estimate, not measured; check it against people before trusting it"
+  },
+  "bands": {
+    "first_shot_median_s": {"group": "combat", "unit": "s", "warn_low": 0.25, "ok_low": 0.4, "ok_high": 2.0, "warn_high": 4.0, "source": "[guess]", "note": "median time from an enemy coming within 30 m (after 5 s further away, the player not having fired in the 3 s before) to the first shot, over contacts that drew a shot within 10 s; no walls checked"},
+    "hit_reaction_median_s": {"group": "combat", "unit": "s", "warn_low": 0.15, "ok_low": 0.25, "ok_high": 1.2, "warn_high": 2.5, "source": "[guess]", "note": "median time from taking damage while facing away (more than 30 degrees) to facing within 30 degrees of the attacker; human simple reaction is ~0.2-0.3 s before any turn"},
+    "accuracy_p10": {"group": "combat", "unit": "share", "warn_low": 0.02, "ok_low": 0.05, "ok_high": 0.3, "warn_high": 0.45, "source": "[guess]", "note": "10th percentile over bots of hits / shots (Damage events by the shooter / its Shot events), bots with 30+ shots"},
+    "accuracy_p50": {"group": "combat", "unit": "share", "warn_low": 0.06, "ok_low": 0.12, "ok_high": 0.45, "warn_high": 0.6, "source": "[guess]", "note": "median over bots of hits / shots"},
+    "accuracy_p90": {"group": "combat", "unit": "share", "warn_low": 0.12, "ok_low": 0.2, "ok_high": 0.6, "warn_high": 0.75, "source": "[guess]", "note": "90th percentile over bots of hits / shots: an aimbot crowd shows here first"},
+    "engagement_dist_p10_m": {"group": "combat", "unit": "m", "warn_low": 2.0, "ok_low": 4.0, "ok_high": 20.0, "warn_high": 30.0, "source": "[guess]", "note": "10th percentile over bots of each bot's median distance to the nearest living enemy within 45 degrees of its facing while firing"},
+    "engagement_dist_p50_m": {"group": "combat", "unit": "m", "warn_low": 8.0, "ok_low": 12.0, "ok_high": 40.0, "warn_high": 60.0, "source": "[guess]", "note": "median over bots of each bot's median engagement distance"},
+    "engagement_dist_p90_m": {"group": "combat", "unit": "m", "warn_low": 18.0, "ok_low": 28.0, "ok_high": 90.0, "warn_high": 130.0, "source": "[guess]", "note": "90th percentile over bots of each bot's median engagement distance"},
+    "ads_combat_share": {"group": "combat", "unit": "share", "warn_low": 0.05, "ok_low": 0.25, "ok_high": 0.97, "warn_high": null, "source": "[guess]", "note": "share of firing samples with the Aiming flag (aim down sights)"},
+    "crouch_share": {"group": "combat", "unit": "share", "warn_low": null, "ok_low": 0.005, "ok_high": 0.35, "warn_high": 0.6, "source": "[guess]", "note": "share of alive samples crouched"},
+    "prone_share": {"group": "combat", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.15, "warn_high": 0.35, "source": "[guess]", "note": "share of alive samples prone"},
+    "sprint_share": {"group": "combat", "unit": "share", "warn_low": 0.02, "ok_low": 0.06, "ok_high": 0.45, "warn_high": 0.65, "source": "[guess]", "note": "share of alive samples sprinting"},
+
+    "life_length_p10_s": {"group": "survival", "unit": "s", "warn_low": 4.0, "ok_low": 7.0, "ok_high": 20.0, "warn_high": 35.0, "source": "[guess]", "note": "completed lives (a revive keeps the life), pooled over bots"},
+    "life_length_p50_s": {"group": "survival", "unit": "s", "warn_low": 25.0, "ok_low": 40.0, "ok_high": 100.0, "warn_high": 160.0, "source": "[guess]"},
+    "life_length_p90_s": {"group": "survival", "unit": "s", "warn_low": 80.0, "ok_low": 120.0, "ok_high": 320.0, "warn_high": 500.0, "source": "[guess]"},
+    "kd_p90_div_p10": {"group": "survival", "unit": "x", "warn_low": 2.5, "ok_low": 4.0, "ok_high": 20.0, "warn_high": 40.0, "source": "[guess]", "note": "K/D 90th percentile / 10th percentile over bots seated 5+ minutes (a down counts as a death, the scoreboard convention [guess])"},
+    "kills_best_div_median": {"group": "survival", "unit": "x", "warn_low": 1.2, "ok_low": 1.6, "ok_high": 4.5, "warn_high": 7.0, "source": "[guess]", "note": "per squad of 4+ bots: best kills / median kills, then the median over squads (the scoreboards are per squad)"},
+    "low_kill_bot_share": {"group": "survival", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.15, "warn_high": 0.3, "source": "[guess]", "note": "share of bots seated 10+ minutes with at most 1 kill per 20 seated minutes"},
+    "standoff_10m_share": {"group": "tells", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.05, "warn_high": 0.15, "source": "[guess]", "note": "share of bot samples with a living enemy within 10 m, while the bot sees that enemy (a Visible track of it), in which neither has fired for 1.5 s; a person 10 m from an enemy they see shoots"},
+    "blind_5m_no_smoke_share": {"group": "tells", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.1, "warn_high": 0.25, "source": "[guess]", "note": "share of bot samples with an enemy within 5 m, no cloud between, and no Visible track of anyone"},
+    "stuck_recoveries_per_bot_min": {"group": "tells", "unit": "/min", "warn_low": null, "ok_low": 0.0, "ok_high": 0.05, "warn_high": 0.2, "source": "[guess]", "note": "rises in the thought block's stuck count per alive bot-minute (needs block 15)"},
+    "idle_at_objective_attacker_share": {"group": "tells", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.35, "warn_high": 0.6, "source": "[guess]", "note": "attackers within 10 m of an objective in play: share neither fighting (fired in 3 s), working it, nor watching an enemy"},
+    "work_at_objective_attacker_share": {"group": "tells", "unit": "share", "warn_low": 0.02, "ok_low": 0.05, "ok_high": null, "warn_high": null, "source": "[guess]", "note": "attackers within 10 m of an objective in play: share working it (goal Objective within its reach + 1 m)"},
+    "unfollowed_objective_burst_share": {"group": "tells", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.5, "warn_high": 0.8, "source": "[guess]", "note": "M5: an attacker's explosion within 10 m of an objective in play with no attacker within 5 m of it, and none goes in within 20 s"},
+
+    "skill_kills_spearman_rho": {"group": "teamplay", "unit": "rho", "warn_low": 0.3, "ok_low": 0.6, "ok_high": null, "warn_high": null, "source": "design-rail", "note": "rank correlation of persona Skill with kills per alive minute, bots alive 5+ minutes"},
+    "support_low_div_mid_ratio": {"group": "teamplay", "unit": "x", "warn_low": 0.7, "ok_low": 1.0, "ok_high": null, "warn_high": null, "source": "design-rail", "note": "support index per alive minute (objective work seconds + revives + ally heals + repairs) at low Skill / at middle Skill; rookies still contribute"},
+
+    "fingerprint_loo_accuracy": {"group": "diversity", "unit": "kappa", "warn_low": 0.1, "ok_low": 0.25, "ok_high": null, "warn_high": null, "source": "[guess]", "note": "leave-one-life-out nearest-neighbour bot identification, scaled against chance: (accuracy - chance) / (1 - chance). 0 = a crowd of copies, 1 = every life names its player. People are identifiable from behaviour (CS:GO studies ~0.9 raw accuracy from mouse movement)"},
+    "archetype_separation_d": {"group": "diversity", "unit": "d", "warn_low": 0.2, "ok_low": 0.4, "ok_high": null, "warn_high": null, "source": "[guess]", "note": "minimum over contrasting persona pairs of the bias-corrected distance between the two groups' mean behaviour, in fixed human-scale units per feature (RMS over features). d < 0.4 is the [guess] alarm"},
+    "clone_cluster_max_share": {"group": "diversity", "unit": "share", "warn_low": null, "ok_low": 0.0, "ok_high": 0.15, "warn_high": 0.3, "source": "[guess]", "note": "largest single-linkage cluster of bots closer than clone_radius (RMS human-scale units) / bots: mode collapse"},
+    "niche_rusher_share": {"group": "niches", "unit": "share", "warn_low": 0.02, "ok_low": 0.06, "ok_high": 0.4, "warn_high": 0.6, "source": "[guess]", "note": "observed: median distance to the objective it attacks < 15 m (M4 rushers); without objectives, median engagement distance < 12 m"},
+    "niche_mid_rifle_share": {"group": "niches", "unit": "share", "warn_low": 0.1, "ok_low": 0.2, "ok_high": 0.85, "warn_high": 0.95, "source": "[guess]", "note": "observed: median engagement distance 15-45 m"},
+    "niche_overwatch_long_share": {"group": "niches", "unit": "share", "warn_low": 0.02, "ok_low": 0.05, "ok_high": 0.35, "warn_high": 0.5, "source": "[guess]", "note": "observed: median engagement distance > 45 m"},
+    "niche_support_medic_share": {"group": "niches", "unit": "share", "warn_low": 0.02, "ok_low": 0.05, "ok_high": 0.5, "warn_high": 0.7, "source": "[guess]", "note": "observed: revives + ally heals + repairs per alive minute >= 0.3"},
+    "niche_cautious_rookie_share": {"group": "niches", "unit": "share", "warn_low": 0.02, "ok_low": 0.05, "ok_high": 0.4, "warn_high": 0.6, "source": "[guess]", "note": "observed: pace (mean speed while moving) below 0.75 x the population median and sprinting under 10% of the time"}
+  },
+  "per_bot": {
+    "bot_accuracy": {"unit": "share", "warn_low": null, "ok_low": null, "ok_high": 0.6, "warn_high": 0.75, "min_n": 30, "source": "[guess]", "note": "hits / shots, bots with 30+ shots"},
+    "bot_first_shot_median_s": {"unit": "s", "warn_low": 0.15, "ok_low": 0.25, "ok_high": 6.0, "warn_high": null, "min_n": 3, "source": "[guess]", "note": "distance only (walls not checked), so a slow median is a WARN at most: the fast side is the uncanny one"},
+    "bot_hit_reaction_median_s": {"unit": "s", "warn_low": 0.12, "ok_low": 0.2, "ok_high": 2.0, "warn_high": null, "min_n": 3, "source": "[guess]"},
+    "bot_ads_combat_share": {"unit": "share", "warn_low": null, "ok_low": 0.05, "ok_high": null, "warn_high": null, "min_n": 20, "source": "[guess]", "note": "never aiming down sights while firing; a WARN contributor on its own"},
+    "bot_kd": {"unit": "x", "warn_low": null, "ok_low": null, "ok_high": 8.0, "warn_high": 15.0, "min_n": 5, "source": "[guess]", "note": "min_n is deaths + kills"}
+  },
+  "feature_scales": {
+    "source": "[guess]",
+    "note": "one 'human-sized' difference per behaviour feature; clone and separation distances are measured in these fixed units, never in the population's own spread (that would blow a crowd of copies' noise up into diversity)",
+    "engage_dist": 10.0,
+    "speed": 0.6,
+    "pace": 0.6,
+    "still": 0.08,
+    "stop_rate": 2.0,
+    "sprint": 0.08,
+    "ads": 0.12,
+    "crouch": 0.06,
+    "prone": 0.04,
+    "obj_dist": 20.0,
+    "support": 0.4,
+    "lookback": 0.5,
+    "closing": 0.4,
+    "fire": 0.04,
+    "accuracy": 0.06
+  },
+  "clone_radius": {"value": 0.4, "source": "[guess]", "note": "RMS over features, in feature_scales units: two bots closer than this play the same. On the synthetic fixtures (test-audit-population.py) 0.4 puts 88% of a crowd of exact copies with random fates in one cluster and 12.5% of a diverse crowd; 0.3 caught only 38% of the copies"},
+  "niche_rules": {
+    "source": "[guess]",
+    "rusher_obj_m": 15.0,
+    "rusher_engage_m": 12.0,
+    "mid_low_m": 15.0,
+    "mid_high_m": 45.0,
+    "overwatch_m": 45.0,
+    "support_per_min": 0.3,
+    "rookie_speed_ratio": 0.75,
+    "rookie_sprint_max": 0.10
+  },
+  "separation_pairs": {
+    "source": "[guess]",
+    "note": "persona labels from the agent block (BotBrain's own, game-agnostic): archetype (PlayArchetype), cast (CastKind), manner (AttackManner), lone_wolf, skill_band (low <= -0.5 < middle <= 0.5 < high)",
+    "pairs": [
+      ["manner=rush", "manner=hangback"],
+      ["archetype=Rusher", "archetype=Camper"],
+      ["cast=Rusher", "cast=Holder|StatPadder"],
+      ["archetype=Medic", "lone_wolf=true"],
+      ["skill_band=high", "skill_band=low"]
+    ]
+  }
+}

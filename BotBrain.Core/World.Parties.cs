@@ -190,7 +190,7 @@ public sealed partial class World
                 }
                 clanTag ??= ClanTagPool[start];
             }
-            // A clan stack (individuality work order, layer 4): now and then a
+            // A clan stack (individuality, layer 4): now and then a
             // tagged party is a 3–6 strong clan, at most one a team. The draw is
             // the tag's own stream, after the tag, so nothing older moves [guess].
             bool stack = false;

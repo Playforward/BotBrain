@@ -47,7 +47,7 @@ public enum CastKind : byte
 }
 
 /// <summary>
-/// How a player likes to look (custom-loadouts work order, 2026-12-11): what
+/// How a player likes to look (custom loadouts, 2026-12-11): what
 /// they wear, which emblem and calling card they show, whether they flaunt a
 /// fresh award. Drawn from the persona's own keyed hash (<see cref="Persona.Aesthetic"/>),
 /// so no older trait moves. Shares are a [guess].
@@ -67,7 +67,7 @@ public enum AestheticStyle : byte
 }
 
 /// <summary>
-/// How a player's thumbs work the pad (individuality work order, layer 1):
+/// How a player's thumbs work the pad (individuality, layer 1):
 /// drawn from the persona's own keyed hash (<see cref="Persona.AimHandOf"/>),
 /// so no older trait moves. Shares are a [guess] (HandsTuning.Shares).
 /// </summary>
@@ -84,7 +84,7 @@ public enum AimHandStyle : byte
 }
 
 /// <summary>
-/// Phase 3 Play-Personas: 10 sharp behavioral corners replacing the old gray Gaussian styles.
+/// Play-Personas: 10 sharp behavioral corners replacing the old gray Gaussian styles.
 /// </summary>
 public enum PlayArchetype : byte
 {
@@ -306,7 +306,7 @@ public sealed class Persona
     /// </summary>
     public string Style { get; private init; } = "";
 
-    /// <summary>Phase 3 sharp archetype corner corresponding to <see cref="Style"/>.</summary>
+    /// <summary>The sharp archetype corner corresponding to <see cref="Style"/>.</summary>
     public PlayArchetype Archetype { get; private init; }
 
     /// <summary>
@@ -762,7 +762,7 @@ public sealed class Persona
         float Skill, float Boldness, float Patience, float Discipline, float Curiosity, float Composure);
 
     /// <summary>
-    /// Phase 3 (Part B): 10 sharp archetype-corner Play-Personas with tight intra-archetype
+    /// 10 sharp archetype-corner Play-Personas with tight intra-archetype
     /// spread (~0.40) so individuals occupy clear extremes instead of a gray Gaussian cloud.
     /// </summary>
     private static readonly (string Name, PlayArchetype Archetype, float Share, float Boldness, float Patience, float Discipline,

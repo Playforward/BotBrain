@@ -103,7 +103,7 @@ public sealed class LeaderTests
         new() { Kind = EventKind.Order, A = issuer.Id, B = squad, C = OrderKinds.ObjectiveFlag | (uint)objective, X = float.NaN, Y = float.NaN, Z = float.NaN, Value = OrderKinds.Objective };
 
     /// <summary>
-    /// A person leads (owner's decision: people can lead): their order is an
+    /// A person leads (people can lead): their order is an
     /// order like a bot's. One squad of eight bots under a stand-in person
     /// told to take B; most of the bots go and play B, the ones who do not
     /// heed it are the disobedient and the lone wolves, and none of the
@@ -279,7 +279,7 @@ public sealed class LeaderTests
     /// enemies, and the ones that land on the caller's own men are the careless
     /// strikers' (or men who walked in after the call) — rarely a careful one's.
     /// Whether good strikers out-strike poor ones is measured on real levels,
-    /// where enemies hold posts (the work order's progress note); on an open
+    /// where enemies hold posts; on an open
     /// field everyone keeps moving and the two come out alike.
     /// </summary>
     [Fact]

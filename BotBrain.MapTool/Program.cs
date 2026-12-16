@@ -12,6 +12,13 @@ using BotBrain.Maps;
 // "to": [x, y, z]}, brain axes) the game's own exporter found (e.g. launch pads to where their arc lands): they join
 // the navigation mesh like its drops. --jump up,gravity,accel,max adds jump links (a game's jump: speed up m/s,
 // gravity m/s2, steering across in the air from a standstill m/s2 and top m/s).
+// --vault looks for vault links over low cover (for a game whose bodies vault: manifest action "vault");
+// --traversal file adds a game's exported ladders and water:
+//   {"ladders": [{"bottom": [x, y, z], "top": [x, y, z], "facing_yaw": radians, "bidirectional": true}],
+//    "water": [{"min": [x, y, z], "max": [x, y, z], "surface_z": z}], "vault": true}
+// --concealment file adds soft-concealment volumes (grass, brush, canopies; package version 5):
+//   {"volumes": [{"shape": "box"|"cylinder"|"sphere", "kind": "tall_grass"|"brush"|"canopy"|"soft_mesh"|"generic",
+//     "center": [x, y, z], "half_extents": [hx, hy, hz], "yaw": radians, "density": sigma}]}
 // Writes <out dir>/<id>-<hash>.bbmap and <out dir>/<id>.png (a top-down picture
 // of the walkable ground, lighter is higher; spawn points in red and blue,
 // interest points in yellow).
@@ -24,7 +31,8 @@ if (args.Length < 4 || args[0] != "build")
 string soup = args[1], pointsPath = args[2], outDir = args[3];
 MeshMapOptions options = new();
 string? id = null, objectivesPath = null;
-bool navmesh = true;
+bool navmesh = true, vault = false;
+string? traversalPath = null, concealmentPath = null;
 for (int i = 4; i < args.Length; i++)
 {
     if (args[i] == "--no-navmesh")
@@ -49,6 +57,12 @@ for (int i = 4; i < args.Length; i++)
         float[] j = [.. args[++i].Split(',').Select(float.Parse)];
         BotBrain.MapTool.NavMeshBuild.Jump = new BotBrain.MapTool.NavMeshBuild.JumpSpec(j[0], j[1], j[2], j[3]);
     }
+    else if (args[i] == "--vault")
+        vault = true;
+    else if (args[i] == "--traversal")
+        traversalPath = args[++i];
+    else if (args[i] == "--concealment")
+        concealmentPath = args[++i];
     else if (args[i] == "--max-drop")
         options.MaxDrop = float.Parse(args[++i]); // the game's own: MAG's fall damage starts at 5.5 m
     else if (args[i] == "--id")
@@ -56,6 +70,12 @@ for (int i = 4; i < args.Length; i++)
 }
 
 TriangleMesh mesh = TriangleMesh.Load(soup);
+if (vault || traversalPath is not null)
+{
+    BotBrain.MapTool.NavMeshBuild.Traversal = traversalPath is not null
+        ? BotBrain.MapTool.TraversalFile.Read(File.ReadAllText(traversalPath), vault)
+        : new BotBrain.MapTool.NavMeshBuild.TraversalSpec([], [], new BotBrain.MapTool.NavMeshBuild.VaultSpec());
+}
 using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(pointsPath));
 id ??= doc.RootElement.GetProperty("level").GetString() ?? Path.GetFileNameWithoutExtension(soup);
 List<MapSeed> seeds = [];
@@ -107,6 +127,8 @@ if (navmesh)
         : BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, out navSeconds);
     (int tiles, int polygons, int drops) = nav.Count();
     Console.WriteLine($"navigation mesh: {polygons} polygons in {tiles} tiles, {drops} one-way links ({given.Count} given in the points file, {BotBrain.MapTool.NavMeshBuild.Jumps} jumps), built in {navSeconds:F1} s");
+    if (BotBrain.MapTool.NavMeshBuild.Traversal is not null)
+        Console.WriteLine($"  traversal: {BotBrain.MapTool.NavMeshBuild.Vaults} vault links, {BotBrain.MapTool.NavMeshBuild.Ladders} ladders ({BotBrain.MapTool.NavMeshBuild.LaddersSkipped} left out: no floor at an end, or across a tile edge), {BotBrain.MapTool.NavMeshBuild.WaterVolumes} water volumes");
     // Spawn points high in the air (drop zones): bodies come down by parachute onto the floor
     // straight under them. That floor counts as a start too, and where no walk from it joins the
     // spawns' floors it gets a one-way link off its edge (2026-11-23: on a re-export, attackers
@@ -190,6 +212,13 @@ if (navmesh)
                 + string.Join(", ", firstOfTeam.Select(s => $"team {s.Team} walks {Walk(nav.WalkLength(s.Position, floor))}")));
         }
     }
+}
+
+if (concealmentPath is not null)
+{
+    ConcealmentMap concealment = BotBrain.MapTool.ConcealmentFile.Read(File.ReadAllText(concealmentPath));
+    map = map.WithConcealment(concealment);
+    Console.WriteLine($"concealment: {concealment.Count} volumes (package version 5)");
 }
 
 DirectoryMapStore store = new(outDir);

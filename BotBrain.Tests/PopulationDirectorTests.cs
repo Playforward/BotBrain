@@ -8,7 +8,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-public sealed class Phase4Wave3Tests
+public sealed class PopulationDirectorTests
 {
     private static GridMap OpenArena()
     {

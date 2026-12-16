@@ -77,6 +77,9 @@ namespace BotBrain.Core;
 ///  17 barriers    JSON: tick, barriers (optional initial Manifest.Barriers), states, obstacles (World.Barriers.cs)
 ///  18 lifecycle   JSON: tick, phase ("live", "lobby", "scoreboard", "post_match") (World.Lifecycle.cs)
 ///  19 flow        JSON: tick, cell_m, teams [{team, cells [[x, y, heat], ...]}] (World.Flow.cs, every 5 s)
+///  20 traversal   JSON: tick, links {ladders, vaults} once; or rows (World.Traversal.cs)
+///  21 callouts    JSON: tick, dir ("in"|"out"), kind, caller, slot, target, x, y, z, scope, responders (World.Callouts.cs)
+///  22 concealment JSON: tick, volumes [{s, k, x, y, z, hx, hy, hz, yaw, d}] emitted once at match start
 /// Readers skip block kinds they do not know, so these leave version 1 readable.
 /// </code>
 /// </summary>
@@ -137,6 +140,32 @@ public sealed partial class World
             MatchRecorder.SanitizeFilePart(_map.Id),
             Id,
             _options.Live);
+        RecordConcealment();
+    }
+
+    private void RecordConcealment()
+    {
+        if (!_recorder.IsActive || _map.Concealment is not { Count: > 0 } cm)
+            return;
+        static float R2(float v) => MathF.Round(v, 2);
+        List<object> volumes = new(cm.Count);
+        foreach (ConcealmentVolume v in cm.Volumes)
+        {
+            volumes.Add(new
+            {
+                s = (byte)v.Shape,
+                k = (byte)v.Kind,
+                x = R2(v.Center.X),
+                y = R2(v.Center.Y),
+                z = R2(v.Center.Z),
+                hx = R2(v.HalfExtents.X),
+                hy = R2(v.HalfExtents.Y),
+                hz = R2(v.HalfExtents.Z),
+                yaw = MathF.Round(v.Yaw, 3),
+                d = R2(v.Density),
+            });
+        }
+        RecordJson(MatchRecorder.BlockConcealment, new { tick = _tick, volumes });
     }
 
     private double _thoughtsAt;
@@ -208,13 +237,14 @@ public sealed partial class World
                 reserve = a.Reserve,
                 seat = a.Mode.ToString(),
                 tier = a.Tier.ToString(),
-                // The individuality layers (WO-2026-12-10): tonight's condition and this
+                // The individuality layers: tonight's condition and this
                 // match's agenda, with a note while a distracted pause, a scoreboard look,
                 // a grudge or a late collapse runs (so a bot standing still reads as that, not stuck).
                 session = a.Individual ? a.Session.ToString() : null,
                 agenda = a.Individual ? a.Agenda.ToString() : null,
                 session_note = a.SessionNote,
                 agenda_note = a.AgendaNote,
+                callout_note = a.CalloutNote,
                 hand = a.Individual ? a.Hand.ToString() : null,
             });
         }
@@ -323,6 +353,27 @@ public sealed partial class World
         if (!_recorder.IsActive)
             return;
         RecordJson(BlockLead, new { tick = _tick, what = "strike", team = (int)a.Team, slot = a.Slot, label = spec.Label, x = at.X, y = at.Y, z, radius });
+    }
+
+    private void RecordCallout(string direction, CalloutKind kind, uint caller, int slot, uint target, Vector3 point, byte scope, ReadOnlySpan<uint> responders)
+    {
+        if (!_recorder.IsActive)
+            return;
+        uint[] resp = responders.Length > 0 ? responders.ToArray() : [];
+        RecordJson(MatchRecorder.BlockCallout, new
+        {
+            tick = _tick,
+            dir = direction,
+            kind = CalloutNames.ToName(kind),
+            caller,
+            slot,
+            target,
+            x = float.IsFinite(point.X) ? MathF.Round(point.X, 2) : (float?)null,
+            y = float.IsFinite(point.Y) ? MathF.Round(point.Y, 2) : (float?)null,
+            z = float.IsFinite(point.Z) ? MathF.Round(point.Z, 2) : (float?)null,
+            scope,
+            responders = resp,
+        });
     }
 
     private void RecordContacts()

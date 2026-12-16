@@ -68,6 +68,9 @@ public sealed class GridMap
     /// <summary>The navigation mesh: every floor, upstairs included (package version 3). Null in older packages.</summary>
     public NavMap? Nav { get; }
 
+    /// <summary>Soft concealment volumes (grass, brush, canopies; package version 5). Null when absent.</summary>
+    public ConcealmentMap? Concealment { get; }
+
     /// <summary>Whether cells carry a ground height and say which neighbours can be walked to.</summary>
     public bool HasGround => _ground is not null;
 
@@ -94,7 +97,7 @@ public sealed class GridMap
     /// are separated by a ledge or a wall thinner than a cell.
     /// </param>
     public GridMap(string id, int width, int height, float cellSize, byte[] blocked, List<MapPoint> points,
-        Vector2 origin = default, float[]? ground = null, byte[]? links = null, TriangleMesh? mesh = null, NavMap? nav = null)
+        Vector2 origin = default, float[]? ground = null, byte[]? links = null, TriangleMesh? mesh = null, NavMap? nav = null, ConcealmentMap? concealment = null)
     {
         if (blocked.Length != width * height || (ground is not null && ground.Length != blocked.Length)
             || (links is not null && links.Length != blocked.Length))
@@ -106,6 +109,7 @@ public sealed class GridMap
         Origin = origin;
         Mesh = mesh;
         Nav = nav;
+        Concealment = concealment;
         _blocked = blocked;
         _points = points;
         _ground = ground;
@@ -688,9 +692,9 @@ public sealed class GridMap
         using (BinaryWriter w = new(stream, Encoding.UTF8, leaveOpen: true))
         {
             w.Write(Magic);
-            // Version 3 added the navigation mesh, version 4 each point's floor height. Without a mesh the
-            // package stays version 2, byte for byte, so its hash does not change.
-            int version = Nav is null ? 2 : 4;
+            // Version 3 added the navigation mesh, version 4 each point's floor height, version 5 optional
+            // soft concealment. Without concealment the package stays version 2 or 4 byte-for-byte.
+            int version = Concealment is not null ? 5 : Nav is null ? 2 : 4;
             w.Write(version);
             w.Write(Id);
             w.Write(Width);
@@ -707,7 +711,12 @@ public sealed class GridMap
                 w.Write(_links);
             w.Write(Mesh is not null);
             Mesh?.Write(w);
-            if (Nav is not null)
+            if (version >= 5)
+            {
+                w.Write(Nav is not null);
+                Nav?.Write(w);
+            }
+            else if (Nav is not null)
                 Nav.Write(w);
             w.Write(_points.Count);
             foreach (MapPoint p in _points)
@@ -721,6 +730,8 @@ public sealed class GridMap
                 if (version >= 4)
                     w.Write(p.Height);
             }
+            if (version >= 5)
+                Concealment!.Write(w);
         }
         return stream.ToArray();
     }
@@ -868,7 +879,10 @@ public sealed class GridMap
     /// after the grid), and optionally its points replaced (the map tool's
     /// roam and camp points found on the mesh, with their floors).
     /// </summary>
-    public GridMap WithNav(NavMap nav, List<MapPoint>? points = null) => new(Id, Width, Height, CellSize, _blocked, points ?? _points, Origin, _ground, _links, Mesh, nav);
+    public GridMap WithNav(NavMap nav, List<MapPoint>? points = null) => new(Id, Width, Height, CellSize, _blocked, points ?? _points, Origin, _ground, _links, Mesh, nav, Concealment);
+
+    /// <summary>The same map with soft concealment volumes attached (or cleared when null).</summary>
+    public GridMap WithConcealment(ConcealmentMap? concealment) => new(Id, Width, Height, CellSize, _blocked, _points, Origin, _ground, _links, Mesh, Nav, concealment);
 
     /// <summary>Where a point is, with its floor's height: its own (version 4) or the grid's ground under it.</summary>
     public Vector3 PointAt(MapPoint p) => float.IsNaN(p.Height) ? OnGround(p.Position) : new Vector3(p.Position, p.Height);
@@ -877,8 +891,8 @@ public sealed class GridMap
     {
         using BinaryReader r = new(new MemoryStream(data), Encoding.UTF8);
         int version = r.ReadUInt32() == Magic ? r.ReadInt32() : -1;
-        if (version is not (2 or 3 or 4))
-            throw new InvalidDataException("not a grid map package of a version this build reads (2 to 4)");
+        if (version is not (2 or 3 or 4 or 5))
+            throw new InvalidDataException("not a grid map package of a version this build reads (2 to 5)");
         string id = r.ReadString();
         int width = r.ReadInt32(), height = r.ReadInt32();
         float cellSize = r.ReadSingle();
@@ -892,7 +906,7 @@ public sealed class GridMap
         }
         byte[]? links = r.ReadBoolean() ? r.ReadBytes(width * height) : null;
         TriangleMesh? mesh = r.ReadBoolean() ? TriangleMesh.Read(r) : null;
-        NavMap? nav = version >= 3 ? NavMap.Read(r) : null;
+        NavMap? nav = version >= 5 ? (r.ReadBoolean() ? NavMap.Read(r) : null) : version >= 3 ? NavMap.Read(r) : null;
         int count = r.ReadInt32();
         List<MapPoint> points = new(count);
         for (int i = 0; i < count; i++)
@@ -904,7 +918,8 @@ public sealed class GridMap
             float z = version >= 4 ? r.ReadSingle() : float.NaN;
             points.Add(new MapPoint(kind, team, pid, new Vector2(x, y), radius, z));
         }
-        return new GridMap(id, width, height, cellSize, blocked, points, origin, ground, links, mesh, nav);
+        ConcealmentMap? concealment = version >= 5 ? ConcealmentMap.Read(r) : null;
+        return new GridMap(id, width, height, cellSize, blocked, points, origin, ground, links, mesh, nav, concealment);
     }
 
     private string? _hash;

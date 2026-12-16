@@ -260,6 +260,12 @@ public sealed partial class World
                 float ow = OverwatchSpotScore(a, _map.PointAt(_campPoints[i]), PlaysSite(a) ? _sites[a.Site].Position : null);
                 weight[i] *= ow;
             }
+            else if (_map.Concealment is { Count: > 0 })
+            {
+                float cBonus = ConcealmentSpotBonus(a, _map.PointAt(_campPoints[i]), WatchFor(a.Team)[i]);
+                if (cBonus > 0f)
+                    weight[i] *= 1f + cBonus;
+            }
             // The open sight line toward the approach: a closed spot keeps a fifth of its pull [guess].
             if (sight is not null)
             {
@@ -601,7 +607,34 @@ public sealed partial class World
         // Avoid perches lying directly inside heavy enemy habit traffic.
         float localHabit = FlowHabitHeat(a.Team, new Vector2(groundPos.X, groundPos.Y));
         score /= 1f + 0.8f * localHabit;
+        score *= 1f + ConcealmentSpotBonus(a, groundPos, checkYaw);
         return MathF.Max(0.1f, score);
+    }
+
+    internal float ConcealmentSpotBonus(Agent a, Vector3 groundPos, float lookYaw)
+    {
+        if (_map.Concealment is not { Count: > 0 } cm)
+            return 0f;
+        bool eligible = a.Gear?.Kit.Role == KitRole.Marksman
+            || a.P.Archetype is PlayArchetype.Camper or PlayArchetype.Flanker
+            || a.P.Camper >= 0.55f;
+        if (!eligible)
+            return 0f;
+        ConcealmentTuning ct = ConcealT;
+        float cover = MathF.Max(
+            cm.ConcealmentAt(groundPos + new Vector3(0f, 0f, ct.CrouchChestHeight)),
+            cm.ConcealmentAt(groundPos + new Vector3(0f, 0f, ct.ProneChestHeight)));
+        if (cover < 0.25f)
+            return 0f;
+        Vector3 dir = new(MathF.Cos(lookYaw), MathF.Sin(lookYaw), 0f);
+        Vector3 crouchHead = groundPos + new Vector3(0f, 0f, ct.CrouchHeadHeight);
+        Vector3 standEye = groundPos + new Vector3(0f, 0f, EyeHeight);
+        float outwardT = MathF.Max(
+            cm.RayTransmittance(crouchHead, crouchHead + dir * ct.OutwardProbeM),
+            cm.RayTransmittance(standEye, standEye + dir * ct.OutwardProbeM));
+        if (outwardT < ct.OutwardMinTransmittance)
+            return 0f;
+        return Math.Clamp(ct.ConcealmentBonus * cover * outwardT, 0f, ct.ConcealmentBonus);
     }
 
     internal void ApplyOverwatchStance(Agent a, Vector2 position, float z, float lookYaw, Vector3? sightTarget = null)

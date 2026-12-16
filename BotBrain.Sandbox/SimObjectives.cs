@@ -93,6 +93,12 @@ internal sealed partial class Simulation
                 flags |= EntityFlags.Prone;
             if (p.AirborneTimer > 0 || p.Parachuting)
                 flags |= EntityFlags.Airborne;
+            if (p.Parachuting)
+                flags |= EntityFlags.Parachuting;
+            if (p.Step.OnLadder)
+                flags |= EntityFlags.Climbing;
+            if (p.Swimming)
+                flags |= EntityFlags.Swimming;
             if (p.Downed)
                 flags |= EntityFlags.Downed;
             if (p.Vehicle is not null)
@@ -108,7 +114,7 @@ internal sealed partial class Simulation
                 Z = p.Z,
                 Vx = p.Velocity.X,
                 Vy = p.Velocity.Y,
-                Vz = p.Parachuting ? -ParachuteSpeed : 0,
+                Vz = p.Parachuting ? -ParachuteSpeed : p.Step.OnLadder ? p.LadderVz : 0,
                 Yaw = p.Yaw,
                 Pitch = p.Pitch,
                 HeldItem = p.UsingSidearm ? (ushort)SidearmItemId : Profile is null ? (ushort)1 : (ushort)Profile.File.Guns[p.Gun].Item.Id,

@@ -118,7 +118,7 @@ public sealed partial class World
     private const float AssistWindow = 5f;
     /// <summary>How near a fighting teammate must stand to a kill to have fought it side by side, metres [guess].</summary>
     private const float SideBySideReach = 25f;
-    /// <summary>Phase 4 relationship triggers: savior bonus, vehicle repair/crew bonds, human gesture bond, vehicle steal friction [guess].</summary>
+    /// <summary>Relationship triggers: savior bonus, vehicle repair/crew bonds, human gesture bond, vehicle steal friction [guess].</summary>
     private const double SaviorWindow = 2.5, RepairBondCooldown = 15.0, CrewBondMinSeatS = 10.0, CrewBondCooldown = 20.0;
     private const float SaviorFriend = 0.25f, SaviorLowHpFriend = 0.30f, SaviorRespect = 0.15f;
     private const float RepairBondFriend = 0.20f, CrewBondFriend = 0.15f, GestureBondFriend = 0.15f;
@@ -734,7 +734,7 @@ public sealed partial class World
     {
         if (_roster is null)
             return;
-        // The roster keeps minds, not careers (Rule 10): bots' kills and deaths for their skill drift, and relationships.
+        // The roster keeps minds, not careers: bots' kills and deaths for their skill drift, and relationships.
         List<MatchPlayerDelta> deltas = new(_agents.Count + _departedDeltas.Count);
         deltas.AddRange(_departedDeltas);
         foreach (Agent a in _agents)

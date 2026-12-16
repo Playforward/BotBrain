@@ -6,7 +6,7 @@ namespace BotBrain.Core.Loadouts;
 /// How much one player wants one item (the tag affinity): from the persona's
 /// archetype, gear habits and cast, a personal taste per item, the item's
 /// power tier and how much the player has used it. Only tags and numbers are
-/// read, never an id's meaning. Every weight is a [guess] (Rule 7); the main
+/// read, never an id's meaning. Every weight is a [guess]; the main
 /// ones are in <see cref="LoadoutTuning"/>.
 /// </summary>
 public sealed class LoadoutScorer
@@ -32,7 +32,7 @@ public sealed class LoadoutScorer
         ["perk_explosive"] = 0.15f, ["perk_repair"] = 0.10f, ["perk_stability"] = 0.30f,
     };
 
-    /// <summary>The archetypes' favourite kinds (the work order's table) [guess].</summary>
+    /// <summary>The archetypes' favourite kinds [guess].</summary>
     private static readonly Dictionary<PlayArchetype, string[]> Favourites = new()
     {
         [PlayArchetype.Rusher] = ["smg", "shotgun", "armor_light", "optic_short", "flash", "frag", "perk_speed"],

@@ -7,7 +7,7 @@ namespace BotBrain.Core;
 /// Custom loadouts (2026-12-11, spec 5.4): the body tells a seat's soldier as
 /// its game server keeps it; the player's mind answers with what it buys,
 /// wears and builds (<see cref="LoadoutMind"/>). Nothing is kept here: the
-/// body owns the record (Rule 10), so each answer reasons only from the
+/// body owns the record, so each answer reasons only from the
 /// manifest's rules and this one state.
 /// </summary>
 public sealed partial class World

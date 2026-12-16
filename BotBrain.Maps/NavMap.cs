@@ -33,7 +33,26 @@ public sealed partial class NavMap
     }
 
     private readonly ThreadLocal<Scratch> _scratch;
-    private readonly DtQueryDefaultFilter _filter = new();
+    /// <summary>The map's own filter: polygons in use, weighed by <see cref="NavTraversal.Default"/>'s area costs.</summary>
+    private readonly TraversalFilter _filter = new(NavTraversal.Default);
+
+    /// <summary>
+    /// Passes polygons with any flag (in use) whose area <paramref name="traversal"/>
+    /// allows, at their length times their area's cost (as Detour's default filter,
+    /// with the traversal's costs).
+    /// </summary>
+    private sealed class TraversalFilter(NavTraversal traversal) : IDtQueryFilter
+    {
+        public bool PassFilter(long polyRef, DtMeshTile tile, DtPoly poly) => poly.flags != 0 && traversal.Allows(poly.GetArea());
+
+        public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly,
+            long curRef, DtMeshTile curTile, DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly) =>
+            RcVec3f.Distance(pa, pb) * traversal.Cost(curPoly.GetArea());
+    }
+
+    /// <summary>The filter for a query under <paramref name="overlay"/>: the map's own when the overlay neither blocks nor re-weighs anything.</summary>
+    private IDtQueryFilter FilterFor(NavOverlaySnapshot? overlay, long allowStartPoly = 0, bool allowBreachable = false, float breachableCost = 200f) =>
+        overlay is { NeedsFilter: true } ? new OverlayFilter(overlay, allowStartPoly, allowBreachable, breachableCost) : _filter;
     private DtNavMeshQuery _query => _scratch.Value!.Query;
     private long[] _path => _scratch.Value!.Path;
     private DtStraightPath[] _straight => _scratch.Value!.Straight;
@@ -272,13 +291,13 @@ public sealed partial class NavMap
                 return false;
             if (polyRef == allowStartPoly)
                 return true;
-            return !overlay.IsPolyBlocked(polyRef, allowBreachable);
+            return overlay.Traversal.Allows(poly.GetArea()) && !overlay.IsPolyBlocked(polyRef, allowBreachable);
         }
 
         public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly,
             long curRef, DtMeshTile curTile, DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
         {
-            float cost = RcVec3f.Distance(pa, pb);
+            float cost = RcVec3f.Distance(pa, pb) * overlay.Traversal.Cost(curPoly.GetArea());
             if (allowBreachable && nextRef != 0 && overlay.PolyArea(nextRef) == NavArea.Breachable)
                 cost += breachableCost;
             return cost;
@@ -403,7 +422,7 @@ public sealed partial class NavMap
 
     public float WalkLength(Vector3 from, Vector3 to, NavOverlaySnapshot? overlay, bool allowBreachable = false)
     {
-        if (overlay is null or { IsEmpty: true })
+        if (overlay is not { NeedsFilter: true })
         {
             if (!Floor(from, out long start, out Vector3 a, across: 2f, below: 3f, above: 1f)
                 || !Floor(to, out long end, out Vector3 b, across: 2f, below: 3f, above: 1f))
@@ -419,7 +438,7 @@ public sealed partial class NavMap
         }
         if (!Floor(from, out long sPoly, out Vector3 sa, _filter, across: 2f, below: 3f, above: 1f))
             return float.PositiveInfinity;
-        OverlayFilter filter = new(overlay, sPoly, allowBreachable);
+        IDtQueryFilter filter = FilterFor(overlay, sPoly, allowBreachable);
         if (!Floor(to, out long ePoly, out Vector3 sb, filter, across: 2f, below: 3f, above: 1f))
             return float.PositiveInfinity;
         _query.FindPath(sPoly, ePoly, ToRecast(sa), ToRecast(sb), filter, _path, out int cnt, _path.Length);
@@ -468,7 +487,7 @@ public sealed partial class NavMap
     {
         if (overlay is { IsEmpty: false } && overlay.PointBlocked(feet, BuiltFor.Radius))
             return false;
-        IDtQueryFilter filter = overlay is { IsEmpty: false } ? new OverlayFilter(overlay) : _filter;
+        IDtQueryFilter filter = FilterFor(overlay);
         if (!Floor(feet, out _, out Vector3 floor, filter, across: 0.3f, below: 1f, above: 1f))
             return false;
         return MathF.Abs(floor.X - feet.X) < 0.05f && MathF.Abs(floor.Y - feet.Y) < 0.05f;
@@ -479,7 +498,7 @@ public sealed partial class NavMap
 
     public bool Snap(Vector3 point, float reach, out Vector3 floor, NavOverlaySnapshot? overlay)
     {
-        IDtQueryFilter filter = overlay is { IsEmpty: false } ? new OverlayFilter(overlay) : _filter;
+        IDtQueryFilter filter = FilterFor(overlay);
         return Floor(point, out _, out floor, filter, across: reach, below: 4f, above: 4f);
     }
 
@@ -492,12 +511,20 @@ public sealed partial class NavMap
             return false;
         if (overlay is { IsEmpty: false } && overlay.SegmentIntersectsBlocked(from, to, BuiltFor.Radius))
             return false;
-        IDtQueryFilter filter = overlay is { IsEmpty: false } ? new OverlayFilter(overlay, start) : _filter;
+        IDtQueryFilter filter = FilterFor(overlay, start);
         Scratch s = _scratch.Value!;
         Vector3 end = new(to.X, to.Y, a.Z);
         s.Query.Raycast(start, ToRecast(a), ToRecast(end), filter, out float t, out _, s.Path, out int count, s.Path.Length);
         if (t < 0.999f)
             return false;
+        // From dry floor, a straight line into water is no walk: the route decides whether to swim.
+        if (AreaOf(start) != SwimArea)
+            for (int i = 0; i < count; i++)
+            {
+                Mesh.GetTileAndPolyByRefUnsafe(s.Path[i], out _, out DtPoly crossed);
+                if (crossed.GetArea() == SwimArea)
+                    return false;
+            }
         // Got there along this floor: is it the same floor the target is on?
         if (count > 0 && !float.IsNaN(to.Z) && Mesh.GetTileAndPolyByRef(s.Path[count - 1], out DtMeshTile tile, out DtPoly poly).Succeeded()
             && Mesh.GetPolyHeight(tile, poly, ToRecast(to), out float h))
@@ -521,8 +548,7 @@ public sealed partial class NavMap
             return false;
         if (!PolygonAt(from, out long start, out Vector3 a))
             return false;
-        bool hasOverlay = overlay is { IsEmpty: false };
-        IDtQueryFilter filter = hasOverlay ? new OverlayFilter(overlay!, start, allowBreachable, breachableCost) : _filter;
+        IDtQueryFilter filter = FilterFor(overlay, start, allowBreachable, breachableCost);
         if (!Floor(to, out long end, out Vector3 b, filter, across: 2f, below: 3f, above: 1.5f))
             return false;
         // Different islands: no route, whatever a search would cover.
@@ -592,13 +618,31 @@ public sealed partial class NavMap
     /// with short drops stepped off it sideways, again and again (a sandbox
     /// match on cosmodrome, 2026-11-17).
     /// </summary>
-    public bool DropAt(Vector3 feet, Vector2 heading, out Vector3 landing) => LinkAt(feet, heading, out _, out landing, out _);
+    public bool DropAt(Vector3 feet, Vector2 heading, out Vector3 landing) => LinkAt(feet, heading, out _, out landing, out _, walkOffOnly: true);
+
+    /// <summary>The area id the map build gives a drop link: a body steps off a ledge.</summary>
+    public const byte DropArea = 5;
 
     /// <summary>The area id the map build gives a jump link (a drop's is 5): a body jumps it rather than steps off.</summary>
     public const byte JumpArea = 6;
 
+    /// <summary>A ladder or other climb: an off-mesh link from its foot to where a climber steps off at the top, two-way unless built one-way.</summary>
+    public const byte LadderArea = 7;
+
+    /// <summary>A vault or mantle over low cover: an off-mesh link across a thin obstacle, one each way.</summary>
+    public const byte VaultArea = 8;
+
+    /// <summary>Swimmable water: walkable-equivalent polygons on the water's surface, dearer to route through than dry floor.</summary>
+    public const byte SwimArea = 9;
+
+    /// <summary>Whether a link of <paramref name="area"/> is one a body walks into and comes out of at the far end (a drop, a jump, or a map's own link), not one it takes with a traversal step of its own (a ladder, a vault).</summary>
+    public static bool IsWalkOffLink(byte area) => area is not (LadderArea or VaultArea);
+
     /// <summary>As <see cref="DropAt"/>, with the link's start and its area id (<see cref="JumpArea"/> for a jump).</summary>
-    public bool LinkAt(Vector3 feet, Vector2 heading, out Vector3 start, out Vector3 landing, out byte area)
+    public bool LinkAt(Vector3 feet, Vector2 heading, out Vector3 start, out Vector3 landing, out byte area) =>
+        LinkAt(feet, heading, out start, out landing, out area, walkOffOnly: false);
+
+    private bool LinkAt(Vector3 feet, Vector2 heading, out Vector3 start, out Vector3 landing, out byte area, bool walkOffOnly)
     {
         start = default;
         area = 0;
@@ -608,6 +652,8 @@ public sealed partial class NavMap
         bool found = false;
         foreach (int i in g.DropsNear(feet))
         {
+            if (walkOffOnly && !IsWalkOffLink(g.DropAreas[i]))
+                continue;
             (Vector3 from, Vector3 end) = g.Drops[i];
             float d = (from.X - feet.X) * (from.X - feet.X) + (from.Y - feet.Y) * (from.Y - feet.Y);
             if (d > best || MathF.Abs(from.Z - feet.Z) > 1f)
@@ -622,6 +668,136 @@ public sealed partial class NavMap
             found = true;
         }
         return found;
+    }
+
+    // ---- Typed traversal links and areas: ladders, vaults, swimming. ----
+
+    /// <summary>How many off-mesh links the map has in use.</summary>
+    public int LinkCount => _graph.Value.Drops.Count;
+
+    /// <summary>Link <paramref name="index"/> as built (start to end); <paramref name="reversed"/> for a two-way link taken from its far end.</summary>
+    public TraversalLink Link(int index, bool reversed = false)
+    {
+        Graph g = _graph.Value;
+        (Vector3 a, Vector3 b) = g.Drops[index];
+        return reversed && g.DropBidir[index]
+            ? new TraversalLink(index, g.DropAreas[index], b, a, true, g.DropRadius[index])
+            : new TraversalLink(index, g.DropAreas[index], a, b, g.DropBidir[index], g.DropRadius[index]);
+    }
+
+    /// <summary>Every link in use of <paramref name="area"/>, as built.</summary>
+    public IEnumerable<TraversalLink> Links(byte area)
+    {
+        Graph g = _graph.Value;
+        for (int i = 0; i < g.Drops.Count; i++)
+            if (g.DropAreas[i] == area)
+                yield return Link(i);
+    }
+
+    /// <summary>Whether any polygon or link in use has <paramref name="area"/> (a map built without ladders, vaults or water has none of theirs).</summary>
+    public bool HasArea(byte area) => Array.IndexOf(_graph.Value.Area, area) >= 0;
+
+    /// <summary>A polygon's area id (0 for floor, or a typed area).</summary>
+    public byte AreaOf(long polygon) =>
+        polygon != 0 && Mesh.GetTileAndPolyByRef(polygon, out _, out DtPoly poly).Succeeded() ? (byte)poly.GetArea() : (byte)0;
+
+    /// <summary>Whether the floor a body at <paramref name="feet"/> stands on is swimmable water.</summary>
+    public bool InWater(Vector3 feet) => PolygonAt(feet, out long polygon, out _) && AreaOf(polygon) == SwimArea;
+
+    /// <summary>
+    /// The typed link nearest the feet that starts there: within <paramref name="reach"/>
+    /// metres sideways and <paramref name="heightTolerance"/> up or down of its start (a
+    /// two-way link from either end, turned to start there), of an area <paramref name="area"/>
+    /// accepts (every area when null), and, when <paramref name="heading"/> is given, going
+    /// across within <paramref name="minDot"/> of it (a straight-up ladder has no across
+    /// and passes any heading).
+    /// </summary>
+    public bool TraversalLinkAt(Vector3 feet, float reach, out TraversalLink link, Func<byte, bool>? area = null,
+        Vector2 heading = default, float minDot = -2f, float heightTolerance = 1f)
+    {
+        link = default;
+        Graph g = _graph.Value;
+        float best = reach * reach;
+        bool found = false;
+        Vector2 dir = heading.LengthSquared() > 1e-6f ? Vector2.Normalize(heading) : default;
+        foreach (int i in g.DropsNear(feet))
+        {
+            if (area is not null && !area(g.DropAreas[i]))
+                continue;
+            for (int end = 0; end < (g.DropBidir[i] ? 2 : 1); end++)
+            {
+                TraversalLink candidate = Link(i, reversed: end == 1);
+                Vector3 from = candidate.Start;
+                float d = (from.X - feet.X) * (from.X - feet.X) + (from.Y - feet.Y) * (from.Y - feet.Y);
+                if (d > best || MathF.Abs(from.Z - feet.Z) > heightTolerance)
+                    continue;
+                Vector2 across = candidate.Across;
+                if (dir != default && across.LengthSquared() > 0.04f && Vector2.Dot(Vector2.Normalize(across), dir) < minDot)
+                    continue;
+                best = d;
+                link = candidate;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The typed link a route takes from corner <paramref name="from"/> to corner <paramref name="to"/>:
+    /// one starting within <paramref name="tolerance"/> of the first and ending within it of the
+    /// second (a two-way link either way round), of an area <paramref name="area"/> accepts.
+    /// </summary>
+    public bool TraversalLinkBetween(Vector3 from, Vector3 to, float tolerance, out TraversalLink link, Func<byte, bool>? area = null)
+    {
+        link = default;
+        Graph g = _graph.Value;
+        float t2 = tolerance * tolerance;
+        foreach (int i in g.DropsNear(from))
+        {
+            if (area is not null && !area(g.DropAreas[i]))
+                continue;
+            for (int end = 0; end < (g.DropBidir[i] ? 2 : 1); end++)
+            {
+                TraversalLink candidate = Link(i, reversed: end == 1);
+                if (Vector3.DistanceSquared(candidate.Start, from) <= t2 && Vector3.DistanceSquared(candidate.End, to) <= t2)
+                {
+                    link = candidate;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The nearest point of dry floor (not <see cref="SwimArea"/>) to <paramref name="from"/>
+    /// within <paramref name="reach"/>, sampled in 16 directions at 1.5 m steps; with
+    /// <paramref name="away"/> set, points toward it count further off (a shore away from the shooter wins).
+    /// </summary>
+    public bool NearestShore(Vector3 from, float reach, out Vector3 shore, Vector2 away = default)
+    {
+        shore = default;
+        float best = float.MaxValue;
+        Vector2 awayDir = away.LengthSquared() > 1e-6f ? Vector2.Normalize(away) : default;
+        for (int k = 0; k < 16; k++)
+        {
+            float yaw = k * MathF.Tau / 16f;
+            Vector2 dir = new(MathF.Cos(yaw), MathF.Sin(yaw));
+            for (float r = 1.5f; r <= reach; r += 1.5f)
+            {
+                Vector3 probe = new(from.X + dir.X * r, from.Y + dir.Y * r, from.Z);
+                if (!Floor(probe, out long polygon, out Vector3 floor, across: 0.6f, below: 2.5f, above: 1.5f) || AreaOf(polygon) == SwimArea)
+                    continue;
+                float score = r * (awayDir == default ? 1f : 1.5f - 0.5f * Vector2.Dot(dir, awayDir));
+                if (score < best)
+                {
+                    best = score;
+                    shore = floor;
+                }
+                break;
+            }
+        }
+        return best < float.MaxValue;
     }
 
     /// <summary>Walking distances from every polygon to a target, and the way to go from each: shared by everyone heading there.</summary>
@@ -740,15 +916,25 @@ public sealed partial class NavMap
         public readonly long[] Refs;
         public readonly Dictionary<long, int> Index = [];
         public readonly Vector3[] Centre;
+        /// <summary>Each place's Recast area id (0 floor, <see cref="DropArea"/>.. <see cref="SwimArea"/> for the typed ones).</summary>
+        public readonly byte[] Area;
         public readonly int[] InStart;
         public readonly int[] InFrom;
+        /// <summary>Each way in, weighed by <see cref="NavTraversal.Default"/> (the plain centre-to-centre length times the two places' mean area cost).</summary>
         public readonly float[] InCost;
+        /// <summary>Each way in's plain centre-to-centre length, for a world with costs of its own.</summary>
+        public readonly float[] InLength;
         public readonly int[] OutStart;
         public readonly int[] OutTo;
         public readonly float[] OutCost;
         public readonly List<(Vector3 Start, Vector3 End)> Drops = [];
         /// <summary>Each link's area id, by <see cref="Drops"/> index (what kind of link the map build made it: <see cref="JumpArea"/> for a jump).</summary>
         public readonly List<byte> DropAreas = [];
+        /// <summary>Each link's two-wayness and radius, by <see cref="Drops"/> index.</summary>
+        public readonly List<bool> DropBidir = [];
+        public readonly List<float> DropRadius = [];
+        /// <summary>Each link's place, by <see cref="Drops"/> index.</summary>
+        public readonly List<int> DropPlace = [];
         private readonly Dictionary<long, List<int>> _dropCells = [];
         /// <summary>
         /// Each polygon's island: polygons joined by any link, either way
@@ -790,23 +976,37 @@ public sealed partial class NavMap
                         DtPoly poly = tile.data.polys[p];
                         Vector3 a = FromRecast(new RcVec3f(tile.data.verts[poly.verts[0] * 3], tile.data.verts[poly.verts[0] * 3 + 1], tile.data.verts[poly.verts[0] * 3 + 2]));
                         Vector3 b = FromRecast(new RcVec3f(tile.data.verts[poly.verts[1] * 3], tile.data.verts[poly.verts[1] * 3 + 1], tile.data.verts[poly.verts[1] * 3 + 2]));
+                        bool bidir = false;
+                        float radius = 0.3f;
+                        if (tile.data.offMeshCons is { } cons)
+                            foreach (DtOffMeshConnection con in cons)
+                                if (con.poly == p)
+                                {
+                                    bidir = (con.flags & DtDetour.DT_OFFMESH_CON_BIDIR) != 0;
+                                    radius = con.rad;
+                                    break;
+                                }
                         int drop = Drops.Count;
                         Drops.Add((a, b));
                         DropAreas.Add((byte)poly.GetArea());
-                        long cell = Cell(a);
-                        if (!_dropCells.TryGetValue(cell, out List<int>? list))
-                            _dropCells[cell] = list = [];
-                        list.Add(drop);
+                        DropBidir.Add(bidir);
+                        DropRadius.Add(radius);
+                        DropPlace.Add(refs.Count - 1);
+                        AddCell(a, drop);
+                        if (bidir)
+                            AddCell(b, drop); // found from either end
                     }
                 }
             }
             Refs = [.. refs];
             Centre = new Vector3[Refs.Length];
+            Area = new byte[Refs.Length];
             List<(int From, int To, float Cost)> edges = [];
             for (int i = 0; i < Refs.Length; i++)
             {
                 Centre[i] = FromRecast(mesh.GetPolyCenter(Refs[i]));
                 mesh.GetTileAndPolyByRefUnsafe(Refs[i], out DtMeshTile tile, out DtPoly poly);
+                Area[i] = (byte)poly.GetArea();
                 for (int link = poly.firstLink; link != DtDetour.DT_NULL_LINK; link = tile.links[link].next)
                 {
                     if (Index.TryGetValue(tile.links[link].refs, out int to))
@@ -835,12 +1035,15 @@ public sealed partial class NavMap
                 InStart[i + 1] += InStart[i];
             InFrom = new int[edges.Count];
             InCost = new float[edges.Count];
+            InLength = new float[edges.Count];
+            NavTraversal costs = NavTraversal.Default;
             int[] fill = (int[])InStart.Clone();
             foreach ((int from, int to, float _) in edges)
             {
                 int k = fill[to]++;
                 InFrom[k] = from;
-                InCost[k] = Vector3.Distance(Centre[from], Centre[to]);
+                InLength[k] = Vector3.Distance(Centre[from], Centre[to]);
+                InCost[k] = InLength[k] * (costs.Cost(Area[from]) + costs.Cost(Area[to])) * 0.5f;
             }
             // And ways out, for walking distances forward from a place.
             OutStart = new int[Refs.Length + 1];
@@ -855,7 +1058,7 @@ public sealed partial class NavMap
             {
                 int k = fill[from]++;
                 OutTo[k] = to;
-                OutCost[k] = Vector3.Distance(Centre[from], Centre[to]);
+                OutCost[k] = Vector3.Distance(Centre[from], Centre[to]) * (costs.Cost(Area[from]) + costs.Cost(Area[to])) * 0.5f;
             }
             Group = Tarjan(Refs.Length, OutStart, OutTo);
         }
@@ -916,6 +1119,15 @@ public sealed partial class NavMap
 
         private static long Cell(Vector3 p) => ((long)MathF.Floor(p.X / 4f) << 32) ^ (uint)(int)MathF.Floor(p.Y / 4f);
 
+        private void AddCell(Vector3 at, int drop)
+        {
+            long cell = Cell(at);
+            if (!_dropCells.TryGetValue(cell, out List<int>? list))
+                _dropCells[cell] = list = [];
+            if (!list.Contains(drop))
+                list.Add(drop);
+        }
+
         public IEnumerable<int> DropsNear(Vector3 p)
         {
             for (int dx = -1; dx <= 1; dx++)
@@ -954,13 +1166,13 @@ public sealed partial class NavMap
             _graph = graph;
             _ground = ground;
             _target = target;
-            _overlay = overlay is { IsEmpty: false } ? overlay : null;
+            _overlay = overlay is { NeedsFilter: true } ? overlay : null;
             int n = graph.Refs.Length;
             _distance = new float[n];
             _next = new int[n];
             Array.Fill(_distance, float.PositiveInfinity);
             Array.Fill(_next, -1);
-            IDtQueryFilter goalFilter = _overlay is not null ? new OverlayFilter(_overlay) : nav._filter;
+            IDtQueryFilter goalFilter = nav.FilterFor(_overlay);
             if (!nav.Floor(target, out long goalRef, out Vector3 floor, goalFilter, across: 2f, below: 3f, above: 1.5f) || !graph.Index.TryGetValue(goalRef, out _goal))
             {
                 _goal = -1;
@@ -977,9 +1189,10 @@ public sealed partial class NavMap
                 for (int k = graph.InStart[u]; k < graph.InStart[u + 1]; k++)
                 {
                     int v = graph.InFrom[k];
-                    if (_overlay is not null && _overlay.IsPolyBlocked(graph.Refs[v]))
+                    if (_overlay is not null && (_overlay.IsPolyBlocked(graph.Refs[v]) || !_overlay.Traversal.Allows(graph.Area[v])))
                         continue;
-                    float dv = du + graph.InCost[k];
+                    float dv = du + (_overlay is null || _overlay.Traversal.IsDefault ? graph.InCost[k]
+                        : graph.InLength[k] * (_overlay.Traversal.Cost(graph.Area[v]) + _overlay.Traversal.Cost(graph.Area[u])) * 0.5f);
                     if (dv >= _distance[v])
                         continue;
                     _distance[v] = dv;

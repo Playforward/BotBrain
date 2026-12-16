@@ -5,9 +5,9 @@ using BotBrain.Protocol;
 namespace BotBrain.Sandbox;
 
 /// <summary>
-/// Two made-up games' custom loadouts (no real game: Rule 3), and a stand-in
-/// game server that owns its players' records the way a real one must
-/// (Rule 10), for the loadout tests and <c>--loadout-demo</c>:
+/// Two made-up games' custom loadouts (no real game named), and a stand-in
+/// game server that owns its players' records the way a real one must,
+/// for the loadout tests and <c>--loadout-demo</c>:
 /// <list type="bullet">
 /// <item><see cref="Pool34"/>: a shared point budget (34), currency
 /// purchases with level gates and a purchase group, armour with outfits

@@ -29,6 +29,7 @@ internal enum GearEffect : ushort
     Repair = 64,
     Reveal = 128,
     Jam = 256,
+    Resupply = 512,
 }
 
 /// <summary>
@@ -70,6 +71,7 @@ internal sealed class GearItem
                 "repair" => GearEffect.Repair,
                 "reveal" => GearEffect.Reveal,
                 "jam" => GearEffect.Jam,
+                "resupply" => GearEffect.Resupply,
                 _ => GearEffect.None,
             };
         }

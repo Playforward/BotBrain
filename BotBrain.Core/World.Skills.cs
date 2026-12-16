@@ -97,6 +97,17 @@ public sealed partial class World
 
     /// <summary>Beyond this, metres, bursts are a few rounds with time to re-aim between.</summary>
     private const float LongRange = 40f;
+
+    private bool CanBushSuppress(Agent a, ref Track track) =>
+        _map.Concealment is { Count: > 0 }
+        && a.Mode == ControlMode.FootShooter
+        && a.Ammo > 5
+        && track.ConcealedLost
+        && track.Distance <= ConcealT.BushSuppressRangeM
+        && a.Gear?.Kit.Role != KitRole.Marksman
+        && (a.P.Aggression >= ConcealT.BushSuppressMinAggression
+            || a.Gear?.Kit.Role is KitRole.Brawler or KitRole.Breacher
+            || a.P.Archetype is PlayArchetype.Menace or PlayArchetype.Rusher or PlayArchetype.Flanker);
     /// <summary>A turn onto a new target bigger than this (radians, about 10°) is a flick, and overshoots.</summary>
     private const float FlickAngle = 0.17f;
     /// <summary>Most a flick overshoots, radians (about 10°).</summary>
@@ -127,6 +138,41 @@ public sealed partial class World
             a.Intent.LookPoint = new Vector3(track.Position, track.Height + ChestHeight);
             if (a.Mode != ControlMode.FootShooter)
                 return; // at a gun: the eyes only
+
+            // Loose suppressive burst into opaque foliage at the last-seen flash/contact spot.
+            if (CanBushSuppress(a, ref track))
+            {
+                if (a.BushSuppressEntity != track.Entity || a.BushSuppressUntil < track.SeenAt)
+                {
+                    a.BushSuppressEntity = track.Entity;
+                    a.BushSuppressPoint = new Vector3(track.Position, track.Height + ChestHeight);
+                    float dur = PersonaHash.Float(a.P.Seed, "bush_suppress_dur", ConcealT.BushSuppressMinS, ConcealT.BushSuppressMaxS, ++a.BushSuppressBurstIdx);
+                    a.BushSuppressUntil = track.SeenAt + dur;
+                    Stats.ConcealmentSuppressBursts++;
+                }
+                if (_now < a.BushSuppressUntil)
+                {
+                    int step = (int)(_now / 0.35);
+                    float scatterRad = ConcealT.BushSuppressScatterDeg * (MathF.PI / 180f);
+                    float yawOff = PersonaHash.Float(a.P.Seed, "bush_yaw", -scatterRad, scatterRad, step);
+                    float pitchOff = PersonaHash.Float(a.P.Seed, "bush_pitch", -scatterRad * 0.5f, scatterRad * 0.5f, step);
+                    Vector2 toBush = new Vector2(a.BushSuppressPoint.X, a.BushSuppressPoint.Y) - position;
+                    float bushDist = MathF.Max(1f, toBush.Length());
+                    float baseYaw = MathF.Atan2(toBush.Y, toBush.X);
+                    float aimYaw = baseYaw + yawOff;
+                    Vector3 lookPt = new(
+                        position.X + MathF.Cos(aimYaw) * bushDist,
+                        position.Y + MathF.Sin(aimYaw) * bushDist,
+                        a.BushSuppressPoint.Z + MathF.Sin(pitchOff) * bushDist);
+                    a.Intent.HasLook = true;
+                    a.Intent.LookPoint = lookPt;
+                    if (_bitAim != 0 && bushDist >= 10f)
+                        a.Intent.Aim = true;
+                    float yawErr = MathF.Abs(WrapAngle(aimYaw - me.Yaw));
+                    a.Intent.Fire = yawErr < 0.20f && ((int)(_now * 5.0) % 3) != 2;
+                    return;
+                }
+            }
 
             bool suppressCorner = (a.P.HasSignature("corner_suppressor") || a.P.Archetype == PlayArchetype.Menace)
                 && a.Ammo > 5 && _now - track.SeenAt <= 1.8 && track.Distance < 55f;
@@ -384,6 +430,8 @@ public sealed partial class World
         if (a.StrafeDirection != 0 && !MapOnFloor(new Vector3(position + right * a.StrafeDirection * 1.2f, me.Z)))
             a.StrafeDirection = -a.StrafeDirection;
         Vector2 move = right * a.StrafeDirection * 0.9f;
+        bool assaultAdvance = !camping && !marksman && AssaultAdvancing(a, position)
+            && !(a.Ammo == 0 && a.Reserve > 0 && !a.UsingSidearm);
         // At arm's length in a game with a knife: no circling strafe (it swung
         // the aim past them and kept the range at the knife's edge); a step in
         // for the strike instead (2026-12-14) [guess: how much].
@@ -398,12 +446,30 @@ public sealed partial class World
             // respected enemy the bot closes a little less, so it holds its
             // preferred range a touch further out.
             move += forward * 0.8f * MoodPushMult(a) * RespectCautionMult(a, track.Entity);
-        else if (distance < 6f && !knifeReach && !KnifeGrind(a))
+        else if (distance < 6f && !knifeReach && !KnifeGrind(a) && !assaultAdvance)
             // Inside 6 m it gives a little ground — but not at arm's length in
             // a game with a knife: there a person turns and strikes, and a
             // bot backing off while it turned never got the knife in
             // (2026-12-14; Close_quarters_enemy_triggers_melee_and_deals_damage).
             move -= forward * 0.6f;
+        if (assaultAdvance)
+        {
+            ref Site s = ref _sites[a.Site];
+            if (Vector2.DistanceSquared(position, s.Stand) > s.Radius * s.Radius)
+            {
+                Vector2 steerPt = s.Flow.SteerPoint(new Vector3(position, me.Z));
+                Vector2 toSite = steerPt - position;
+                if (toSite.LengthSquared() < 0.04f)
+                    toSite = s.Stand - position;
+                if (toSite.LengthSquared() > 0.01f)
+                {
+                    Vector2 objDir = Vector2.Normalize(toSite);
+                    float strafeWeight = (Pushing(a) || MannerOf(a.P) == AttackManner.Rush) ? 0.25f : 0.35f;
+                    move = right * a.StrafeDirection * strafeWeight + objDir * CommitT.AssaultAdvanceBias;
+                    Stats.AssaultAdvanceTicks++;
+                }
+            }
+        }
         // Pushing an objective: a player whose fight is
         // at the thing it was sent to take fights its way in — a nudge
         // toward the objective while the target stands near it. Without it
@@ -413,7 +479,7 @@ public sealed partial class World
         // team-0 attackers reached 24–44 m of C and not one of them the
         // console in 500 s, while the tree got 92 s within 9 m and
         // armed C at 350 s).
-        if (PlaysSite(a) && StanceOf(a.Site, a.Team) == Stance.Take && !marksman
+        else if (PlaysSite(a) && StanceOf(a.Site, a.Team) == Stance.Take && !marksman
             && Vector2.DistanceSquared(track.Position, _sites[a.Site].Position) < 25f * 25f)
             move += forward * 0.5f;
         // A marksman keeps the gun's range: caught much closer than the
@@ -447,7 +513,9 @@ public sealed partial class World
             }
         }
         else if (move.LengthSquared() > 0.01f)
-            FightMove(a, ref me, position, move, right, a.Ammo == 0 && !a.UsingSidearm ? 1f : FightPressure(a), canShoot: a.Ammo > 0);
+            FightMove(a, ref me, position, move, right,
+                a.Ammo == 0 && !a.UsingSidearm ? 1f : assaultAdvance ? MathF.Max(FightPressure(a), 0.92f) : FightPressure(a),
+                canShoot: a.Ammo > 0 && !assaultAdvance);
 
         // ADS beyond hipfire range, when camping, or peeking cover (not while reloading/swapping/meleeing).
         if (_bitAim != 0 && a.Ammo > 0 && !a.Intent.Reload && !a.Intent.Melee && !a.Intent.SwapWeapon && !a.Intent.Sprint)
@@ -927,8 +995,9 @@ public sealed partial class World
         // stretch because it believes an enemy is about: the dumb, proud
         // push is the point, and it dies a lot for it. Fire it is actually
         // under still slows it (the first term).
-        bool careful = RusherDriving(a, position)
-            ? a.Suppression > 0 || a.Goal == Goal.Camp
+        bool pushingApproach = Pushing(a) || InSmokeSurge(a, position) || AssaultAdvancing(a, position);
+        bool careful = pushingApproach
+            ? a.Goal == Goal.Camp || (!Pushing(a) && !InSmokeSurge(a, position) && a.Suppression >= _tuning.Combat.SuppressionPinned)
             : a.Suppression > 0
                 || BelievedEnemyNear(a, position, 45f, a.P.MemorySeconds)
                 || ContactNear(a.Team, position, 30f)
@@ -1512,7 +1581,7 @@ public sealed partial class World
     private void RunMotor(Agent a, float dt, ActFrame act)
     {
         ActionBits bits = new(_bitFire, _gunBitFire, _bitSprint, _bitReload, _bitInteract, _bitUseItem,
-            _bitAim, _bitCrouch, _bitProne, _bitJump, _bitMelee, _bitSwapWeapon);
+            _bitAim, _bitCrouch, _bitProne, _bitJump, _bitMelee, _bitSwapWeapon, _bitVault, _bitClimb);
         _motor.Step(a, ref _entities[a.EntityIndex], dt, _now, _tick, act, LookOf(a), bits);
         EmitGear(a, act);
         EmitSeat(a, act);

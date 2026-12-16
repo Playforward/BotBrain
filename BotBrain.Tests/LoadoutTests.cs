@@ -10,8 +10,7 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// Custom loadouts, shopping, progression and looks (WO 2026-12-09 universal
-/// loadouts, spec 5.4), on the sandbox's two made-up games.
+/// Custom loadouts, shopping, progression and looks (ATTACH-PROTOCOL 5.4), on the sandbox's two made-up games.
 /// </summary>
 public sealed class LoadoutTests
 {
@@ -281,7 +280,7 @@ public sealed class LoadoutTests
         Assert.Contains("reddot_smg", server.Records[0].Owned);       // the group came with it
     }
 
-    // ---- tonight's challenge (WO-2026-12-14 Part A.2) ----
+    // ---- tonight's challenge ----
 
     [Fact]
     public void A_challenge_grinder_opens_on_the_slot_that_serves_the_grind_and_no_slot_is_rebuilt_for_it()
@@ -409,7 +408,7 @@ public sealed class LoadoutTests
         }
     }
 
-    // ---- Rule 3 ----
+    // ---- no real game named ----
 
     [Fact]
     public void The_loadout_code_names_no_game()

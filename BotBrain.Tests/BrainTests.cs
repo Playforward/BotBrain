@@ -788,7 +788,7 @@ public class BrainTests
         Assert.Equal(0f, sim.Players.Sum(p => p.Distance));
     }
 
-    // ----  (Phase A) ----
+    // ---- movement and looking: spawning, spacing, hills ----
 
     /// <summary>
     /// every life starts with a moment of getting oriented,
@@ -919,7 +919,7 @@ public class BrainTests
         Assert.True(down.Average() < -4f, $"going down the eyes average {down.Average():F1} deg");
     }
 
-    // ----  (Phase B) ----
+    // ---- aim and cover: flicks, corners, peeking ----
 
     private static (Simulation Sim, World World) Duel(GridMap map, ulong seed, Vector2 botAt, float botYaw, Vector2 otherAt)
     {
@@ -1116,7 +1116,7 @@ public class BrainTests
         Assert.True(shotFromCover >= 3, $"pinned in {pinned} of 40, shot back from cover in {shotFromCover}");
     }
 
-    // ----  (Phase C) ----
+    // ---- hearing, habits and quirks ----
 
     /// <summary>
     /// someone sprinting up from behind is heard and turned
@@ -1358,7 +1358,7 @@ public class BrainTests
     [Fact]
     public void A_bot_that_checks_behind_looks_round_on_ordinary_roam_legs()
     {
-        // WO-2026-12-15 Part C widened checks_behind from 3–7 s to 10–25 s and gated rear checks
+        // checks_behind was widened from 3–7 s to 10–25 s and gated rear checks
         // by IsRearOpen; evaluate across the first 3 disjoint matching seed pairs over 120 s each.
         bool Eligible(Persona p) => p.ScanHabit < 0.45f && p.Camper < 0.2f && p.Sensitivity >= 0.70f;
         List<(ulong With, ulong Without)> pairs = [];
@@ -2694,7 +2694,7 @@ public class BrainTests
         Simulation sim = new(PartiesField(), seed);
         for (int i = 0; i < bots; i++)
             sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2));
-        // The individuality layers off (WO-2026-12-10): with them, a party's mates share a night and lean
+        // The individuality layers off: with them, a party's mates share a night and lean
         // to one agenda, so the party is no longer the only difference between the paired runs.
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = Fixtures.WithoutIndividuality() });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)

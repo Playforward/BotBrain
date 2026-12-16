@@ -145,6 +145,7 @@ body.live #goLive { display: inline-block; }
     <button id="tPoints" class="on" title="Spawns, the points bots roam between (grey diamonds), the spots campers wait at (blue triangles), and the places each team last met the enemy (small crosses in the team's colour, fading with age)">Map points</button>
     <button id="tRel" title="The relationship web as it stands right now: each bot's friendship (green), anger (red) and respect (muted gold) drawn as a directed line to the other player, thicker and brighter the stronger. Scrub the timeline to watch edges rise and fade">Rel</button>
     <button id="tFlow" title="Per-team enemy flow heat (block 19): faint team-coloured cells showing where enemies are and where they come from">Flow</button>
+    <button id="tConceal" class="on" title="Soft concealment &amp; foliage volumes (block 22): translucent green patches tinted by kind (grass, brush, canopy)">Foliage</button>
     <button id="tFloors" title="Maps with more than one floor: show all floors (two-floor places tinted violet, players on a lower floor ringed dark), only the upper floors, or only the lower ones (players on the other floor faded)" hidden>Floors: all</button>
     <button id="fit" title="Show the whole map">Whole map</button>
   </div>
@@ -167,7 +168,7 @@ let cur = 0;             // playback time, seconds from the first frame
 let playing = false, dirty = true, lastStamp = 0;
 let sel = null, cmp = null;
 let cam = { x: 0, y: 0, zoom: 2 };
-let opts = { follow: true, cones: true, names: false, trail: true, points: true, rel: false, flow: false, gear: true, floor: 'all', solo: false };
+let opts = { follow: true, cones: true, names: false, trail: true, points: true, rel: false, flow: false, conceal: true, gear: true, floor: 'all', solo: false };
 let half = 0.1;
 let detailFrame = -1, detail = new Map();
 
@@ -193,7 +194,7 @@ function parse(bytes, cut, name) {
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   let o = 12 + hl;
   const raster = bytes.subarray(o, o + m.width * m.height); o += m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = [], barriers = [], lifecycles = [], flows = []; let objectives = [], lower = null;
+  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = [], barriers = [], lifecycles = [], flows = [], travs = []; let objectives = [], lower = null, travLinks = null, conceal = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -212,6 +213,8 @@ function parse(bytes, cut, name) {
     else if (kind === 17) barriers.push(JSON.parse(text(p, len)));
     else if (kind === 18) lifecycles.push(JSON.parse(text(p, len)));
     else if (kind === 19) flows.push(JSON.parse(text(p, len)));
+    else if (kind === 20) { const tr = JSON.parse(text(p, len)); if (tr.links) travLinks = tr.links; else travs.push(tr); }
+    else if (kind === 22) { const c = JSON.parse(text(p, len)); if (c.volumes) conceal = c.volumes; }
     else if (kind === 9) lower = bytes.subarray(p, p + len);
     else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
     else if (kind === 4) {
@@ -279,6 +282,8 @@ function parse(bytes, cut, name) {
   for (const b of barriers) b.t = t[frameOfTick(b.tick)];
   for (const b of lifecycles) b.t = t[frameOfTick(b.tick)];
   for (const b of flows) b.t = t[frameOfTick(b.tick)];
+  for (const b of travs) b.t = t[frameOfTick(b.tick)];
+  travs.sort((p, q) => p.t - q.t);
   thoughts.sort((p, q) => p.t - q.t);
   barriers.sort((p, q) => p.t - q.t);
   lifecycles.sort((p, q) => p.t - q.t);
@@ -293,7 +298,7 @@ function parse(bytes, cut, name) {
   for (const ob of objectives) { ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }]; }
   for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
   events.sort((a, b) => a.t - b.t);
-  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
+  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, travs, travLinks, conceal, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
@@ -672,6 +677,34 @@ function drawMap() {
       vx.setLineDash([]); vx.lineWidth = 1;
     }
   }
+  if (opts.conceal && R.conceal && R.conceal.length) {
+    const KIND_COL = ['#4ade80', '#a3e635', '#22c55e', '#15803d', '#34d399'];
+    for (const v of R.conceal) {
+      const col = KIND_COL[v.k] || '#4ade80';
+      const alpha = Math.min(0.45, 0.14 + 0.12 * v.d);
+      vx.save();
+      vx.globalAlpha = alpha;
+      vx.fillStyle = col;
+      vx.strokeStyle = col;
+      vx.lineWidth = 1;
+      if (v.s === 0) {
+        vx.translate(SX(v.x), SY(v.y));
+        vx.rotate(-(v.yaw || 0));
+        const rw = Math.max(2, v.hx * 2 * z), rh = Math.max(2, v.hy * 2 * z);
+        vx.fillRect(-rw / 2, -rh / 2, rw, rh);
+        vx.globalAlpha = Math.min(0.7, alpha + 0.2);
+        vx.strokeRect(-rw / 2, -rh / 2, rw, rh);
+      } else {
+        vx.beginPath();
+        vx.arc(SX(v.x), SY(v.y), Math.max(2, v.hx * z), 0, 7);
+        vx.fill();
+        vx.globalAlpha = Math.min(0.7, alpha + 0.2);
+        vx.stroke();
+      }
+      vx.restore();
+    }
+    vx.globalAlpha = 1;
+  }
   if (opts.flow && R.flows && R.flows.length) {
     const fl = latestBefore(R.flows, cur);
     if (fl && fl.teams) {
@@ -684,6 +717,35 @@ function drawMap() {
         }
       }
       vx.globalAlpha = 1;
+    }
+  }
+  // Traversal (block 20): the map's ladders (magenta) and vaults (cyan), then for the
+  // moment each chute's landing zone (dashed line to a ring), climbers, swimmers (blue ring; red when
+  // making for shore under fire) and vaults in flight.
+  if (R.travLinks) {
+    vx.lineWidth = 2;
+    vx.strokeStyle = '#d946ef';
+    for (const l of R.travLinks.ladders || []) { vx.beginPath(); vx.moveTo(SX(l[0]), SY(l[1])); vx.lineTo(SX(l[3]), SY(l[4])); vx.stroke(); vx.strokeRect(SX(l[0]) - 3, SY(l[1]) - 3, 6, 6); }
+    vx.strokeStyle = 'rgba(34, 211, 238, 0.6)'; vx.lineWidth = 1;
+    for (const l of R.travLinks.vaults || []) { vx.beginPath(); vx.moveTo(SX(l[0]), SY(l[1])); vx.lineTo(SX(l[3]), SY(l[4])); vx.stroke(); }
+    vx.lineWidth = 1;
+  }
+  if (R.travs && R.travs.length) {
+    const tr = latestBefore(R.travs, cur);
+    if (tr && cur - tr.t < 1.5) {
+      for (const r of tr.rows || []) {
+        if (r.kind === 'chute') {
+          vx.strokeStyle = '#fbbf24'; vx.setLineDash([4, 3]);
+          vx.beginPath(); vx.moveTo(SX(r.x), SY(r.y)); vx.lineTo(SX(r.lx), SY(r.ly)); vx.stroke(); vx.setLineDash([]);
+          vx.beginPath(); vx.arc(SX(r.lx), SY(r.ly), 6, 0, 7); vx.stroke();
+        } else if (r.kind === 'ladder') {
+          vx.strokeStyle = '#d946ef'; vx.beginPath(); vx.arc(SX(r.x), SY(r.y), 7, 0, 7); vx.stroke();
+        } else if (r.kind === 'swim' || r.kind === 'swim_escape') {
+          vx.strokeStyle = r.kind === 'swim' ? '#60a5fa' : '#ef4444'; vx.beginPath(); vx.arc(SX(r.x), SY(r.y), 7, 0, 7); vx.stroke();
+        } else if (r.kind === 'vault') {
+          vx.strokeStyle = '#22d3ee'; vx.beginPath(); vx.arc(SX(r.x), SY(r.y), 7, 0, 7); vx.stroke();
+        }
+      }
     }
   }
   if (R.lifecycles && R.lifecycles.length) {
@@ -1106,7 +1168,7 @@ function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
   $('goLive').classList.toggle('on', !!(live && live.edge));
-  for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel'], ['tFlow', 'flow'], ['tGear', 'gear']]) $(id).classList.toggle('on', opts[key]);
+  for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel'], ['tFlow', 'flow'], ['tConceal', 'conceal'], ['tGear', 'gear']]) $(id).classList.toggle('on', opts[key]);
   $('tFloors').hidden = !(R && R.lower); $('tFloors').textContent = 'Floors: ' + opts.floor; $('tFloors').classList.toggle('on', opts.floor !== 'all');
 }
 function toggle(key) { opts[key] = !opts[key]; syncButtons(); dirty = true; }
@@ -1119,7 +1181,7 @@ $('live').onclick = () => { const id = +$('worldPick').value; if (id) connectLiv
 $('worldPick').onchange = e => { if (+e.target.value) connectLive(+e.target.value); };
 $('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
 $('tFloors').onclick = () => { if (!R || !R.lower) return; opts.floor = { all: 'upper', upper: 'lower', lower: 'all' }[opts.floor]; mapImage = buildMapImage(); syncButtons(); dirty = true; };
-$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel'); $('tFlow').onclick = () => toggle('flow'); $('tGear').onclick = () => toggle('gear');
+$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel'); $('tFlow').onclick = () => toggle('flow'); $('tConceal').onclick = () => toggle('conceal'); $('tGear').onclick = () => toggle('gear');
 $('fit').onclick = fit;
 $('soloPick').onchange = e => setSolo(e.target.value);
 $('smooth').onchange = e => { half = +e.target.value; dirty = true; };
@@ -1245,7 +1307,8 @@ function liveTake(L, chunk) {
     if (o + 5 + len > bytes.length) break;
     const block = bytes.slice(o, o + 5 + len);
     if (kind === 3) L.lastAt = dv.getUint32(o + 9, true) / 1000;
-    if (kind === 3 || kind === 4 || kind === 15 || kind === 19) L.recent.push({ at: L.lastAt, b: block });
+    const travRows = kind === 20 && !new TextDecoder().decode(block.subarray(5, Math.min(block.length, 64))).includes('"links"');
+    if (kind === 3 || kind === 4 || kind === 15 || kind === 19 || travRows) L.recent.push({ at: L.lastAt, b: block });
     else L.sticky.push(block);
     o += 5 + len;
   }

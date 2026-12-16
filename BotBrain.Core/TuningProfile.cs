@@ -9,7 +9,7 @@ namespace BotBrain.Core;
 /// <summary>
 /// Externalized behavior tuning profile (M6), serializable as snake_case JSON
 /// with optional per-title overrides under <c>titles.&lt;manifest.title&gt;</c>.
-/// Defaults reproduce the Phase 1 behavior identically.
+/// Defaults reproduce the original behaviour identically.
 /// </summary>
 public sealed class TuningProfile
 {
@@ -32,14 +32,22 @@ public sealed class TuningProfile
     public SocialTuning Social { get; set; } = new();
     public ArchetypeTuning Archetypes { get; set; } = new();
     public LoadoutTuning Loadouts { get; set; } = new();
-    /// <summary>The 4-layer individuality work order (2026-12-10): sessions, agendas, hands, startles.</summary>
+    /// <summary>The four individuality layers: sessions, agendas, hands, startles.</summary>
     public IndividualityTuning Individuality { get; set; } = new();
-    /// <summary>Runtime dynamic nav barriers and obstacles (WO-2026-12-14). All [guess].</summary>
+    /// <summary>Runtime dynamic nav barriers and obstacles. All [guess].</summary>
     public NavigationTuning Navigation { get; set; } = new();
-    /// <summary>Full human match-lifecycle choices and phase transitions (WO-2026-12-14). All [guess].</summary>
+    /// <summary>Full human match-lifecycle choices and phase transitions. All [guess].</summary>
     public LifecycleTuning Lifecycle { get; set; } = new();
-    /// <summary>Team enemy-flow awareness, smart gaze sweep, and marksman overwatch (WO-2026-12-15). All [guess].</summary>
+    /// <summary>Team enemy-flow awareness, smart gaze sweep, and marksman overwatch. All [guess].</summary>
     public FlowTuning Flow { get; set; } = new();
+    /// <summary>Attack commitment under fire: stick interact, push cues, assault advance, and cover-the-planter. All [guess].</summary>
+    public CommitTuning Commit { get; set; } = new();
+    /// <summary>Vertical and non-walk traversal: canopy steering, ladders, vaults, swimming. All [guess].</summary>
+    public TraversalTuning Traversal { get; set; } = new();
+    /// <summary>Soft concealment &amp; foliage occlusion: Beer-Lambert transmittance, posture heights, breakthroughs, and bush suppression. All [guess].</summary>
+    public ConcealmentTuning Concealment { get; set; } = new();
+    /// <summary>Non-verbal tactical pings and callouts: outbound cooldowns, anti-spam bubbles, responder caps, and human priority. All [guess].</summary>
+    public CalloutTuning Callouts { get; set; } = new();
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? Titles { get; set; }
@@ -96,6 +104,10 @@ public sealed class TuningProfile
         profile.Navigation ??= new NavigationTuning();
         profile.Lifecycle ??= new LifecycleTuning();
         profile.Flow ??= new FlowTuning();
+        profile.Commit ??= new CommitTuning();
+        profile.Traversal ??= new TraversalTuning();
+        profile.Concealment ??= new ConcealmentTuning();
+        profile.Callouts ??= new CalloutTuning();
         profile.Titles = null;
         return profile;
     }
@@ -264,15 +276,15 @@ public sealed class ArchetypeTuning
 
 
 /// <summary>
-/// The 4-layer human individuality work order (WO-2026-12-10): who a player
+/// The four layers of human individuality: who a player
 /// is tonight (<see cref="SessionTuning"/>), what they want this match
 /// (<see cref="AgendaTuning"/>), their hands on the pad (<see cref="HandsTuning"/>)
 /// and split-second tells (<see cref="TellsTuning"/>). Every number is a
-/// [guess] until live matches say otherwise (Rule 7).
+/// [guess] until live matches say otherwise.
 /// </summary>
 public sealed class IndividualityTuning
 {
-    /// <summary>Off reproduces the brain as it was before the work order (every layer neutral).</summary>
+    /// <summary>Off reproduces the brain as it was before the individuality layers (every layer neutral).</summary>
     public bool Enabled { get; set; } = true;
     public SessionTuning Session { get; set; } = new();
     public AgendaTuning Agenda { get; set; } = new();
@@ -422,7 +434,7 @@ public sealed class LifecycleTuning
     public float RematchPartyFollowBoost { get; set; } = 0.45f;
 }
 
-/// <summary>Team enemy-flow picture, smart sweep, and marksman overwatch parameters (WO-2026-12-15). All [guess].</summary>
+/// <summary>Team enemy-flow picture, smart sweep, and marksman overwatch parameters. All [guess].</summary>
 public sealed class FlowTuning
 {
     public float CellM { get; set; } = 8f;
@@ -463,4 +475,238 @@ public sealed class FlowTuning
     public float MountStallTimeoutS { get; set; } = 8f;
     public float MountBanS { get; set; } = 30f;
     public float MountProgressDeltaM { get; set; } = 1.5f;
+}
+
+/// <summary>Attack commitment under fire: stick plant/defuse, broadened push cues, assault advance, and planter cover. All [guess].</summary>
+public sealed class CommitTuning
+{
+    // Stick interact under distant fire & refusal guard
+    public float StickBailRangeM { get; set; } = 12f;
+    public float StickBailRangeBoldDeltaM { get; set; } = 1.5f;
+    public float StickBailRangeMinM { get; set; } = 9f;
+    public float StickBailRangeMaxM { get; set; } = 18f;
+    public float StickRecentHitWindowS { get; set; } = 1.2f;
+    public float StickBailHealth { get; set; } = 0.55f;
+    public float StickCoverRadiusM { get; set; } = 12f;
+    public int RefuseDistinctWorkers { get; set; } = 2;
+    public float RefuseWindowS { get; set; } = 60f;
+
+    // Broadened push cues & coordinated wave entry
+    public float CueAreaM { get; set; } = 18f;
+    public float CueHearM { get; set; } = 80f;
+    public float SelfThrowFollowBase { get; set; } = 0.75f;
+    public float SelfThrowFollowBold { get; set; } = 0.20f;
+    public float KillCueSiteRadiusM { get; set; } = 20f;
+    public float KillCueHearM { get; set; } = 45f;
+    public int WaveMinStaged { get; set; } = 3;
+    public float WaveStagedMinM { get; set; } = 12f;
+    public float WaveStagedMaxM { get; set; } = 60f;
+    public float WaveInsideClearM { get; set; } = 10f;
+    public float WaveStallS { get; set; } = 6f;
+    public float WaveCooldownS { get; set; } = 25f;
+    public int WavePusherMin { get; set; } = 2;
+    public int WavePusherMax { get; set; } = 4;
+    public float SmokeSurgeRadiusM { get; set; } = 25f;
+    public float SmokeSurgeBehindM { get; set; } = 10f;
+    public float PushMinS { get; set; } = 6f;
+    public float PushMaxS { get; set; } = 14f;
+    public float PushSpeedMps { get; set; } = 3.5f;
+    public float PushPadS { get; set; } = 3f;
+    public float PushBreakOffHealth { get; set; } = 0.30f;
+    public float PushSprintStopM { get; set; } = 4f;
+
+    // Assault advance, cover-the-planter & low-Skill support rail
+    public float AssaultEngageRadiusM { get; set; } = 45f;
+    public float AssaultAdvanceBias { get; set; } = 1.25f;
+    public float AssaultBypassSiteDistM { get; set; } = 15f;
+    public float AssaultBypassSideDistM { get; set; } = 20f;
+    public float CoverPlanterRangeM { get; set; } = 15f;
+    public int CoverPlanterMax { get; set; } = 2;
+    public float CoverPlanterInnerM { get; set; } = 4f;
+    public float CoverPlanterOuterM { get; set; } = 9f;
+    public float LowSkillSitePullBonus { get; set; } = 0.25f;
+    public float LowSkillPushBonus { get; set; } = 0.15f;
+}
+
+/// <summary>
+/// Vertical and non-walk traversal: route
+/// costs of the typed navigation areas, canopy landing-zone choice, ladder
+/// queueing and bail-out, vaulting, swimming. All [guess].
+/// </summary>
+public sealed class TraversalTuning
+{
+    // Route costs: a route's length through an area is multiplied by its cost (NavMap.*Area).
+    public float DropCost { get; set; } = 1.2f;
+    public float JumpCost { get; set; } = 1.6f;
+    public float VaultCost { get; set; } = 1.4f;
+    public float LadderCost { get; set; } = 2.4f;
+    public float SwimCost { get; set; } = 3.2f;
+    /// <summary>Off: no route uses a ladder (a map's ladders are left to people).</summary>
+    public bool AllowLadders { get; set; } = true;
+    /// <summary>Off: no route swims.</summary>
+    public bool AllowSwimming { get; set; } = true;
+
+    // Canopy (RunParachute).
+    /// <summary>Glide over descent when the game gives neither speed: the landing footprint's radius is this times the height above the floor.</summary>
+    public float FallbackGlideRatio { get; set; } = 1.15f;
+    /// <summary>Descent rate assumed when the game gives none and the body reports no fall speed, m/s.</summary>
+    public float FallbackDescentMS { get; set; } = 5.5f;
+    /// <summary>How often a chosen landing zone is looked at again (0.5 Hz), and how much worse its score must get to be dropped for a new one.</summary>
+    public float LzReviewS { get; set; } = 2f;
+    public float LzCompromisedDrop { get; set; } = 1.5f;
+    /// <summary>How far from the objective a rusher or breacher, a marksman or overwatch, and anyone else likes to land, m (min, max).</summary>
+    public float RusherLandMinM { get; set; } = 15f;
+    public float RusherLandMaxM { get; set; } = 30f;
+    public float MarksmanLandMinM { get; set; } = 45f;
+    public float MarksmanLandMaxM { get; set; } = 80f;
+    public float DefaultLandMinM { get; set; } = 20f;
+    public float DefaultLandMaxM { get; set; } = 45f;
+    /// <summary>Hard cover within this of a landing zone counts for it, m.</summary>
+    public float LzCoverRadiusM { get; set; } = 8f;
+    /// <summary>Score weights: the team's enemy-flow heat there, each known enemy that sees it, cover beside it, the role's distance, a support's mates near, steering effort per metre.</summary>
+    public float LzHeatWeight { get; set; } = 3f;
+    public float LzSeenWeight { get; set; } = 2.5f;
+    public float LzCoverBonus { get; set; } = 1.5f;
+    public float LzRoleWeight { get; set; } = 1f;
+    public float LzMatesWeight { get; set; } = 1f;
+    public float LzSteerCostPerM { get; set; } = 0.01f;
+    /// <summary>Known enemies further than this from a landing zone do not count against it, m.</summary>
+    public float LzEnemyRangeM { get; set; } = 120f;
+    /// <summary>In the last seconds before touchdown it turns to where the enemy is likely to be.</summary>
+    public float LandReadyS { get; set; } = 2f;
+
+    // Ladders (RunLadder).
+    /// <summary>Climbers on one ladder going one way at once, and the vertical gap a second keeps from the first, m.</summary>
+    public int LadderMaxClimbers { get; set; } = 2;
+    public float LadderSpacingM { get; set; } = 2.2f;
+    /// <summary>How long a bot waits at a busy ladder before giving it up, s; and how long it stays off it then.</summary>
+    public float LadderWaitMaxS { get; set; } = 4f;
+    public float LadderAvoidS { get; set; } = 20f;
+    /// <summary>How near its foot a busy ladder is queued for, m.</summary>
+    public float LadderQueueM { get; set; } = 2.5f;
+    /// <summary>Hit on a ladder this near its foot, or below this share of health, it lets go and seeks cover.</summary>
+    public float LadderBailNearFootM { get; set; } = 2.5f;
+    public float LadderBailHealth { get; set; } = 0.45f;
+    /// <summary>How long after letting go it keeps off ladders, s.</summary>
+    public float LadderBailCooldownS { get; set; } = 6f;
+    /// <summary>Climb speed assumed when the game gives none, m/s.</summary>
+    public float FallbackClimbMS { get; set; } = 2.2f;
+
+    // Vaulting (ConsiderVault).
+    /// <summary>A vault is taken from this near its start, facing within this of its way across.</summary>
+    public float VaultReachM { get; set; } = 1.3f;
+    public float VaultFacingDeg { get; set; } = 35f;
+    /// <summary>The least time between two vault presses, and how long after one the aim and prone stay off, s.</summary>
+    public float VaultCooldownS { get; set; } = 1.5f;
+    public float VaultBusyS { get; set; } = 0.9f;
+    /// <summary>A cautious bot holds behind low cover whose far side has at least this much enemy-flow heat, up to this long, before it goes over.</summary>
+    public float VaultHotHeat { get; set; } = 0.6f;
+    public float VaultHesitateMaxS { get; set; } = 3f;
+
+    // Swimming (RunSwim).
+    /// <summary>Hit within this long, a swimmer makes for the nearest shore it can reach within this far, m.</summary>
+    public float SwimUnderFireS { get; set; } = 3f;
+    public float SwimShoreSearchM { get; set; } = 25f;
+    /// <summary>Swim speed assumed when the game gives none, m/s.</summary>
+    public float FallbackSwimMS { get; set; } = 2.4f;
+
+    /// <summary>How often the traversal block (20) is written to a recording, s.</summary>
+    public float RecordIntervalS { get; set; } = 1f;
+}
+
+/// <summary>
+/// Soft concealment and foliage occlusion: optical transmittance thresholds,
+/// posture sample heights, close/muzzle/sprint/callout breakthroughs, bush suppression, and
+/// tactical foliage preference. All [guess].
+/// </summary>
+public sealed class ConcealmentTuning
+{
+    public float OpaqueThreshold { get; set; } = 0.15f;
+    public float CloseRevealM { get; set; } = 4.5f;
+    public float MuzzleRevealS { get; set; } = 1.4f;
+    public float MuzzleMinTransmittance { get; set; } = 0.65f;
+    public float MoveSpeedMps { get; set; } = 2.2f;
+    public float MoveOpticalScale { get; set; } = 0.55f;
+    public float SpottedMinTransmittance { get; set; } = 0.30f;
+    public float SpottedWindowS { get; set; } = 8.0f;
+    public float PartialClampMin { get; set; } = 0.20f;
+    public float ProneChestHeight { get; set; } = 0.35f;
+    public float CrouchChestHeight { get; set; } = 0.85f;
+    public float CrouchHeadHeight { get; set; } = 1.05f;
+    public float BushSuppressRangeM { get; set; } = 45f;
+    public float BushSuppressMinS { get; set; } = 1.5f;
+    public float BushSuppressMaxS { get; set; } = 3.0f;
+    public float BushSuppressScatterDeg { get; set; } = 3.5f;
+    public float BushSuppressMinAggression { get; set; } = 0.40f;
+    public float ConcealmentBonus { get; set; } = 0.45f;
+    public float OutwardMinTransmittance { get; set; } = 0.45f;
+    public float OutwardProbeM { get; set; } = 20f;
+}
+
+/// <summary>
+/// Non-verbal tactical callouts and pings: outbound anti-spam cooldowns and triggers,
+/// inbound responder caps, reaction delays, human priority weighting, pickup pauses, and relation boosts. All [guess].
+/// </summary>
+public sealed class CalloutTuning
+{
+    public float CooldownMinS { get; set; } = 8f;
+    public float CooldownMaxS { get; set; } = 16f;
+    public float SpotDedupS { get; set; } = 10f;
+    public float BubbleRadiusM { get; set; } = 35f;
+    public float BubbleIntervalS { get; set; } = 4f;
+    public float SpotAwarenessMin { get; set; } = 0.75f;
+    public float SpotSniperMinM { get; set; } = 40f;
+    public float SpotFlankMinM { get; set; } = 20f;
+    public float SpotPointBlankM { get; set; } = 10f;
+    public float NeedHealBelow { get; set; } = 0.45f;
+    public float NeedHealRangeM { get; set; } = 30f;
+    public float NeedReviveDelayMinS { get; set; } = 1.2f;
+    public float NeedReviveDelayMaxS { get; set; } = 3.0f;
+    public float NeedReviveRangeM { get; set; } = 45f;
+    public float NeedRepairVehicleBelow { get; set; } = 0.65f;
+    public float NeedRepairRangeM { get; set; } = 40f;
+    public float NeedAmmoRangeM { get; set; } = 25f;
+    public float NeedPickupObjectiveMinM { get; set; } = 70f;
+    public float NeedPickupTransportRangeM { get; set; } = 40f;
+    public float ThanksDelayMinS { get; set; } = 0.6f;
+    public float ThanksDelayMaxS { get; set; } = 1.6f;
+    public float ThanksHealDelta { get; set; } = 0.20f;
+    public float ThanksChanceHuman { get; set; } = 0.85f;
+    public float ThanksChanceBot { get; set; } = 0.60f;
+
+    public float HumanPriority { get; set; } = 1.6f;
+    public float ReactionDelayMinS { get; set; } = 0.35f;
+    public float ReactionDelayMaxS { get; set; } = 1.1f;
+    public int MaxRequestResponders { get; set; } = 2;
+    public int MaxMarkResponders { get; set; } = 3;
+    public float SpotTtlS { get; set; } = 10f;
+    public float SpotGlanceRangeM { get; set; } = 65f;
+    public float SpotGlanceDurationS { get; set; } = 1.8f;
+    public float SpotFlowWeight { get; set; } = 2.4f;
+    public float SpotRelocateToleranceM { get; set; } = 8f;
+    public float SpotNoticeMult { get; set; } = 0.55f;
+    public float HealReviveRangeM { get; set; } = 50f;
+    public float HealReviveTtlS { get; set; } = 14f;
+    public float AssistBoost { get; set; } = 2.6f;
+    public float AssistOverflowDampen { get; set; } = 0.12f;
+    public float RepairRangeM { get; set; } = 45f;
+    public float RepairTtlS { get; set; } = 16f;
+    public float RepairBoost { get; set; } = 2.8f;
+    public float RepairOverflowDampen { get; set; } = 0.18f;
+    public float PickupRangeM { get; set; } = 55f;
+    public float PickupPauseMinS { get; set; } = 4.5f;
+    public float PickupPauseMaxS { get; set; } = 7.0f;
+    public float PickupAbortDamage { get; set; } = 25f;
+    public float PickupAbortHealthBelow { get; set; } = 0.45f;
+    public float AmmoRangeM { get; set; } = 35f;
+    public float AmmoTtlS { get; set; } = 14f;
+    public float MarkRangeM { get; set; } = 65f;
+    public float MarkTtlMinS { get; set; } = 15f;
+    public float MarkTtlMaxS { get; set; } = 25f;
+    public float MarkScoreBoost { get; set; } = 1.15f;
+    public float ThanksFriend { get; set; } = 0.08f;
+    public float ThanksRespect { get; set; } = 0.05f;
+    public float AnswerFriend { get; set; } = 0.10f;
+    public float AnswerRespect { get; set; } = 0.04f;
+    public float ThanksNodChance { get; set; } = 0.45f;
 }

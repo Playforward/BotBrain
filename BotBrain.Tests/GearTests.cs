@@ -408,7 +408,7 @@ public sealed class GearTests
     {
         SandboxGear gear = Gear(Throwables);
         Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), 3) { Gear = gear };
-        // 2026-12-08 (WO Phase 1 Part A): spaced 12 m apart along y so each bot's away step (-x from +1.5 m grenade)
+        // 2026-12-08: spaced 12 m apart along y so each bot's away step (-x from +1.5 m grenade)
         // does not run into a neighbor's 9 m blast (previously 6 m along y=30 relied on s3 not spotting the dummy at (60,60)).
         List<SimPlayer> bots = [.. Enumerable.Range(0, 4).Select(i => sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(30, 12 + 12 * i), yaw: 0))];
         SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(60, 60));
@@ -496,7 +496,7 @@ public sealed class GearTests
     }
 
     /// <summary>
-    /// 2026-12-15 (the owner, live: "deadly accurate with them"): a rocket at
+    /// 2026-12-15 (from a live match: "deadly accurate with them"): a rocket at
     /// one person standing 32 m off misses as a person's does: some go off
     /// on the target, many sail past, not nearly all dead on.
     /// </summary>

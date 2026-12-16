@@ -65,6 +65,8 @@ Find all of these before writing code. Each one missing is a research task.
 
 ## 4. Build the map package
 
+Ladders, low cover and water (2026-12-16): pass `--vault` for a game whose bodies vault (the tool finds low cover itself), and `--traversal <file>` with the game's exported ladders and water (format in ATTACH-PROTOCOL 9.2). Without them the package has no ladder, vault or swim areas, as before.
+
 The brain needs the level to find routes and to know who can see whom. It
 takes two files from you and makes the package itself.
 
@@ -165,10 +167,8 @@ or spawns on higher platforms become places bots cannot leave.
 
 Write a game's profile from its own data, and say in its `note` which
 numbers are read and which are guesses. Gotham City Impostors' comes from
-its database: GameDataTools' `gci/sandboxprofile.py` (written to
-`iteration/profiles/gci-tdm.json`); MAG's from its scripts and the server
-plugin's tables: GameDataTools' `mag/sandboxprofile.py` (written
-to `iteration/profiles/mag-domination.json`). A profile tests the brain against a
+its database: GameDataTools' `gci/sandboxprofile.py` (written as a profile JSON); MAG's from its scripts and the server
+plugin's tables: GameDataTools' `mag/sandboxprofile.py`. A profile tests the brain against a
 game's time-to-kill, ranges and speeds; it does not show that the game's
 own features work. That takes the real body.
 

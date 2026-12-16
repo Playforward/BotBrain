@@ -29,7 +29,7 @@ public sealed partial class NavMap
         private readonly ThreadLocal<DtNavMeshQuery> _probe = new(() => new DtNavMeshQuery(map.Mesh));
 
         public bool PassFilter(long polyRef, DtMeshTile tile, DtPoly poly) =>
-            (poly.flags & Walkable) != 0 && poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_GROUND;
+            (poly.flags & Walkable) != 0 && poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_GROUND && poly.GetArea() != SwimArea;
 
         public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly,
             long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
@@ -141,7 +141,7 @@ public sealed partial class NavMap
     /// <summary>What a vehicle route pays to go through an opening narrower than the hull, metres.</summary>
     private const float NarrowCost = 150f;
 
-    /// <summary>Floor steeper than this costs a vehicle route as much as a narrow opening, degrees [guess: the owner's APC climbed at most about 12° on Valor (p90)].</summary>
+    /// <summary>Floor steeper than this costs a vehicle route as much as a narrow opening, degrees [guess: a person's APC climbed at most about 12° on Valor (p90)].</summary>
     private const float SteepDeg = 22f;
 
     /// <summary>The most polygons one vehicle route search looks at.</summary>
@@ -237,7 +237,7 @@ public sealed partial class NavMap
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private Vector3 AwayFromWalls(Vector3 point, float need, NavOverlaySnapshot? overlay)
     {
-        IDtQueryFilter filter = overlay is { IsEmpty: false } ? new OverlayFilter(overlay) : _filter;
+        IDtQueryFilter filter = FilterFor(overlay);
         if (!Floor(point, out long polygon, out Vector3 floor, filter, across: 1f, below: 1.5f, above: 1.5f))
             return point;
         Scratch s = _scratch.Value!;

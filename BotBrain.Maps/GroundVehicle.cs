@@ -157,7 +157,7 @@ public sealed class GroundVehicle
     /// the level's own geometry (a rock, a tree, a wall, a fence the walkers'
     /// mesh only goes round), seen from the hull's middle. Before 2026-12-01
     /// only the mesh was asked, with the corners let off, so hulls clipped
-    /// through objects (the owner, Valor).
+    /// through objects (a live Valor match).
     /// </summary>
     private int Off(GridMap map, NavMap nav, Vector2 at, float z, float yaw, bool ahead)
     {

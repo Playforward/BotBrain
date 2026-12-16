@@ -27,7 +27,9 @@ internal readonly record struct ActionBits(
     uint Prone,
     uint Jump,
     uint Melee,
-    uint SwapWeapon);
+    uint SwapWeapon,
+    uint Vault = 0,
+    uint Climb = 0);
 
 /// <summary>
 /// Translates high-level <see cref="Intent"/> into human-like gamepad stick inputs
@@ -39,7 +41,7 @@ internal sealed class HumanMotor
     private const float EyeHeight = World.EyeHeight;
     private const float FlickFloor = 0.25f;
 
-    /// <summary>The hand styles' sizes (individuality work order, layer 1); null turns them off.</summary>
+    /// <summary>The hand styles' sizes (individuality, layer 1); null turns them off.</summary>
     public HandsTuning? Hands;
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -230,6 +232,10 @@ internal sealed class HumanMotor
                 held |= bits.Melee;
             if (intent.SwapWeapon && bits.SwapWeapon != 0)
                 held |= bits.SwapWeapon;
+            if (intent.Vault && bits.Vault != 0)
+                held |= bits.Vault;
+            if (intent.Climb && bits.Climb != 0)
+                held |= bits.Climb;
         }
         else
         {

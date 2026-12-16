@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-public sealed class Phase4Wave2Tests
+public sealed class RosterTests
 {
     private static GridMap OpenArena()
     {
@@ -180,7 +180,7 @@ public sealed class Phase4Wave2Tests
     }
 
     /// <summary>
-    /// Rule 10 (2026-12-15): the roster keeps minds, not careers. A bot that wins its
+    /// The roster keeps minds, not careers. A bot that wins its
     /// fights drifts up in how well its persona plays; no career row or table is written,
     /// for it or for the person it fought.
     /// </summary>
@@ -288,7 +288,7 @@ public sealed class Phase4Wave2Tests
 
     /// <summary>
     /// Simulated matches through a brain server with a roster write its minds (the
-    /// regulars, their drift and relationships) and nothing else (Rule 10).
+    /// regulars, their drift and relationships) and nothing else.
     /// </summary>
     [Fact]
     public void Simulated_matches_write_the_roster_minds_and_no_careers()

@@ -36,7 +36,7 @@ public sealed class HabitsTests
         return manifest;
     }
 
-    /// <summary>World seeds whose slot-0 persona passes <paramref name="pick"/> (the brain's own seeding, as Phase1BugfixTests).</summary>
+    /// <summary>World seeds whose slot-0 persona passes <paramref name="pick"/> (the brain's own seeding, as BugfixRegressionTests).</summary>
     private static ulong SeedFor(Func<Persona, bool> pick, int slot = 0)
     {
         for (ulong s = 1; s < 50000; s++)

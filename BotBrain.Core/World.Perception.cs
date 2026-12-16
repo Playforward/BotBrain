@@ -5,6 +5,8 @@ namespace BotBrain.Core;
 
 public sealed partial class World
 {
+    private ConcealmentTuning ConcealT => _tuning.Concealment;
+
     /// <summary>
     /// One enemy in view range as an agent's eyes found it this beat, before
     /// anything is decided about it (<see cref="Look"/>).
@@ -12,8 +14,8 @@ public sealed partial class World
     internal struct Sighting
     {
         public int Index;
-        public float Distance, Cos;
-        public bool Close, Heard, AtWork, InView, Visible;
+        public float Distance, Cos, Concealment;
+        public bool Close, Heard, AtWork, InView, Visible, SolidVisible;
     }
 
     [ThreadStatic] private static int[]? t_near;
@@ -57,10 +59,53 @@ public sealed partial class World
             bool atWork = !close && WorkingNear(ref other, eye);
             bool inView = cos >= cosFov || distance < 3f || heard || atWork;
             // Seen if the chest or, failing that, the head is in the open: someone behind low cover still shows.
-            bool visible = inView
-                && (_map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + ChestHeight))
-                    || _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + EyeHeight - 0.05f)));
-            into[found++] = new Sighting { Index = index, Distance = distance, Cos = cos, Close = close, Heard = heard, AtWork = atWork, InView = inView, Visible = visible };
+            bool visible = false, solidVisible = false;
+            float concealment = 1f;
+            if (inView)
+            {
+                if (_map.Concealment is not { Count: > 0 } cm)
+                {
+                    visible = _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + ChestHeight))
+                        || _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + EyeHeight - 0.05f));
+                    solidVisible = visible;
+                }
+                else
+                {
+                    ConcealmentTuning ct = ConcealT;
+                    float chestH = ChestHeight, headH = EyeHeight - 0.05f;
+                    if ((other.Flags & EntityFlags.Prone) != 0)
+                        chestH = headH = ct.ProneChestHeight;
+                    else if ((other.Flags & EntityFlags.Crouched) != 0)
+                    {
+                        chestH = ct.CrouchChestHeight;
+                        headH = ct.CrouchHeadHeight;
+                    }
+                    Vector3 chestPt = new(other.X, other.Y, other.Z + chestH);
+                    bool chestSolid = _map.LineOfSight(eye3, chestPt);
+                    bool headSolid = headH != chestH && _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + headH));
+                    solidVisible = chestSolid || headSolid;
+                    if (solidVisible)
+                    {
+                        float chestT = chestSolid ? cm.RayTransmittance(eye3, chestPt) : 0f;
+                        float headT = headSolid ? cm.RayTransmittance(eye3, new Vector3(other.X, other.Y, other.Z + headH)) : 0f;
+                        concealment = MathF.Max(chestT, headT);
+                        visible = true;
+                    }
+                }
+            }
+            into[found++] = new Sighting
+            {
+                Index = index,
+                Distance = distance,
+                Cos = cos,
+                Concealment = concealment,
+                Close = close,
+                Heard = heard,
+                AtWork = atWork,
+                InView = inView,
+                Visible = visible,
+                SolidVisible = solidVisible,
+            };
         }
         return found;
     }
@@ -90,18 +135,36 @@ public sealed partial class World
             // Smoke and a flash (World.Gear.Throw.cs): smoke thins the view
             // rather than walling it off; always clear without gear.
             float clearness = visible ? GearSight(a, eye3, new Vector3(other.X, other.Y, other.Z + ChestHeight)) : 0f;
-            visible &= clearness > 0;
+            bool muzzleBroke = false;
+            float foliageClearness = visible ? FoliageSight(a, ref other, index, seen, out muzzleBroke) : 0f;
+            bool foliageBlocked = visible && _map.Concealment is { Count: > 0 } && foliageClearness < ConcealT.OpaqueThreshold;
+            if (foliageBlocked)
+            {
+                Stats.ConcealmentBlockedLooks++;
+                visible = false;
+            }
+            else
+            {
+                visible &= clearness > 0;
+            }
 
             int slot = FindTrack(a, other.Id);
             if (!visible)
             {
                 if (slot >= 0)
                 {
+                    bool wasVisible = a.Tracks[slot].State == TrackState.Visible;
                     a.Tracks[slot].Touched = true;
                     LoseSight(ref a.Tracks[slot], dt, seen.InView);
+                    if (foliageBlocked && wasVisible && seen.SolidVisible && a.Tracks[slot].State == TrackState.Lost)
+                        a.Tracks[slot].ConcealedLost = true;
+                    else if (!foliageBlocked && a.Tracks[slot].State != TrackState.Visible)
+                        a.Tracks[slot].ConcealedLost = false;
                 }
                 continue;
             }
+            if (muzzleBroke && (slot < 0 || a.Tracks[slot].State != TrackState.Visible))
+                Stats.ConcealmentMuzzleBreaks++;
             bool fresh = false;
             if (slot < 0)
             {
@@ -159,9 +222,11 @@ public sealed partial class World
                 if (distance <= _tuning.Perception.CloseThreatRange && cos >= cosFov && (firing || sprinting))
                     difficulty *= _tuning.Perception.CloseThreatMult;
                 track.BestDifficulty = MathF.Min(track.BestDifficulty, difficulty);
-                // A figure half lost in smoke takes longer to make out [guess: up to 3x].
+                // A figure half lost in smoke or light foliage takes longer to make out [guess].
                 float smokeMult = 1f + 2f * (1f - clearness);
-                float noticeTime = MathF.Max(0.01f, a.P.Reaction * track.NoticeFactor * track.BestDifficulty * MoodNoticeMult(a) * smokeMult);
+                float foliageMult = foliageClearness < 0.95f ? 1f / Math.Clamp(foliageClearness, ConcealT.PartialClampMin, 1f) : 1f;
+                float spotMult = IsActiveSpottedTarget(a.Team, other.Id, new Vector2(other.X, other.Y)) ? _tuning.Callouts.SpotNoticeMult : 1f;
+                float noticeTime = MathF.Max(0.01f, a.P.Reaction * track.NoticeFactor * track.BestDifficulty * MoodNoticeMult(a) * smokeMult * foliageMult * spotMult);
                 if (!fresh)
                     track.Awareness = MathF.Min(1f, track.Awareness + dt / noticeTime);
                 if (track.Awareness >= 1f)
@@ -170,6 +235,7 @@ public sealed partial class World
                     track.Awareness = 1f;
                     track.BestDifficulty = 0f;
                     track.Reacquiring = false;
+                    track.ConcealedLost = false;
                     track.VisibleSince = _now;
                     a.NeedsDecision = true;
                     a.QuietSince = _now; // moods (World.Moods.cs): first contact, the quiet is over
@@ -178,6 +244,7 @@ public sealed partial class World
             }
             if (track.State == TrackState.Visible)
             {
+                track.ConcealedLost = false;
                 track.Position = new Vector2(other.X, other.Y);
                 track.Height = other.Z;
                 track.Velocity = new Vector2(other.Vx, other.Vy);
@@ -383,9 +450,48 @@ public sealed partial class World
             {
                 track.Awareness = 0f;
                 track.BestDifficulty = 0f;
+                track.ConcealedLost = false;
                 track.State = TrackState.Free;
             }
         }
+    }
+
+    private float FoliageSight(Agent a, ref EntityRecord other, int index, Sighting seen, out bool muzzleBroke)
+    {
+        muzzleBroke = false;
+        if (_map.Concealment is not { Count: > 0 })
+            return 1f;
+        ConcealmentTuning ct = ConcealT;
+        float rawT = seen.Concealment;
+        float t = rawT;
+
+        if (t < 1f && other.Vx * other.Vx + other.Vy * other.Vy > ct.MoveSpeedMps * ct.MoveSpeedMps)
+            t = MathF.Pow(MathF.Max(t, 1e-4f), ct.MoveOpticalScale);
+
+        if ((other.Flags & EntityFlags.Firing) != 0 || _now - _shotAt[index] < ct.MuzzleRevealS)
+        {
+            if (t < ct.MuzzleMinTransmittance)
+                t = ct.MuzzleMinTransmittance;
+            if (rawT < ct.OpaqueThreshold)
+                muzzleBroke = true;
+        }
+
+        if (a.Squad >= 0 && (uint)a.Squad < (uint)_squads.Count)
+        {
+            LeadOrder order = OrderOf(_squads[a.Squad]);
+            if (order.Active && _now - order.At <= ct.SpottedWindowS)
+            {
+                bool pinged = (order.Kind == OrderKinds.Entity && order.Entity == other.Id)
+                    || (order.Kind == OrderKinds.Point && Vector2.DistanceSquared(order.Point, new Vector2(other.X, other.Y)) <= 8f * 8f);
+                if (pinged)
+                    t = MathF.Max(t, ct.SpottedMinTransmittance);
+            }
+        }
+
+        if (seen.Distance < ct.CloseRevealM)
+            t = MathF.Max(t, Math.Clamp(1f - seen.Distance / ct.CloseRevealM, 0f, 1f));
+
+        return t;
     }
 
     private static int FindTrack(Agent a, uint entity)
@@ -467,6 +573,9 @@ public sealed partial class World
                 case EventKind.Strike:
                     OnStrikeEvent(ref e);
                     break;
+                case EventKind.Callout:
+                    OnCalloutEvent(ref e);
+                    break;
             }
         }
     }
@@ -542,6 +651,21 @@ public sealed partial class World
         }
         if (a.AtCamp || a.BackHold)
             a.OverwatchHit = true;
+        // Soft cover is NOT bullet cover: taking hits inside a bush breaks immediately for solid hard cover.
+        if (_map.Concealment is { Count: > 0 } cm && !a.HasCover && !a.Interacting)
+        {
+            float z = _entities[victim].Z;
+            bool inBush = cm.ConcealmentAt(new Vector3(position, z + ConcealT.CrouchChestHeight)) >= 0.25f
+                || cm.ConcealmentAt(new Vector3(position, z + ConcealT.ProneChestHeight)) >= 0.25f;
+            if (inBush)
+            {
+                if (a.AtCamp)
+                    EndCamp(a, burned: true);
+                a.HasPost = false;
+                if (TakeCoverFrom(a, from, e.B, fromBush: true))
+                    SetGoal(a, Goal.Cover);
+            }
+        }
         AddSuppression(a, SuppressionPerShot, from, sees, e.B);
     }
 
@@ -559,6 +683,7 @@ public sealed partial class World
             return;
         ReportFlow(killerTeam, new Vector2(_entities[victim].X, _entities[victim].Y), _entities[victim].Z, FlowT.KillWeight);
         CountKillForWinning(killerTeam, _entities[victim].Team); // who is winning (World.Pushes.cs)
+        OnSiteKillCue(killerTeam, new Vector2(_entities[victim].X, _entities[victim].Y));
         _matchKills[killerTeam]++; // the whole match's scoreboard (World.Agendas.cs)
         Rubberneck(new Vector3(_entities[victim].X, _entities[victim].Y, _entities[victim].Z), _entities[victim].Team, anyTeam: false); // World.Tells.cs
         RecordEntityKill(e.B, e.A);
@@ -633,7 +758,39 @@ public sealed partial class World
             if (agentIndex < 0)
                 continue;
             Agent a = _agents[agentIndex];
-            if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage || a.SimRng.NextFloat() > (_k3Off ? 0.25f : 0.12f + 0.38f * a.P.Savvy)) // K3: rookies often do not turn to gunfire (was a flat 0.25) [guess]
+            if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage)
+                continue;
+            if (_map.Concealment is { Count: > 0 } cm)
+            {
+                ref EntityRecord me = ref _entities[a.EntityIndex];
+                Vector2 to = source - new Vector2(me.X, me.Y);
+                float dist = to.Length();
+                if (dist <= ConcealT.BushSuppressRangeM && dist > 0.5f)
+                {
+                    float cos = (to.X * MathF.Cos(me.Yaw) + to.Y * MathF.Sin(me.Yaw)) / dist;
+                    if (cos >= MathF.Cos(a.P.FovHalfAngle))
+                    {
+                        Vector3 eye3 = new(me.X, me.Y, me.Z + EyeHeight);
+                        Vector3 targetPt = new(source, e.Z);
+                        if (_map.LineOfSight(eye3, targetPt) && cm.RayTransmittance(eye3, targetPt) < ConcealT.OpaqueThreshold)
+                        {
+                            int existing = FindTrack(a, e.A);
+                            if (existing < 0 || a.Tracks[existing].State != TrackState.Visible)
+                            {
+                                Vector2 jitter = new(
+                                    PersonaHash.Float(a.P.Seed, "bush_shot_x", -0.6f, 0.6f, (int)_tick),
+                                    PersonaHash.Float(a.P.Seed, "bush_shot_y", -0.6f, 0.6f, (int)_tick));
+                                Alert(a, e.A, source + jitter);
+                                int slot = FindTrack(a, e.A);
+                                if (slot >= 0)
+                                    a.Tracks[slot].ConcealedLost = true;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            if (a.SimRng.NextFloat() > (_k3Off ? 0.25f : 0.12f + 0.38f * a.P.Savvy)) // K3: rookies often do not turn to gunfire (was a flat 0.25) [guess]
                 continue;
             a.QuietSince = _now; // moods (World.Moods.cs): shots heard, the quiet is over
             Alert(a, e.A, source + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * 8f);

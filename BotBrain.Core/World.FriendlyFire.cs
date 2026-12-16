@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Friendly fire (2026-12-15, the owner: "adds a great touch of realism if
+/// Friendly fire (2026-12-15, from a playtest: "adds a great touch of realism if
 /// bots accidentally fire at teammates at various moments"). Only in a game
 /// that says teammates can be hurt (<see cref="TeamsSpec.FriendlyFireShare"/>);
 /// elsewhere nothing here runs.

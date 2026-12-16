@@ -3,7 +3,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Squad lanes (2026-12-04, agreed with the owner: "Yes squad lanes"). A body
+/// Squad lanes (2026-12-04). A body
 /// may say whose area an objective is (<see cref="ObjectiveInfo.Squads"/>, the
 /// body's squad numbers). A squad with an area keeps to it: its leader marks
 /// and orders only there while anything there needs doing, and its members

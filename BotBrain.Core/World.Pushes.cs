@@ -31,19 +31,108 @@ namespace BotBrain.Core;
 /// </summary>
 public sealed partial class World
 {
+    private CommitTuning CommitT => _tuning.Commit;
+
     /// <summary>The habits' draws (this file, World.Supply.cs, World.SpawnChoice.cs, World.Finishing.cs): a keyed hash of the persona and a per-bot count, apart from the bot's two random streams.</summary>
     private static float HabitFloat(Agent a) => PersonaHash.Unit(a.P.Seed, "habit", a.HabitDraws++);
     private static float HabitRange(Agent a, float low, float high) => low + (high - low) * HabitFloat(a);
 
     // ---- clear the room, then go in --------------------------------------
 
-    /// <summary>A friendly blast this close to the objective it attacks is the cue; the attacker must be within the second distance to answer it, metres [guess].</summary>
-    private const float CueAreaM = 18f, CueHearM = 80f;
+    private enum PushTrigger : byte { Ordnance, Smoke, Kill, Wave }
+
+    private readonly Dictionary<int, double> _lastWavePushAt = [];
+    private readonly Dictionary<int, double> _siteStagedSince = [];
+    private readonly HashSet<uint> _cuedSmokeClouds = [];
+
+    private void ResetPushState()
+    {
+        _lastWavePushAt.Clear();
+        _siteStagedSince.Clear();
+        _cuedSmokeClouds.Clear();
+    }
+
+    /// <summary>True for camper/overwatch/stat-protector/marksman personas that should keep holding lanes instead of suicide-rushing consoles.</summary>
+    private bool IsOverwatchOnly(Agent a) =>
+        a.P.Archetype == PlayArchetype.Camper
+        || a.P.Cast == CastKind.StatPadder
+        || (IndividualityOn && a.Agenda is MatchAgenda.BacklineDuelist or MatchAgenda.StatProtector)
+        || (a.Gear is { } g && g.Kit.Role == KitRole.Marksman);
+
+    private float PushAnswerChance(Agent a, PushTrigger trigger, bool isThrower)
+    {
+        if (IsOverwatchOnly(a))
+            return 0f;
+        CommitTuning ct = CommitT;
+        if (isThrower)
+            return Math.Clamp(ct.SelfThrowFollowBase + ct.SelfThrowFollowBold * a.P.Boldness, 0.35f, 0.98f);
+        float chance = 0.45f + 0.35f * a.P.Rush + 0.15f * a.P.Boldness + 0.30f * (a.P.Aggression - 0.55f);
+        if (a.P.Archetype is PlayArchetype.Breacher or PlayArchetype.Rusher || (IndividualityOn && a.Agenda == MatchAgenda.PlayToWin))
+            chance += 0.10f;
+        if (a.P.Skill <= -0.5f)
+            chance += ct.LowSkillPushBonus;
+        if (MannerOf(a.P) == AttackManner.HangBack)
+            chance *= 0.5f;
+        if (trigger == PushTrigger.Kill)
+            chance *= 0.85f;
+        return Math.Clamp(chance, 0.10f, 0.95f);
+    }
+
+    private void GrantPushCue(Agent a, int site, PushTrigger trigger)
+    {
+        if (a.EntityIndex < 0 || (uint)site >= (uint)_sites.Length)
+            return;
+        CommitTuning ct = CommitT;
+        float dist = Vector2.Distance(PositionOf(a.EntityIndex), _sites[site].Stand);
+        float dur = Math.Clamp(dist / MathF.Max(0.5f, ct.PushSpeedMps) + ct.PushPadS, ct.PushMinS, ct.PushMaxS);
+        a.PushCueUntil = Math.Max(a.PushCueUntil, _now + dur);
+        a.BackHold = false;
+        a.HasCover = false;
+        a.CoverPeeking = false;
+        a.NeedsDecision = true;
+        Stats.PushCues++;
+        switch (trigger)
+        {
+            case PushTrigger.Ordnance: Stats.PushOrdnance++; break;
+            case PushTrigger.Smoke: Stats.PushSmoke++; break;
+            case PushTrigger.Kill: Stats.PushKill++; break;
+            case PushTrigger.Wave: Stats.PushWave++; break;
+        }
+    }
+
+    private int FindTakeSiteNear(byte team, Vector2 at, float area)
+    {
+        float r2 = area * area;
+        for (int i = 0; i < _sites.Length; i++)
+        {
+            if (StanceOf(i, team) == Stance.Take && Vector2.DistanceSquared(at, _sites[i].Stand) < r2)
+                return i;
+        }
+        return -1;
+    }
+
+    private void CueSiteAttackers(byte team, int site, PushTrigger trigger, int throwerEntityIndex = -1)
+    {
+        float hear2 = CommitT.CueHearM * CommitT.CueHearM;
+        foreach (Agent a in _agents)
+        {
+            if (!a.Alive || a.EntityIndex < 0 || a.Team != team || a.Role != Role.Attacker || a.Site != site)
+                continue;
+            if (Vector2.DistanceSquared(PositionOf(a.EntityIndex), _sites[site].Stand) > hear2)
+                continue;
+            bool isThrower = throwerEntityIndex >= 0 && a.EntityIndex == throwerEntityIndex;
+            if (isThrower && Pushing(a))
+                continue;
+            float answer = PushAnswerChance(a, trigger, isThrower);
+            if (answer <= 0f || HabitFloat(a) >= answer)
+                continue;
+            GrantPushCue(a, site, trigger);
+        }
+    }
 
     /// <summary>
-    /// A blast went off (World.Perception.cs OnEvents): when a teammate threw
-    /// it into an objective, its attackers there push in behind it, by
-    /// persona.
+    /// Ordnance went off (World.Perception.cs OnEvents): blast, smoke, flash, or gas
+    /// landing near an objective it attacks cues nearby attackers (and the thrower) to push in.
     /// </summary>
     private void OnPushCue(ref EventRecord e)
     {
@@ -51,36 +140,188 @@ public sealed partial class World
             return;
         byte team = _entities[thrower].Team;
         Vector2 at = new(e.X, e.Y);
-        int site = -1;
-        for (int i = 0; i < _sites.Length; i++)
-        {
-            if (StanceOf(i, team) == Stance.Take && Vector2.DistanceSquared(at, _sites[i].Stand) < CueAreaM * CueAreaM)
-            {
-                site = i;
-                break;
-            }
-        }
+        bool isSmoke = _gear.TryGetValue((int)e.C, out GearItem? item) && (item.Effects & GearEffect.Smoke) != 0;
+        PushTrigger trigger = isSmoke ? PushTrigger.Smoke : PushTrigger.Ordnance;
+        float area = isSmoke ? MathF.Max(CommitT.CueAreaM, CommitT.SmokeSurgeRadiusM) : CommitT.CueAreaM;
+        int site = FindTakeSiteNear(team, at, area);
         if (site < 0)
             return;
+        CueSiteAttackers(team, site, trigger, thrower);
+    }
+
+    /// <summary>Gives the thrower itself a strong chance to follow its own offensive throw or smoke onto the site.</summary>
+    private void OnSelfThrowPush(Agent a, Vector2 landAt, GearEffect fx)
+    {
+        if (_sites.Length == 0 || a.EntityIndex < 0 || a.Role != Role.Attacker || !PlaysSite(a)
+            || StanceOf(a.Site, a.Team) != Stance.Take || IsOverwatchOnly(a))
+            return;
+        if ((fx & (GearEffect.Blast | GearEffect.Blind | GearEffect.Gas | GearEffect.Smoke)) == 0)
+            return;
+        bool isSmoke = (fx & GearEffect.Smoke) != 0;
+        Vector2 stand = _sites[a.Site].Stand;
+        float area = isSmoke ? MathF.Max(CommitT.CueAreaM, CommitT.SmokeSurgeRadiusM) : CommitT.CueAreaM;
+        bool towardStand = isSmoke
+            && Vector2.DistanceSquared(landAt, stand) < Vector2.DistanceSquared(PositionOf(a.EntityIndex), stand)
+            && Vector2.DistanceSquared(landAt, stand) <= CommitT.CueHearM * CommitT.CueHearM;
+        if (Vector2.DistanceSquared(landAt, stand) > area * area && !towardStand)
+            return;
+        PushTrigger trigger = isSmoke ? PushTrigger.Smoke : PushTrigger.Ordnance;
+        float answer = PushAnswerChance(a, trigger, isThrower: true);
+        if (answer > 0f && HabitFloat(a) < answer)
+            GrantPushCue(a, a.Site, trigger);
+    }
+
+    /// <summary>Room-clear kill cue: a teammate killing a defender near a Take site cues nearby attackers to push in.</summary>
+    private void OnSiteKillCue(byte killerTeam, Vector2 victimPos)
+    {
+        if (_sites.Length == 0)
+            return;
+        int site = FindTakeSiteNear(killerTeam, victimPos, CommitT.KillCueSiteRadiusM);
+        if (site < 0)
+            return;
+        float hear2 = CommitT.KillCueHearM * CommitT.KillCueHearM;
         foreach (Agent a in _agents)
         {
-            if (!a.Alive || a.EntityIndex < 0 || a.Team != team || a.Role != Role.Attacker || a.Site != site)
+            if (!a.Alive || a.EntityIndex < 0 || a.Team != killerTeam || a.Role != Role.Attacker || a.Site != site)
                 continue;
-            if (Vector2.DistanceSquared(PositionOf(a.EntityIndex), _sites[site].Stand) > CueHearM * CueHearM)
+            if (Vector2.DistanceSquared(PositionOf(a.EntityIndex), _sites[site].Stand) > hear2)
                 continue;
-            // The rushers and the bold answer it most; the hang-backs and the timid sometimes [guess].
-            float answer = Math.Clamp(0.45f + 0.35f * a.P.Rush + 0.15f * a.P.Boldness + 0.3f * (a.P.Aggression - 0.55f), 0.1f, 0.95f);
-            if (HabitFloat(a) >= answer)
+            float answer = PushAnswerChance(a, PushTrigger.Kill, isThrower: false);
+            if (answer <= 0f || HabitFloat(a) >= answer)
                 continue;
-            a.PushCueUntil = _now + HabitRange(a, 3f, 7f);
-            a.BackHold = false;
-            a.NeedsDecision = true;
-            Stats.PushCues++;
+            GrantPushCue(a, site, PushTrigger.Kill);
         }
     }
 
-    /// <summary>Whether it is pushing in on a teammate's throw.</summary>
-    private bool Pushing(Agent a) => _now < a.PushCueUntil && a.Role == Role.Attacker && PlaysSite(a);
+    private bool FriendlySmokeNear(byte team, Vector2 pos, float pad)
+    {
+        if (_gear.Count == 0)
+            return false;
+        foreach ((int index, GearItem item) in SmokeAreas())
+        {
+            ref EntityRecord se = ref _entities[index];
+            if (se.Team != team)
+                continue;
+            float r = pad + MathF.Max(1f, item.Spec.AreaM);
+            if (Vector2.DistanceSquared(pos, new Vector2(se.X, se.Y)) <= r * r)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>True when an attacker is inside or right behind friendly smoke within surge distance of a Take site.</summary>
+    private bool InSmokeSurge(Agent a, Vector2 position) =>
+        _sites.Length > 0 && a.Role == Role.Attacker && PlaysSite(a)
+        && StanceOf(a.Site, a.Team) == Stance.Take && !IsOverwatchOnly(a)
+        && Vector2.DistanceSquared(position, _sites[a.Site].Stand) <= CommitT.SmokeSurgeRadiusM * CommitT.SmokeSurgeRadiusM
+        && FriendlySmokeNear(a.Team, position, CommitT.SmokeSurgeBehindM);
+
+    /// <summary>1 Hz check: newly deployed friendly smoke clouds near a Take site and attackers covered by smoke trigger smoke surges.</summary>
+    private void UpdateSmokePushCues()
+    {
+        if (_sites.Length == 0 || _gear.Count == 0)
+            return;
+        foreach ((int index, GearItem _) in SmokeAreas())
+        {
+            ref EntityRecord se = ref _entities[index];
+            if (!_cuedSmokeClouds.Add(se.Id))
+                continue;
+            int site = FindTakeSiteNear(se.Team, new Vector2(se.X, se.Y), CommitT.SmokeSurgeRadiusM);
+            if (site >= 0)
+                CueSiteAttackers(se.Team, site, PushTrigger.Smoke);
+        }
+        foreach (Agent a in _agents)
+        {
+            if (!a.Alive || a.EntityIndex < 0 || Pushing(a))
+                continue;
+            if (InSmokeSurge(a, PositionOf(a.EntityIndex)))
+                GrantPushCue(a, a.Site, PushTrigger.Smoke);
+        }
+    }
+
+    /// <summary>
+    /// 1 Hz wave critical-mass trigger: when enough attackers are stalled outside a Take site
+    /// with nobody inside and no push active recently, synchronize a wave of 2–4 pushers.
+    /// </summary>
+    private void ConsiderWavePush()
+    {
+        if (_sites.Length == 0)
+            return;
+        CommitTuning ct = CommitT;
+        float min2 = ct.WaveStagedMinM * ct.WaveStagedMinM;
+        float max2 = ct.WaveStagedMaxM * ct.WaveStagedMaxM;
+        float inside2 = ct.WaveInsideClearM * ct.WaveInsideClearM;
+        List<(Agent Agent, float Score)> staged = [];
+
+        foreach (byte team in _teamIds)
+        {
+            for (int site = 0; site < _sites.Length; site++)
+            {
+                int key = team * _sites.Length + site;
+                if (StanceOf(site, team) != Stance.Take || !_sites[site].Reachable)
+                {
+                    _siteStagedSince.Remove(key);
+                    continue;
+                }
+                if (_lastWavePushAt.TryGetValue(key, out double lastPush) && _now - lastPush < ct.WaveCooldownS)
+                {
+                    _siteStagedSince.Remove(key);
+                    continue;
+                }
+                Vector2 stand = _sites[site].Stand;
+                bool anyoneInside = false;
+                int stagedCount = 0;
+                staged.Clear();
+                foreach (Agent a in _agents)
+                {
+                    if (!a.Alive || a.EntityIndex < 0 || a.Team != team)
+                        continue;
+                    Vector2 pos = PositionOf(a.EntityIndex);
+                    float d2 = Vector2.DistanceSquared(pos, stand);
+                    if (d2 < inside2)
+                    {
+                        anyoneInside = true;
+                        break;
+                    }
+                    if (a.Role != Role.Attacker || a.Site != site || d2 < min2 || d2 > max2)
+                        continue;
+                    stagedCount++;
+                    if (IsOverwatchOnly(a) || Pushing(a))
+                        continue;
+                    float dist = MathF.Sqrt(d2);
+                    AttackManner manner = MannerOf(a.P);
+                    float score = (manner == AttackManner.Rush ? 1.5f : manner == AttackManner.Middle ? 0.8f : 0f)
+                        + (a.P.Archetype == PlayArchetype.Breacher ? 0.6f : 0f)
+                        + (IndividualityOn && a.Agenda == MatchAgenda.PlayToWin ? 0.5f : 0f)
+                        + 0.5f * a.P.Boldness
+                        + (a.P.Skill <= -0.5f ? 0.4f : 0f)
+                        - dist / MathF.Max(1f, ct.WaveStagedMaxM);
+                    staged.Add((a, score));
+                }
+                if (anyoneInside || stagedCount < ct.WaveMinStaged || staged.Count < ct.WavePusherMin)
+                {
+                    _siteStagedSince.Remove(key);
+                    continue;
+                }
+                if (!_siteStagedSince.TryGetValue(key, out double since))
+                {
+                    _siteStagedSince[key] = _now;
+                    continue;
+                }
+                if (_now - since < ct.WaveStallS)
+                    continue;
+                staged.Sort(static (x, y) => y.Score.CompareTo(x.Score));
+                int take = Math.Min(staged.Count, ct.WavePusherMax);
+                for (int k = 0; k < take; k++)
+                    GrantPushCue(staged[k].Agent, site, PushTrigger.Wave);
+                _lastWavePushAt[key] = _now;
+                _siteStagedSince.Remove(key);
+            }
+        }
+    }
+
+    /// <summary>Whether it is pushing in on an ordnance, smoke, kill, or wave cue.</summary>
+    internal bool Pushing(Agent a) => _now < a.PushCueUntil && a.Role == Role.Attacker && PlaysSite(a);
 
     // ---- flocking --------------------------------------------------------
 

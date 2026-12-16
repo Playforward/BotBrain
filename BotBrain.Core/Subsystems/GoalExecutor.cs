@@ -24,6 +24,10 @@ internal sealed class GoalExecutor
             return;
         }
 
+        // Under a canopy or on a ladder the traversal has the stick; the goal waits (World.Traversal.cs).
+        if (world.RunTraversal(a, ref me, position, dt))
+            return;
+
         double now = world.Now;
         MotorTuning motor = world.Tuning.Motor;
         a.PaceDrift += -a.PaceDrift / motor.PaceTau * dt + motor.PaceSigma * MathF.Sqrt(2f * dt / motor.PaceTau) * a.SimRng.Gaussian();
@@ -171,6 +175,7 @@ internal sealed class GoalExecutor
             move.Submit(MovePriority.StrikeDodge, MoveSource.StrikeDodge, strikeDir, 1f, sprint: true, cancelInteract: true, resetStuck: true);
 
         world.RunIndividuality(a, ref me, position, ref gaze, ref move); // pauses, startles, glances, panic (World.Tells.cs)
+        world.RunCalloutGaze(a, ref me, position, ref gaze);
         world.RunSocialGesture(a, position, ref gaze, ref move);
 
         move.ApplyTo(ref a.Intent, a, position, now);
@@ -225,5 +230,6 @@ internal sealed class GoalExecutor
         world.RunGear(a, ref me, position);
         world.ApplyBodySpace(a, ref me, position);
         world.KeepOffPockets(a, position); // never a step off into a drop with no way back
+        world.TraversalPostPass(a, ref me, position); // ladder queue and mount, vault press, swimmer's limits (World.Traversal.cs)
     }
 }

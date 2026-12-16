@@ -11,7 +11,7 @@ public enum MatchPhase : byte
 }
 
 /// <summary>
-/// Full human match-lifecycle decisions (WO-2026-12-14 Part B):
+/// Full human match-lifecycle decisions:
 /// <c>PHASE</c> transitions (<c>lobby</c>, <c>live</c>, <c>scoreboard</c>, <c>post_match</c>)
 /// and staggered <c>CHOICE</c> decisions (<c>vote</c>, <c>ready</c>, <c>rematch</c>).
 /// All delays and weights are [guess] in <see cref="LifecycleTuning"/>.

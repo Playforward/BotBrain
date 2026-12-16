@@ -21,6 +21,89 @@ public enum CommandKind : byte
     UseItem = 1,
     Ability = 2,
     Seat = 3,
+    /// <summary>
+    /// Brain-to-body tactical ping / spot / radio callout (agreed 2026-12-16):
+    /// <see cref="CommandRecord.Id"/> is <see cref="CalloutKind"/>,
+    /// <see cref="CommandRecord.TargetEntity"/> is target entity (0 none),
+    /// and XYZ is world position (<c>NaN</c> none).
+    /// </summary>
+    Callout = 4,
+}
+
+/// <summary>
+/// Fixed game-agnostic non-verbal callout vocabulary (agreed 2026-12-16):
+/// <see cref="CommandKind.Callout"/> <c>Id</c> and <see cref="EventKind.Callout"/> <c>C</c>.
+/// </summary>
+public enum CalloutKind : ushort
+{
+    SpotEnemy = 1,
+    NeedHeal = 2,
+    NeedRevive = 3,
+    NeedRepair = 4,
+    NeedAmmo = 5,
+    NeedPickup = 6,
+    AttackMark = 7,
+    DefendMark = 8,
+    Thanks = 9,
+}
+
+/// <summary>Snake_case names for <see cref="CalloutKind"/> used in <see cref="Manifest.Callouts"/> and recordings.</summary>
+public static class CalloutNames
+{
+    public const string
+        SpotEnemy = "spot_enemy",
+        NeedHeal = "need_heal",
+        NeedRevive = "need_revive",
+        NeedRepair = "need_repair",
+        NeedAmmo = "need_ammo",
+        NeedPickup = "need_pickup",
+        AttackMark = "attack_mark",
+        DefendMark = "defend_mark",
+        Thanks = "thanks";
+
+    public static readonly string[] All =
+    [
+        SpotEnemy,
+        NeedHeal,
+        NeedRevive,
+        NeedRepair,
+        NeedAmmo,
+        NeedPickup,
+        AttackMark,
+        DefendMark,
+        Thanks,
+    ];
+
+    public static string ToName(CalloutKind kind) => kind switch
+    {
+        CalloutKind.SpotEnemy => SpotEnemy,
+        CalloutKind.NeedHeal => NeedHeal,
+        CalloutKind.NeedRevive => NeedRevive,
+        CalloutKind.NeedRepair => NeedRepair,
+        CalloutKind.NeedAmmo => NeedAmmo,
+        CalloutKind.NeedPickup => NeedPickup,
+        CalloutKind.AttackMark => AttackMark,
+        CalloutKind.DefendMark => DefendMark,
+        CalloutKind.Thanks => Thanks,
+        _ => "",
+    };
+
+    public static bool TryParse(string? name, out CalloutKind kind)
+    {
+        switch (name?.Trim().ToLowerInvariant())
+        {
+            case SpotEnemy: kind = CalloutKind.SpotEnemy; return true;
+            case NeedHeal: kind = CalloutKind.NeedHeal; return true;
+            case NeedRevive: kind = CalloutKind.NeedRevive; return true;
+            case NeedRepair: kind = CalloutKind.NeedRepair; return true;
+            case NeedAmmo: kind = CalloutKind.NeedAmmo; return true;
+            case NeedPickup: kind = CalloutKind.NeedPickup; return true;
+            case AttackMark: kind = CalloutKind.AttackMark; return true;
+            case DefendMark: kind = CalloutKind.DefendMark; return true;
+            case Thanks: kind = CalloutKind.Thanks; return true;
+            default: kind = default; return false;
+        }
+    }
 }
 
 /// <summary>
@@ -75,6 +158,12 @@ public enum EntityFlags : ushort
     Sprinting = 128,
     Airborne = 256,
     InSeat = 512,
+    /// <summary>On a ladder or other climb (agreed 2026-12-16, WO vertical traversal).</summary>
+    Climbing = 1024,
+    /// <summary>In swimmable water, floating or under (agreed 2026-12-16).</summary>
+    Swimming = 2048,
+    /// <summary>Coming down under an open canopy or glider (agreed 2026-12-16); a body may set <see cref="Airborne"/> with it.</summary>
+    Parachuting = 4096,
 }
 
 public enum EventKind : byte
@@ -119,6 +208,12 @@ public enum EventKind : byte
     /// delay as explosion and damage events.
     /// </summary>
     Strike = 13,
+    /// <summary>
+    /// A non-verbal tactical callout, ping, or context request (agreed 2026-12-16):
+    /// A = caller entity (0 game), B = target entity (0 none), C = (<see cref="uint"/>)<see cref="CalloutKind"/>,
+    /// XYZ = world position (NaN none), Value = audience scope (0 team, 1 squad, 2 local proximity).
+    /// </summary>
+    Callout = 14,
 }
 
 /// <summary>The C field of an objective event. Added 2026-11-17; a body that sends 0 means none of them.</summary>
@@ -186,9 +281,10 @@ public struct ActRecord
 /// <summary>
 /// Targeted command from brain to body: <see cref="Kind"/> distinguishes item uses
 /// (<see cref="CommandKind.UseItem"/>), leader abilities (<see cref="CommandKind.Ability"/>),
-/// and vehicle seating (<see cref="CommandKind.Seat"/>); <see cref="Id"/> is the manifest
-/// item or ability id (0 for seat); <see cref="TargetEntity"/> is the target entity
-/// (0 none; or flagged objective id); XYZ is the target point or seat parameters (NaN none).
+/// vehicle seating (<see cref="CommandKind.Seat"/>), and callouts (<see cref="CommandKind.Callout"/>);
+/// <see cref="Id"/> is the manifest item, ability, or <see cref="CalloutKind"/> id (0 for seat);
+/// <see cref="TargetEntity"/> is the target entity (0 none; or flagged objective id);
+/// XYZ is the target point or seat parameters (NaN none).
 /// The body applies the game's own rules and silently refuses what they refuse.
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]

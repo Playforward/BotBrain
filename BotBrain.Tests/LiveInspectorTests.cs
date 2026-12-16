@@ -114,7 +114,7 @@ public class LiveInspectorTests
         Assert.True(bot.TryGetProperty("path", out _));
         Assert.True(thoughts.Any(t => t.GetProperty("agents").EnumerateArray().Any(a => a.GetProperty("scores").ValueKind == JsonValueKind.Object)),
             "no bot ever showed its options' scores");
-        // Tonight's condition and this match's agenda (the individuality work order), on every bot.
+        // Tonight's condition and this match's agenda (the individuality layers), on every bot.
         foreach (JsonElement a in thoughts[^1].GetProperty("agents").EnumerateArray())
         {
             Assert.True(Enum.TryParse(a.GetProperty("session").GetString(), out SessionCondition _), $"thought without a session: {a}");

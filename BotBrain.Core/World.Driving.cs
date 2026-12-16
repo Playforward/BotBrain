@@ -682,7 +682,9 @@ public sealed partial class World
             float speed = Vector2.Dot(new Vector2(body.Vx, body.Vy), forward);
             Stats.DriveMeters += MathF.Abs(speed) * dt;
             DriveSpec drive = DriveOf(v.Class);
-            if (a.DrivePhase == DrivePhase.Going && a.DrivePath.Count > 0)
+            if (UpdateDriverPickupPause(a, v, at, body.Yaw, speed, out Vector2 pauseStick))
+                want = pauseStick;
+            else if (a.DrivePhase == DrivePhase.Going && a.DrivePath.Count > 0)
                 want = Pursue(a, v, at, body.Z, body.Yaw, speed, drive, dt);
             else
             {
@@ -780,7 +782,7 @@ public sealed partial class World
 
         float radius = MathF.Max(1f, drive.TurnRadiusM);
         float steer;
-        // Cruising: the owner's own APC ran a median 11 m/s, 14 at p90 (Valor, 2026-11-29); bots went 6.6 (2026-12-01) [the shares a guess].
+        // Cruising: a person's APC ran a median 11 m/s, 14 at p90 (Valor, 2026-11-29); bots went 6.6 (2026-12-01) [the shares a guess].
         float top = drive.TopSpeedMs * (0.75f + 0.25f * (1f - a.P.DriveCare));
         float target = top;
         _limitBy = 0;
@@ -863,7 +865,7 @@ public sealed partial class World
         // now), not leg by leg: the route's points every 2 m, moved off walls, zigzag a little, and leg by
         // leg that read as bends, which set the speed nearly half the time (Sver, 2026-12-01). A chord at
         // angle θ over d needs a turn of radius about d / (2 sin θ); the speed for it is √(a·R), with a the
-        // side pull a driver takes: the owner turned his APC on radii of 16-24 m (p50) at 8-10.5 m/s (p50),
+        // side pull a driver takes: a person turned an APC on radii of 16-24 m (p50) at 8-10.5 m/s (p50),
         // about 5 m/s² (Valor and Sver, 2026-11-29/30) [measured; the spread by care a guess].
         float comfort = 0.5f * drive.BrakeMs2;
         float pull = 4f + 3f * (1f - a.P.DriveCare);
@@ -881,7 +883,7 @@ public sealed partial class World
         // The stop at the parking spot.
         Limit(ref target, MathF.Sqrt(2f * comfort * MathF.Max(0f, remaining - 2f)), 6);
         // A teammate on foot just ahead: down to a pace that pushes, not hurts (a run-over hurts from
-        // 7 m/s [data]); bots ran over 20 teammates in the owner's Valor match [guess: 15 m, 30 degrees, 6 m/s].
+        // 7 m/s [data]); bots ran over 20 teammates in a live Valor match [guess: 15 m, 30 degrees, 6 m/s].
         if (TeammateAhead(v, at, yaw))
             Limit(ref target, 6f, 7);
         Stats.DriveLimits[_limitBy]++;

@@ -34,7 +34,7 @@ public sealed partial class World
         public VehicleClass Class = null!;
         /// <summary>Entity index of whoever is in each seat, -1 for nobody.</summary>
         public int[] Occupant = [];
-        public double HurtAt = double.NegativeInfinity, MovingAt = double.NegativeInfinity;
+        public double HurtAt = double.NegativeInfinity, HeavyHurtAt = double.NegativeInfinity, MovingAt = double.NegativeInfinity;
         /// <summary>When a bot last asked for its wheel (World.Driving.cs), and the objective (site) its last drive went for, -1 none.</summary>
         public double WheelClaimAt = double.NegativeInfinity;
         public int DriveSite = -1;
@@ -130,7 +130,11 @@ public sealed partial class World
                 continue;
             VehicleState v = _vehicleList[k];
             if (e.Seat < v.Occupant.Length)
+            {
                 v.Occupant[e.Seat] = i;
+                if ((e.Flags & EntityFlags.Human) != 0)
+                    OnPlayerBoardedVehicle(e.Id, v.Id);
+            }
         }
     }
 
@@ -190,7 +194,20 @@ public sealed partial class World
             // How long it sits in a vehicle that is going nowhere before getting out [guess].
             a.RideBeat = a.SimRng.Range(0.6f, 2.5f);
         }
-        else
+        if (to is ControlMode.Turret or ControlMode.Ride && vehicle != 0)
+        {
+            OnPlayerBoardedVehicle(a.EntityId, vehicle);
+            if (_vehicleOf.TryGetValue(vehicle, out int vk))
+            {
+                VehicleState veh = _vehicleList[vk];
+                for (int s = 0; s < veh.Occupant.Length; s++)
+                {
+                    if (veh.Occupant[s] >= 0 && veh.Class.Role[s] == "driver" && _entities[veh.Occupant[s]].Id != a.EntityId)
+                        ScheduleThanks(a, _entities[veh.Occupant[s]].Id);
+                }
+            }
+        }
+        if (to is not (ControlMode.Turret or ControlMode.Drive or ControlMode.Ride))
         {
             if (alive && from is ControlMode.Turret or ControlMode.Ride or ControlMode.Drive && a.SeatVehicleId != 0)
             {
@@ -212,7 +229,11 @@ public sealed partial class World
     {
         if (!_vehicleOf.TryGetValue(e.A, out int k))
             return false;
-        _vehicleList[k].HurtAt = _now;
+        VehicleState v = _vehicleList[k];
+        v.HurtAt = _now;
+        float health = VehicleHealth(v);
+        if (e.Value >= CalloutT.PickupAbortDamage || (!float.IsNaN(health) && health < CalloutT.PickupAbortHealthBelow))
+            v.HeavyHurtAt = _now;
         return true;
     }
 

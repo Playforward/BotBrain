@@ -168,7 +168,7 @@ public sealed partial class World
         return a.PreAimPoint;
     }
 
-    // Synthetic freeze/blind timers (StallUntil, IgnoreFoesUntil) were retired in Phase 3 Part C;
+    // Synthetic freeze/blind timers (StallUntil, IgnoreFoesUntil) were retired;
     // rookie mistakes are now causal and legible (low EyeLine, slow Sensitivity, TrackSlots=2,
     // open mid-fight reloads, distant full-auto sprays, and numb damage reaction).
 }
