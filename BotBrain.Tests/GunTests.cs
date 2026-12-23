@@ -10,11 +10,11 @@ public sealed class GunTests
 {
     /// <summary>A bunker of MAG's shape: one gun all the way round, four passenger seats; the minigun's numbers [data].</summary>
     private static SandboxVehicles Bunker(Simulation sim, float x, float y, byte team, float yawDeg = 180, string yawArc = "null", float spawnShare = 0,
-        int shotsToOverheat = 80, float damage = 30)
+        int shotsToOverheat = 80, float damage = 30, string doors = "")
     {
         string file = Path.Combine(Path.GetTempPath(), $"bb-guns-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
         File.WriteAllText(file, $$"""
-            { "vehicles": [ { "id": 0, "class": "emplacement", "moves": false, "health": 175, "reach_m": 8,
+            { "vehicles": [ { "id": 0, "class": "emplacement", "moves": false, "health": 175, "reach_m": 8, {{(doors.Length > 0 ? $"\"doors\": {doors}, \"door_reach_m\": 2," : "")}}
                 "seats": [ { "role": "gunner", "mode": "turret", "gun": 0 }, { "role": "passenger", "mode": "ride", "count": 4 } ],
                 "guns": [ { "items": [200], "yaw_deg": {{yawArc}}, "pitch_deg": [-27, 41], "shots_to_overheat": {{shotsToOverheat}}, "cool_s": 2, "overheat_s": 5 } ] } ],
               "items": [ { "id": 200, "class": "lmg", "fire": "auto", "mag": 250, "rounds_per_s": 15, "range_m": [0, 300] } ],
@@ -332,6 +332,87 @@ public sealed class GunTests
     }
 
     /// <summary>
+    /// 2026-12-22: a fixed gun that guards nothing (every objective nobody's at first, and far off) is left although
+    /// the side fights within its reach where it cannot be brought to bear: behind the gun, here. The same gun of a
+    /// side with something of its own to defend is kept, and so is it with the rule off.
+    /// </summary>
+    [Theory]
+    [InlineData(255, true, false)]
+    [InlineData(1, true, true)]
+    [InlineData(255, false, true)]
+    public void A_gun_that_guards_nothing_is_left_when_the_fight_is_elsewhere(int owner, bool rule, bool stays)
+    {
+        int stayed = 0;
+        for (ulong seed = 1; seed <= 4; seed++)
+        {
+            Simulation sim = new(MapGenerator.Generate(5, 256, buildings: false), 5);
+            sim.Vehicles = Bunker(sim, 60, 128, team: 1, yawDeg: 180, yawArc: "[-60, 60]"); // faces away from the fight
+            SimPlayer gunner = Gunner(sim, sim.Vehicles, 1);
+            SimPlayer foe = sim.AddPlayer(PlayerKind.Dummy, 0, new Vector2(150, 128), yaw: 0);
+            TuningProfile tuning = new();
+            tuning.Individuality.Guns.Enabled = rule;
+            World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
+            foreach (SeatInfo seat in sim.BuildSeats().Slots)
+                world.AddAgent(seat.Slot, seat.Team);
+            world.SetObjectives(new ObjectivesMessage
+            {
+                Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 230, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = (byte)owner, Progress = 1, Requires = [] }],
+            });
+            ObserveFrame observe = new();
+            ActFrame act = new();
+            bool off = false;
+            for (int t = 0; t < 110 * Simulation.TickHz; t++)
+            {
+                sim.Step();
+                sim.FillObserve(observe);
+                world.AddContact(1, foe.Position); // its side meets the enemy there all the while
+                world.Tick(observe, act);
+                sim.ApplyAct(act);
+                off |= gunner.Vehicle is null;
+            }
+            stayed += off ? 0 : 1;
+            Assert.Equal(0, world.Stats.Faults);
+        }
+        Assert.Equal(stays ? 4 : 0, stayed);
+    }
+
+    /// <summary>
+    /// 2026-12-22: a structure is an idle post, hardly worth a charge, a repair or a strike, only when a fixed gun
+    /// stands on it, no objective is near it, and its side has no objective of its own.
+    /// </summary>
+    [Theory]
+    [InlineData(255, 230, true, true, true)]
+    [InlineData(1, 230, true, true, false)] // its side has something to defend: the bunker is its line
+    [InlineData(255, 120, true, true, false)] // by an objective
+    [InlineData(255, 230, false, true, false)] // no gun on it: it has some use of its own
+    [InlineData(255, 230, true, false, false)] // the rule off
+    public void A_bunker_is_an_idle_post_only_when_it_guards_nothing(int owner, float siteX, bool gun, bool rule, bool idle)
+    {
+        Simulation sim = new(MapGenerator.Generate(5, 256, buildings: false), 5);
+        sim.Vehicles = Bunker(sim, gun ? 60 : 200, 128, team: 1);
+        sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(200, 60), yaw: 0);
+        TuningProfile tuning = new();
+        tuning.Individuality.Guns.Enabled = rule;
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Tuning = tuning });
+        foreach (SeatInfo seat in sim.BuildSeats().Slots)
+            world.AddAgent(seat.Slot, seat.Team);
+        world.SetObjectives(new ObjectivesMessage
+        {
+            Objectives =
+            [
+                new ObjectiveInfo { Id = 0, Primitive = "interact", X = siteX, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = (byte)owner, Progress = 1, Requires = [] },
+                new ObjectiveInfo { Id = 7, Primitive = "interact", Tool = "repair", X = 60, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Value = 0.9f },
+            ],
+        });
+        ObserveFrame observe = new();
+        ActFrame act = new();
+        sim.Step();
+        sim.FillObserve(observe);
+        world.Tick(observe, act);
+        Assert.Equal(idle, world.IdlePostById(7));
+    }
+
+    /// <summary>
     /// About to go: a bunker hit again and again, its health running down,
     /// is left by its gunner before it is destroyed with the gunner in it.
     /// </summary>
@@ -405,6 +486,66 @@ public sealed class GunTests
         Assert.Equal(0, world.Stats.Faults);
     }
 
+    /// <summary>Two doors 7 m in front of and behind the bunker's middle, on its own floor (MAG's bunker has six).</summary>
+    private const string FrontBackDoors = "[[7, 0, 0], [-7, 0, 0]]";
+
+    /// <summary>
+    /// 2026-12-21 (the owner): a bunker with doors is got into only at a door, and its gun is manned from inside by a
+    /// seat change. Defenders walk to a door, get in, and end up at the gun; nobody is refused for standing at no door.
+    /// </summary>
+    [Fact]
+    public void Defenders_walk_to_a_bunker_door_get_in_and_move_to_its_gun()
+    {
+        Simulation sim = Field();
+        sim.Vehicles = Bunker(sim, 40, 32, team: 1, doors: FrontBackDoors);
+        for (int i = 0; i < 6; i++)
+            sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(30 + 2 * i, 20), yaw: 0);
+        for (int i = 0; i < 2; i++)
+            sim.AddPlayer(PlayerKind.Dummy, 0, new Vector2(4, 58 - i), yaw: 0);
+        World world = Run(sim, 60 * Simulation.TickHz, objectives: Defended(36, 30));
+        Assert.True(world.Stats.MountsStarted >= 1, "nobody set off for the gun");
+        Assert.True(sim.Vehicles.SeatSwitches >= 1, $"seats taken {sim.Vehicles.SeatTakes}, switches {sim.Vehicles.SeatSwitches}, refused {string.Join(", ", sim.Vehicles.Refused.Select(r => $"{r.Value} {r.Key}"))}");
+        Assert.False(sim.Vehicles.Refused.TryGetValue("not at a door", out int notAtDoor) && notAtDoor > 2, $"{notAtDoor} refused at no door");
+        Assert.Equal(0, world.Stats.Faults);
+    }
+
+    /// <summary>
+    /// 2026-12-21: riders leave a bunker with doors by a door they pick, standing on that door's floor; each bot
+    /// has a door it likes, so the same bot in the same bunker picks the same door again with nothing else to go by.
+    /// </summary>
+    [Fact]
+    public void Riders_leave_a_bunker_by_a_door_they_pick()
+    {
+        int byDoor = 0, total = 0;
+        for (ulong seed = 1; seed <= 3; seed++)
+        {
+            Simulation sim = Field(seed);
+            sim.Vehicles = Bunker(sim, 40, 32, team: 1, yawDeg: 0, spawnShare: 1, doors: FrontBackDoors);
+            for (int i = 0; i < 4; i++)
+                sim.AddPlayer(PlayerKind.Bot, 1);
+            // Where each rider stands the tick it is out: at (47, 32) or (33, 32).
+            Dictionary<SimPlayer, bool> inside = [];
+            List<Vector2> outAt = [];
+            World world = Run(sim, 8 * Simulation.TickHz, (s, _) =>
+            {
+                foreach (SimPlayer p in s.Players)
+                {
+                    bool now = p.Vehicle is not null;
+                    if (inside.TryGetValue(p, out bool was) && was && !now)
+                        outAt.Add(p.Position);
+                    inside[p] = now;
+                }
+            }, seed: seed);
+            byDoor += sim.Vehicles.DoorExits;
+            total += sim.Vehicles.GetOffs;
+            foreach (Vector2 at in outAt)
+                Assert.True(MathF.Min(Vector2.Distance(at, new Vector2(47, 32)), Vector2.Distance(at, new Vector2(33, 32))) < 1.5f, $"seed {seed}: out at {at}, by neither door");
+            Assert.Equal(world.Stats.DoorExits, sim.Vehicles.DoorExits);
+        }
+        Assert.True(total >= 6, $"{total} got out");
+        Assert.Equal(total, byDoor);
+    }
+
     /// <summary>
     /// 2026-12-15 (live Baku): a fixed gun by a site its side took and that
     /// is now locked for good is not one to defend. With no fight anywhere,
@@ -475,6 +616,68 @@ public sealed class GunTests
             Assert.Equal(0, world.Stats.Faults);
         }
         Assert.True(boarded >= 3, $"{boarded} seats taken in a person's vehicle over five matches");
+    }
+
+    /// <summary>A vehicle driven forward takes the respawns of its own squads only, and of the whole side when it names none.</summary>
+    [Fact]
+    public void A_forward_vehicle_is_its_own_squads_to_respawn_in()
+    {
+        Simulation sim = Field();
+        string file = Path.Combine(Path.GetTempPath(), $"bb-squad-apc-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(file, """
+            { "vehicles": [ { "id": 0, "class": "wheeled", "moves": true, "health": 200, "reach_m": 4.5,
+                "seats": [ { "role": "driver", "mode": "drive" }, { "role": "passenger", "mode": "ride", "count": 4 } ] } ],
+              "placed": [ { "class": 0, "team": 1, "x": 40, "y": 32, "yaw_deg": 0, "spawn_share": 0.03, "squads": [2] },
+                          { "class": 0, "team": 1, "x": 40, "y": 40, "yaw_deg": 0, "spawn_share": 0.03 } ] }
+            """);
+        SandboxVehicles vehicles = new(file, sim.Map);
+        File.Delete(file);
+        SimPlayer p = sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(20, 20), yaw: 0);
+        Assert.Empty(vehicles.ForwardFor(p));
+        foreach (SandboxVehicles.SimVehicle v in vehicles.All)
+            v.Position.X += vehicles.File.ForwardM + 5;
+        int squad = 3;
+        vehicles.SquadOf = _ => squad;
+        Assert.Same(vehicles.All[1], Assert.Single(vehicles.ForwardFor(p)));
+        squad = 2;
+        Assert.Equal(2, vehicles.ForwardFor(p).Count);
+        Rng rng = new(5);
+        Assert.True(vehicles.SpawnIn(p, ref rng, vehicles.All[0], chose: true));
+        Assert.Same(vehicles.All[0], p.Vehicle);
+    }
+
+    /// <summary>A vehicle a hack opens (MAG's transport) is not there before the hack, comes at it whole, and once lost waits for the next one.</summary>
+    [Fact]
+    public void A_transport_is_there_only_once_its_console_is_hacked()
+    {
+        Simulation sim = Field();
+        string file = Path.Combine(Path.GetTempPath(), $"bb-held-transport-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(file, """
+            { "respawn_s": 20, "vehicles": [ { "id": 0, "class": "wheeled", "moves": true, "health": 150, "reach_m": 4.5, "seats": [ { "role": "driver", "mode": "drive" } ] } ],
+              "placed": [ { "class": 0, "team": 0, "x": 40, "y": 32, "yaw_deg": 0, "point": 9, "opens_with": 0 } ] }
+            """);
+        SandboxVehicles vehicles = new(file, sim.Map);
+        File.Delete(file);
+        bool hacked = false;
+        vehicles.Opened = (_, _) => hacked;
+        vehicles.Lost = (_, _) => hacked = false;
+        SandboxVehicles.SimVehicle transport = vehicles.All[0];
+        SimPlayer enemy = sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(20, 20), yaw: 0);
+        void At(float now) => vehicles.StepVehicles([], now, 1f / 30, sim.Map, [], (_, _, _) => { });
+        At(0);
+        Assert.False(transport.Alive);
+        At(60);
+        Assert.False(transport.Alive);
+        hacked = true;
+        At(61);
+        Assert.True(transport.Alive);
+        Assert.Equal(150, transport.Health);
+        vehicles.Hurt(transport, 500, enemy, [], (_, _, _) => { });
+        At(100);
+        Assert.False(transport.Alive);
+        hacked = true;
+        At(101);
+        Assert.True(transport.Alive);
     }
 
     /// <summary>The manifest's new vocabulary round-trips through the JSON the wire carries.</summary>

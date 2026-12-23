@@ -1,4 +1,5 @@
 using System.Numerics;
+using BotBrain.BodyKit;
 using BotBrain.Core;
 using BotBrain.Maps;
 using BotBrain.MapTool;
@@ -72,6 +73,15 @@ public class NavMapTests
         Assert.True(nav.Floor(new Vector3(20, 20, 3.95f), out long high, out Vector3 upper, across: 0.5f, below: 6f, above: 0.5f));
         Assert.InRange(upper.Z, 3.7f, 4.3f);
         Assert.NotEqual(low, high);
+    }
+
+    [Fact]
+    public void Floor_rejects_polygons_outside_the_query_box_despite_tile_clamping()
+    {
+        NavMap nav = TwoStoreysNav();
+        Assert.False(nav.Floor(new Vector3(20, 20, -40f), out _, out _, across: 1f, below: 3f, above: 0.5f));
+        Assert.False(nav.Floor(new Vector3(20, 20, 44f), out _, out _, across: 1f, below: 3f, above: 0.5f));
+        Assert.False(nav.Floor(new Vector3(55, 20, 0.5f), out _, out _, across: 1.5f, below: 2.5f, above: 0.5f));
     }
 
     /// <summary>
@@ -330,5 +340,91 @@ public class NavMapTests
         Assert.True(highest > 3.5f, $"the bot never went upstairs (highest {highest:F1} m)");
         Assert.True(sim.Interacts!.Claims > 0, sim.Interacts.Summary());
         Assert.Equal(0, world.Stats.Faults);
+    }
+
+    [Fact]
+    public void WalkOnMesh_ignores_jump_and_upward_links_and_drops_vertically_from_ledges()
+    {
+        // High platform (z = 4) dropping onto ground (z = 0) at y = 12, jumping across a 2 m gap at y = 5,
+        // plus an upward launch-style off-mesh link from ground (z = 0) up to a high platform (z = 6).
+        List<Vector3> v = [];
+        List<int> t = [];
+        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            int i = v.Count;
+            v.AddRange([a, b, c, d]);
+            t.AddRange([i, i + 1, i + 2, i, i + 2, i + 3]);
+        }
+        void Slab(float x0, float y0, float x1, float y1, float z)
+        {
+            Quad(new(x0, y0, z), new(x1, y0, z), new(x1, y1, z), new(x0, y1, z));
+            Quad(new(x0, y0, z - 0.2f), new(x1, y0, z - 0.2f), new(x1, y1, z - 0.2f), new(x0, y1, z - 0.2f));
+        }
+        Quad(new(0, 0, 0), new(40, 0, 0), new(40, 20, 0), new(0, 20, 0));
+        Slab(2, 2, 10, 16, 3.5f); // main high platform: jump edge at y=5, drop edge at y=12
+        Slab(11, 2, 18, 8, 3.5f); // jump target across 1 m gap at y=5
+        Slab(28, 8, 34, 16, 6f);  // higher platform (upward link target)
+        TriangleMesh mesh = new([.. v], [.. t]);
+
+        (Vector3 From, Vector3 To)[] links =
+        [
+            (new(9.5f, 12f, 3.5f), new(11.2f, 12f, 0f)), // downward ledge drop
+            (new(25.5f, 12f, 0f), new(28.5f, 12f, 6f)),  // upward off-mesh link (DropArea going up)
+        ];
+        NavMap nav;
+        NavMeshBuild.Jump = new NavMeshBuild.JumpSpec(SpeedUp: 5f, Gravity: 9.81f, AirAccel: 14f, AirMax: 6.5f);
+        try
+        {
+            nav = NavMeshBuild.Build(mesh, NavMeshBuild.Default, links, out _);
+        }
+        finally
+        {
+            NavMeshBuild.Jump = null;
+        }
+        nav.KeepReachable([new(5f, 12f, 3.5f), new(15f, 5f, 3.5f), new(25f, 12f, 0f), new(30f, 12f, 6f)]);
+        Assert.NotEmpty(nav.Links(NavMap.JumpArea));
+
+        FootBodyMotor motor = new(new FootMotorConfig());
+
+        // 1. Walking into a JumpArea link must not teleport across the gap.
+        Vector2 jumpPos = new(9.5f, 5f), jumpVel = new(4f, 0f);
+        float jumpH = 3.5f, jumpFall = 0f;
+        Assert.True(nav.Floor(new(jumpPos, jumpH), out long jumpPoly, out Vector3 jumpFloor));
+        jumpH = jumpFloor.Z;
+        for (int i = 0; i < 15; i++)
+            motor.WalkOnMesh(nav, ref jumpPos, ref jumpVel, ref jumpH, ref jumpFall, ref jumpPoly, jumpPos + new Vector2(4f, 0f) * (1f / 30f), 1f / 30f);
+        Assert.True(jumpPos.X < 11.5f, $"teleported across JumpArea link to X={jumpPos.X:F2}");
+
+        // 2. Walking into an upward off-mesh link must not snap upward.
+        Vector2 upPos = new(25.2f, 12f), upVel = new(4f, 0f);
+        float upH = 0f, upFall = 0f;
+        Assert.True(nav.Floor(new(upPos, upH), out long upPoly, out Vector3 upFloor));
+        upH = upFloor.Z;
+        for (int i = 0; i < 15; i++)
+            motor.WalkOnMesh(nav, ref upPos, ref upVel, ref upH, ref upFall, ref upPoly, upPos + new Vector2(4f, 0f) * (1f / 30f), 1f / 30f);
+        Assert.InRange(upH, -0.3f, 0.3f);
+
+        // 3. Stepping off a 3.5 m drop must descend straight onto the landing without steering sideways mid-air.
+        Vector2 dropPos = new(9.2f, 12f), dropVel = new(4f, 0f);
+        float dropH = 3.5f, dropFall = 0f;
+        Assert.True(nav.Floor(new(dropPos, dropH), out long dropPoly, out Vector3 dropFloor));
+        dropH = dropFloor.Z;
+        Vector2? landingSpot = null;
+        for (int i = 0; i < 45; i++)
+        {
+            Vector2 sideTarget = dropPos + new Vector2(0f, 4f) * (1f / 30f);
+            if (landingSpot is null)
+                sideTarget = dropPos + new Vector2(4f, 0f) * (1f / 30f);
+            motor.WalkOnMesh(nav, ref dropPos, ref dropVel, ref dropH, ref dropFall, ref dropPoly, sideTarget, 1f / 30f);
+            if (landingSpot is null && dropFall > 0f)
+                landingSpot = dropPos;
+            if (landingSpot is { } spot && dropFall > 0f && dropH > motor.Config.StepUpHeight + 0.1f)
+            {
+                Assert.Equal(spot.X, dropPos.X, 3);
+                Assert.Equal(spot.Y, dropPos.Y, 3);
+            }
+        }
+        Assert.NotNull(landingSpot);
+        Assert.InRange(dropH, -0.3f, 0.3f);
     }
 }

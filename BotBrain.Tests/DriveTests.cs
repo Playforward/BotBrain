@@ -278,4 +278,84 @@ public sealed class DriveTests
         Assert.Equal(0f, vehicle.Speed);
         Assert.InRange(vehicle.GroundZ, -0.05f, 0.05f); // on the ground the triangles give
     }
+
+    /// <summary>
+    /// A vehicle stopped by something its hull met is still on the floor it was on. Until 2026-12-21 it was left on the
+    /// piece it had been about to enter, and every later move started from the wrong place: it stood frozen, forwards and back.
+    /// </summary>
+    [Fact]
+    public void A_vehicle_stopped_by_its_hull_stays_on_its_own_piece_of_floor()
+    {
+        List<Vector3> v = [];
+        List<int> t = [];
+        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            int i = v.Count;
+            v.AddRange([a, b, c, d]);
+            t.AddRange([i, i + 1, i + 2, i, i + 2, i + 3]);
+        }
+        Quad(new(0, 0, 0), new(80, 0, 0), new(80, 40, 0), new(0, 40, 0));
+        Vector3 up = new(0, 0, 2);
+        foreach ((float x, float y) in new[] { (40f, 21.05f), (30f, 12f), (52f, 27f), (46f, 10f), (24f, 30f) })
+        {
+            Vector3[] foot = [new(x, y, 0), new(x + 0.3f, y, 0), new(x + 0.3f, y + 0.3f, 0), new(x, y + 0.3f, 0)];
+            for (int k = 0; k < 4; k++)
+                Quad(foot[k], foot[(k + 1) % 4], foot[(k + 1) % 4] + up, foot[k] + up);
+        }
+        TriangleMesh mesh = new([.. v], [.. t]);
+        NavMap nav = BotBrain.MapTool.NavMeshBuild.Build(mesh, BotBrain.MapTool.NavMeshBuild.Default, out _);
+        nav.KeepReachable([new Vector3(10, 20, 0)]);
+        GridMap map = new GridMap("posts", 8, 4, 10f, new byte[32], [], mesh: mesh).WithNav(nav);
+        int stopped = 0;
+        for (float y = 6; y <= 34; y += 0.5f)
+        {
+            for (float yaw = -0.6f; yaw <= 0.6f; yaw += 0.1f)
+            {
+                Assert.True(nav.Snap(new Vector3(8, y, 0), 1f, out Vector3 floor));
+                GroundVehicle vehicle = new(Apc, floor, yaw);
+                for (int tick = 0; tick < 30 * 8; tick++)
+                {
+                    long on = vehicle.Polygon;
+                    Vector3 at = vehicle.Position;
+                    vehicle.Step(map, 0, 0.6f, 1 / 30f);
+                    if (vehicle.BlockedBy != "hull" || on == 0)
+                        continue;
+                    stopped++;
+                    Assert.Equal(at, vehicle.Position);
+                    Assert.True(on == vehicle.Polygon, $"stopped at ({at.X:F1}, {at.Y:F1}) but left on another piece of floor");
+                    break;
+                }
+            }
+        }
+        Assert.True(stopped > 20, $"only {stopped} runs met a post");
+    }
+
+    /// <summary>
+    /// A route that gets only part of the way moves an ordinary drive's parking spot to its end, but not the goal of a
+    /// vehicle to bring in: until 2026-12-21 that moved too, and a transport stood 40 m short of its arrival for good.
+    /// </summary>
+    [Fact]
+    public void A_part_way_route_never_moves_the_goal_of_a_vehicle_to_bring_in()
+    {
+        Vector3 goal = new(100, 0, 0), end = new(60, 0, 0);
+        List<Vector3> path = [new(30, 0, 0), end];
+        Assert.Equal(end, World.EndAtPark(path, goal, keepGoal: false));
+        Assert.Equal(goal, World.EndAtPark(path, goal, keepGoal: true));
+        Assert.Equal(end, path[^1]);
+        path = [new(30, 0, 0), new(99, 1, 0)];
+        Assert.Equal(goal, World.EndAtPark(path, goal, keepGoal: true));
+        Assert.Equal(goal, path[^1]);
+    }
+
+    /// <summary>A driver gets out only for a roadblock its route runs into, not one it passes: transports were left at full speed for one 15 m to the side.</summary>
+    [Fact]
+    public void Only_a_roadblock_on_the_route_is_in_a_drivers_way()
+    {
+        List<Vector3> path = [new(20, 0, 0), new(20, 40, 0)];
+        Assert.True(World.OnTheWay(default, 0, path, 0, new Vector2(20, 4), 4));     // round the corner, on the route
+        Assert.True(World.OnTheWay(default, 0, [], 0, new Vector2(12, 0), 4));       // off the nose, where a route ends short of it
+        Assert.False(World.OnTheWay(default, 0, path, 0, new Vector2(10, 15), 4));   // beside the road
+        Assert.False(World.OnTheWay(default, 0, path, 0, new Vector2(-12, 0), 4));   // behind
+        Assert.False(World.OnTheWay(default, 0, path, 0, new Vector2(20, 30), 4));   // on the route, but still far off
+    }
 }

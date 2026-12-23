@@ -24,7 +24,7 @@ public sealed partial class World
     private readonly Dictionary<uint, double> _mapReportAt = [];
 
     /// <summary>How much enemy fire the team has lately reported near a place: 0 for none, up to 2.</summary>
-    internal float FireHeatAt(byte team, Vector2 position)
+    internal float FireHeatAt(byte team, Vector2 position, float z = float.NaN)
     {
         float heat = 0;
         foreach (Contact c in _contacts)
@@ -32,7 +32,7 @@ public sealed partial class World
             if (c.Team != team || c.Fire <= 0f)
                 continue;
             float age = (float)(_now - c.At);
-            float d2 = Vector2.DistanceSquared(c.Position, position);
+            float d2 = ApartSquared(c.Position, c.Z, position, z);
             heat += MathF.Min(c.Fire, 3f) / 3f * MathF.Exp(-age / FireFade - d2 / (FireReach * FireReach));
         }
         return MathF.Min(heat, 2f);
@@ -105,7 +105,7 @@ public sealed partial class World
         if (enemies >= 2)
         {
             Vector2 position = PositionOf(a.EntityIndex);
-            int allies = 1, count = QueryNear(position, 25f);
+            int allies = 1, count = QueryNear(position, Scaled(25f));
             for (int i = 0; i < count; i++)
             {
                 int ai = _agentOfEntity[_near[i]];
@@ -153,7 +153,7 @@ public sealed partial class World
             foreach (Contact c in _contacts)
             {
                 if (c.Team == a.Team && _now - c.At < 20 && c.At > freshest
-                    && Vector2.DistanceSquared(c.Position, position) is > 100f and < 70f * 70f)
+                    && Vector2.DistanceSquared(c.Position, position) is > 100f and var off && off < Scaled(70f) * Scaled(70f))
                 {
                     freshest = c.At;
                     at = c.Position;

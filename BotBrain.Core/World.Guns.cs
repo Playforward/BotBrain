@@ -38,6 +38,14 @@ public sealed partial class World
         /// <summary>When a bot last asked for its wheel (World.Driving.cs), and the objective (site) its last drive went for, -1 none.</summary>
         public double WheelClaimAt = double.NegativeInfinity;
         public int DriveSite = -1;
+        /// <summary>In a race: the point of the quick way round beside it (-1: not on it), and how far left of the road's middle it is (World.Racing.cs).</summary>
+        public int CourseAt = -1;
+        public float CourseSide;
+        /// <summary>Whether its gun has work (GunHasWork), as last worked out, and when that is worked out again.</summary>
+        public bool HasWork;
+        /// <summary>Where it last stood.</summary>
+        public Vector2 At;
+        public double WorkCheckAt = double.NegativeInfinity;
     }
 
     private readonly Dictionary<int, VehicleClass> _vehicleClasses = [];
@@ -50,7 +58,7 @@ public sealed partial class World
     private uint _gunBitFire;
 
     /// <summary>How far from a gun a bot on foot thinks of getting on it, metres [guess].</summary>
-    private const float MountSearchRange = 30f;
+    private float MountSearchRange => Scaled(30f);
     /// <summary>A gun's reach when its weapon names none, and the most any gun is fought out to, metres [guess].</summary>
     private const float GunReachDefault = 150f, GunReachMost = 150f;
     /// <summary>An enemy this close that the gun cannot be brought onto makes the gunner get off, metres [guess].</summary>
@@ -61,7 +69,7 @@ public sealed partial class World
     /// <summary>The manifest's turret mode and vehicle classes; nothing when the game has none.</summary>
     private void ReadVehicles(Manifest manifest, ControlModeSpec? foot)
     {
-        _footLook = LookTuning.Of(foot?.Look ?? new LookSpec());
+        _footLook = LookTuning.Of(foot?.Look ?? new LookSpec()) with { AimTime = PaceT.AimTime };
         _gunLook = _footLook;
         if (manifest.ControlModes.TryGetValue("turret", out ControlModeSpec? turret))
         {
@@ -74,9 +82,9 @@ public sealed partial class World
             VehicleClass c = new(spec);
             foreach (SeatSpec seat in spec.Seats)
             {
-                ControlMode mode = seat.Mode switch { "turret" => ControlMode.Turret, "drive" => ControlMode.Drive, _ => ControlMode.Ride };
+                ControlMode mode = seat.Mode switch { "turret" => ControlMode.Turret, "drive" => ControlMode.Drive, "fly" => ControlMode.Fly, _ => ControlMode.Ride };
                 // A gun seat is only one the brain takes when the gun has numbers and the game has the mode.
-                int gun = seat.Gun is { } g && g >= 0 && g < spec.Guns.Count && turret is not null ? g : -1;
+                int gun = seat.Gun is { } g && g >= 0 && g < spec.Guns.Count && (turret is not null || mode is ControlMode.Drive or ControlMode.Fly) ? g : -1;
                 for (int i = 0; i < Math.Max(1, seat.Count); i++)
                 {
                     c.Role.Add(seat.Role);
@@ -89,6 +97,7 @@ public sealed partial class World
         }
         foreach (ItemSpec item in manifest.Items)
             _gunItems[item.Id] = item;
+        ReadWheels(manifest); // World.Handling.cs
     }
 
     /// <summary>The look curve the agent's hands go through now: the gun's at a gun, else on foot's.</summary>
@@ -116,6 +125,7 @@ public sealed partial class World
             }
             VehicleState v = _vehicleList[k];
             v.EntityIndex = i;
+            v.At = new Vector2(e.X, e.Y);
             Array.Fill(v.Occupant, -1);
             if ((e.Flags & EntityFlags.Alive) == 0)
                 v.DriveSite = -1; // destroyed: back home when it comes back
@@ -145,7 +155,7 @@ public sealed partial class World
         bool seated = (me.Flags & EntityFlags.InSeat) != 0 && me.Parent != 0;
         a.VehicleIndex = seated && _vehicleOf.TryGetValue(me.Parent, out int k) ? k : -1;
         a.SeatIndex = seated ? me.Seat : -1;
-        if (record.ControlMode == ControlMode.Turret)
+        if (record.ControlMode == ControlMode.Turret || (record.ControlMode is ControlMode.Drive or ControlMode.Fly && GunOf(a) is not null))
         {
             byte heat = (byte)(record.Cooldowns & 0xFF);
             bool locked = heat == TurretHeat.Locked;
@@ -162,7 +172,7 @@ public sealed partial class World
     {
         ControlMode from = a.Mode;
         a.Mode = to;
-        if (from == ControlMode.Drive)
+        if (from is ControlMode.Drive or ControlMode.Fly)
             a.ClearDrive();
         a.NextPlanAt = 0;
         a.Path.Clear();
@@ -182,8 +192,8 @@ public sealed partial class World
             a.SeatVehicleId = vehicle;
             a.MountVehicle = 0;
         }
-        else if (to == ControlMode.Drive)
-            StartDriving(a, vehicle); // World.Driving.cs
+        else if (to is ControlMode.Drive or ControlMode.Fly)
+            StartDriving(a, vehicle); // World.Driving.cs, World.Flying.cs
         else if (to == ControlMode.Ride)
         {
             Stats.RideSeats++;
@@ -207,9 +217,9 @@ public sealed partial class World
                 }
             }
         }
-        if (to is not (ControlMode.Turret or ControlMode.Drive or ControlMode.Ride))
+        if (to is not (ControlMode.Turret or ControlMode.Drive or ControlMode.Fly or ControlMode.Ride))
         {
-            if (alive && from is ControlMode.Turret or ControlMode.Ride or ControlMode.Drive && a.SeatVehicleId != 0)
+            if (alive && from is ControlMode.Turret or ControlMode.Ride or ControlMode.Fly or ControlMode.Drive && a.SeatVehicleId != 0)
             {
                 // Not straight back on the thing it just left [guess].
                 a.LeftVehicle = a.SeatVehicleId;
@@ -343,6 +353,73 @@ public sealed partial class World
         return false;
     }
 
+    private GunsTuning GunT => _tuning.Individuality.Guns;
+
+    /// <summary>
+    /// A fixed gun that guards nothing (2026-12-22): no objective near it is still in play, and its side has none of
+    /// its own to keep the enemy from. Where the objectives start out nobody's, a side that manned every gun by its
+    /// spawn played the match short of those players and lost it. A side with something of its own to defend is
+    /// another matter: its guns far out are the line in front of it.
+    /// </summary>
+    private bool GuardsNothing(VehicleState v)
+    {
+        if (!IndividualityOn || !GunT.Enabled || v.Class.Spec.Moves || _sites.Length == 0)
+            return false;
+        return NothingToGuard(_entities[v.EntityIndex].Team, Flat(VehicleAt(v)));
+    }
+
+    /// <summary>Whether a side has no objective of its own to keep the enemy from, and none is still in play near a place.</summary>
+    private bool NothingToGuard(int team, Vector2 at)
+    {
+        for (int i = 0; i < _sites.Length; i++)
+            if (!_sites[i].Locked && (_sites[i].FirstOwner == team || Vector2.DistanceSquared(_sites[i].Position, at) < GunT.NearM * GunT.NearM))
+                return false;
+        return true;
+    }
+
+    /// <summary>
+    /// A structure that is only such a gun's post (2026-12-22): blowing it up or mending it wins nothing. A side
+    /// whose players went for the others' posts, or kept mending their own, fell behind one that had none. Told by
+    /// the fixed gun standing on it: a structure without one (a mortar battery) has some use of its own.
+    /// </summary>
+    private bool IdlePost(in RepairSiteState r)
+    {
+        if (!IndividualityOn || !GunT.Enabled || r.Home == NoTeam || _sites.Length == 0 || !NothingToGuard(r.Home, r.Position))
+            return false;
+        foreach (VehicleState v in _vehicleList)
+            if (!v.Class.Spec.Moves && Vector2.DistanceSquared(v.At, r.Position) < GunT.PostM * GunT.PostM)
+                return true;
+        return false;
+    }
+
+    /// <summary>For tests: <see cref="IdlePost"/> of the structure with this objective id.</summary>
+    internal bool IdlePostById(int id) => RepairSiteByObjectiveId(id) is int i and >= 0 && IdlePost(_repairs[i]);
+
+    /// <summary>What is left of the wish to work on an idle post: little for most, most of it for engineers at heart and those out to do just that.</summary>
+    private float IdlePostWork(Agent a, PlanKind plan)
+    {
+        float keen = GunT.IdleKeen * (a.Plan == plan ? 1f : Math.Clamp(2.5f * ((a.Gear?.Habits.Engineer ?? 0.3f) - 0.5f), 0f, 0.75f));
+        return GunT.IdleWork + (1f - GunT.IdleWork) * keen;
+    }
+
+    /// <summary>
+    /// Whether a gun that guards nothing has something to do: its side has lately met the enemy close by it. What the
+    /// gunner sees and can shoot at keeps it there anyway (DecideSeated). A fight further off, seen from the gun or not,
+    /// is somewhere to go, and neither is a hit on it from someone nobody sees a reason to sit on.
+    /// </summary>
+    private bool GunHasWork(VehicleState v)
+    {
+        if (_now < v.WorkCheckAt)
+            return v.HasWork;
+        v.WorkCheckAt = _now + 1;
+        ref EntityRecord e = ref _entities[v.EntityIndex];
+        Vector2 at = new(e.X, e.Y);
+        v.HasWork = false;
+        foreach (Contact c in _contacts)
+            v.HasWork |= c.Team == e.Team && _now - c.At <= GunT.WorkS && Vector2.DistanceSquared(c.Position, at) < GunT.CloseM * GunT.CloseM;
+        return v.HasWork;
+    }
+
     private void AskSeat(Agent a, uint vehicle, float seat, float role = float.NaN)
     {
         a.HasSeatCommand = true;
@@ -355,8 +432,116 @@ public sealed partial class World
     {
         if (_now - a.SeatAskedAt < 1.5)
             return;
-        AskSeat(a, 0, float.NaN);
+        AskSeat(a, 0, (uint)a.VehicleIndex < (uint)_vehicleList.Count ? ExitDoor(a, _vehicleList[a.VehicleIndex]) : float.NaN);
         Stats.GunLeaves[(int)why]++;
+    }
+
+    // ---- doors (2026-12-21) --------------------------------------------------
+
+    /// <summary>A door's place: the vehicle's position plus the door's [forward, left, up] offset, turned by the vehicle's yaw.</summary>
+    private Vector3 DoorAt(VehicleState v, int door)
+    {
+        float[] o = v.Class.Spec.Doors[door];
+        Vector3 at = VehicleAt(v);
+        float yaw = _entities[v.EntityIndex].Yaw;
+        Vector2 forward = new(MathF.Cos(yaw), MathF.Sin(yaw)), left = new(-forward.Y, forward.X);
+        Vector2 p = Flat(at) + forward * (o.Length > 0 ? o[0] : 0) + left * (o.Length > 1 ? o[1] : 0);
+        return new Vector3(p, at.Z + (o.Length > 2 ? o[2] : 0));
+    }
+
+    /// <summary>
+    /// The floor a body stands on at a door, if it joins the map: the mesh under the door's point, tried a few
+    /// metres down (a bunker's points sit above its floor, as its body is put out there and dropped).
+    /// </summary>
+    private bool DoorStand(VehicleState v, int door, out Vector2 stand, out float z)
+    {
+        Vector3 d = DoorAt(v, door);
+        float reach = v.Class.Spec.DoorReachM;
+        for (float down = 0; down <= 6f; down += 2f)
+        {
+            (stand, z, bool near) = StandFor(Flat(d), d.Z - down, reach);
+            if (near && Connected(new Vector3(stand, z)))
+                return true;
+        }
+        stand = default;
+        z = 0;
+        return false;
+    }
+
+    /// <summary>The door nearest a place whose floor joins the map; false when the vehicle has none.</summary>
+    private bool NearestDoor(VehicleState v, Vector2 from, out int door, out Vector2 stand, out float z)
+    {
+        door = -1;
+        stand = default;
+        z = 0;
+        float best = float.MaxValue;
+        for (int i = 0; i < v.Class.Spec.Doors.Count; i++)
+        {
+            if (!DoorStand(v, i, out Vector2 s, out float sz))
+                continue;
+            float d = Vector2.Distance(from, s);
+            if (d < best)
+            {
+                best = d;
+                door = i;
+                stand = s;
+                z = sz;
+            }
+        }
+        return door >= 0;
+    }
+
+    /// <summary>[guess] How much a bot's own habit counts for a door, against the way it is going (1) and the threat (up to 1.2).</summary>
+    private const float DoorHabit = 0.6f;
+
+    /// <summary>
+    /// The door a bot leaves a vehicle by (2026-12-21), as a person picks the side to get out on: toward where it
+    /// is going (its objective), away from a believed attacker close by as far as its nerve is low, and otherwise
+    /// its own habit: each bot has a door it likes at each vehicle, as a person who always gets out the same
+    /// side. NaN (any) for a vehicle without doors or none it could walk off.
+    /// </summary>
+    private float ExitDoor(Agent a, VehicleState v)
+    {
+        if (v.Class.Spec.Doors.Count == 0 || v.EntityIndex < 0)
+            return float.NaN;
+        Vector2 at = Flat(VehicleAt(v));
+        Vector2 toward = default;
+        if (a.Site >= 0 && a.Site < _sites.Length && Vector2.DistanceSquared(_sites[a.Site].Position, at) > 25f)
+            toward = Vector2.Normalize(_sites[a.Site].Position - at);
+        Vector2 threat = default;
+        float shy = 0;
+        if (ThreatPoint(a, at, at, 40f, VehicleAt(v).Z, out Vector2 enemy, out _))
+        {
+            threat = Vector2.Normalize(enemy - at);
+            shy = 1.2f * (1f - a.P.Nerve);
+        }
+        int best = -1;
+        float bestScore = float.MinValue;
+        for (int i = 0; i < v.Class.Spec.Doors.Count; i++)
+        {
+            if (!DoorStand(v, i, out Vector2 stand, out _))
+                continue;
+            Vector2 side = stand - at;
+            if (side.LengthSquared() < 0.01f)
+                continue;
+            side = Vector2.Normalize(side);
+            // Its habit: a fixed number per bot, vehicle and door, 0 to 1.
+            uint h = unchecked((uint)a.Slot * 2654435761u ^ v.Id * 40503u ^ (uint)i * 2246822519u);
+            h ^= h >> 15;
+            h *= 2246822519u;
+            h ^= h >> 13;
+            float habit = (h & 0xffff) / 65535f;
+            float score = Vector2.Dot(side, toward) - shy * Vector2.Dot(side, threat) + DoorHabit * habit;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = i;
+            }
+        }
+        if (best < 0)
+            return float.NaN;
+        Stats.DoorExits++;
+        return best;
     }
 
     // ---- on foot: getting on a gun --------------------------------------
@@ -370,7 +555,7 @@ public sealed partial class World
     /// </summary>
     private bool ConsiderGun(Agent a, Vector2 position)
     {
-        if (_vehicleList.Count == 0 || (_gunBitFire == 0 && !_driveMode))
+        if (_vehicleList.Count == 0 || (_gunBitFire == 0 && !_driveMode && !_flyMode))
             return false;
         if (a.Goal == Goal.Mount)
         {
@@ -384,6 +569,7 @@ public sealed partial class World
         VehicleState? best = null;
         int bestSeat = -1;
         float bestWant = 0;
+        Agent? lead = CompanyLead(a);
         foreach (VehicleState v in _vehicleList)
         {
             if (!VehicleAlive(v) || _entities[v.EntityIndex].Team != a.Team || (v.Id == a.LeftVehicle && _now < a.LeftVehicleUntil))
@@ -393,7 +579,9 @@ public sealed partial class World
                 continue;
             Vector2 at = Flat(VehicleAt(v));
             float d = Vector2.Distance(position, at);
-            if (d > MountSearchRange)
+            if (!v.Class.Spec.Moves && AwayFromFriend(lead, at) < 1f)
+                continue; // a gun away from its friend (World.Company.cs)
+            if (d > (CarrySiteOf(v) >= 0 ? CarryCallRange : MountSearchRange))
                 continue;
             // A free wheel far from the fight (World.Driving.cs).
             float wheel = WheelWant(a, v, d);
@@ -403,7 +591,7 @@ public sealed partial class World
                 best = v;
                 bestSeat = DriverSeat(v.Class);
             }
-            if (_gunBitFire == 0)
+            if (_gunBitFire == 0 || d > CarryWheelSearchRange)
                 continue;
             int seat = FreeGunSeat(v);
             bool buddyDriver = v.Class.Spec.Moves && HasBuddyOrRespectedDriver(a, v);
@@ -421,9 +609,11 @@ public sealed partial class World
             {
                 float reach = GunReach(v.Class.Spec.Guns[v.Class.Gun[seat]]);
                 // A fixed gun by an objective it defends, or by the structure it holds (World.Front.cs: a bunker's gun, 2026-12-05).
-                bool holds = !v.Class.Spec.Moves && (uint)a.HoldSite < (uint)_repairs.Length && Vector2.Distance(_repairs[a.HoldSite].Position, at) < 30f;
-                bool defend = !v.Class.Spec.Moves && (DefendsNear(a, at, 60f) || holds);
+                bool holds = !v.Class.Spec.Moves && (uint)a.HoldSite < (uint)_repairs.Length && Vector2.Distance(_repairs[a.HoldSite].Position, at) < Scaled(30f);
+                bool defend = !v.Class.Spec.Moves && (DefendsNear(a, at, Scaled(60f)) || holds);
                 bool useful = FightNear(a.Team, at, reach, 30);
+                if (GuardsNothing(v))
+                    (holds, defend, useful) = (false, false, GunHasWork(v));
                 if (!rideAlong && !defend && !useful)
                     continue;
                 // [guess throughout] riding with a person/buddy is the strongest pull, then a gun by its own objective.
@@ -442,7 +632,20 @@ public sealed partial class World
         if (best is null || a.SimRng.NextFloat() >= bestWant)
             return false;
         Vector3 place = VehicleAt(best);
-        (Vector2 stand, float standZ, _) = StandFor(Flat(place), place.Z, best.Class.Spec.ReachM);
+        Vector2 stand;
+        float standZ;
+        if (best.Class.Spec.Doors.Count > 0)
+        {
+            // Got into only by a door (2026-12-21): the nearest one whose floor joins the map. Its gun is then manned
+            // from inside, as a person does; the body sees to that.
+            if (!NearestDoor(best, position, out _, out stand, out standZ))
+            {
+                Stats.MountsNoDoor++;
+                return false;
+            }
+            goto Chosen;
+        }
+        (stand, standZ, _) = StandFor(Flat(place), place.Z, best.Class.Spec.ReachM);
         // A fixed gun up on a structure (a bunker's, 4.5 m up, the structure solid on the map): manned from the
         // floor below it that joins the map, within its reach across and 6 m down [guess], as the body allows.
         for (float down = 1.5f; !best.Class.Spec.Moves && down <= FixedGunBelow
@@ -450,6 +653,14 @@ public sealed partial class World
             (stand, standZ, _) = StandFor(Flat(place), place.Z - down, best.Class.Spec.ReachM);
         if (Vector2.Distance(stand, Flat(place)) > best.Class.Spec.ReachM)
             return false; // nowhere to stand within reach of it
+        // Nor one on another floor (2026-12-21): the last step down could find floor up to 2.6 m under the
+        // lowest try, past what a body lets one climb on from [guess: FixedGunBelow for a fixed gun, 3 m else].
+        if (MathF.Abs(place.Z - standZ) > (best.Class.Spec.Moves ? RepairStandBelow : FixedGunBelow))
+        {
+            Stats.MountsOtherFloor++;
+            return false;
+        }
+    Chosen:
         if (bestSeat >= 0 && best.Class.Role[bestSeat] == "driver")
         {
             best.WheelClaimAt = _now;
@@ -476,7 +687,7 @@ public sealed partial class World
         if (!_vehicleOf.TryGetValue(a.MountVehicle, out int k))
             return false;
         VehicleState v = _vehicleList[k];
-        if (!VehicleAlive(v) || _now - a.MountSince >= 30)
+        if (!VehicleAlive(v) || _now - a.MountSince >= (CarrySiteOf(v) >= 0 ? CarryCallWalkS : 30))
             return false;
         if (a.MountSeat < 0)
             return FreeRide(v); // any passenger seat
@@ -523,8 +734,10 @@ public sealed partial class World
         }
         VehicleState v = _vehicleList[_vehicleOf[a.MountVehicle]];
         Vector3 place = VehicleAt(v);
-        float d = Vector2.Distance(position, Flat(place));
-        float reach = v.Class.Spec.ReachM;
+        bool byDoor = v.Class.Spec.Doors.Count > 0;
+        // By a door: the walk is to the door's floor, and in at it (2026-12-21).
+        float d = byDoor ? Vector2.Distance(position, a.MountStand) : Vector2.Distance(position, Flat(place));
+        float reach = byDoor ? v.Class.Spec.DoorReachM : v.Class.Spec.ReachM;
         if (d < a.Vehicle.MountBestDist - FlowT.MountProgressDeltaM)
         {
             a.Vehicle.MountBestDist = d;
@@ -558,7 +771,7 @@ public sealed partial class World
             return;
         }
         // A vehicle that has moved off its stand: a new stand by where it is now.
-        if (Vector2.Distance(a.MountStand, Flat(place)) > reach + 2f)
+        if (!byDoor && Vector2.Distance(a.MountStand, Flat(place)) > reach + 2f)
         {
             (Vector2 stand, float standZ, _) = StandFor(Flat(place), place.Z, reach);
             a.MountStand = stand;
@@ -593,7 +806,7 @@ public sealed partial class World
     {
         if ((uint)a.VehicleIndex >= (uint)_vehicleList.Count)
         {
-            SetGoal(a, a.Mode switch { ControlMode.Turret => Goal.Gun, ControlMode.Drive => Goal.Drive, _ => Goal.Ride });
+            SetGoal(a, a.Mode switch { ControlMode.Turret => Goal.Gun, ControlMode.Drive or ControlMode.Fly => Goal.Drive, _ => Goal.Ride });
             return; // the body has not placed it yet
         }
         VehicleState v = _vehicleList[a.VehicleIndex];
@@ -603,6 +816,11 @@ public sealed partial class World
         if (a.Mode == ControlMode.Drive)
         {
             DecideDriving(a, v, position); // World.Driving.cs
+            return;
+        }
+        if (a.Mode == ControlMode.Fly)
+        {
+            DecideFlying(a, v); // World.Flying.cs
             return;
         }
         bool underWay = _now - v.MovingAt < 1.0 && HasDriver(v);
@@ -624,8 +842,11 @@ public sealed partial class World
             if (seat >= 0 && _now - a.SeatedAt > 0.4 && a.RideBeat > 0)
             {
                 Vector2 at = Flat(VehicleAt(v));
-                bool defend = !v.Class.Spec.Moves && DefendsNear(a, at, 60f);
+                bool defend = !v.Class.Spec.Moves && DefendsNear(a, at, Scaled(60f));
                 float want = Math.Clamp(0.25f + 0.7f * a.P.GunLove + (defend ? 0.25f : 0f), 0f, 0.95f);
+                // A gun that guards nothing, with nothing before it: for those who like to sit and wait.
+                if (GuardsNothing(v) && !GunHasWork(v))
+                    want *= GunT.IdleTake + (1f - GunT.IdleTake) * a.P.Camper;
                 // One roll per seat: a no stands.
                 bool take = a.SimRng.NextFloat() < want;
                 if (take)
@@ -698,7 +919,7 @@ public sealed partial class World
         a.GunVehicle = -1;
         if (target >= 0)
         {
-            AddContact(a.Team, a.Tracks[target].Position);
+            AddContact(a.Team, a.Tracks[target].Position, height: a.Tracks[target].Height);
             SetGoal(a, Goal.Engage);
             a.TargetTrack = target;
             a.TargetEntity = a.Tracks[target].Entity;
@@ -713,10 +934,13 @@ public sealed partial class World
             GetOff(a, GunLeave.Flanked);
             return;
         }
-        if (underWay || FightNear(a.Team, position, reach, 10))
+        bool idle = GuardsNothing(v);
+        if (underWay || (idle ? GunHasWork(v) : FightNear(a.Team, position, reach, 10)))
             a.GunBusyAt = _now;
         // Useless: nothing to shoot at or hear for a while. Campers and gun-lovers sit longer [guess].
         double quiet = 20 + 40 * a.P.Camper + 25 * a.P.GunLove;
+        if (idle) // the restless sooner, and nobody the same every time
+            quiet = (GunT.IdleS + 45 * a.P.Camper * a.P.Camper + 10 * a.P.GunLove) * (1.2f - 0.7f * a.Char.Restless) * PersonaHash.Float(a.P.Seed, "gun_quiet", 0.7f, 1.2f, a.Lives);
         if (_now - a.GunBusyAt > quiet)
         {
             GetOff(a, GunLeave.Quiet);
@@ -762,6 +986,11 @@ public sealed partial class World
             DriveSkill(a, ref me, position, dt); // World.Driving.cs
             return;
         }
+        if (a.Mode == ControlMode.Fly)
+        {
+            FlySkill(a, ref me, dt); // World.Flying.cs
+            return;
+        }
         if (a.Mode != ControlMode.Turret)
         {
             Stats.RideSeconds += dt;
@@ -783,7 +1012,14 @@ public sealed partial class World
         a.Intent.Sprint = a.Intent.Reload = a.Intent.Interact = a.Intent.UseItem = false;
         if (GunOf(a) is { } gun && a.Intent.HasLook)
             a.Intent.LookPoint = IntoArc(a, gun, a.Intent.LookPoint);
-        // Heat: a careful gunner stops short of the lock and lets it cool; a rookie runs into it [guess].
+        KeepCool(a);
+        if (a.Intent.Fire)
+            Stats.GunFireSeconds += dt;
+    }
+
+    /// <summary>Heat: a careful gunner stops short of the lock and lets it cool; a rookie runs into it [guess].</summary>
+    private static void KeepCool(Agent a)
+    {
         float stopAt = a.P.Savvy < 0.3f ? 2f : 0.95f - 0.3f * a.P.BurstDiscipline;
         float resumeAt = MathF.Max(0.05f, stopAt - 0.45f);
         if (a.GunHeat >= stopAt)
@@ -792,8 +1028,6 @@ public sealed partial class World
             a.GunCooling = false;
         if (a.GunLocked || a.GunCooling)
             a.Intent.Fire = false;
-        if (a.Intent.Fire)
-            Stats.GunFireSeconds += dt;
     }
 
     /// <summary>Watching the arc: rests on where the team last met the enemy within reach, else sweeps about the gun's facing.</summary>

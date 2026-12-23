@@ -35,6 +35,7 @@ internal struct CombatState
     public double AimBiasAt;
     public float Overshoot;
     public float LagYawRate;
+    public float LagPitchRate;
     public double OvershootCrossedAt;
     public double LagAt;
     public double BurstEnd;
@@ -62,6 +63,9 @@ internal struct CombatState
     public double BreakOffAt;
     public uint LastAttacker;
     public double LastAttackedAt;
+    /// <summary>Whose fire, a hit or a near miss, last told it where to look, and when (World.UnderFire.cs).</summary>
+    public uint FiredOnBy;
+    public double FiredOnAt;
     public double NumbUntil;
 
     // Recoil feedback, optional FPS verbs, and 7 combat/movement signatures.
@@ -99,6 +103,7 @@ internal struct CombatState
         PostKillUntil = 0;
         BreakOffAt = 0;
         LastAttacker = 0;
+        FiredOnBy = 0;
         RecoilKickPitch = 0;
         RecoilKickYaw = 0;
         RecoilRecoverS = 0;
@@ -140,6 +145,15 @@ internal struct NavState
     public double SteerRefreshAt;
     public Vector2 StuckReference;
     public double StuckCheckAt;
+    /// <summary>When the stuck check last ran: after standing about, its clock starts afresh (CheckStuck).</summary>
+    public double StuckSeenAt;
+    /// <summary>Metres walked since the last look, where from, and how many looks running found it walking about on one spot.</summary>
+    public float StuckWalked;
+    public Vector2 StuckLast;
+    public int StuckCircles;
+    /// <summary>Feeling a wall (World.Walls.cs): where and when it last got anywhere, and the step along the wall it takes till when.</summary>
+    public Vector2 WedgeAt, WedgeWay, WallStep;
+    public double WedgeSince, WallStepUntil;
     public int StuckRun;
     public double SidestepUntil;
     public float SidestepDirection;
@@ -198,6 +212,9 @@ internal struct NavState
         HasHoldPoint = false;
         HuntFlow = null;
         StuckCheckAt = 0;
+        StuckCircles = 0;
+        WedgeSince = 0;
+        WallStepUntil = 0;
         WanderVec = default;
         WanderNextAt = 0;
         PauseTravelled = 0;
@@ -337,11 +354,16 @@ internal struct AgentVehicleState
     public double DrivePlannedAt;
     public double DriveStuckSince = double.NaN;
     public double DriveReverseUntil;
+    /// <summary>Backing up to bring the nose round (a three-point turn), not only to get free.</summary>
+    public bool DriveTurning;
     public double DriveWaitSince = double.NaN;
     public float DriveBest;
     public double DriveBestAt = double.NaN;
     public int DrivePassSide;
     public int DriveStucks;
+    /// <summary>When it last got stuck, and how far it then was from its goal: well past that, the count starts again.</summary>
+    public double DriveStuckAt = double.NegativeInfinity;
+    public float DriveStuckLeft = float.MaxValue;
     public Vector2 DriveStick;
     public bool WheelDecided;
     public Task<DrivePlan?>? DriveJob;
@@ -354,6 +376,10 @@ internal struct AgentVehicleState
     public bool DriveBuddyWaitExtended;
     public float MountBestDist;
     public double MountBestAt;
+    /// <summary>What a driver or pilot shoots at (World.WheelGun.cs), the race it is in (World.Racing.cs), and its flight (World.Flying.cs).</summary>
+    public readonly WheelGunState Gun = new();
+    public readonly RacerState Racer = new();
+    public readonly PilotState Pilot = new();
 
     public AgentVehicleState() { }
 
@@ -370,6 +396,8 @@ internal struct AgentVehicleState
         DrivePassSide = 0;
         DriveReverseUntil = 0;
         DriveStucks = 0;
+        DriveStuckAt = double.NegativeInfinity;
+        DriveStuckLeft = float.MaxValue;
         DriveStick = default;
         WheelDecided = false;
         DriveBuddyWaitExtended = false;
@@ -387,6 +415,9 @@ internal struct AgentVehicleState
         DriveJobOverlayVersion = 0;
         DriveNeedsReroute = false;
         DriveNoPlan = false;
+        Gun.Clear();
+        Racer.ClearHands();
+        Pilot.Clear();
     }
 
     public void ResetForSpawn()
@@ -417,6 +448,12 @@ internal struct SocialState
     public bool LoneWolf;
     public string? ClanTag;
     public Vector2 CompanyDrift;
+    public double CompanyNextAt, CompanyWaitUntil, CompanyWaitNextAt;
+    public Vector2 CompanySeenAt;
+    /// <summary>Where it means to come back in, and when it said so (World.SpawnChoice.cs): its friends pick by it.</summary>
+    public Vector2 SpawnPickAt;
+    public double SpawnPickedAt = double.NegativeInfinity;
+    public bool CompanyEases;
     public double RegroupUntil;
     public bool VengeancePending;
     public Vector2 VengeancePoint;
@@ -431,6 +468,10 @@ internal struct SocialState
     public double TagThinkAt;
     public double ScanThinkAt;
     public double StrikeThinkAt;
+    /// <summary>The strike last asked for: which ability, when (0 once answered), where; and the ground a refused one shut, until when (World.Leaders.cs).</summary>
+    public int StrikeAsked;
+    public double StrikeAskedAt, StrikeShutUntil;
+    public Vector2 StrikeAskedPoint, StrikeShutPoint;
     public double StrategicThinkAt;
     public double[] AbilityReadyAt = [];
     public double OrderWeighedAt = double.NaN;
@@ -496,6 +537,8 @@ internal struct SocialState
     public void ResetForSpawn()
     {
         CompanyDrift = default;
+        CompanyNextAt = CompanyWaitUntil = CompanyWaitNextAt = 0;
+        CompanyEases = false;
         RegroupUntil = 0;
         Gesture = GestureKind.None;
         GestureTarget = 0;

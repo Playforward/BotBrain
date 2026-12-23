@@ -42,15 +42,15 @@ internal enum Mood : byte
 public sealed partial class World
 {
     // ---- Confidence: two kills inside the window are a hot streak [guess: CHI PLAY 2024, small but real]. ----
-    private const float ConfidenceWindow = 40f;
+    private float ConfidenceWindow => ByLife(40f);
     /// <summary>How long the push runs once it starts [guess].</summary>
-    private const float ConfidenceLength = 60f;
+    private float ConfidenceLength => ByLife(60f);
 
     // ---- Tilt: quick deaths. Two lives under the window, or three deaths inside the longer one [guess]. ----
-    private const float QuickDeathLife = 30f;
-    private const float TiltDeathWindow = 90f;
+    private float QuickDeathLife => ByLife(30f);
+    private float TiltDeathWindow => ByLife(90f);
     /// <summary>Tilt's own length once triggered, drawn ±25 s around this per event [guess].</summary>
-    private const float TiltLength = 85f;
+    private float TiltLength => ByLife(85f);
 
     // ---- Boredom: a long quiet stretch [guess]. ----
     /// <summary>
@@ -60,11 +60,11 @@ public sealed partial class World
     /// was 61 s (p50 32), so 45 s is what a long quiet stretch means there
     /// — on a quiet match it is simply reached sooner.
     /// </summary>
-    private const float BoredQuiet = 45f;
+    private float BoredQuiet => ByLife(45f);
     /// <summary>How near a believed enemy or a fresh team contact keeps a bot un-bored, metres.</summary>
     private const float BoredContactReach = 60f;
     /// <summary>Boredom spends itself in one pick and is gone by this at the outside, seconds.</summary>
-    private const float BoredLength = 60f;
+    private float BoredLength => ByLife(60f);
     /// <summary>The bored push's reach around the last known fight, metres [guess], and how far out an odd far leg goes at least.</summary>
     private const float BoredPushReach = 80f, BoredFarLeg = 60f;
     /// <summary>Where the fight was last known, per team, however long ago: boredom's pull needs somewhere to go. Contacts themselves expire after 60 s (World.Roaming.cs), too fast for a quiet stretch to aim at.</summary>
@@ -99,6 +99,7 @@ public sealed partial class World
     /// </summary>
     private void MoodExpire(Agent a)
     {
+        FeelingsReview(a); // World.Feelings.cs
         if (a.Mood is Mood.Steady or Mood.WarmUp || _now < a.MoodUntil)
             return;
         SetMood(a, Mood.Steady, "faded");
@@ -239,8 +240,8 @@ public sealed partial class World
     {
         bool quiet = _lastFightAt[a.Team] > 0
             && _now - a.QuietSince >= BoredQuiet
-            && !BelievedEnemyNear(a, position, BoredContactReach, a.P.MemorySeconds)
-            && !ContactNear(a.Team, position, BoredContactReach);
+            && !BelievedEnemyNear(a, position, Scaled(BoredContactReach), a.P.MemorySeconds)
+            && !ContactNear(a.Team, position, Scaled(BoredContactReach), HeightOf(a));
         if (!quiet)
         {
             a.BoredRollStep = 0;
@@ -262,7 +263,7 @@ public sealed partial class World
     // A running mood outranks the warm-up: a confident or tilted bot on its first life plays its mood. ----
 
     /// <summary>Chase (Investigate) pull: warm-up less sure, confident/on-fire and reckless push, sulky hangs back.</summary>
-    internal float MoodChaseMult(Agent a) => IndivChaseMult(a) * (a.Mood switch
+    internal float MoodChaseMult(Agent a) => IndivChaseMult(a) * FeelPushMult(a) * (a.Mood switch
     {
         Mood.OnFire => 1.45f,
         Mood.Confident => 1.15f,
@@ -272,7 +273,7 @@ public sealed partial class World
     });
 
     /// <summary>Hunt pull: warm-up less sure, confident/on-fire and reckless push, sulky avoids the fight it would have taken.</summary>
-    internal float MoodHuntMult(Agent a) => IndivHuntMult(a) * (a.Mood switch
+    internal float MoodHuntMult(Agent a) => IndivHuntMult(a) * FeelPushMult(a) * (a.Mood switch
     {
         Mood.OnFire => 1.40f,
         Mood.Confident => 1.1f,
@@ -292,7 +293,7 @@ public sealed partial class World
     });
 
     /// <summary>Closing on a target beyond preferred range: confident/on-fire and reckless push in, warm-up and sulky hold back.</summary>
-    internal float MoodPushMult(Agent a) => IndivPushMult(a) * (a.Mood switch
+    internal float MoodPushMult(Agent a) => IndivPushMult(a) * FeelPushMult(a) * (a.Mood switch
     {
         Mood.OnFire => 1.35f,
         Mood.Confident => 1.15f,
@@ -321,7 +322,7 @@ public sealed partial class World
     });
 
     /// <summary>How much fire it takes to pin a tilted bot down: reckless/on-fire ducks at a higher threshold, sulky sooner.</summary>
-    internal float MoodDuckMult(Agent a) => a.Mood switch
+    internal float MoodDuckMult(Agent a) => FeelDuckMult(a) * a.Mood switch
     {
         Mood.OnFire => 1.25f,
         Mood.Reckless => 1f + 0.70f * a.MoodStrength,
@@ -338,7 +339,7 @@ public sealed partial class World
     };
 
     /// <summary>Camp patience: reckless will not sit, sulky sits it out much longer.</summary>
-    internal float MoodCampPatienceMult(Agent a) => IndivCampPatienceMult(a) * (a.Mood switch
+    internal float MoodCampPatienceMult(Agent a) => IndivCampPatienceMult(a) * FeelCampMult(a) * (a.Mood switch
     {
         Mood.Reckless => 1f - 0.20f * a.MoodStrength,
         Mood.Sulky => 1f + 0.50f * a.MoodStrength,

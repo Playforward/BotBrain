@@ -595,4 +595,27 @@ public sealed class GearTests
         Assert.Equal(0, world.Stats.LoadoutChanges);
         Assert.All(world.Agents, a => Assert.Null(a.Gear));
     }
+
+    [Fact]
+    public void Flash_with_area_radius_only_still_blinds_a_facing_bot()
+    {
+        SandboxGear gear = Gear("""
+            { "regen": false,
+              "items": [
+                { "id": 17, "class": "thrown", "use": "throw", "effects": ["blind"], "count": 2, "fuse_s": 2, "throw_ms": 20, "loft_deg": 10, "area_m": 10, "effect_s": 3 } ],
+              "loadouts": [ { "label": "rifleman", "items": [1, 17] } ] }
+            """);
+        Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), 1) { Gear = gear };
+        SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(15, 30), yaw: 0);
+        SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(40, 30));
+        World world = Run(sim, 5, seed: 1);
+        Agent agent = world.Agents[0];
+        Vector2 inFront = bot.Position + 6f * new Vector2(MathF.Cos(bot.Yaw), MathF.Sin(bot.Yaw));
+        EventBatch flash = new() { Tick = sim.Tick };
+        flash.Add(new EventRecord { Kind = EventKind.Explosion, A = enemy.Id, C = 17, X = inFront.X, Y = inFront.Y, Z = bot.Z, Value = 10 });
+        world.OnEvents(flash);
+        Assert.True(agent.Gear!.BlindUntil > sim.Tick / 30.0);
+        Assert.True(world.Stats.Blinded >= 1);
+        world.Close();
+    }
 }

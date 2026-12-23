@@ -12,9 +12,10 @@ namespace BotBrain.Core;
 public sealed partial class World
 {
     /// <summary>A death this soon after spawning counts against the spawn, seconds; deaths older than the second are forgotten [guess, both].</summary>
-    private const float SpawnDeathSoonS = 15f, SpawnDeathMemoryS = 240f;
+    private const float SpawnDeathSoonS = 15f;
+    private float SpawnDeathMemoryS => ByMatch(240f);
     /// <summary>A death counts against a spawn option within this of where the bot spawned, metres [guess].</summary>
-    private const float SpawnDeathNearM = 30f;
+    private float SpawnDeathNearM => Scaled(30f);
 
     /// <summary>The bot is up (World.cs Ingest): where it spawned, for the next death.</summary>
     private void NoteSpawn(Agent a)
@@ -87,7 +88,7 @@ public sealed partial class World
     private float SpawnThreatHeat(Agent a, Vector2 at)
     {
         float heat = 0f;
-        float rSq = 40f * 40f;
+        float rSq = Scaled(40f) * Scaled(40f);
         for (int i = 0; i < _entityCount; i++)
         {
             if (_entitySeenTick[i] != _tick)
@@ -98,7 +99,7 @@ public sealed partial class World
             if (Vector2.DistanceSquared(new Vector2(e.X, e.Y), at) <= rSq)
                 heat += 1f;
         }
-        if (ContactNear(a.Team, at, 45f))
+        if (ContactNear(a.Team, at, Scaled(45f)))
             heat += 0.75f;
         return heat;
     }
@@ -173,7 +174,7 @@ public sealed partial class World
                 if (objectiveTarget is { } target)
                 {
                     float dist = Vector2.Distance(at, target);
-                    float prox = 1f / (1f + dist / 120f);
+                    float prox = 1f / (1f + dist / Scaled(120f));
                     float objScale = a.Agenda == MatchAgenda.PlayToWin || a.P.Obedience > 0.4f || rusher ? 1.3f : 0.8f;
                     w *= 1f + lt.SpawnObjectiveProximityBoost * prox * objScale;
                 }
@@ -185,6 +186,12 @@ public sealed partial class World
                     float bestSquad = float.MaxValue;
                     foreach (Agent m in _agents)
                     {
+                        // A friend waiting to come back too: where they have just picked, so that they come back in together.
+                        if (CompanyT.Enabled && m != a && !m.Alive && a.Party >= 0 && m.Party == a.Party && m.Team == a.Team && _now - m.SpawnPickedAt < 60)
+                        {
+                            bestParty = MathF.Min(bestParty, Vector2.Distance(at, m.SpawnPickAt));
+                            continue;
+                        }
                         if (m == a || !m.Alive || m.EntityIndex < 0 || m.Team != a.Team)
                             continue;
                         float d = Vector2.Distance(at, PositionOf(m.EntityIndex));
@@ -193,8 +200,10 @@ public sealed partial class World
                         else if (m.Squad == a.Squad && d < bestSquad)
                             bestSquad = d;
                     }
-                    if (bestParty < 50f)
-                        w *= 1f + lt.SpawnPartyProximityBoost * (1f - bestParty / 50f);
+                    // Friends come back in by their friends (World.Company.cs).
+                    float reach = CompanyT.Enabled ? CompanyT.ReachM : Scaled(50f);
+                    if (bestParty < reach)
+                        w *= 1f + (CompanyT.Enabled ? CompanyT.SpawnTogether : lt.SpawnPartyProximityBoost) * (1f - bestParty / reach);
                     else if (bestSquad < 40f)
                         w *= 1f + lt.SpawnSquadProximityBoost * (1f - bestSquad / 40f);
                 }
@@ -223,6 +232,8 @@ public sealed partial class World
                 break;
             }
         }
+        if (TryGetOptionPosition(choice.Options[pick], out Vector3 picked))
+            (a.SpawnPickAt, a.SpawnPickedAt) = (new(picked.X, picked.Y), _now);
         Stats.SpawnChoices++;
         if (pick != first)
             Stats.SpawnMoves++;

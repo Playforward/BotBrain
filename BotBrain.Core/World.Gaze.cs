@@ -49,7 +49,7 @@ public sealed partial class World
     }
 
     /// <summary>A look point 20 m out along a yaw and pitch from the bot's eye.</summary>
-    internal static Vector3 LookAlong(Vector2 position, float z, float yaw, float pitch) =>
+    internal Vector3 LookAlong(Vector2 position, float z, float yaw, float pitch) =>
         new(position + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * 20f, z + EyeHeight + MathF.Tan(pitch) * 20f);
 
     /// <summary>The pitch of a new resting look: the ground that way, the bot's own crosshair habit, and a little scatter.</summary>
@@ -94,7 +94,7 @@ public sealed partial class World
             ref Track track = ref a.Tracks[t];
             if (track.State != TrackState.Lost || _now - track.SeenAt > 20 || track.Height < z + 2.5f)
                 continue;
-            if (Vector2.DistanceSquared(track.Position, position) > 50f * 50f)
+            if (Vector2.DistanceSquared(track.Position, position) > Scaled(50f) * Scaled(50f))
                 continue;
             point = new Vector3(track.Position, track.Height + ChestHeight);
             return true;
@@ -109,7 +109,7 @@ public sealed partial class World
                 continue;
             Vector2 to = new(p.X - position.X, p.Y - position.Y);
             float d = to.Length();
-            if (d < 12f || d > 60f)
+            if (d < 12f || d > Scaled(60f))
                 continue;
             if (MathF.Abs(WrapAngle(MathF.Atan2(to.Y, to.X) - yaw)) > arc)
                 continue;
@@ -120,7 +120,7 @@ public sealed partial class World
         {
             int k = a.SimRng.NextInt(n);
             Vector3 p = _highPlaces[pick[k]] + new Vector3(0, 0, ChestHeight);
-            if (_map.LineOfSight(eye, p))
+            if (MapLineOfSight(eye, p))
             {
                 point = p;
                 return true;

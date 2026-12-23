@@ -18,8 +18,8 @@ namespace BotBrain.Maps;
 /// </summary>
 public sealed partial class NavMap
 {
-    /// <summary>A route filter for a hull of one half width: no drop links, no narrow openings.</summary>
-    private sealed class VehicleFilter(NavMap map, float clearance) : IDtQueryFilter
+    /// <summary>A route filter for a hull of one half width: no drop links, no narrow openings; over the water for a boat, off it for anything else.</summary>
+    private sealed class VehicleFilter(NavMap map, float clearance, bool water) : IDtQueryFilter
     {
         private readonly ConcurrentDictionary<(long, long), bool> _narrow = new();
         /// <summary>Polygons a vehicle of this width got stuck going into (<see cref="MarkVehicleStuck"/>).</summary>
@@ -29,7 +29,7 @@ public sealed partial class NavMap
         private readonly ThreadLocal<DtNavMeshQuery> _probe = new(() => new DtNavMeshQuery(map.Mesh));
 
         public bool PassFilter(long polyRef, DtMeshTile tile, DtPoly poly) =>
-            (poly.flags & Walkable) != 0 && poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_GROUND && poly.GetArea() != SwimArea;
+            (poly.flags & Walkable) != 0 && poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_GROUND && (poly.GetArea() == SwimArea) == water;
 
         public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly,
             long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
@@ -136,23 +136,39 @@ public sealed partial class NavMap
             inner.GetCost(pa, pb, prevRef, prevTile, prevPoly, curRef, curTile, curPoly, nextRef, nextTile, nextPoly);
     }
 
+    /// <summary>A vehicle route filter that also pays <see cref="NarrowCost"/> to go into one of a search's own polygons to avoid.</summary>
+    private sealed class AvoidFilter(IDtQueryFilter inner, IReadOnlySet<long> avoid) : IDtQueryFilter
+    {
+        public bool PassFilter(long polyRef, DtMeshTile tile, DtPoly poly) => inner.PassFilter(polyRef, tile, poly);
+
+        public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly,
+            long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
+        {
+            float cost = inner.GetCost(pa, pb, prevRef, prevTile, prevPoly, curRef, curTile, curPoly, nextRef, nextTile, nextPoly);
+            return nextRef != 0 && (avoid.Contains(nextRef) || avoid.Contains(curRef)) ? cost + NarrowCost : cost;
+        }
+    }
+
     private readonly ConcurrentDictionary<int, VehicleFilter> _vehicleFilters = new();
 
     /// <summary>What a vehicle route pays to go through an opening narrower than the hull, metres.</summary>
     private const float NarrowCost = 150f;
 
     /// <summary>Floor steeper than this costs a vehicle route as much as a narrow opening, degrees [guess: a person's APC climbed at most about 12° on Valor (p90)].</summary>
-    private const float SteepDeg = 22f;
+    internal const float SteepDeg = 22f;
 
-    /// <summary>The most polygons one vehicle route search looks at.</summary>
-    private const int RouteBudget = 6000;
+    /// <summary>
+    /// The most polygons one vehicle route search looks at. 6000 stopped 36 to 45 m short of three of the eight
+    /// arrivals on Voz and Panama; 12000 reaches all twelve of Acquisition's in about the same time [measured 2026-12-21].
+    /// </summary>
+    private const int RouteBudget = 12000;
 
-    private VehicleFilter VehicleFilterFor(float halfWidth)
+    private VehicleFilter VehicleFilterFor(float halfWidth, bool water = false)
     {
         // The mesh is already cut back by the walker's radius; the rest of the half width, plus a little [guess: 0.3 m].
         float clearance = MathF.Max(0.3f, halfWidth - BuiltFor.Radius + 0.3f);
         int key = (int)MathF.Round(clearance * 10);
-        return _vehicleFilters.GetOrAdd(key, _ => new VehicleFilter(this, key / 10f));
+        return _vehicleFilters.GetOrAdd(water ? -key : key, _ => new VehicleFilter(this, key / 10f, water));
     }
 
     /// <summary>
@@ -171,35 +187,32 @@ public sealed partial class NavMap
     public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct) =>
         VehicleRoute(from, to, halfWidth, corners, ct, null);
 
-    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay)
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay) =>
+        VehicleRoute(from, to, halfWidth, corners, ct, overlay, null);
+
+    /// <summary>The same, with <paramref name="avoid"/>: polygons this one search pays for as a narrow opening (a caller's own findings, kept out of the map's shared memory until it chooses to mark them).</summary>
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay, IReadOnlySet<long>? avoid, bool water = false)
     {
         corners.Clear();
         if (ct.IsCancellationRequested)
             return false;
-        VehicleFilter baseFilter = VehicleFilterFor(halfWidth);
-        if (!Floor(from, out long start, out Vector3 a, _filter, across: 3f, below: 2f, above: 2f))
+        VehicleFilter baseFilter = VehicleFilterFor(halfWidth, water);
+        if (!Floor(from, out long start, out Vector3 a, water ? baseFilter : _filter, across: 3f, below: 2f, above: 2f))
             return false;
         float extraPad = MathF.Max(0f, halfWidth - BuiltFor.Radius);
         IDtQueryFilter filter = overlay is { IsEmpty: false }
             ? new OverlayVehicleFilter(this, baseFilter, overlay, extraPad, start)
             : baseFilter;
+        if (avoid is { Count: > 0 })
+            filter = new AvoidFilter(filter, avoid);
         if (!Floor(to, out long end, out Vector3 b, filter, across: 4f, below: 3f, above: 2f))
             return false;
         Scratch s = _scratch.Value!;
         // A bounded search: a target only reached through a costly opening makes an open search cover
         // the whole level (300 ms on Sver); past the budget it takes the best part-way route [guess: 6000].
-        s.Query.InitSlicedFindPath(start, end, ToRecast(a), ToRecast(b), filter, 0);
-        for (int done = 0; done < RouteBudget; done += 512)
-        {
-            if (ct.IsCancellationRequested)
-                return false;
-            var status = s.Query.UpdateSlicedFindPath(Math.Min(512, RouteBudget - done), out _);
-            if (!status.InProgress())
-                break;
-        }
+        int count = SearchPartWay(start, end, a, b, filter, RouteBudget, ct).Length;
         if (ct.IsCancellationRequested)
             return false;
-        s.Query.FinalizeSlicedFindPath(s.Path, out int count, s.Path.Length);
         if (count == 0)
             return false;
         if (s.Path[count - 1] != end)
@@ -230,6 +243,7 @@ public sealed partial class NavMap
         }
         if (corners.Count == 0)
             corners.Add(b);
+        overlay?.KeepInside(a, corners);
         return true;
     }
 
@@ -275,11 +289,51 @@ public sealed partial class NavMap
     public void MarkVehicleStuck(Vector3 at, float halfWidth, float radius = 2f)
     {
         VehicleFilter filter = VehicleFilterFor(halfWidth);
-        Scratch s = _scratch.Value!;
-        s.Query.QueryPolygons(ToRecast(at), new RcVec3f(radius, 2f, radius), _filter, s.Near, out int count, s.Near.Length);
-        for (int i = 0; i < count; i++)
-            if (filter.Stuck.TryAdd(s.Near[i], 0))
+        HashSet<long> near = [];
+        PolygonsNear(at, radius, near);
+        foreach (long polygon in near)
+            if (filter.Stuck.TryAdd(polygon, 0))
                 filter.StuckCount++;
+    }
+
+    /// <summary>The floor's polygons within <paramref name="radius"/> across (and 2 m up or down) of a point, added to <paramref name="into"/>.</summary>
+    public void PolygonsNear(Vector3 at, float radius, HashSet<long> into)
+    {
+        Scratch s = _scratch.Value!;
+        RcVec3f center = ToRecast(at);
+        s.Query.QueryPolygons(center, new RcVec3f(radius, 2f, radius), _filter, s.Near, out int count, s.Near.Length);
+        float maxAcross = radius + 1e-3f;
+        const float maxY = 2.001f;
+        for (int i = 0; i < count; i++)
+        {
+            if (!s.Query.ClosestPointOnPoly(s.Near[i], center, out RcVec3f found, out _).Succeeded())
+                continue;
+            if (MathF.Abs(found.X - center.X) > maxAcross || MathF.Abs(found.Z - center.Z) > maxAcross || MathF.Abs(found.Y - center.Y) > maxY)
+                continue;
+            into.Add(s.Near[i]);
+        }
+    }
+
+    /// <summary>The nearest water a boat of this half width could lie in, within <paramref name="reach"/> metres of a point (a quay, a post by the shore); null for none.</summary>
+    public Vector3? NearestWater(Vector3 to, float halfWidth, float reach)
+    {
+        const float step = 4f;
+        VehicleFilter filter = VehicleFilterFor(halfWidth, water: true);
+        for (float r = 0; r <= reach; r += step)
+        {
+            int around = r == 0 ? 1 : Math.Max(6, (int)(MathF.Tau * r / step));
+            Vector3? best = null;
+            for (int k = 0; k < around; k++)
+            {
+                (float sin, float cos) = MathF.SinCos(MathF.Tau * k / around);
+                if (Floor(to + new Vector3(cos, sin, 0) * r, out _, out Vector3 at, filter, across: step, below: 0.5f * reach, above: 2f)
+                    && (best is null || Vector3.DistanceSquared(at, to) < Vector3.DistanceSquared(best.Value, to)))
+                    best = at;
+            }
+            if (best is not null)
+                return best;
+        }
+        return null;
     }
 
     /// <summary>Whether a vehicle of this half width could pass from one polygon into the next (for tests and tools).</summary>

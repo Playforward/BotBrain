@@ -204,7 +204,7 @@ public sealed partial class World
             && _now >= a.SpawnReadyUntil;
         if (_now < a.DistractedUntil)
         {
-            if (!safe || BelievedEnemyNear(a, position, 20f, 3f))
+            if (!safe || BelievedEnemyNear(a, position, Scaled(20f), 3f))
             {
                 a.DistractedUntil = 0;
                 a.SessionNote = null;
@@ -218,7 +218,7 @@ public sealed partial class World
         }
         if (a.SessionNote is not null)
             a.SessionNote = null;
-        if (!safe || _now < a.NextDistractedAt || BelievedEnemyNear(a, position, 35f, a.P.MemorySeconds) || ContactNear(a.Team, position, 30f))
+        if (!safe || _now < a.NextDistractedAt || BelievedEnemyNear(a, position, Scaled(35f), a.P.MemorySeconds) || ContactNear(a.Team, position, Scaled(30f), HeightOf(a)))
             return;
         bool afterSpawn = _now - a.SpawnedAt < 15;
         bool atStop = _now < a.RoamPauseUntil || a.Goal is Goal.Hold or Goal.Guard or Goal.None;

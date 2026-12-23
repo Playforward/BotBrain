@@ -82,7 +82,7 @@ public sealed partial class World
                 int open = 0;
                 foreach (float r in reach)
                 {
-                    Vector2 p = at + dir * r;
+                    Vector2 p = at + dir * Scaled(r);
                     float z;
                     if (_map.OnMesh)
                     {
@@ -97,7 +97,7 @@ public sealed partial class World
                             continue;
                         z = _map.HasGround ? _map.GroundAt(p) + ChestHeight : eye.Z;
                     }
-                    if (_map.LineOfSight(eye, new Vector3(p, z)))
+                    if (MapLineOfSight(eye, new Vector3(p, z)))
                         open++;
                 }
                 float score = open * (1.2f + Vector2.Dot(dir, toEnemy));
@@ -141,7 +141,7 @@ public sealed partial class World
                 Vector2 dir = new(MathF.Cos(watch[i] + off), MathF.Sin(watch[i] + off));
                 foreach (float r in reach)
                 {
-                    Vector2 p = at + dir * r;
+                    Vector2 p = at + dir * Scaled(r);
                     float z;
                     if (_map.OnMesh)
                     {
@@ -155,7 +155,7 @@ public sealed partial class World
                             continue;
                         z = _map.HasGround ? _map.GroundAt(p) + ChestHeight : eye.Z;
                     }
-                    if (_map.LineOfSight(eye, new Vector3(p, z)))
+                    if (MapLineOfSight(eye, new Vector3(p, z)))
                         open++;
                 }
             }
@@ -180,6 +180,8 @@ public sealed partial class World
             camper = MathF.Max(camper, 0.55f);
         if (a.Mood == Mood.Sulky)
             camper = MathF.Min(0.95f, camper * 1.6f);
+        if (a.Plan == PlanKind.HoldSpot)
+            camper = MathF.Max(camper, 0.85f); // what it set out to do (World.Plans.cs)
         if (a.CampSpot >= 0 || _now < a.CampCooldownUntil || a.SimRng.NextFloat() >= camper || !EnsureCampPoints())
             return;
         if (_zones.Length > 0 && (uint)a.Zone >= (uint)_zones.Length)
@@ -209,18 +211,18 @@ public sealed partial class World
         bool marksman = a.Gear?.Kit.Role == KitRole.Marksman;
         float[]? sight = marksman ? SightFor(a.Team) : null;
         // Where it likes to sit from the objective: 0.6 of its gun's preferred range, 30-55 m [guess].
-        float sitBack = marksman ? Math.Clamp(0.6f * a.Gear!.Kit.PreferredRange, 30f, 55f) : 0f;
+        float sitBack = marksman ? Math.Clamp(0.6f * a.Gear!.Kit.PreferredRange, ByGun(a, 30f), ByGun(a, 55f)) : 0f;
         for (int i = 0; i < _campPoints.Length; i++)
         {
             weight[i] = 0;
-            if (held[i] >= 0 || (i == a.CampAvoid && _now < a.CampAvoidUntil))
+            if (held[i] >= 0 || (i == a.CampAvoid && _now < a.CampAvoidUntil) || !InPlayArea(a.Team, _campPoints[i].Position))
                 continue;
             Vector2 at = _campPoints[i].Position;
             float front = axis.LengthSquared() > 1f ? Vector2.Dot(at - home / homes, axis) / axis.LengthSquared() : 0.5f;
             // Campers hang a little behind the line they would otherwise roam to.
             float f = (front - (a.P.FrontLine - 0.15f)) / 0.25f;
             float distance = Vector2.Distance(position, at);
-            weight[i] = MathF.Exp(-f * f) / (1f + distance / 80f);
+            weight[i] = MathF.Exp(-f * f) / (1f + distance / Scaled(80f));
             // This bot's own windows: a stable per-spot bias, so the map's
             // vantage points all see use instead of one third of them.
             weight[i] *= Persona.Affinity(a.P.Seed, i, a.P.CampSector);
@@ -238,20 +240,20 @@ public sealed partial class World
             // With objectives to play, a camper watches over the one it was sent to.
             if (_zones.Length > 0 && (uint)a.Zone < (uint)_zones.Length)
             {
-                float z = Vector2.Distance(at, _zones[a.Zone].Position) / (_zones[a.Zone].Radius + 25f);
+                float z = Vector2.Distance(at, _zones[a.Zone].Position) / (_zones[a.Zone].Radius + Scaled(25f));
                 if (marksman)
                 {
                     // Off the objective: a wide ring at its sit-back distance beyond the zone edge [guess].
                     float beyond = MathF.Max(0f, Vector2.Distance(at, _zones[a.Zone].Position) - _zones[a.Zone].Radius);
-                    z = (beyond - sitBack) / 45f;
+                    z = (beyond - sitBack) / Scaled(45f);
                 }
                 weight[i] *= MathF.Exp(-z * z);
             }
             else if (PlaysSite(a))
             {
-                float z = Vector2.Distance(at, _sites[a.Site].Stand) / 35f;
+                float z = Vector2.Distance(at, _sites[a.Site].Stand) / Scaled(35f);
                 if (marksman)
-                    z = (Vector2.Distance(at, _sites[a.Site].Stand) - sitBack) / 45f;
+                    z = (Vector2.Distance(at, _sites[a.Site].Stand) - sitBack) / Scaled(45f);
                 weight[i] *= MathF.Exp(-z * z);
             }
             // Attacking/defending marksmen also score visible enemy flow at 60–150 m and cover toward flow.
@@ -347,7 +349,7 @@ public sealed partial class World
         {
             // Shot from somewhere it could not see: this spot is known now.
             a.CampAvoid = a.CampSpot;
-            a.CampAvoidUntil = _now + 90;
+            a.CampAvoidUntil = _now + ByLife(90f);
         }
         a.CampSpot = -1;
         a.AtCamp = false;
@@ -550,7 +552,8 @@ public sealed partial class World
         a.Intent.HasLook = true;
         a.Intent.LookPoint = LookAlong(position, me.Z, a.CampLook, a.ScanPitch);
         // Drifted off the spot (pushed, or after a fight): step back onto it.
-        if (Vector2.DistanceSquared(position, spot) > 0.6f * 0.6f)
+        // Unless something stands on the last of it: then here will do.
+        if (Vector2.DistanceSquared(position, spot) > 0.6f * 0.6f && StepOpen(position, me.Z, Vector2.Normalize(spot - position), a.Team))
         {
             a.Intent.Move = Vector2.Normalize(spot - position);
             a.Intent.Speed = 0.5f;
@@ -586,7 +589,7 @@ public sealed partial class World
         if (attackObjective is { } objPos && a.Role == Role.Attacker)
         {
             Vector3 objTarget = new(objPos, ((uint)a.Site < (uint)_sites.Length ? _sites[a.Site].StandZ : groundPos.Z) + EyeHeight);
-            if (_map.LineOfSight(standEye, objTarget))
+            if (MapLineOfSight(standEye, objTarget))
                 score *= 1.5f;
             if (!hasFlow)
                 checkYaw = MathF.Atan2(objPos.Y - groundPos.Y, objPos.X - groundPos.X);
@@ -596,12 +599,12 @@ public sealed partial class World
         Vector3 dir = new(MathF.Cos(checkYaw), MathF.Sin(checkYaw), 0f);
         Vector3 crouchEye = groundPos + new Vector3(0f, 0f, EyeHeight * ft.CrouchEyeRatio);
         Vector3 proneEye = groundPos + new Vector3(0f, 0f, EyeHeight * ft.ProneEyeRatio);
-        bool standClear = _map.LineOfSight(standEye, standEye + dir * ft.CoverRayM);
-        bool proneClear = _map.LineOfSight(proneEye, proneEye + dir * ft.CoverRayM);
+        bool standClear = MapLineOfSight(standEye, standEye + dir * ft.CoverRayM);
+        bool proneClear = MapLineOfSight(proneEye, proneEye + dir * ft.CoverRayM);
         if (standClear && !proneClear)
             score *= 1.35f; // waist/chest cover facing the lane
 
-        if (crouchEye != standEye && !hasFlow && _map.LineOfSight(crouchEye, crouchEye + dir * 20f))
+        if (crouchEye != standEye && !hasFlow && MapLineOfSight(crouchEye, crouchEye + dir * 20f))
             score *= 1.15f;
 
         // Avoid perches lying directly inside heavy enemy habit traffic.
@@ -648,7 +651,7 @@ public sealed partial class World
             probeXY.Y,
             (_map.HasGround ? _map.GroundAt(probeXY) : z) + ChestHeight);
         Vector3 standEye = new(position, z + EyeHeight);
-        bool standSeesFar = _map.LineOfSight(standEye, farTarget);
+        bool standSeesFar = MapLineOfSight(standEye, farTarget);
         Vector2 nearXY = position + dir2 * ft.CoverRayM;
         Vector3 nearTarget = new(nearXY.X, nearXY.Y, (_map.HasGround ? _map.GroundAt(nearXY) : z) + EyeHeight * ft.CrouchEyeRatio);
         Vector3 checkTarget = standSeesFar ? farTarget : nearTarget;
@@ -657,7 +660,7 @@ public sealed partial class World
         if (proneRole)
         {
             Vector3 proneEye = new(position, z + EyeHeight * ft.ProneEyeRatio);
-            if (_map.LineOfSight(proneEye, checkTarget))
+            if (MapLineOfSight(proneEye, checkTarget))
             {
                 a.Intent.Prone = true;
                 return;
@@ -666,7 +669,7 @@ public sealed partial class World
         if (_bitCrouch != 0 && (a.Gear?.Kit.Role == KitRole.Marksman || a.P.Camper >= 0.5f || a.P.Patience > 0f || a.P.Discipline > 0.3f))
         {
             Vector3 crouchEye = new(position, z + EyeHeight * ft.CrouchEyeRatio);
-            if (_map.LineOfSight(crouchEye, checkTarget))
+            if (MapLineOfSight(crouchEye, checkTarget))
                 a.Intent.Crouch = true;
         }
     }

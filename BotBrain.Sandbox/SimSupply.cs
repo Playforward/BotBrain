@@ -29,7 +29,7 @@ internal sealed partial class Simulation
 
     public const int SupplyItemId = 90;
     private const float SupplyAreaM = 6f, SupplyShare = 0.1f;
-    private const uint SupplyEntityBase = 0x60000000;
+    private const uint SupplyEntityBase = 0x61000000; // not 0x60000000: SandboxVehicles.IdBase (2026-12-21: bunker riders found a supply point under their vehicle's id and never got off)
     private const int SuppliesPerTeam = 3;
 
     private readonly List<(uint Id, int Team, Vector3 At)> _supplies = [];
@@ -119,21 +119,26 @@ internal sealed partial class Simulation
     // ---- spawn choice ----
 
     /// <summary>The choice offered to each bot for its next spawn: the forward spawn picked (null: the main spawn), once answered.</summary>
-    private readonly Dictionary<int, List<ForwardSpawnSpec?>> _spawnOffers = [];
+    private readonly Dictionary<int, List<(ForwardSpawnSpec? Drop, SandboxVehicles.SimVehicle? Vehicle)>> _spawnOffers = [];
 
     /// <summary>A bot died: if its side has forward spawns open, it chooses where it comes back.</summary>
     private void OfferSpawn(SimPlayer p)
     {
-        if (!SpawnChoiceOn || p.Kind != PlayerKind.Bot || Interacts is null)
+        if (!SpawnChoiceOn || p.Kind != PlayerKind.Bot)
             return;
-        List<ForwardSpawnSpec> open = Interacts.OpenForwardSpawns(p.Team);
-        if (open.Count == 0)
+        List<ForwardSpawnSpec> open = Interacts?.OpenForwardSpawns(p.Team) ?? [];
+        List<SandboxVehicles.SimVehicle> vehicles = Vehicles?.ForwardFor(p) ?? [];
+        if (open.Count == 0 && vehicles.Count == 0)
             return;
-        List<ForwardSpawnSpec?> offer = [null, .. open];
+        List<(ForwardSpawnSpec? Drop, SandboxVehicles.SimVehicle? Vehicle)> offer = [(null, null), .. open.Select(f => ((ForwardSpawnSpec?)f, (SandboxVehicles.SimVehicle?)null)), .. vehicles.Select(v => ((ForwardSpawnSpec?)null, (SandboxVehicles.SimVehicle?)v))];
         List<MapPoint> main = OpenSpawns(Math.Min((int)p.Team, TeamCount - 1));
         Vector3 home = main.Count > 0 ? Map.PointAt(main[0]) : default;
-        ForwardSpawnSpec? drawn = Interacts.PickForwardSpawn(p.Team, ref _rng);
-        int current = drawn is null ? 0 : offer.IndexOf(drawn);
+        // Drawn as the MAG body draws it: a vehicle at the front by its share, else a drop.
+        int current;
+        if (vehicles.Count > 0 && _rng.NextFloat() < Vehicles!.File.ForwardSpawnShare)
+            current = 1 + open.Count + _rng.NextInt(vehicles.Count);
+        else
+            current = Interacts?.PickForwardSpawn(p.Team, ref _rng) is { } drawn ? 1 + open.IndexOf(drawn) : 0;
         _spawnOffers[p.Slot] = offer;
         p.SpawnPick = -1;
         p.SpawnDefault = current;
@@ -142,20 +147,21 @@ internal sealed partial class Simulation
             Slot = p.Slot,
             Kind = "spawn_point",
             Current = current,
-            Options = [.. offer.Select(f =>
+            Options = [.. offer.Select(o =>
             {
-                Vector3 pos = f is null ? home : new Vector3(f.X, f.Y, f.Z);
-                bool contested = Players.Any(o => o.Alive && o.Team != p.Team && Vector2.DistanceSquared(o.Position, new Vector2(pos.X, pos.Y)) < 35f * 35f);
+                ForwardSpawnSpec? f = o.Drop;
+                Vector3 pos = o.Vehicle is { } at ? at.Position : f is null ? home : new Vector3(f.X, f.Y, f.Z);
+                bool contested = Players.Any(q => q.Alive && q.Team != p.Team && Vector2.DistanceSquared(q.Position, new Vector2(pos.X, pos.Y)) < 35f * 35f);
                 return new ChoiceOption
                 {
                     Position = [pos.X, pos.Y, pos.Z],
                     X = pos.X,
                     Y = pos.Y,
                     Z = pos.Z,
-                    Kind = f is null ? "base" : "forward",
+                    Kind = o.Vehicle is not null ? "vehicle" : f is null ? "base" : "forward",
                     Contested = contested,
                     DelayS = Waves is null ? null : MathF.Max(0f, _nextWave[Math.Min((int)p.Team, _nextWave.Length - 1)] - Now),
-                    Label = f is null ? "main" : $"drop {f.OpensWith}",
+                    Label = o.Vehicle is { } v ? $"vehicle {v.Id}" : f is null ? "main" : $"drop {f.OpensWith}",
                 };
             })],
         });
@@ -174,12 +180,13 @@ internal sealed partial class Simulation
     }
 
     /// <summary>At the respawn: whether a choice was answered, and the forward spawn it named (null for the main spawn).</summary>
-    private bool ChosenSpawn(SimPlayer p, out ForwardSpawnSpec? forward)
+    private bool ChosenSpawn(SimPlayer p, out ForwardSpawnSpec? forward, out SandboxVehicles.SimVehicle? vehicle)
     {
         forward = null;
-        if (p.SpawnPick < 0 || !_spawnOffers.TryGetValue(p.Slot, out List<ForwardSpawnSpec?>? offer) || p.SpawnPick >= offer.Count)
+        vehicle = null;
+        if (p.SpawnPick < 0 || !_spawnOffers.TryGetValue(p.Slot, out List<(ForwardSpawnSpec? Drop, SandboxVehicles.SimVehicle? Vehicle)>? offer) || p.SpawnPick >= offer.Count)
             return false;
-        forward = offer[p.SpawnPick];
+        (forward, vehicle) = offer[p.SpawnPick];
         p.SpawnPick = -1;
         _spawnOffers.Remove(p.Slot);
         // A drop that has closed since is not there any more: the main spawn.

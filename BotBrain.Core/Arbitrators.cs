@@ -67,9 +67,10 @@ internal struct GazeArbitrator
     public bool HasLook;
     public Vector3 LookPoint;
     public float LookYawRate;
+    public float LookPitchRate;
     public bool SuppressSprint;
 
-    public void Submit(GazePriority priority, GazeSource source, Vector3 point, float yawRate = 0f, bool suppressSprint = false)
+    public void Submit(GazePriority priority, GazeSource source, Vector3 point, float yawRate = 0f, bool suppressSprint = false, float pitchRate = 0f)
     {
         if (priority < WinningPriority)
             return;
@@ -78,6 +79,7 @@ internal struct GazeArbitrator
         HasLook = true;
         LookPoint = point;
         LookYawRate = yawRate;
+        LookPitchRate = pitchRate;
         SuppressSprint = suppressSprint;
     }
 
@@ -88,6 +90,7 @@ internal struct GazeArbitrator
             intent.HasLook = true;
             intent.LookPoint = LookPoint;
             intent.LookYawRate = LookYawRate;
+            intent.LookPitchRate = LookPitchRate;
             if (SuppressSprint)
                 intent.Sprint = false;
         }

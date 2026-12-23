@@ -21,6 +21,9 @@ to it.
 | `viewer/index.html` | Replays a recorded match from above, in a browser, or shows one live from the brain's inspector. |
 | `BotBrain.Tests` | Tests for all of the above. |
 
+Scripts that read the levels out of a game and run the map tool on them are in
+[GameDataTools](https://github.com/Playforward/GameDataTools).
+
 ## Run
 
 ```sh

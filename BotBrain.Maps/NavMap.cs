@@ -30,6 +30,7 @@ public sealed partial class NavMap
         public readonly long[] Visited = new long[32];
         public readonly long[] Near = new long[256];
         public readonly long[] AreaQuery = new long[1024];
+        public readonly RouteScratch Route = new();
     }
 
     private readonly ThreadLocal<Scratch> _scratch;
@@ -65,8 +66,10 @@ public sealed partial class NavMap
         Mesh = mesh;
         BuiltFor = builtFor;
         _scratch = new ThreadLocal<Scratch>(() => new Scratch(mesh));
-        _graph = new Lazy<Graph>(() => new Graph(this), LazyThreadSafetyMode.ExecutionAndPublication);
+        _graph = NewGraph();
     }
+
+    private Lazy<Graph> NewGraph() => new(() => new Graph(this), LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static RcVec3f ToRecast(Vector3 p) => new(p.X, p.Z, p.Y);
     public static Vector3 FromRecast(RcVec3f p) => new(p.X, p.Z, p.Y);
@@ -93,6 +96,7 @@ public sealed partial class NavMap
                 kept += on && tile.data.polys[p].GetPolyType() != DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION ? 1 : 0;
             }
         }
+        _graph = NewGraph();
         return kept;
     }
 
@@ -123,6 +127,7 @@ public sealed partial class NavMap
                 }
             }
         }
+        _graph = NewGraph();
         return off;
     }
 
@@ -238,6 +243,8 @@ public sealed partial class NavMap
                             if (landRef == 0 || !over)
                                 continue;
                             Vector3 land = FromRecast(landR);
+                            if (land.Z < low - 1e-3f || land.Z > high + 1e-3f)
+                                continue;
                             float top = MathF.Max(edge.Z, land.Z);
                             bool open = true;
                             foreach (float h in heights)
@@ -399,12 +406,19 @@ public sealed partial class NavMap
         Scratch s = _scratch.Value!;
         RcVec3f feet = ToRecast(at);
         s.Query.QueryPolygons(ToRecast(at + new Vector3(0, 0, middle)), new RcVec3f(across, half, across), filter, s.Near, out int count, s.Near.Length);
+        const float eps = 1e-3f;
+        float minY = feet.Y - below - eps, maxY = feet.Y + above + eps, maxAcross = across + eps;
         polygon = 0;
         floor = default;
         float best = float.MaxValue;
         for (int i = 0; i < count; i++)
         {
             if (!s.Query.ClosestPointOnPoly(s.Near[i], feet, out RcVec3f found, out bool over).Succeeded())
+                continue;
+            // DotRecast's QueryPolygonsInTile clamps qmin/qmax into tile bounds before BV overlap testing,
+            // so boxes outside a tile still return boundary polygons unless filtered against the query box.
+            if (found.Y < minY || found.Y > maxY
+                || MathF.Abs(found.X - feet.X) > maxAcross || MathF.Abs(found.Z - feet.Z) > maxAcross)
                 continue;
             float d = over ? (found.Y - feet.Y) * (found.Y - feet.Y) : RcVec3f.DistanceSquared(found, feet) + BesideFloorM * BesideFloorM;
             if (d < best)
@@ -427,8 +441,8 @@ public sealed partial class NavMap
             if (!Floor(from, out long start, out Vector3 a, across: 2f, below: 3f, above: 1f)
                 || !Floor(to, out long end, out Vector3 b, across: 2f, below: 3f, above: 1f))
                 return float.PositiveInfinity;
-            _query.FindPath(start, end, ToRecast(a), ToRecast(b), _filter, _path, out int count, _path.Length);
-            if (count == 0 || _path[count - 1] != end)
+            int count = SearchWalk(start, end, a, b, null);
+            if (count == 0)
                 return float.PositiveInfinity;
             _query.FindStraightPath(ToRecast(a), ToRecast(b), _path, count, _straight, out int corners, _straight.Length, 0);
             float length = 0;
@@ -441,8 +455,8 @@ public sealed partial class NavMap
         IDtQueryFilter filter = FilterFor(overlay, sPoly, allowBreachable);
         if (!Floor(to, out long ePoly, out Vector3 sb, filter, across: 2f, below: 3f, above: 1f))
             return float.PositiveInfinity;
-        _query.FindPath(sPoly, ePoly, ToRecast(sa), ToRecast(sb), filter, _path, out int cnt, _path.Length);
-        if (cnt == 0 || _path[cnt - 1] != ePoly)
+        int cnt = SearchWalk(sPoly, ePoly, sa, sb, overlay, allowBreachable);
+        if (cnt == 0)
             return float.PositiveInfinity;
         _query.FindStraightPath(ToRecast(sa), ToRecast(sb), _path, cnt, _straight, out int c, _straight.Length, 0);
         float len = 0;
@@ -540,8 +554,13 @@ public sealed partial class NavMap
     public bool FindPath(Vector3 from, Vector3 to, List<Vector3> corners, CancellationToken ct) =>
         FindPath(from, to, corners, ct, null);
 
-    /// <summary>A route from one point to another respecting runtime <paramref name="overlay"/> barriers and dynamic obstacles.</summary>
-    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay, bool allowBreachable = false, float breachableCost = 200f)
+    /// <summary>
+    /// A route from one point to another respecting runtime <paramref name="overlay"/> barriers and dynamic obstacles.
+    /// <paramref name="taste"/>, when given, says how many times its length a stretch counts at a place (1 or more):
+    /// one walker's likes and dislikes, so that two of them need not take the same way.
+    /// </summary>
+    public bool FindPath(Vector3 from, Vector3 to, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay, bool allowBreachable = false, float breachableCost = 200f,
+        Func<Vector2, float>? taste = null)
     {
         corners.Clear();
         if (ct.IsCancellationRequested)
@@ -557,14 +576,15 @@ public sealed partial class NavMap
             && (g.Island[fromPlace] != g.Island[toPlace] || g.Group[fromPlace] < g.Group[toPlace]))
             return false;
         Scratch s = _scratch.Value!;
-        s.Query.FindPath(start, end, ToRecast(a), ToRecast(b), filter, s.Path, out int count, s.Path.Length);
-        if (ct.IsCancellationRequested || count == 0 || s.Path[count - 1] != end)
+        int count = SearchWalk(start, end, a, b, overlay, allowBreachable, breachableCost, taste);
+        if (ct.IsCancellationRequested || count == 0)
             return false;
         s.Query.FindStraightPath(ToRecast(a), ToRecast(b), s.Path, count, s.Straight, out int n, s.Straight.Length, 0);
         for (int i = 1; i < n; i++)
             corners.Add(FromRecast(s.Straight[i].pos));
         if (corners.Count == 0)
             corners.Add(b);
+        overlay?.KeepInside(a, corners);
         return true;
     }
 
@@ -579,8 +599,8 @@ public sealed partial class NavMap
         if (!Floor(to, out long end, out Vector3 b, filter, across: 2f, below: 3f, above: 1.5f))
             return null;
         Scratch s = _scratch.Value!;
-        s.Query.FindPath(start, end, ToRecast(a), ToRecast(b), filter, s.Path, out int count, s.Path.Length);
-        if (count == 0 || s.Path[count - 1] != end)
+        int count = SearchWalk(start, end, a, b, overlay, allowBreachable: true);
+        if (count == 0)
             return null;
         for (int i = 0; i < count; i++)
             if (overlay.BreachablePolyObjectives.TryGetValue(s.Path[i], out int objId))
@@ -593,7 +613,10 @@ public sealed partial class NavMap
     /// and edges (a drop is taken with <see cref="DropAt"/>). Returns where it
     /// ends up, on the floor; <paramref name="polygon"/> follows it (0 to look it up).
     /// </summary>
-    public Vector3 Move(Vector3 from, Vector3 to, ref long polygon)
+    public Vector3 Move(Vector3 from, Vector3 to, ref long polygon) =>
+        Move(from, to, ref polygon, null);
+
+    public Vector3 Move(Vector3 from, Vector3 to, ref long polygon, NavOverlaySnapshot? overlay)
     {
         Scratch s = _scratch.Value!;
         if (polygon == 0 || !Mesh.IsValidPolyRef(polygon))
@@ -602,13 +625,45 @@ public sealed partial class NavMap
                 return from;
             from = snapped;
         }
-        s.Query.MoveAlongSurface(polygon, ToRecast(from), ToRecast(new Vector3(to.X, to.Y, from.Z)), _filter, out RcVec3f result, s.Visited, out int visited, s.Visited.Length);
-        if (visited > 0)
-            polygon = s.Visited[visited - 1];
+        long startPoly = polygon;
+        // Every polygon a barrier touches is marked whole, for routes, and a polygon can reach far past the barrier:
+        // walking stopped up to 11 m short of a gate (live, 2026-12-21). A body stops at the box itself, below.
+        IDtQueryFilter filter = overlay is { NeedsFilter: true } ? new OverlayFilter(overlay.WithoutAreas, startPoly) : _filter;
+        s.Query.MoveAlongSurface(startPoly, ToRecast(from), ToRecast(new Vector3(to.X, to.Y, from.Z)), filter, out RcVec3f result, s.Visited, out int visited, s.Visited.Length);
+        long endPoly = visited > 0 ? s.Visited[visited - 1] : startPoly;
         float height = result.Y;
-        if (s.Query.GetPolyHeight(polygon, result, out float h).Succeeded())
+        if (s.Query.GetPolyHeight(endPoly, result, out float h).Succeeded())
             height = h;
-        return new Vector3(result.X, result.Z, height);
+        Vector3 moved = new(result.X, result.Z, height);
+
+        if (overlay is { ActiveVolumes.Count: > 0 } && !overlay.PointBlocked(from, BuiltFor.Radius)
+            && (overlay.PointBlocked(moved, BuiltFor.Radius) || overlay.SegmentIntersectsBlocked(from, moved, BuiltFor.Radius)))
+        {
+            Vector3 slideX = new(moved.X, from.Y, from.Z);
+            Vector3 slideY = new(from.X, moved.Y, from.Z);
+            Vector3? chosen = !overlay.PointBlocked(slideX, BuiltFor.Radius) && !overlay.SegmentIntersectsBlocked(from, slideX, BuiltFor.Radius) ? slideX
+                : !overlay.PointBlocked(slideY, BuiltFor.Radius) && !overlay.SegmentIntersectsBlocked(from, slideY, BuiltFor.Radius) ? slideY
+                : null;
+            if (chosen is { } slide)
+            {
+                s.Query.MoveAlongSurface(startPoly, ToRecast(from), ToRecast(slide), filter, out result, s.Visited, out visited, s.Visited.Length);
+                endPoly = visited > 0 ? s.Visited[visited - 1] : startPoly;
+                height = result.Y;
+                if (s.Query.GetPolyHeight(endPoly, result, out h).Succeeded())
+                    height = h;
+                moved = new(result.X, result.Z, height);
+                if (overlay.PointBlocked(moved, BuiltFor.Radius) || overlay.SegmentIntersectsBlocked(from, moved, BuiltFor.Radius))
+                    moved = from;
+            }
+            else
+            {
+                moved = from;
+                endPoly = startPoly;
+            }
+        }
+
+        polygon = endPoly;
+        return moved;
     }
 
     /// <summary>
@@ -804,7 +859,8 @@ public sealed partial class NavMap
     public FlowField BuildFlowField(Vector3 target, Func<Vector2, Vector3> ground, NavOverlaySnapshot? overlay = null) =>
         new NavFlowField(this, _graph.Value, target, ground, overlay);
 
-    private readonly Lazy<Graph> _graph;
+    /// <summary>The polygons in use; worked out again after some are switched off (<see cref="KeepReachable"/>, <see cref="KeepWithin"/>: offline, before the map is shared).</summary>
+    private Lazy<Graph> _graph;
 
     // ---- For the map tool and the recorder: the polygons in use as places. ----
 
@@ -927,6 +983,17 @@ public sealed partial class NavMap
         public readonly int[] OutStart;
         public readonly int[] OutTo;
         public readonly float[] OutCost;
+        /// <summary>
+        /// For the route search (<see cref="Search"/>): where each way out crosses into the next polygon, and the slot it
+        /// comes into there. A polygon come into over a tile's border has one more slot for each side but the first, as
+        /// Detour keeps them apart; slots up to the number of polygons are the polygons themselves.
+        /// </summary>
+        public readonly RcVec3f[] OutAt;
+        public readonly int[] OutSlot;
+        public readonly int Slots;
+        /// <summary>Each polygon's tile and data, for Detour's filters.</summary>
+        public readonly DtMeshTile[] Tiles;
+        public readonly DtPoly[] Polys;
         public readonly List<(Vector3 Start, Vector3 End)> Drops = [];
         /// <summary>Each link's area id, by <see cref="Drops"/> index (what kind of link the map build made it: <see cref="JumpArea"/> for a jump).</summary>
         public readonly List<byte> DropAreas = [];
@@ -1001,16 +1068,23 @@ public sealed partial class NavMap
             Refs = [.. refs];
             Centre = new Vector3[Refs.Length];
             Area = new byte[Refs.Length];
+            Tiles = new DtMeshTile[Refs.Length];
+            Polys = new DtPoly[Refs.Length];
             List<(int From, int To, float Cost)> edges = [];
+            List<int> sides = [];
             for (int i = 0; i < Refs.Length; i++)
             {
                 Centre[i] = FromRecast(mesh.GetPolyCenter(Refs[i]));
                 mesh.GetTileAndPolyByRefUnsafe(Refs[i], out DtMeshTile tile, out DtPoly poly);
                 Area[i] = (byte)poly.GetArea();
+                Tiles[i] = tile;
+                Polys[i] = poly;
                 for (int link = poly.firstLink; link != DtDetour.DT_NULL_LINK; link = tile.links[link].next)
                 {
-                    if (Index.TryGetValue(tile.links[link].refs, out int to))
-                        edges.Add((i, to, 0));
+                    if (!Index.TryGetValue(tile.links[link].refs, out int to))
+                        continue;
+                    edges.Add((i, to, 0));
+                    sides.Add(tile.links[link].side == 0xff ? 0 : tile.links[link].side >> 1);
                 }
             }
             int[] parent = new int[Refs.Length];
@@ -1053,12 +1127,21 @@ public sealed partial class NavMap
                 OutStart[i + 1] += OutStart[i];
             OutTo = new int[edges.Count];
             OutCost = new float[edges.Count];
-            fill = (int[])OutStart.Clone();
-            foreach ((int from, int to, float _) in edges)
+            OutAt = new RcVec3f[edges.Count];
+            OutSlot = new int[edges.Count];
+            Portals portals = new(mesh);
+            Dictionary<(int, int), int> further = [];
+            Slots = Refs.Length;
+            // Each polygon's ways out are listed together and in the mesh's own order: the search meets them in it.
+            for (int k = 0; k < edges.Count; k++)
             {
-                int k = fill[from]++;
+                (int from, int to, float _) = edges[k];
                 OutTo[k] = to;
                 OutCost[k] = Vector3.Distance(Centre[from], Centre[to]) * (costs.Cost(Area[from]) + costs.Cost(Area[to])) * 0.5f;
+                OutAt[k] = portals.Middle(Refs[from], Tiles[from], Polys[from], Refs[to], Tiles[to], Polys[to], out RcVec3f middle) ? middle : ToRecast(Centre[to]);
+                OutSlot[k] = to;
+                if (sides[k] != 0 && !further.TryGetValue((to, sides[k]), out OutSlot[k]))
+                    further[(to, sides[k])] = OutSlot[k] = Slots++;
             }
             Group = Tarjan(Refs.Length, OutStart, OutTo);
         }
@@ -1180,6 +1263,7 @@ public sealed partial class NavMap
             }
             _target = floor;
             PriorityQueue<int, float> open = new();
+            HashSet<long>? outside = _overlay?.Out?.Polygons;
             _distance[_goal] = Vector3.Distance(floor, graph.Centre[_goal]);
             open.Enqueue(_goal, _distance[_goal]);
             while (open.TryDequeue(out int u, out float du))
@@ -1189,7 +1273,14 @@ public sealed partial class NavMap
                 for (int k = graph.InStart[u]; k < graph.InStart[u + 1]; k++)
                 {
                     int v = graph.InFrom[k];
-                    if (_overlay is not null && (_overlay.IsPolyBlocked(graph.Refs[v]) || !_overlay.Traversal.Allows(graph.Area[v])))
+                    if (outside is not null && outside.Contains(graph.Refs[v]))
+                    {
+                        // Out of the side's ground: a way back in from there, never a way through it.
+                        if (_overlay!.PolyArea(graph.Refs[v]) != NavArea.Walkable || !_overlay.Traversal.Allows(graph.Area[v]))
+                            continue;
+                    }
+                    else if (_overlay is not null && (outside is not null && outside.Contains(graph.Refs[u])
+                        || _overlay.IsPolyBlocked(graph.Refs[v]) || !_overlay.Traversal.Allows(graph.Area[v])))
                         continue;
                     float dv = du + (_overlay is null || _overlay.Traversal.IsDefault ? graph.InCost[k]
                         : graph.InLength[k] * (_overlay.Traversal.Cost(graph.Area[v]) + _overlay.Traversal.Cost(graph.Area[u])) * 0.5f);
@@ -1238,6 +1329,7 @@ public sealed partial class NavMap
                 corners.Add(FromRecast(s.Straight[k].pos));
             if (corners.Count == 0)
                 corners.Add(_target);
+            _overlay?.KeepInside(a, corners);
             return true;
         }
 
@@ -1307,7 +1399,11 @@ public sealed partial class NavMap
             if ((first.flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0 && corners > 2
                 && Vector2.DistanceSquared(here, new Vector2(c.X, c.Y)) < 0.75f * 0.75f)
                 c = FromRecast(s.Straight[2].pos);
-            return new Vector2(c.X, c.Y);
+            Vector2 next = new(c.X, c.Y);
+            if (_overlay?.Out is not { Area: { } area })
+                return next;
+            next = area.PullInside(next);
+            return area.Leaves(here, next) && area.Round(here, next) is { Count: > 0 } by ? by[0] : next;
         }
     }
 }

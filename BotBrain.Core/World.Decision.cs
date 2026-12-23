@@ -51,9 +51,14 @@ public sealed partial class World
                 zones.Add(new Zone { Id = info.Id, Position = new Vector2(info.X, info.Y), Height = info.Z, Radius = info.Radius, Owner = info.OwnerTeam });
         }
         _zones = [.. zones];
+        MeasureMatch(message); // how long it lasts (World.Rulers.cs)
+        SetRace(message); // a match won by a score (World.Race.cs)
+        SetCourse(message); // checkpoints to race round (World.Racing.cs)
+        SetHandCarry(message); // things carried on foot (World.HandCarry.cs)
         SetSites(message);
         SetRepairs(message); // gear work (World.Gear.cs)
         SetLanes(message); // whose area each is (World.Lanes.cs)
+        MeasureLineWalks(); // which structures come before which objective (World.Routes.cs)
         // Which ways each side's enemies come at each objective (guards face them): long route searches,
         // so done now, not on the first guard's tick mid-match (a 120-400 ms stall on Syr Darya).
         // Read back from each objective's flow field, one objective per core (World.Objectives.cs SetApproaches).
@@ -62,6 +67,7 @@ public sealed partial class World
         NavOverlaySnapshot? snap = NavOverlay;
         Parallel.For(0, zoneFlow.Length, i => zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height), snap));
         _zoneFlow = zoneFlow;
+        BuildSideZones();
         // One route search now, so its compile and scratch buffers are paid for before the match.
         if (_zones.Length > 1)
             MapFindPath(new Vector3(_zones[0].Position, _zones[0].Height), new Vector3(_zones[^1].Position, _zones[^1].Height), [], _options.MaxPathNodes);
@@ -79,6 +85,7 @@ public sealed partial class World
     private void OnObjective(int id, int owner, float progress, ObjectiveFlags flags)
     {
         OnSiteEvent(id, owner, progress, flags);
+        OnCourseEvent(id, flags);
         OnRepairEvent(id, owner, progress);
         for (int i = 0; i < _zones.Length; i++)
         {
@@ -87,7 +94,10 @@ public sealed partial class World
                 int was = _zones[i].Owner;
                 _zones[i].Owner = owner;
                 if (owner != was && owner != 255)
+                {
                     OnFlowObjectiveFlip((byte)owner, _zones[i].Position);
+                    ZoneTaken(i, owner); // World.ZonePlans.cs
+                }
             }
         }
     }
@@ -294,7 +304,7 @@ public sealed partial class World
         // is untouched. A lone wolf (World.Parties.cs) keeps
         // markedly more: company within about 10 m is crowded for it, so
         // its band widens by LoneWolfSpace [guess].
-        float band = 12f * a.P.SpaceKeep * (a.LoneWolf ? _tuning.Social.LoneWolfSpace : 1f);
+        float band = 12f * PaceT.Room * a.P.SpaceKeep * (a.LoneWolf ? _tuning.Social.LoneWolfSpace : 1f);
         float best = band * band;
         int mate = -1;
         bool mateMoving = false;
@@ -395,6 +405,11 @@ public sealed partial class World
                 continue;
             if (a.P.Cast == CastKind.Holder && a.Role == Role.Defender && track.Distance > _tuning.Combat.HolderEngageRange)
                 continue;
+            if (LetsThemBe(a, ref track)) // too far off to bother with (World.FightStyles.cs)
+            {
+                Stats.LetBe++;
+                continue;
+            }
             float anger = EdgeOf(a, track.Entity, RelationKind.Anger);
             float d = track.Distance
                 * (a.Goal == Goal.Engage && track.Entity == a.TargetEntity ? 0.6f : 1f)
@@ -410,6 +425,8 @@ public sealed partial class World
         {
             ref Track held = ref a.Tracks[visible];
             if (StickInteract(a, position, ref held))
+                return;
+            if (CarrierRunsOn(a, position, ref held)) // World.HandCarry.cs
                 return;
             if (a.Interacting && a.Goal == Goal.Objective)
                 Stats.InteractBailed++;
@@ -489,7 +506,8 @@ public sealed partial class World
         if (remembered >= 0)
         {
             float freshness = 1f - (float)((_now - a.Tracks[remembered].SeenAt) / a.P.MemorySeconds);
-            chase = (0.35f + 0.5f * a.P.Aggression) * MathF.Max(0, freshness) * a.SocialBias.ChaseMult;
+            chase = (0.35f + 0.5f * a.P.Aggression) * MathF.Max(0, freshness) * a.SocialBias.ChaseMult
+                * RaceChase(a, a.Tracks[remembered].Entity); // World.Race.cs
             if (a.Goal == Goal.Investigate)
                 chase *= 1.15f;
         }
@@ -502,12 +520,20 @@ public sealed partial class World
                 foreach (Agent o in _agents)
                     all &= o.Role != Role.None;
                 if (all)
+                {
                     BalanceRoles();
+                    AlignPartyRoles(); // World.Company.cs
+                }
             }
-            if (_now >= a.SiteReviewAt || _now >= a.SiteRecheckAt)
+            if (_now >= a.SiteReviewAt || _now >= a.SiteRecheckAt || CompanySite(a) is var with && with >= 0 && with != a.Site)
                 ReviewSite(a, position);
         }
+        ConsiderCompany(a, position); // its friends (World.Company.cs)
+        ReviewPlan(a, position); // what it is set on for the next minute or two (World.Plans.cs)
         bool site = PlaysSite(a);
+        bool errand = site && OnOwnErrand(a, position); // off on its own for a while (World.Feelings.cs)
+        if (errand)
+            site = false;
         bool roam = _zones.Length == 0 && !site && EnsureRoamFields();
         float objective = roam ? 0.45f : site ? SitePull(a) : _zones.Length > 0 && a.Zone >= 0 ? 0.45f + 0.3f * a.P.Obedience : 0;
         if (a.Goal is Goal.GoZone or Goal.Hold or Goal.Roam or Goal.Objective)
@@ -517,9 +543,18 @@ public sealed partial class World
         ConsiderSpawnPress(a, position); // a winning side's bold push the enemy spawn (World.Pushes.cs)
         ApplyCalloutMark(a, position);
         float hunt = HuntScore(a);
-        if (site && hunt > 0 && a.Hunt != HuntReason.Vehicle && Vector2.Distance(a.HuntPoint, _sites[a.Site].Stand) > FarFromSite)
-            hunt *= 0.35f;
+        if (site && hunt > 0 && a.Hunt is not (HuntReason.Vehicle or HuntReason.Company) && Vector2.Distance(a.HuntPoint, _sites[a.Site].Stand) > FarFromSite)
+            hunt *= PlanHunt(a, position) ? 1f : FarHuntShare(a);
+        if (site)
+            objective *= PlanObjectiveMult(a, position);
+        else if (_zones.Length > 0)
+            objective *= ZonePlanMult(a); // World.ZonePlans.cs
         float camp = CampScore(a);
+        if (a.Hunt == HuntReason.Company)
+        {
+            objective *= 0.4f;
+            camp *= 0.4f;
+        }
 
         float assist = AssistScore(a, position, out uint patient);
         float repair = RepairScore(a, position, out int structure);
@@ -527,6 +562,17 @@ public sealed partial class World
         bool defuse = false;
         bool chargeThink = _repairs.Length > 0 && (_now >= a.NextChargeThinkAt || a.Goal == Goal.Charge);
         float charge = chargeThink ? ChargeScore(a, position, out chargeSite, out defuse) : 0;
+
+        // Off by itself for a job, or with its friend (World.Company.cs); one in hand is finished.
+        if (CompanyLead(a) is { } lead)
+        {
+            if (a.Goal != Goal.Repair && (uint)structure < (uint)_repairs.Length)
+                repair *= AwayFromFriend(lead, _repairs[structure].Position);
+            if (a.Goal != Goal.Charge && !defuse && (uint)chargeSite < (uint)_repairs.Length)
+                charge *= AwayFromFriend(lead, _repairs[chargeSite].Position);
+            if (a.CampSpot >= 0)
+                camp *= AwayFromFriend(lead, _campPoints![a.CampSpot].Position);
+        }
 
         Goal objectiveGoal = site ? (a.Goal == Goal.Guard ? Goal.Guard : Goal.Objective)
             : roam ? Goal.Roam
@@ -543,7 +589,8 @@ public sealed partial class World
 
         float supply = SupplyScore(a, position, out uint supplyPoint); // ammunition (World.Supply.cs)
 
-        Span<GoalCandidate> candidates = stackalloc GoalCandidate[8];
+        bool carrying = _handCarry.Length > 0;
+        Span<GoalCandidate> candidates = stackalloc GoalCandidate[carrying ? 9 : 8];
         candidates[0] = new GoalCandidate { Goal = Goal.Repair, Score = repair, IntPayload = structure };
         candidates[1] = new GoalCandidate { Goal = Goal.Assist, Score = assist, EntityPayload = patient };
         candidates[2] = new GoalCandidate { Goal = Goal.Charge, Score = charge, IntPayload = chargeSite, FlagPayload = defuse };
@@ -552,6 +599,8 @@ public sealed partial class World
         candidates[5] = new GoalCandidate { Goal = Goal.Camp, Score = camp * a.Bias.CampMult };
         candidates[6] = new GoalCandidate { Goal = Goal.Investigate, Score = !staring ? chase * a.Bias.ChaseMult : 0f };
         candidates[7] = new GoalCandidate { Goal = Goal.Resupply, Score = supply, EntityPayload = supplyPoint };
+        if (carrying) // World.HandCarry.cs
+            candidates[8] = new GoalCandidate { Goal = Goal.Carry, Score = HandCarryScore(a, position, out int thing), IntPayload = thing };
 
         int winnerIdx = DecisionEngine.PickBest(candidates, a.Goal, a.Bias.Hysteresis);
         for (int c = 0; c < candidates.Length && c < a.ScoreGoals.Length; c++)
@@ -580,6 +629,11 @@ public sealed partial class World
         if (winner.Goal == Goal.Resupply)
         {
             StartSupply(a, winner.EntityPayload);
+            return;
+        }
+        if (winner.Goal == Goal.Carry)
+        {
+            StartCarry(a, winner.IntPayload);
             return;
         }
         if (winner.Goal == Goal.Charge)
@@ -634,7 +688,7 @@ public sealed partial class World
                 }
                 _pathBudget--;
                 Stats.PathRequests++;
-                if (!MapFindPath(Feet(a), new Vector3(track.Position, track.Height), a.Path, _options.MaxPathNodes))
+                if (!MapFindPath(Feet(a), new Vector3(track.Position, track.Height), a.Path, _options.MaxPathNodes, team: a.Team))
                 {
                     Stats.PathFailures++;
                     track.State = TrackState.Free;
@@ -671,7 +725,7 @@ public sealed partial class World
         if (site)
         {
             SetGoal(a, Goal.Objective);
-            a.Flow = _sites[a.Site].Flow;
+            a.Flow = SiteFlow(a.Site, a.Team);
             SpacingBias(a, position);
             return;
         }
@@ -686,6 +740,8 @@ public sealed partial class World
             if (a.RoamTarget < 0 || a.Goal != Goal.Roam)
                 PickRoamTarget(a, position, own: false);
             SetGoal(a, Goal.Roam);
+            if (errand)
+                a.Why = "off on its own business for a while";
             return;
         }
         if (objective > 0)
@@ -695,9 +751,9 @@ public sealed partial class World
             Goal next = d < zone.Radius * 0.7f ? Goal.Hold
                 : a.Goal == Goal.Hold && d < zone.Radius * 1.1f ? Goal.Hold
                 : Goal.GoZone;
-            if (next != a.Goal || a.Flow != _zoneFlow[a.Zone])
+            if (next != a.Goal || a.Flow != ZoneFlow(a.Zone, a.Team))
             {
-                a.Flow = _zoneFlow[a.Zone];
+                a.Flow = ZoneFlow(a.Zone, a.Team);
                 a.HasSteer = false;
                 a.HasHoldPoint = false;
             }

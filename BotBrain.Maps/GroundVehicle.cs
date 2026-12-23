@@ -22,13 +22,26 @@ public sealed class GroundVehicle
     {
         /// <summary>Slowing with no pedal held, m/s² [guess].</summary>
         public float Coast { get; init; } = 1.5f;
+        /// <summary>The side pull it holds in a bend, m/s²; past it the nose pushes wide. 0: it holds any.</summary>
+        public float Grip { get; init; }
+        /// <summary>How long its way takes to follow its nose, s (a boat slides on). 0: it goes where it points.</summary>
+        public float Drift { get; init; }
+        /// <summary>It floats: its road is the water and the shore stops it.</summary>
+        public bool Water { get; init; }
+
+        /// <summary>From what a game says of it (ATTACH-PROTOCOL 6.4): <paramref name="water"/> for a boat.</summary>
+        public static Handling Of(float topSpeed, float reverse, float accel, float brake, float turnRadius, float maxYawDegS, float length, float width, float grip, float drift, bool water) =>
+            new(topSpeed, reverse, accel, brake, turnRadius, maxYawDegS * MathF.PI / 180f, length / 2, width / 2) { Grip = grip, Drift = drift, Water = water };
     }
 
-    public Handling Spec { get; }
+    /// <summary>May change under way: a boost, a handbrake.</summary>
+    public Handling Spec { get; set; }
     /// <summary>The floor under its middle.</summary>
     public Vector3 Position;
     /// <summary>Facing (radians, 0 along +x, counter-clockwise), signed speed along it, and the hull's pitch (nose up positive) and roll (right side down positive).</summary>
     public float Yaw, Speed, Pitch, Roll;
+    /// <summary>How far its way lies off its nose, radians (<see cref="Handling.Drift"/>).</summary>
+    public float Slip;
     /// <summary>The mesh polygon under it (0: look it up).</summary>
     public long Polygon;
     /// <summary>
@@ -56,7 +69,7 @@ public sealed class GroundVehicle
     public Vector2 Forward => new(MathF.Cos(Yaw), MathF.Sin(Yaw));
 
     /// <summary>Its velocity on the ground, m/s.</summary>
-    public Vector2 Velocity => Forward * Speed;
+    public Vector2 Velocity => (Slip == 0 ? Forward : new Vector2(MathF.Cos(Yaw + Slip), MathF.Sin(Yaw + Slip))) * Speed;
 
     /// <summary>
     /// One step: <paramref name="steer"/> −1 (left) to 1 (right) as a stick's
@@ -65,7 +78,7 @@ public sealed class GroundVehicle
     /// vehicles' hulls to keep out of.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public void Step(GridMap map, float steer, float pedal, float dt, ReadOnlySpan<Hull> others = default)
+    public void Step(GridMap map, float steer, float pedal, float dt, ReadOnlySpan<Hull> others = default, NavOverlaySnapshot? overlay = null)
     {
         steer = Math.Clamp(steer, -1f, 1f);
         pedal = Math.Clamp(pedal, -1f, 1f);
@@ -99,13 +112,23 @@ public sealed class GroundVehicle
 
         // Stick right turns right, which is yaw falling; backing up turns the other way, as a car does.
         float yawRate = Math.Clamp(-steer * v / MathF.Max(0.5f, h.TurnRadius), -h.MaxYawRate, h.MaxYawRate);
+        if (h.Grip > 0 && MathF.Abs(yawRate * v) > h.Grip)
+        {
+            // More than the tyres hold: it turns as far as they do, and scrubs speed off doing it [guess: half the overload].
+            float over = MathF.Abs(yawRate * v) - h.Grip;
+            yawRate = MathF.Sign(yawRate) * h.Grip / MathF.Abs(v);
+            v -= MathF.Sign(v) * MathF.Min(MathF.Abs(v), 0.5f * MathF.Min(over, h.Brake) * dt);
+        }
         float yaw = Wrap(Yaw + yawRate * dt);
-        Vector2 forward = new(MathF.Cos(yaw), MathF.Sin(yaw));
+        if (h.Drift > 0)
+            Slip = Math.Clamp((Slip - yawRate * dt) * MathF.Exp(-dt / h.Drift), -1f, 1f);
+        Vector2 forward = new(MathF.Cos(yaw + Slip), MathF.Sin(yaw + Slip));
         Vector2 from = new(Position.X, Position.Y);
         Vector2 want = from + forward * v * dt;
         Vector3 moved;
+        long polygonBefore = Polygon;
         if (map.Nav is { } nav)
-            moved = nav.Move(Position, new Vector3(want, Position.Z), ref Polygon);
+            moved = nav.Move(Position, new Vector3(want, Position.Z), ref Polygon, overlay);
         else
         {
             Vector2 flat = map.Move(from, want);
@@ -120,31 +143,40 @@ public sealed class GroundVehicle
             BlockedBy = "scrape";
             v *= 0.5f;
         }
+        if (h.Water && map.Nav is { } sea && sea.AreaOf(Polygon) != NavMap.SwimArea)
+        {
+            // Onto the shore: aground until it backs off.
+            (Blocked, BlockedBy, Speed, Yaw, Polygon) = (true, "shore", 0, yaw, polygonBefore);
+            return;
+        }
         // The hull's leading corners into a wall, or into another vehicle: stopped dead, unless it was already so.
-        bool hull = MathF.Abs(v) > 0.05f && WorseCorners(map, from, Position.Z, Yaw, got, moved.Z, yaw, v > 0);
+        bool hull = MathF.Abs(v) > 0.05f && WorseCorners(map, from, Position.Z, Yaw, got, moved.Z, yaw, v > 0, overlay);
         if (hull || (MathF.Abs(v) > 0.05f && IntoOther(from, Yaw, got, yaw, others)))
         {
             Blocked = true;
             BlockedBy = hull ? "hull" : "vehicle";
             Speed = 0;
             Yaw = yaw;
+            // It did not move, so it is still on the floor it was on. Left on the piece ahead (until 2026-12-21),
+            // every later move started from the wrong one and the vehicle stood frozen against nothing.
+            Polygon = polygonBefore;
             return;
         }
         Position = moved;
         Yaw = yaw;
         Speed = v;
-        GroundZ = GroundUnder(map, new Vector2(Position.X, Position.Y), Position.Z);
+        GroundZ = Under(map, new Vector2(Position.X, Position.Y), Position.Z);
         // The hull leans with the ground under its ends and sides, a few times a second.
         if (++_tiltTick % 3 == 0)
             Tilt(map, dt * 3);
     }
 
     /// <summary>Whether the move puts more of the hull's leading end into something than before.</summary>
-    private bool WorseCorners(GridMap map, Vector2 from, float fromZ, float fromYaw, Vector2 to, float toZ, float toYaw, bool ahead)
+    private bool WorseCorners(GridMap map, Vector2 from, float fromZ, float fromYaw, Vector2 to, float toZ, float toYaw, bool ahead, NavOverlaySnapshot? overlay)
     {
         if (map.Nav is not { } nav)
             return false;
-        return Off(map, nav, from, fromZ, fromYaw, ahead) < Off(map, nav, to, toZ, toYaw, ahead);
+        return Off(map, nav, from, fromZ, fromYaw, ahead, overlay) < Off(map, nav, to, toZ, toYaw, ahead, overlay);
     }
 
     /// <summary>The height above the ground at which the hull meets things: above kerbs and low rubble, below a wall's top [guess].</summary>
@@ -159,17 +191,18 @@ public sealed class GroundVehicle
     /// only the mesh was asked, with the corners let off, so hulls clipped
     /// through objects (a live Valor match).
     /// </summary>
-    private int Off(GridMap map, NavMap nav, Vector2 at, float z, float yaw, bool ahead)
+    private int Off(GridMap map, NavMap nav, Vector2 at, float z, float yaw, bool ahead, NavOverlaySnapshot? overlay)
     {
         Vector2 f = new(MathF.Cos(yaw), MathF.Sin(yaw)), r = new(f.Y, -f.X);
         float sign = ahead ? 1 : -1;
         Vector3 floor = new(at, z);
         int off = 0;
-        if (!nav.StraightWalk(floor, new Vector3(at + f * sign * 0.9f * Spec.HalfLength, z)))
+        if (!nav.StraightWalk(floor, new Vector3(at + f * sign * 0.9f * Spec.HalfLength, z), overlay))
             off++;
-        if (map.Mesh is not { } mesh)
+        if (map.Mesh is null && overlay is not { ActiveVolumes.Count: > 0 })
             return off;
-        Vector3 middle = new(at, GroundUnder(map, at, z) + BumperHeight);
+        float middleGround = Under(map, at, z);
+        Vector3 middle = new(at, (middleGround < z - 0.5f ? z : middleGround) + BumperHeight);
         Span<Vector2> points = [at + f * sign * 0.95f * Spec.HalfLength + r * 0.9f * Spec.HalfWidth,
                                 at + f * sign * 0.95f * Spec.HalfLength - r * 0.9f * Spec.HalfWidth,
                                 at + f * sign * (Spec.HalfLength + 0.3f),
@@ -177,14 +210,28 @@ public sealed class GroundVehicle
                                 at + f * sign * 0.4f * Spec.HalfLength - r * 0.95f * Spec.HalfWidth]; // a turn swings them into things
         foreach (Vector2 p in points)
         {
-            Vector3 target = new(p, GroundUnder(map, p, z) + BumperHeight);
+            // The ground under each test point from its own floor's height (2026-12-21): from the middle's, a bank
+            // rising more than about 1.2 m over half the hull (21° on a 6 m APC) put the probe's start inside the
+            // bank, it found the ground under that, and the ray to the nose ran into the bank: on Valor drivers
+            // wedged at the foot of a 24° bank again and again, the route going straight up it.
+            bool onFloor = nav.Floor(new Vector3(p, z), out _, out Vector3 pointFloor, across: 0.8f, below: 2.5f, above: 2.5f);
+            float near = onFloor ? pointFloor.Z : z;
+            float ground = Under(map, p, near);
+            // A seam in the level's collision (two pieces that do not meet, Raven's west bridge): the probe falls
+            // through to whatever is below, and the ray to it runs into the floor. The walkers' floor is there.
+            if (onFloor && ground < near - 0.5f)
+                ground = near;
+            Vector3 target = new(p, ground + BumperHeight);
             Vector3 d = target - middle;
             float length = d.Length();
-            if (length > 1e-3f && mesh.Raycast(middle, d / length, length) < length - 0.05f)
+            if (length > 1e-3f && map.Raycast(middle, d / length, length, overlay) < length - 0.05f)
                 off++;
         }
         return off;
     }
+
+    /// <summary>What it rests on at a point: the ground, or the water's surface.</summary>
+    private float Under(GridMap map, Vector2 at, float near) => Spec.Water ? near : GroundUnder(map, at, near);
 
     /// <summary>The level's ground under a point near a floor height: the collision triangles straight down from a little above, else the floor itself.</summary>
     public static float GroundUnder(GridMap map, Vector2 at, float near)
@@ -236,7 +283,7 @@ public sealed class GroundVehicle
     {
         Vector2 at = new(Position.X, Position.Y), f = Forward, r = new(f.Y, -f.X);
         float l = 0.8f * Spec.HalfLength, w = 0.8f * Spec.HalfWidth;
-        float Height(Vector2 p) => GroundUnder(map, p, Position.Z);
+        float Height(Vector2 p) => Under(map, p, Position.Z);
         float pitch = MathF.Atan2(Height(at + f * l) - Height(at - f * l), 2 * l);
         // Right side down is positive: the right higher than the left is a negative roll.
         float roll = -MathF.Atan2(Height(at + r * w) - Height(at - r * w), 2 * w);

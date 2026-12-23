@@ -16,11 +16,17 @@ body is three files in `Plugin.MagGameServer/Battle/`: `BotGame.cs`,
 Check before anything else. The brain as built plays:
 
 - on foot, first- or third-person, with guns (`foot_shooter`);
-- team against team, with either nothing to capture or areas to stand in;
-- on a map with one walkable level (no rooms above rooms).
+- team against team: a race for kills, areas to hold, things to carry, things
+  to work at;
+- on maps with floors above floors, ladders, low cover and water;
+- with the game's own ways of getting about (double jumps, hooks, gliders,
+  dashes), when it lists them;
+- at the wheel of cars, tanks and boats, in races, and in helicopters and
+  planes. **These have only ever run in the simulator, against made-up
+  vehicles**: the first real game with them will need its numbers looked at.
 
-A racing game, a stealth game with lock-on and climbing, or a mode built on
-vehicles needs brain work first; see
+A stealth game with lock-on and climbing, races on foot, or aircraft under
+roofs and bridges need brain work first; see
 [ADDING-CAPABILITIES.md](ADDING-CAPABILITIES.md). The spec's section 11
 writes five titles out in protocol terms and says what each would need.
 
@@ -64,6 +70,11 @@ Find all of these before writing code. Each one missing is a research task.
       mode has any.
 
 ## 4. Build the map package
+
+Special moves (2026-12-23): put the game's jumps, hooks and gliders with their
+numbers in a file and pass it with `--moves`; send the same list in the
+manifest (ATTACH-PROTOCOL 9.2.1). `--body` gives a body of another size than
+the usual one.
 
 Ladders, low cover and water (2026-12-16): pass `--vault` for a game whose bodies vault (the tool finds low cover itself), and `--traversal <file>` with the game's exported ladders and water (format in ATTACH-PROTOCOL 9.2). Without them the package has no ladder, vault or swim areas, as before.
 
@@ -225,8 +236,10 @@ This is how the brain learns the game without knowing it. Get these right:
 | `control_modes.foot_shooter.actions` | The actions you will carry out, in bit order: `["fire", "sprint", "reload"]`. Leave out what you cannot do; the brain will not try it. |
 | `control_modes.foot_shooter.look` | `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone`, `curve_exponent`: how the game turns look-stick deflection into turn rate. **Measure these.** The brain works out its stick movements by inverting this curve, so wrong values make every bot turn wrongly in the same way. |
 | `control_modes.foot_shooter.move` | Run and sprint speed in m/s. |
+| `control_modes.foot_shooter.body` | `eye_m` and `chest_m`, heights above the feet. Without them 1.6 and 1.2 m. |
+| `items` | Every gun with its `class` and `range_m`. The middle rifle's reach is the ruler for what a long or a close fight is, so give rifles the class `rifle`. |
 | `teams` | The team ids, and each pair that are enemies. |
-| `objectives` | The primitives this mode uses. |
+| `objectives` | The primitives this mode uses. For a match won by kills, also send a `score_race` in OBJECTIVES with the target and time left, and `score` events as the score changes: naming it here alone changes nothing. `time_left_s` also sets what "late" and "long ago" mean. |
 | `map` | The package's id and hash (`GridMap.Id`, `GridMap.Hash()`), so both sides are certain they have the same level. |
 
 `WELCOME` lists what the brain accepted and what it does not support. Log

@@ -67,11 +67,11 @@ public sealed partial class World
     // ---- Death spots. [guess sizes: 5 places, ~3 minutes, reach 15 m.] ----
     internal const int MaxDeathNotes = 5;
     /// <summary>A roam or camp point within this distance of a remembered death is the one affected, metres.</summary>
-    private const float DeathSpotReach = 15f;
+    private float DeathSpotReach => Scaled(15f);
     /// <summary>How long a plain death spot is remembered, seconds (~3 minutes).</summary>
-    private const float DeathSpotLife = 180f;
+    private float DeathSpotLife => ByMatch(180f);
     /// <summary>How fast the memory fades inside its life, seconds (an exp time constant; e⁻³ by expiry).</summary>
-    private const float DeathSpotFade = 60f;
+    private float DeathSpotFade => ByMatch(60f);
     /// <summary>The cap on how much the death memories may move a point's weight either way.</summary>
     private const float DeathSpotFloor = 0.6f, DeathSpotCeil = 1.3f;
     /// <summary>How deep a maximally timid bot's avoidance cuts at full strength (the plain, the open-crossing one) [guess].</summary>
@@ -82,26 +82,26 @@ public sealed partial class World
     // ---- Good places (habits that form). [guess sizes: 4 places, ~5 minutes, ×2.4 cap.] ----
     internal const int MaxGoodNotes = 4;
     /// <summary>A kill earned at a point makes points within this of the spot pull, metres [guess: the plan's ~10; at 20 the pull smears over every point around the spot, at 15 it lands on the spot's own point].</summary>
-    private const float GoodSpotReach = 15f;
+    private float GoodSpotReach => Scaled(15f);
     /// <summary>How long a good place is remembered, seconds (~5 minutes).</summary>
-    private const float GoodSpotLife = 300f;
+    private float GoodSpotLife => ByMatch(300f);
     /// <summary>How fast a good place's pull fades inside its life, seconds.</summary>
-    private const float GoodSpotFade = 120f;
+    private float GoodSpotFade => ByMatch(120f);
     /// <summary>The pull of one success at full strength; three successes (the cap) reach <see cref="GoodSpotCeil"/> fresh [guess: raised from the plan's ×1.8 cap — the reach stays at 15 m, so the pull lands on few picks and must be felt when it lands; still well under favourite_spot's ×6].</summary>
     private const float GoodSpotStep = 0.9f, GoodSpotCeil = 2.4f, GoodSpotStrengthMax = 3f;
     /// <summary>Survived a fight at the camp this long ago, and it counts as one that went well, seconds [guess].</summary>
-    private const float GoodCampFightWindow = 90f;
+    private float GoodCampFightWindow => ByLife(90f);
 
     // ---- Caught reloading in the open. [guess sizes: ~2 minutes, +2–4 rounds.] ----
     /// <summary>A hit this long after a reload intent began counts as a hit during it, seconds.</summary>
     private const double ReloadDuringSeconds = 2.5;
     /// <summary>How long the lesson lasts, seconds (~2 minutes).</summary>
-    private const double ReloadWarySeconds = 120;
+    private double ReloadWarySeconds => ByLife(120);
     /// <summary>Rounds added to the top-up threshold: two, and two more at the top of Discipline [guess].</summary>
     private const float ReloadWaryBonus = 2f;
 
     /// <summary>Two remembered places this close are the same place, metres.</summary>
-    private const float NoteMerge = 12f;
+    private float NoteMerge => Scaled(12f);
     /// <summary>Being this rattled counts as heavily suppressed (the model tops out at 10, pins from 4), metres per shot aside.</summary>
     private const float OpenMistakeSuppression = 8f;
     /// <summary>Crossing means moving: this fast, m/s.</summary>
@@ -118,7 +118,7 @@ public sealed partial class World
         ref EntityRecord me = ref _entities[a.EntityIndex];
         Vector2 at = new(me.X, me.Y);
         bool open = me.Vx * me.Vx + me.Vy * me.Vy > CrossingSpeed * CrossingSpeed
-            && OpenGroundAt(at, me.Z, new Vector2(me.Vx, me.Vy));
+            && OpenGroundAt(at, me.Z, new Vector2(me.Vx, me.Vy), a.Team);
         AddDeathNote(a, new PlaceNote { Position = at, At = _now, Open = open, Life = DeathSpotLife });
     }
 
@@ -166,7 +166,7 @@ public sealed partial class World
         ref EntityRecord me = ref _entities[a.EntityIndex];
         Vector2 at = new(me.X, me.Y);
         if (me.Vx * me.Vx + me.Vy * me.Vy < CrossingSpeed * CrossingSpeed
-            || !OpenGroundAt(at, me.Z, new Vector2(me.Vx, me.Vy)))
+            || !OpenGroundAt(at, me.Z, new Vector2(me.Vx, me.Vy), a.Team))
             return;
         AddDeathNote(a, new PlaceNote { Position = at, At = _now, Open = true, Life = DeathSpotLife / 2f });
     }
@@ -204,7 +204,7 @@ public sealed partial class World
         // route it died on is the route it re-takes, death after death (the
         // plan's "both right and dumb"; stubbornness may become a
         // full trait later). The timid penalty stands for everyone else.
-        if (MannerOf(a.P) == AttackManner.Rush)
+        if (MannerNow(a) == AttackManner.Rush)
             timid = 0f;
         float bold = Math.Clamp(a.P.Boldness, 0f, 1.5f) / 1.5f;
         for (int i = 0; i < a.DeathNoteCount; i++)
@@ -299,14 +299,14 @@ public sealed partial class World
     /// test <c>SampleSides</c> makes for zigzag_open, on the body's own
     /// heading (its velocity if it is moving, else where it faces).
     /// </summary>
-    private bool OpenGroundAt(Vector2 at, float z, Vector2 heading)
+    private bool OpenGroundAt(Vector2 at, float z, Vector2 heading, int team)
     {
         heading = heading.LengthSquared() > 0.01f ? Vector2.Normalize(heading)
             : Vector2.UnitX;
         Vector2 right = new(heading.Y, -heading.X);
-        return MapStandable(new Vector3(at + right * 4f, z))
-            && MapStandable(new Vector3(at - right * 4f, z))
-            && MapStandable(new Vector3(at + right * 8f, z))
-            && MapStandable(new Vector3(at - right * 8f, z));
+        return MapStandable(new Vector3(at + right * 4f, z), team: team)
+            && MapStandable(new Vector3(at - right * 4f, z), team: team)
+            && MapStandable(new Vector3(at + right * 8f, z), team: team)
+            && MapStandable(new Vector3(at - right * 8f, z), team: team);
     }
 }

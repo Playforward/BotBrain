@@ -115,6 +115,105 @@ public sealed class ModesTests
         Assert.Contains("Arrival: brought in", sim.Interacts!.Summary());
     }
 
+    /// <summary>
+    /// A hacked transport cannot be un-hacked (MAG's canDeactivate false): its console is told as locked, the defenders'
+    /// work on it does nothing, and only the transport's loss gives it back.
+    /// </summary>
+    [Fact]
+    public void A_hacked_console_stays_hacked_until_its_transport_is_lost()
+    {
+        Simulation sim = new(MapGenerator.Generate(5, 256, buildings: false), 7);
+        string file = Temp("""
+            { "objectives": [ { "id": 0, "name": "Transport", "x": 24, "y": 120, "z": 0, "radius": 2.5, "owner": 1, "requires": [], "work": 1, "hold": 0, "undo": 1, "retake": false } ] }
+            """);
+        InteractObjectives played = sim.Interacts = new InteractObjectives(file);
+        File.Delete(file);
+        List<EventRecord> events = [];
+        void Work(byte team)
+        {
+            SimPlayer p = sim.AddPlayer(PlayerKind.Bot, team, new Vector2(24, 120));
+            p.Z = 0;
+            p.Held = Simulation.BitInteract;
+            for (int i = 0; i < 90; i++)
+                played.Step([p], events, i / 30f);
+        }
+        Work(0);
+        Assert.Equal((0, 1f), played.StateOf(0));
+        Assert.True(played.Infos().Single().Locked);
+        Assert.Equal((uint)ObjectiveFlags.Locked, events[^1].C);
+        Work(1);
+        Assert.Equal((0, 1f), played.StateOf(0));
+        played.Lose(0, events);
+        Assert.Equal((1, 1f), played.StateOf(0));
+        Assert.False(played.Infos().Single().Locked);
+        Assert.Equal((uint)ObjectiveFlags.None, events[^1].C);
+    }
+
+    /// <summary>Riders and shielded gunners are inside the hull: nothing but the vehicle's own end reaches them.</summary>
+    [Fact]
+    public void Riders_are_inside_the_hull()
+    {
+        Simulation sim = Transport(0, out SandboxVehicles.SimVehicle transport);
+        SimPlayer p = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(28, 131));
+        Assert.False(SandboxVehicles.Enclosed(p));
+        p.Vehicle = transport;
+        p.Seat = 1;
+        Assert.True(SandboxVehicles.Enclosed(p));
+    }
+
+    /// <summary>A hacked transport under fire at a fifth of its health: its driver stays with it (an ordinary vehicle's gets out at a quarter).</summary>
+    [Fact]
+    public void A_transports_driver_stays_with_it_when_it_is_badly_hurt()
+    {
+        Simulation sim = Transport(0, out SandboxVehicles.SimVehicle transport);
+        sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(28, 131));
+        SimPlayer enemy = sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(236, 20));
+        int driven = 0, left = 0;
+        World world = Run(sim, 30 * 40, t =>
+        {
+            if (sim.Interacts!.StateOf(1).Owner == 0)
+                return;
+            if (transport.Seats[0] is not null)
+                driven++;
+            else if (driven > 0)
+                left++;
+            if (driven == 30)
+                sim.Vehicles!.Hurt(transport, transport.Health * 0.8f, enemy, sim.Events, (_, _, _) => { });
+            else if (driven > 30 && t % 30 == 0)
+                sim.Vehicles!.Hurt(transport, 0.5f, enemy, sim.Events, (_, _, _) => { });
+        });
+        Assert.True(driven > 60, $"driven {driven} ticks");
+        Assert.Equal(0, left);
+        Assert.Equal(0, sim.Interacts!.StateOf(1).Owner);
+    }
+
+    /// <summary>A hacked transport left empty on the road, far from everyone: one of its side comes back for it and brings it in.</summary>
+    [Fact]
+    public void A_transport_standing_empty_far_away_is_fetched()
+    {
+        Simulation sim = Transport(0, out SandboxVehicles.SimVehicle transport);
+        sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(140, 128));
+        World world = Run(sim, 30 * 10);
+        Assert.True(world.Agents.Any(a => a.Goal == Goal.Mount && a.MountVehicle == transport.Id), "nobody goes back for it");
+        sim = Transport(0, out transport);
+        sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(140, 128));
+        Run(sim, 30 * 100);
+        Assert.Equal(0, sim.Interacts!.StateOf(1).Owner);
+    }
+
+    /// <summary>While a transport is on its way, its side goes with it rather than standing where it is to arrive.</summary>
+    [Fact]
+    public void A_side_goes_with_its_transport_instead_of_waiting_where_it_arrives()
+    {
+        Simulation sim = Transport(0, out _);
+        Vector2 arrival = new(sim.BuildObjectives().Objectives.Single(o => o.Id == 1 && o.Primitive == "carry").X, sim.BuildObjectives().Objectives.Single(o => o.Id == 1 && o.Primitive == "carry").Y);
+        for (int i = 0; i < 8; i++)
+            sim.AddPlayer(PlayerKind.Bot, 0, arrival + new Vector2(-4 * (i % 4), 6 * (i / 4)));
+        World world = Run(sim, 30 * 15);
+        Assert.True(world.Stats.CarriedStays >= 2, $"{world.Stats.CarriedStays} went with it");
+        Assert.Equal(0, world.Stats.Faults);
+    }
+
     /// <summary>The hack is still the other side's: nobody asks for the shut transport's wheel, and it stays where it is.</summary>
     [Fact]
     public void Nobody_drives_a_transport_that_is_not_hacked()

@@ -46,6 +46,8 @@ internal enum Goal : byte
     Guard,
     /// <summary>Going to, or standing at, a resupply point to refill its ammunition (World.Supply.cs).</summary>
     Resupply,
+    /// <summary>Busy with a thing carried on foot: fetching it, bringing it home, going with or after whoever has it (World.HandCarry.cs).</summary>
+    Carry,
 }
 
 /// <summary>Where a driver is in its drive (World.Driving.cs).</summary>
@@ -89,6 +91,10 @@ internal enum HuntReason : byte
     Flock,
     /// <summary>Its side is winning: right up to the losing side's spawn edge (World.Pushes.cs).</summary>
     SpawnPress,
+    /// <summary>Where its own plan takes it next (World.Plans.cs).</summary>
+    Plan,
+    /// <summary>After the friend it goes about with (World.Company.cs).</summary>
+    Company,
 }
 
 /// <summary>
@@ -142,6 +148,9 @@ internal struct Track
     public Vector2 Position, Velocity;
     /// <summary>Height of the ground they stand on.</summary>
     public float Height;
+    /// <summary>How fast they were going up (+) or down, m/s, and whether they fall as things do (in the air, not on a ladder or a canopy).</summary>
+    public float Rise;
+    public bool Falls;
     public double SeenAt;
     /// <summary>
     /// While Noticing: continuous 0..1 detection progress updated each perception
@@ -165,12 +174,16 @@ internal struct Intent
     public Vector3 LookPoint;
     /// <summary>How fast the look point is sweeping across the view, rad/s, for anticipation.</summary>
     public float LookYawRate;
+    /// <summary>The same up and down, rad/s.</summary>
+    public float LookPitchRate;
     public Vector2 Move;
     public float Speed;
     public bool Fire, Sprint, Reload, Interact, UseItem;
     public bool Aim, Crouch, Prone, Jump, Melee, SwapWeapon;
     /// <summary>Traversal presses: over low cover, onto a ladder.</summary>
     public bool Vault, Climb;
+    /// <summary>The buttons of the game's special moves pressed this tick (World.Moves.cs), as they go on the wire.</summary>
+    public uint Special;
 }
 
 internal sealed class Agent(int slot, byte team, Persona persona)
@@ -180,6 +193,12 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public readonly Persona P = persona;
     /// <summary>Ladders, vaults, swimming and the canopy (World.Traversal.cs).</summary>
     public readonly TraversalMind Traversal = new();
+    /// <summary>The game's special moves (World.Moves.cs).</summary>
+    public readonly MoveMind Moves = new();
+    /// <summary>The middle of the target's body above its floor, as the hands follow it (World.Posture.cs).</summary>
+    public float AimPosture;
+    public uint AimPostureEntity;
+    public double AimPostureAt;
     public Rng PersonaRng = new(persona.Seed ^ 0x5157A1E5UL);
     public Rng SimRng = new(persona.Seed ^ 0xA5A5A5A5UL);
     /// <summary>How many draws the 2026-12-10 habits (pushes, flocking, resupply, spawn choice) have made: a keyed hash, not a third stream (World.HabitFloat), so no older draw moves.</summary>
@@ -214,6 +233,45 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public string? AgendaNote;
     /// <summary>Layer 1: its hands on the pad, and how well it knows this map (0..1).</summary>
     public AimHandStyle Hand;
+    /// <summary>Feelings (World.Feelings.cs): three levels, 0 to 1, as of <see cref="FeltAt"/>; how it takes things; and the step they move it by now (-1 back, 1 forward).</summary>
+    public float Anger, Fear, Pride;
+    /// <summary>Its own way on a far walk, and its place at the line before its objective (World.Routes.cs).</summary>
+    public readonly List<Vector3> OwnWay = [];
+    public System.Threading.Tasks.Task<List<Vector3>?>? OwnWayJob;
+    public uint OwnWayJobTick;
+    public int OwnWayIndex, OwnWayLosses, LineSite = -1;
+    public Vector2 OwnWayTo, LinePlace, LineBy;
+    public float LinePlaceZ, FirstLineSpent;
+    public double OwnWayRetryAt, OwnWayThinkAt, LinePlaceUntil, LineSeenAt;
+    public bool AtLine, LineArrived, FirstLineDone;
+    public double FeltAt, OwnWanderAt, ErrandUntil, ErrandThinkAt;
+    public World.Temperament Temper;
+    public int FeltShift;
+    /// <summary>What it is like beyond the persona's own traits (Character.cs), and the plan it is on (World.Plans.cs).</summary>
+    public Character Char;
+    public PlanKind Plan, LastPlan;
+    public double PlanUntil, PlanThinkAt, PlanLegAt, PlanSeenAt;
+    public int PlanSite = -1, PlanDeaths, PlanLegs;
+    public uint PlanEntity;
+    public Vector2 PlanPoint, KilledFrom;
+    public float PlanZ, KilledFromZ;
+    public string? PlanNote;
+    /// <summary>The enemy it last hit, in a match won by kills (World.Race.cs).</summary>
+    public uint WoundedEntity;
+    public double WoundedAt = double.NegativeInfinity;
+    /// <summary>The carried thing it is busy with, and where that takes it (World.HandCarry.cs).</summary>
+    public int CarryIndex = -1;
+    public Vector2 CarryPoint;
+    public double CarryRestUntil;
+    /// <summary>On a walk round its objective, or at the end of one (World.Plans.cs TryPatrol).</summary>
+    public bool Patrolling;
+    public double PatrolRestUntil;
+    /// <summary>How it fights the enemy it is on now (World.FightStyles.cs).</summary>
+    public FightStyle Style;
+    public uint StyleEntity;
+    public double StyleSince, StyleUntil, StyleFlipAt, StyleTurnAt;
+    public int StyleSide;
+    public bool StyleBack, StyleHurt;
     public float Familiarity;
     public LeaderCadence Cadence;
     /// <summary>The aim's judging error multiplier this tick (session, panic); exactly 1 when nothing applies.</summary>
@@ -276,8 +334,8 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     /// <summary>The last decision, for the live inspector: when, which rule settled it, and the options' scores when weighed.</summary>
     public double DecidedAt;
     public string Why = "";
-    public readonly Goal[] ScoreGoals = new Goal[8];
-    public readonly float[] Scores = new float[8];
+    public readonly Goal[] ScoreGoals = new Goal[9];
+    public readonly float[] Scores = new float[9];
     public byte ScoreCount;
     public int Zone = -1;
     public int RoamTarget = -1;
@@ -343,6 +401,20 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public uint NoRouteEntity;
     public int NoRouteSite = -1;
     public double NoRouteUntil;
+    /// <summary>
+    /// Repair sites it found no way to (2026-12-21, World.Gear.cs NoteRepairNoRoute): a few at once,
+    /// each with when it may be tried again and how many times running it had no route, so the wait
+    /// grows (10, 30, 90 s). The single <see cref="NoRouteSite"/> slot let a bot alternate between
+    /// two unreachable vehicles every 10 s (about 3,600 repair trips a match on Panama and Baku).
+    /// </summary>
+    public readonly int[] RepairNoRouteSite = [-1, -1, -1, -1];
+    public readonly double[] RepairNoRouteUntil = new double[4];
+    public readonly byte[] RepairNoRouteStrikes = new byte[4];
+    /// <summary>The stand worked out for repairing a vehicle (World.Armour.cs VehicleStand): which vehicle, where it stood then, and the spot, kept while the vehicle stays put so the route is not searched anew at every step.</summary>
+    public uint RepairStandFor;
+    public Vector2 RepairStandFrom, RepairStand;
+    public float RepairStandZ;
+    public bool RepairStandOk;
 
     /// <summary>A downed enemy it is finishing off (World.Finishing.cs), 0 none, and when it gives up on it.</summary>
     public uint FinishEntity;
@@ -384,6 +456,16 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public float OverwatchLastBearing;
     public int NoRouteObjectiveSite = -1;
     public double NoRouteObjectiveUntil;
+    /// <summary>
+    /// Route search backoff (World.Roaming.cs RouteTo, 2026-12-21): the last leg a search failed
+    /// for, from where, until when it is not searched again, and how many searches in a row have
+    /// failed (any leg). Three in a row from about the same spot reads as a bot with no way off
+    /// it (a scrap of floor, under the map): it searches nothing until it moves or the wait ends.
+    /// </summary>
+    public Vector2 RouteFailLeg;
+    public Vector3 RouteFailFeet;
+    public double RouteFailUntil;
+    public int RouteFailStreak;
     /// <summary>Keyed draw counter for flow smart-sweep and quirk look-back glances (World.Flow.cs).</summary>
     public int FlowDraws;
     /// <summary>Non-verbal callout &amp; ping state (World.Callouts.cs): keyed draw counter, cooldowns, active claimed request/mark, and pickup pauses.</summary>
@@ -422,10 +504,12 @@ internal sealed class Agent(int slot, byte team, Persona persona)
 
     // CombatState
     public ref Vector2 AimBias => ref Combat.AimBias;
+    public SteadyState Steady;
     public ref uint AimBiasEntity => ref Combat.AimBiasEntity;
     public ref double AimBiasAt => ref Combat.AimBiasAt;
     public ref float Overshoot => ref Combat.Overshoot;
     public ref float LagYawRate => ref Combat.LagYawRate;
+    public ref float LagPitchRate => ref Combat.LagPitchRate;
     public ref double OvershootCrossedAt => ref Combat.OvershootCrossedAt;
     public ref double LagAt => ref Combat.LagAt;
     public ref double BurstEnd => ref Combat.BurstEnd;
@@ -453,6 +537,8 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref double BreakOffAt => ref Combat.BreakOffAt;
     public ref uint LastAttacker => ref Combat.LastAttacker;
     public ref double LastAttackedAt => ref Combat.LastAttackedAt;
+    public ref uint FiredOnBy => ref Combat.FiredOnBy;
+    public ref double FiredOnAt => ref Combat.FiredOnAt;
     public ref double NumbUntil => ref Combat.NumbUntil;
     public ref float RecoilKickPitch => ref Combat.RecoilKickPitch;
     public ref float RecoilKickYaw => ref Combat.RecoilKickYaw;
@@ -493,6 +579,7 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref double SteerRefreshAt => ref Nav.SteerRefreshAt;
     public ref Vector2 StuckReference => ref Nav.StuckReference;
     public ref double StuckCheckAt => ref Nav.StuckCheckAt;
+    public ref double StuckSeenAt => ref Nav.StuckSeenAt;
     public ref int StuckRun => ref Nav.StuckRun;
     public ref double SidestepUntil => ref Nav.SidestepUntil;
     public ref float SidestepDirection => ref Nav.SidestepDirection;
@@ -596,6 +683,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref int ChargeSite => ref Objectives.ChargeSite;
     public ref bool ChargeDefuse => ref Objectives.ChargeDefuse;
     public ref double ChargeWorkSince => ref Objectives.ChargeWorkSince;
+    /// <summary>On the way to a charge: where it has stood and since when, and the last tick it was on its way (World.Armour).</summary>
+    public Vector2 ChargeStoodAt;
+    public double ChargeStoodSince, ChargeTravelAt = double.NegativeInfinity;
     public ref double NextChargeThinkAt => ref Objectives.NextChargeThinkAt;
 
     // AgentVehicleState
@@ -635,12 +725,15 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref double DriveParkedAt => ref Vehicle.DriveParkedAt;
     public ref double DrivePlannedAt => ref Vehicle.DrivePlannedAt;
     public ref double DriveStuckSince => ref Vehicle.DriveStuckSince;
+    public ref bool DriveTurning => ref Vehicle.DriveTurning;
     public ref double DriveReverseUntil => ref Vehicle.DriveReverseUntil;
     public ref double DriveWaitSince => ref Vehicle.DriveWaitSince;
     public ref float DriveBest => ref Vehicle.DriveBest;
     public ref double DriveBestAt => ref Vehicle.DriveBestAt;
     public ref int DrivePassSide => ref Vehicle.DrivePassSide;
     public ref int DriveStucks => ref Vehicle.DriveStucks;
+    public ref double DriveStuckAt => ref Vehicle.DriveStuckAt;
+    public ref float DriveStuckLeft => ref Vehicle.DriveStuckLeft;
     public ref Vector2 DriveStick => ref Vehicle.DriveStick;
     public ref bool WheelDecided => ref Vehicle.WheelDecided;
     public ref System.Threading.Tasks.Task<DrivePlan?>? DriveJob => ref Vehicle.DriveJob;
@@ -672,6 +765,11 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref double TagThinkAt => ref Social.TagThinkAt;
     public ref double ScanThinkAt => ref Social.ScanThinkAt;
     public ref double StrikeThinkAt => ref Social.StrikeThinkAt;
+    public ref int StrikeAsked => ref Social.StrikeAsked;
+    public ref double StrikeAskedAt => ref Social.StrikeAskedAt;
+    public ref double StrikeShutUntil => ref Social.StrikeShutUntil;
+    public ref Vector2 StrikeAskedPoint => ref Social.StrikeAskedPoint;
+    public ref Vector2 StrikeShutPoint => ref Social.StrikeShutPoint;
     public ref double StrategicThinkAt => ref Social.StrategicThinkAt;
     public ref double[] AbilityReadyAt => ref Social.AbilityReadyAt;
     public ref double OrderWeighedAt => ref Social.OrderWeighedAt;
@@ -690,6 +788,14 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public ref double MoodUntil => ref Social.MoodUntil;
     public ref float MoodStrength => ref Social.MoodStrength;
     public ref double SpawnedAt => ref Social.SpawnedAt;
+    // Going about with friends (World.Company.cs).
+    public ref double CompanyNextAt => ref Social.CompanyNextAt;
+    public ref Vector2 CompanySeenAt => ref Social.CompanySeenAt;
+    public ref Vector2 SpawnPickAt => ref Social.SpawnPickAt;
+    public ref double SpawnPickedAt => ref Social.SpawnPickedAt;
+    public ref bool CompanyEases => ref Social.CompanyEases;
+    public ref double CompanyWaitUntil => ref Social.CompanyWaitUntil;
+    public ref double CompanyWaitNextAt => ref Social.CompanyWaitNextAt;
     public ref double QuietSince => ref Social.QuietSince;
     public ref double LastKillAt => ref Social.LastKillAt;
     public ref double MoodDeath1At => ref Social.MoodDeath1At;
@@ -771,7 +877,17 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         HuntArsUntil = 0;
         HasHuntVia = false;
         HuntVehicle = 0;
+        Patrolling = false;
+        StyleEntity = 0;
+        PlanLegAt = 0;
         Bias = default;
+        Moves.Reset();
+        OwnWay.Clear();
+        OwnWayJob = null;
+        OwnWayIndex = OwnWayLosses = 0;
+        OwnWayRetryAt = OwnWayThinkAt = LinePlaceUntil = 0;
+        AtLine = LineArrived = false;
+        LineSite = -1;
         LastGazeSource = GazeSource.None;
         LastMoveSource = MoveSource.None;
 
@@ -818,6 +934,8 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         OverwatchLastBearing = 0;
         NoRouteObjectiveSite = -1;
         NoRouteObjectiveUntil = 0;
+        RouteFailUntil = 0;
+        RouteFailStreak = 0;
         FlowDraws = 0;
         FlickPast = 0;
         DownedCalloutSent = false;

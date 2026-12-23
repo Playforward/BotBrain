@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
@@ -71,6 +72,12 @@ public sealed class GridMap
     /// <summary>Soft concealment volumes (grass, brush, canopies; package version 5). Null when absent.</summary>
     public ConcealmentMap? Concealment { get; }
 
+    /// <summary>Toggleable barrier geometries (gates, fortifications, bridges; package version 6). Null when absent.</summary>
+    public BarrierGeometryMap? Barriers { get; }
+
+    /// <summary>Where the game's special moves lead: jumps, hooks, gliders (package version 7). Null when absent.</summary>
+    public MoveLinkMap? Moves { get; }
+
     /// <summary>Whether cells carry a ground height and say which neighbours can be walked to.</summary>
     public bool HasGround => _ground is not null;
 
@@ -97,7 +104,8 @@ public sealed class GridMap
     /// are separated by a ledge or a wall thinner than a cell.
     /// </param>
     public GridMap(string id, int width, int height, float cellSize, byte[] blocked, List<MapPoint> points,
-        Vector2 origin = default, float[]? ground = null, byte[]? links = null, TriangleMesh? mesh = null, NavMap? nav = null, ConcealmentMap? concealment = null)
+        Vector2 origin = default, float[]? ground = null, byte[]? links = null, TriangleMesh? mesh = null, NavMap? nav = null, ConcealmentMap? concealment = null,
+        BarrierGeometryMap? barriers = null, MoveLinkMap? moves = null)
     {
         if (blocked.Length != width * height || (ground is not null && ground.Length != blocked.Length)
             || (links is not null && links.Length != blocked.Length))
@@ -110,6 +118,8 @@ public sealed class GridMap
         Mesh = mesh;
         Nav = nav;
         Concealment = concealment;
+        Barriers = barriers;
+        Moves = moves;
         _blocked = blocked;
         _points = points;
         _ground = ground;
@@ -249,6 +259,55 @@ public sealed class GridMap
     /// <summary>Whether two points can see each other, in three dimensions where the map has the level's collision.</summary>
     public bool LineOfSight(Vector3 a, Vector3 b) =>
         Mesh is not null ? Mesh.LineOfSight(a, b) : LineOfSight(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y));
+
+    /// <summary>Distance along a ray to the first static triangle or active sight-blocking barrier, or <paramref name="maxDistance"/> if none.</summary>
+    public float Raycast(Vector3 origin, Vector3 direction, float maxDistance, NavOverlaySnapshot? overlay = null)
+    {
+        float best = Mesh?.Raycast(origin, direction, maxDistance) ?? maxDistance;
+        if (overlay is not { ActiveVolumes.Count: > 0 })
+            return best;
+        IReadOnlyList<BlockedVolume> volumes = overlay.ActiveVolumes;
+        for (int i = 0; i < volumes.Count; i++)
+        {
+            BlockedVolume vol = volumes[i];
+            if (!vol.BlocksSight || vol.IsCylinder)
+                continue;
+            float hit = Barriers?.Find(vol.BarrierId) is { Mesh.TriangleCount: > 0 } bm
+                ? bm.Raycast(origin, direction, best)
+                : vol.Raycast(origin, direction, best);
+            if (hit < best)
+                best = hit;
+        }
+        return best;
+    }
+
+    /// <summary>Whether two points can see each other, also testing active sight-blocking barriers in <paramref name="overlay"/>.</summary>
+    public bool LineOfSight(Vector3 a, Vector3 b, NavOverlaySnapshot? overlay)
+    {
+        if (!LineOfSight(a, b))
+            return false;
+        if (overlay is not { ActiveVolumes.Count: > 0 })
+            return true;
+        Vector3 d = b - a;
+        float length = d.Length();
+        if (length < 1e-4f)
+            return true;
+        Vector3 dir = d / length;
+        float limit = length - 0.02f;
+        IReadOnlyList<BlockedVolume> volumes = overlay.ActiveVolumes;
+        for (int i = 0; i < volumes.Count; i++)
+        {
+            BlockedVolume vol = volumes[i];
+            if (!vol.BlocksSight || vol.IsCylinder)
+                continue;
+            float hit = Barriers?.Find(vol.BarrierId) is { Mesh.TriangleCount: > 0 } bm
+                ? bm.Raycast(a, dir, length)
+                : vol.Raycast(a, dir, length);
+            if (hit < limit)
+                return false;
+        }
+        return true;
+    }
 
     /// <summary>
     /// Where a body ends up walking from one point toward another a short
@@ -693,8 +752,9 @@ public sealed class GridMap
         {
             w.Write(Magic);
             // Version 3 added the navigation mesh, version 4 each point's floor height, version 5 optional
-            // soft concealment. Without concealment the package stays version 2 or 4 byte-for-byte.
-            int version = Concealment is not null ? 5 : Nav is null ? 2 : 4;
+            // soft concealment, version 6 toggleable barrier geometry,
+            // version 7 the special moves' links. Without any of those the package stays v2 or v4.
+            int version = Moves is not null ? 7 : Barriers is not null ? 6 : Concealment is not null ? 5 : Nav is null ? 2 : 4;
             w.Write(version);
             w.Write(Id);
             w.Write(Width);
@@ -730,7 +790,16 @@ public sealed class GridMap
                 if (version >= 4)
                     w.Write(p.Height);
             }
-            if (version >= 5)
+            if (version >= 6)
+            {
+                w.Write(Concealment is not null);
+                Concealment?.Write(w);
+                if (version >= 7)
+                    w.Write(Barriers is not null);
+                Barriers?.Write(w);
+                Moves?.Write(w);
+            }
+            else if (version >= 5)
                 Concealment!.Write(w);
         }
         return stream.ToArray();
@@ -749,6 +818,98 @@ public sealed class GridMap
 
     public FlowField BuildFlowField(Vector3 target, NavOverlaySnapshot? overlay) =>
         Nav is { } nav ? nav.BuildFlowField(target, OnGround, overlay) : BuildFlowField(new Vector2(target.X, target.Y), overlay);
+
+    /// <summary>[guess] Searches one vehicle route may take to get round solid things the walkers' mesh crosses.</summary>
+    public const int VehicleRouteRounds = 6;
+    /// <summary>[guess] The first stretch of a route (m) not checked: the hull may stand against something already, and its own backing off handles that.</summary>
+    private const float VehicleRouteFreeStart = 3f;
+
+    /// <summary>
+    /// A route for a vehicle of half width <paramref name="halfWidth"/> (<see cref="NavMap.VehicleRoute(Vector3, Vector3, float, List{Vector3}, CancellationToken, NavOverlaySnapshot?)"/>),
+    /// checked against the level's solid geometry (2026-12-21). The walkers' mesh crosses thin
+    /// things a hull cannot (a fence or a rail one cell wide, a low pipe): Valor's drivers wedged
+    /// again and again on a 35 m diagonal fence at their base's gate, which the route went straight
+    /// through. Each leg is cast along at bumper height (<see cref="GroundVehicle.BumperHeight"/>)
+    /// down its middle and both edges; where one is blocked, the floor round that point is avoided
+    /// and the route searched again, up to <see cref="VehicleRouteRounds"/> times; the last one
+    /// found is kept either way. The points met are added to <paramref name="solid"/> for the
+    /// caller to remember (<see cref="NavMap.MarkVehicleStuck"/>) on its own thread, so routes
+    /// searched at the same time on other threads never see each other's findings half made.
+    /// On a package without a mesh or collision, as before.
+    /// </summary>
+    public bool VehicleRoute(Vector3 from, Vector3 to, float halfWidth, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay, int maxNodes = 40000,
+        List<Vector3>? solid = null, bool water = false)
+    {
+        if (Nav is not { } nav)
+            return FindPath(from, to, corners, maxNodes, ct, overlay);
+        HashSet<long>? avoid = null;
+        for (int round = 0; ; round++)
+        {
+            if (!nav.VehicleRoute(from, to, halfWidth, corners, ct, overlay, avoid, water))
+                return false;
+            if (Mesh is null || round + 1 >= VehicleRouteRounds || !FirstSolidOnRoute(from, corners, halfWidth, overlay, out Vector3 hit))
+                return true;
+            avoid ??= [];
+            nav.PolygonsNear(hit, halfWidth + VehicleSolidMargin, avoid);
+            solid?.Add(hit);
+        }
+    }
+
+    /// <summary>[guess] How far round a solid point met by a vehicle route (beyond the hull's half width) the floor is avoided, m.</summary>
+    public const float VehicleSolidMargin = 1.5f;
+
+    /// <summary>The first point on a vehicle route where the hull's middle or edges, at bumper height, meet the level's geometry.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private bool FirstSolidOnRoute(Vector3 from, List<Vector3> corners, float halfWidth, NavOverlaySnapshot? overlay, out Vector3 hit)
+    {
+        hit = default;
+        Vector3 previous = from;
+        float travelled = 0f;
+        foreach (Vector3 corner in corners)
+        {
+            Vector2 a = new(previous.X, previous.Y), b = new(corner.X, corner.Y);
+            float length = Vector2.Distance(a, b);
+            travelled += length;
+            // A leg that climbs or drops more than a hull takes (a bank the mesh lays as one long polygon, so the
+            // per-polygon steepness cost misses it): as solid as a wall [2026-12-21: Valor's west gate, 3 m up in 4 m].
+            if (length > 0.05f && travelled > VehicleRouteFreeStart
+                && MathF.Abs(corner.Z - previous.Z) > length * MathF.Tan(NavMap.SteepDeg * MathF.PI / 180f) + 0.3f)
+            {
+                hit = Vector3.Lerp(previous, corner, 0.5f);
+                return true;
+            }
+            if (length > 0.05f && travelled > VehicleRouteFreeStart)
+            {
+                Vector2 dir = (b - a) / length, side = new(-dir.Y, dir.X);
+                float za = GroundVehicle.GroundUnder(this, a, previous.Z) + GroundVehicle.BumperHeight;
+                float zb = GroundVehicle.GroundUnder(this, b, corner.Z) + GroundVehicle.BumperHeight;
+                // Down the middle only: a thing across the way (a fence, a rail) crosses it; the hull's edges grazing
+                // a wall the body slides along were found 500-650 times a match and bent every later route (tried).
+                for (int k = 0; k <= 0; k++)
+                {
+                    Vector2 off = side * (k * 0.9f * halfWidth);
+                    Vector3 p0 = new(a + off, za), p1 = new(b + off, zb);
+                    Vector3 d = p1 - p0;
+                    float l = d.Length();
+                    if (l < 1e-3f)
+                        continue;
+                    // From a little before the leg's start: a thing standing exactly on a route point is met by neither leg otherwise.
+                    Vector3 u = d / l;
+                    p0 -= u * 0.25f;
+                    l += 0.25f;
+                    float at = Raycast(p0, u, l, overlay);
+                    if (at < l - 0.05f)
+                    {
+                        Vector3 point = p0 + u * at;
+                        hit = new Vector3(point.X - off.X, point.Y - off.Y, previous.Z + (corner.Z - previous.Z) * (at / l));
+                        return true;
+                    }
+                }
+            }
+            previous = corner;
+        }
+        return false;
+    }
 
     /// <summary>A route between two points as its waypoints, with heights; false when there is none.</summary>
     public bool FindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes = 40000) =>
@@ -879,10 +1040,16 @@ public sealed class GridMap
     /// after the grid), and optionally its points replaced (the map tool's
     /// roam and camp points found on the mesh, with their floors).
     /// </summary>
-    public GridMap WithNav(NavMap nav, List<MapPoint>? points = null) => new(Id, Width, Height, CellSize, _blocked, points ?? _points, Origin, _ground, _links, Mesh, nav, Concealment);
+    public GridMap WithNav(NavMap nav, List<MapPoint>? points = null) => new(Id, Width, Height, CellSize, _blocked, points ?? _points, Origin, _ground, _links, Mesh, nav, Concealment, Barriers, Moves);
 
     /// <summary>The same map with soft concealment volumes attached (or cleared when null).</summary>
-    public GridMap WithConcealment(ConcealmentMap? concealment) => new(Id, Width, Height, CellSize, _blocked, _points, Origin, _ground, _links, Mesh, Nav, concealment);
+    public GridMap WithConcealment(ConcealmentMap? concealment) => new(Id, Width, Height, CellSize, _blocked, _points, Origin, _ground, _links, Mesh, Nav, concealment, Barriers, Moves);
+
+    /// <summary>The same map with toggleable barrier geometry attached (or cleared when null).</summary>
+    public GridMap WithBarriers(BarrierGeometryMap? barriers) => new(Id, Width, Height, CellSize, _blocked, _points, Origin, _ground, _links, Mesh, Nav, Concealment, barriers, Moves);
+
+    /// <summary>The same map with the links of the game's special moves attached (or cleared when null).</summary>
+    public GridMap WithMoves(MoveLinkMap? moves) => new(Id, Width, Height, CellSize, _blocked, _points, Origin, _ground, _links, Mesh, Nav, Concealment, Barriers, moves);
 
     /// <summary>Where a point is, with its floor's height: its own (version 4) or the grid's ground under it.</summary>
     public Vector3 PointAt(MapPoint p) => float.IsNaN(p.Height) ? OnGround(p.Position) : new Vector3(p.Position, p.Height);
@@ -891,8 +1058,8 @@ public sealed class GridMap
     {
         using BinaryReader r = new(new MemoryStream(data), Encoding.UTF8);
         int version = r.ReadUInt32() == Magic ? r.ReadInt32() : -1;
-        if (version is not (2 or 3 or 4 or 5))
-            throw new InvalidDataException("not a grid map package of a version this build reads (2 to 5)");
+        if (version is not (>= 2 and <= 7))
+            throw new InvalidDataException("not a grid map package of a version this build reads (2 to 7)");
         string id = r.ReadString();
         int width = r.ReadInt32(), height = r.ReadInt32();
         float cellSize = r.ReadSingle();
@@ -918,8 +1085,10 @@ public sealed class GridMap
             float z = version >= 4 ? r.ReadSingle() : float.NaN;
             points.Add(new MapPoint(kind, team, pid, new Vector2(x, y), radius, z));
         }
-        ConcealmentMap? concealment = version >= 5 ? ConcealmentMap.Read(r) : null;
-        return new GridMap(id, width, height, cellSize, blocked, points, origin, ground, links, mesh, nav, concealment);
+        ConcealmentMap? concealment = version >= 6 ? (r.ReadBoolean() ? ConcealmentMap.Read(r) : null) : version >= 5 ? ConcealmentMap.Read(r) : null;
+        BarrierGeometryMap? barriers = version >= 7 ? (r.ReadBoolean() ? BarrierGeometryMap.Read(r) : null) : version >= 6 ? BarrierGeometryMap.Read(r) : null;
+        MoveLinkMap? moves = version >= 7 ? MoveLinkMap.Read(r) : null;
+        return new GridMap(id, width, height, cellSize, blocked, points, origin, ground, links, mesh, nav, concealment, barriers, moves);
     }
 
     private string? _hash;

@@ -24,8 +24,14 @@ namespace BotBrain.Sandbox;
 ///   --objectives F   objectives worked by hand (InteractObjectives.cs), e.g. a Sabotage level's;
 ///                    the file's forward_spawns open with an objective (Sabotage's attacker drop
 ///                    zones open with C) and are parachuted into from their own height
+///   --play-areas F   hold each side to its play area: { "0": [[x, y], ...], "1": ... } or, by level, { "levels": { name: { ... } } }
+///   --areas-untold   the bodies are held to it but the manifest does not say so (the brain before 2026-12-23)
 ///   --supply         resupply points by each team's spawns (SimSupply.cs): pickups that refill ammunition
 ///   --spawn-choice   offer bots a spawn_point CHOICE when forward spawns are open (SimSupply.cs)
+///   --mode M         one thing to win by (SimModes.cs): race (kills), zone (one, in the middle) or carry (one thing,
+///                    on foot); ends at --score-target N (default 75 kills, 200 zone seconds, 5 brought in) or with --seconds
+///   --moves F        the game's special moves (SimMoves.cs), the manifest's list or a file with it as "moves": jumps,
+///                    hooks, gliders, dashes; the map package must be built with the same file for the first three
 ///   --gear F gear and loadouts (SandboxGear.cs), e.g. ; each bot
 ///                    picks a loadout at every spawn and the brain uses what it carries.
 ///                    Without it there is no gear (the baseline)
@@ -33,6 +39,7 @@ namespace BotBrain.Sandbox;
 ///                    body types and guns with their damage, range and spread. Each life a player
 ///                    gets a body and a gun by share. Not with --gear. Without it the sandbox's own
 ///                    (the baseline)
+///   --course F       a race round checkpoints (SimCourse.cs); the cars come from --vehicles, "crewed".
 ///   --vehicles F     vehicles and fixed guns (SandboxVehicles.cs): bunkers, vehicle guns, seats.
 ///                    Without it there are none (the baseline)
 ///   --leaders        squads of eight with leaders the body appoints by the bots' leadership, and the
@@ -50,17 +57,34 @@ namespace BotBrain.Sandbox;
 /// </summary>
 internal static class Program
 {
+    /// <summary>The special moves in a file: the bare list, or as "moves" with the game's own "gravity_ms2" beside it (as the map tool reads it).</summary>
+    private static List<BotBrain.Protocol.MoveVerb> MovesOf(string path)
+    {
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        bool wrapped = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object;
+        List<BotBrain.Protocol.MoveVerb> list = System.Text.Json.JsonSerializer.Deserialize<List<BotBrain.Protocol.MoveVerb>>(
+            wrapped ? doc.RootElement.GetProperty("moves") : doc.RootElement, BotBrain.Protocol.Json.Options)!;
+        if (wrapped && doc.RootElement.TryGetProperty("gravity_ms2", out System.Text.Json.JsonElement gravity))
+            foreach (BotBrain.Protocol.MoveVerb m in list.Where(m => m.GravityMS2 <= 0))
+                m.GravityMS2 = gravity.GetSingle();
+        return list;
+    }
+
     private static int Main(string[] args)
     {
+        List<BotBrain.Protocol.MoveVerb> moves = [];
         int agents = 255, humans = 1, seconds = 60, mapSize = 512, matches = 1;
         ulong seed = 1;
-        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false, traversal = false, foliageArena = false;
+        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false, traversal = false, foliageArena = false, areasUntold = false;
+        bool barriers = true;
         int humanTeam = -1;
+        SmallMode mode = SmallMode.None;
+        float? scoreTarget = null;
         int? inspect = null;
         List<string> appoint = [];
         string title = "sandbox";
         string? loadoutDemo = null;
-        string? brain = null, exportMap = null, mapFile = null, record = null, objectives = null, gear = null, vehicles = null, profile = null, tuning = null, roster = null;
+        string? course = null, brain = null, exportMap = null, mapFile = null, record = null, objectives = null, gear = null, playAreas = null, vehicles = null, profile = null, tuning = null, roster = null;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -78,10 +102,15 @@ internal static class Program
                 case "--record": record = args[++i]; break;
                 case "--objectives": objectives = args[++i]; break;
                 case "--gear": gear = args[++i]; break;
+                case "--play-areas": playAreas = args[++i]; break;
+                case "--areas-untold": areasUntold = true; break;
+                case "--mode": mode = Enum.Parse<SmallMode>(args[++i], ignoreCase: true); break;
+                case "--score-target": scoreTarget = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--supply": supply = true; break;
                 case "--spawn-choice": spawnChoice = true; break;
                 case "--profile": profile = args[++i]; break;
                 case "--vehicles": vehicles = args[++i]; break;
+                case "--course": course = args[++i]; break;
                 case "--humans-sit": humansSit = true; break;
                 case "--leaders": leaders = true; break;
                 case "--appoint": appoint.Add(args[++i]); break;
@@ -92,6 +121,8 @@ internal static class Program
                 case "--matches": matches = int.Parse(args[++i]); break;
                 case "--verbs": extendedVerbs = true; break;
                 case "--traversal": traversal = true; break;
+                case "--moves": moves = MovesOf(args[++i]); break;
+                case "--no-barriers": barriers = false; break;
                 case "--foliage-arena": foliageArena = true; break;
                 case "--loadout-demo": loadoutDemo = args[++i]; break;
                 case "--inspect":
@@ -133,21 +164,32 @@ internal static class Program
                 Title = title,
                 HumansSit = humansSit,
                 ExtendedVerbs = extendedVerbs,
+                Moves = moves,
                 Traversal = traversal,
                 SupplyOn = supply,
                 SpawnChoiceOn = spawnChoice,
             };
+            sim.SetMode(mode, scoreTarget ?? mode switch { SmallMode.Zone => 200, SmallMode.Carry => 5, _ => 75 }, seconds);
             if (objectives is not null)
             {
                 sim.Interacts = new InteractObjectives(objectives);
                 sim.Waves = sim.Interacts.Waves;
+                if (barriers)
+                    sim.AddStructureBarriers();
             }
             if (gear is not null)
                 sim.Gear = new SandboxGear(gear);
+            if (playAreas is not null)
+            {
+                sim.PlayAreasUntold = areasUntold;
+                sim.LoadPlayAreas(playAreas);
+            }
             if (profile is not null)
                 sim.Profile = new SandboxProfile(profile);
             if (vehicles is not null)
-                sim.Vehicles = new SandboxVehicles(vehicles, map, sim.Interacts?.Infos().ToList());
+                sim.Vehicles = new SandboxVehicles(vehicles, map, sim.Interacts?.Infos().ToList()) { PlayAreas = sim.PlayAreas };
+            if (course is not null)
+                sim.SetCourse(course);
             if (sim.Vehicles is { } fleet && sim.Interacts is { } objectivesPlayed)
             {
                 // Carried vehicles (Acquisition's transports): shut until hacked, the hack undone when one is lost, retired once brought in.
@@ -159,6 +201,8 @@ internal static class Program
             if (leaders)
             {
                 sim.Leaders = new SandboxLeaders(matchSeed);
+                if (sim.Vehicles is { } squadFleet)
+                    squadFleet.SquadOf = p => sim.Leaders.Places.TryGetValue(p.Id, out SandboxLeaders.Place? place) && place.Squad >= 0 ? place.Squad % SandboxLeaders.SquadsPerTeam : -1;
                 foreach (string a in appoint)
                 {
                     string[] parts = a.Split(':');
@@ -211,6 +255,7 @@ internal static class Program
                 TuningPath = tuning,
                 RosterPath = roster,
                 InspectPort = inspect,
+                WaitForDriveRoutes = !realtime,
             });
             server.Log += Console.WriteLine;
             server.WorldClosed += world =>
@@ -234,6 +279,8 @@ internal static class Program
         {
             ulong matchSeed = unchecked(seed + (ulong)match * 0x9E3779B97F4A7C15UL);
             Simulation sim = BuildSimulation(matchSeed);
+            if (sim.TrappedSpawns > 0)
+                Console.WriteLine($"sandbox: {sim.TrappedSpawns} spawn points left out: no floor there, or no way off them on the map");
             done.Reset();
             closed = null;
             RunResult result = new BodyLink(host, port, server is null ? null : server.PartiesFor).Run(sim, seconds * Simulation.TickHz, lockstep: !realtime);
@@ -263,6 +310,8 @@ internal static class Program
                 {
                     Console.WriteLine();
                     Console.WriteLine(closed is null ? "the brain did not report" : closed.Stats.Report(closed.AgentCount, Simulation.TickHz));
+                    if (closed is not null)
+                        Console.WriteLine(closed.RulerReport);
                 }
             }
         }

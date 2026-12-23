@@ -342,6 +342,7 @@ public sealed class AttackCommitmentTests
         worker1.Site = 0;
         worker2.Role = Role.Attacker;
         worker2.Site = 0;
+        worker1.Agenda = worker2.Agenda = MatchAgenda.PlayToWin; // neither hangs back for the sake of its stats
 
         ObserveFrame obs = new();
         ActFrame act = new();

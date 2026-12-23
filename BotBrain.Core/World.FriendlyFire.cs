@@ -31,14 +31,14 @@ public sealed partial class World
     /// at again every reaction time; a newly blocked line is fired through by
     /// some bots (the chance below) until it clears.
     /// </summary>
-    private bool HoldForMate(Agent a, ref EntityRecord me, Vector2 position, Vector2 aimAt, float aimHeight, float distance)
+    private bool HoldForMate(Agent a, float eyeZ, Vector2 position, Vector2 aimAt, float aimHeight, float distance)
     {
         if (!_friendlyFire)
             return false;
         if (_now >= a.MateCheckAt)
         {
             a.MateCheckAt = _now + Math.Clamp(a.P.Reaction, 0.12f, 0.6f); // a friend stepping in is seen at the bot's own reaction pace
-            bool blocked = MateInLine(a, position, me.Z + EyeHeight, aimAt, aimHeight, distance);
+            bool blocked = MateInLine(a, position, eyeZ, aimAt, aimHeight, distance);
             if (blocked && !a.MateBlocked)
             {
                 Stats.MateInLine++;

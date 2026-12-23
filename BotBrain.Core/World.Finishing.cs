@@ -24,7 +24,7 @@ namespace BotBrain.Core;
 public sealed partial class World
 {
     /// <summary>Furthest a downed enemy is worth walking the crosshair onto, metres [guess].</summary>
-    private const float FinishRange = 30f;
+    private float FinishRange(Agent a) => ByGun(a, 30f);
     /// <summary>Longest it keeps at one downed enemy before giving up on it, seconds [guess].</summary>
     private const float FinishPatience = 4f;
     /// <summary>Height of a body lying on the ground, for the aim and the sight line, metres [guess].</summary>
@@ -73,7 +73,7 @@ public sealed partial class World
         float cosFov = MathF.Cos(a.P.FovHalfAngle);
         float habit = FinishHabit(a.P);
         int best = -1;
-        float bestDistance = FinishRange;
+        float bestDistance = FinishRange(a);
         for (int i = 0; i < _entityCount; i++)
         {
             ref EntityRecord e = ref _entities[i];
@@ -88,7 +88,7 @@ public sealed partial class World
             // Each downed enemy is its own draw: the same bot finishes some and walks past others.
             if (PersonaHash.Unit(a.P.Seed, "finish_draw", (int)(e.Id ^ (uint)(_now / 30))) >= habit)
                 continue;
-            if (!_map.LineOfSight(eye, new Vector3(e.X, e.Y, e.Z + DownedHeight)))
+            if (!MapLineOfSight(eye, new Vector3(e.X, e.Y, e.Z + DownedHeight)))
                 continue;
             best = i;
             bestDistance = d;
@@ -141,7 +141,7 @@ public sealed partial class World
         {
             ref EntityRecord e = ref _entities[i];
             ref EntityRecord me = ref _entities[a.EntityIndex];
-            keep = _map.LineOfSight(new Vector3(me.X, me.Y, me.Z + EyeHeight), new Vector3(e.X, e.Y, e.Z + DownedHeight));
+            keep = MapLineOfSight(new Vector3(me.X, me.Y, me.Z + EyeHeight), new Vector3(e.X, e.Y, e.Z + DownedHeight));
             if (keep)
             {
                 ref Track track = ref a.Tracks[slot];
@@ -178,7 +178,8 @@ public sealed partial class World
         if (!_entityIndex.TryGetValue(entity, out int i) || (_entities[i].Flags & EntityFlags.Airborne) == 0)
             return false;
         ref EntityRecord e = ref _entities[i];
-        if (e.Vz < -1f)
+        // Coming down off a jump is not a parachute (World.Height.cs): that takes a canopy, or a long way to the floor.
+        if (e.Vz < -1f && (!HeightOn || (e.Flags & EntityFlags.Parachuting) != 0))
             return true;
         return _map.LandingUnder(new Vector3(e.X, e.Y, e.Z), out float floor, out _) && e.Z - floor > 3f;
     }

@@ -63,13 +63,15 @@ public sealed class CoverChoiceTests
                     seen = true;
                 if (seen && t % 8 == 3)
                     sim.Events.Add(new EventRecord { Kind = EventKind.Shot, A = shooter.Id, X = shooter.Position.X, Y = shooter.Position.Y, Z = shooter.Z + Simulation.Eye });
+                // In view as the shot came, not only after: with the shooter just out of sight, cover is a fair answer.
+                bool inView = agent.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == shooter.Id);
                 sim.FillObserve(observe);
                 sim.FillEvents(events);
                 world.OnEvents(events);
                 world.Tick(observe, act);
                 sim.ApplyAct(act);
                 // Broke for cover at this moment, with the shooter in view and rounds in the gun?
-                if (agent.HasCover && !covered && agent.Ammo > 5
+                if (agent.HasCover && !covered && agent.Ammo > 5 && inView
                     && agent.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == shooter.Id))
                     brokeWithShot = true;
                 covered |= agent.HasCover;

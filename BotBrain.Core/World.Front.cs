@@ -31,8 +31,6 @@ public sealed partial class World
 {
     /// <summary>A defender's duty: the front (about 60% of the side with the seekers), another structure, the objective [guess at the split of the rest].</summary>
     private const float FrontShare = 0.67f, GuardShare = 0.22f;
-    /// <summary>The front line's depth behind its outermost structure, metres [guess].</summary>
-    private const float FrontDepth = 40f;
     /// <summary>Structures worth holding at the front: bunkers, gates, the AA... not a roadblock [guess: value 0.5 and up].</summary>
     private const float FrontMinValue = 0.5f, GuardMinValue = 0.3f;
     /// <summary>A holder's post: this far from the structure, metres [guess].</summary>
@@ -60,6 +58,27 @@ public sealed partial class World
     /// <summary>Whether a structure stands for its own side: theirs, not down, not under the other side's charge.</summary>
     private static bool Standing(in RepairSiteState r, byte team) => r.Home == team && r.Owner == team && r.Integrity > 0.05f && r.Reachable;
 
+    /// <summary>
+    /// Whether there is something to hold at a structure: it stands, or it is a valuable one of its side's that
+    /// lies in ruins while a teammate works on it (2026-12-22, live Subpen: "my team instantly gave up on the
+    /// front lines"; a fallen bunker was nobody's to hold, so whoever went to rebuild it stood there alone).
+    /// </summary>
+    private bool Holdable(int i, byte team)
+    {
+        ref RepairSiteState r = ref _repairs[i];
+        if (Standing(r, team))
+            return true;
+        if (!FirstLineOn || r.Home != team || r.Owner != team || r.Integrity >= 1f || !r.Reachable || r.Value < RouteT.LineValue)
+            return false;
+        foreach (Agent o in _agents)
+            if (o.Alive && o.Team == team && o.Goal == Goal.Repair && o.RepairSite == i && Vector2.DistanceSquared(PositionOf(o.EntityIndex), r.Position) < CoverRepairM * CoverRepairM)
+                return true;
+        return false;
+    }
+
+    /// <summary>[guess] How near its ruined post a repairer has to be for the front's holders to come and cover it.</summary>
+    private float CoverRepairM => Scaled(60f);
+
     /// <summary>How near the nearest of the enemy's spawn points is to a point, straight [guess: straight, not walked].</summary>
     private float EnemyDistance(byte team, Vector2 at) => Vector2.Distance(at, NearestEnemySpawn(team, at));
 
@@ -79,7 +98,7 @@ public sealed partial class World
         string Lane(int i) => _repairs[i].Squads is { } s ? string.Join(",", s) : "";
         for (int i = 0; i < _repairs.Length; i++)
         {
-            if (!Standing(_repairs[i], team) || _repairs[i].Value < _tuning.Objectives.FrontMinValue)
+            if (!Holdable(i, team) || _repairs[i].Value < _tuning.Objectives.FrontMinValue)
                 continue;
             float d = Out(i);
             string lane = Lane(i);
@@ -87,7 +106,7 @@ public sealed partial class World
                 outermost[lane] = d;
         }
         for (int i = 0; i < _repairs.Length; i++)
-            if (Standing(_repairs[i], team) && _repairs[i].Value >= _tuning.Objectives.FrontMinValue && outermost.TryGetValue(Lane(i), out float n)
+            if (Holdable(i, team) && _repairs[i].Value >= _tuning.Objectives.FrontMinValue && outermost.TryGetValue(Lane(i), out float n)
                 && Out(i) >= n - _tuning.Objectives.FrontDepth)
                 front[i] = true;
         _frontLines[team] = (_now, front);
@@ -105,13 +124,27 @@ public sealed partial class World
             return false;
         if (a.HoldDuty == 0)
             a.HoldDuty = DutyOf(a.P);
+        // Its friend's structure, or none when they hold none (World.Company.cs).
+        if (CompanyLead(a) is { } lead)
+        {
+            int with = CompanyHold(a, lead);
+            if (with != a.HoldSite)
+            {
+                a.HoldSite = with;
+                a.HasPost = false;
+                a.HasSteer = false;
+            }
+            return with >= 0;
+        }
         if (a.HoldDuty == DutyObjective)
             return false;
+        if (a.HoldSite < 0 && GunT.Enabled && IndividualityOn && AllIdlePosts(a.Team))
+            return false; // nothing worth holding: its posts guard nothing (World.Guns.cs)
         bool[] front = FrontOf(a.Team);
         // Nothing to hold, or no post found at the last one: the objective until it thinks again.
         if (a.HoldSite < 0 && _now < a.HoldReviewAt)
             return false;
-        bool valid = (uint)a.HoldSite < (uint)_repairs.Length && Standing(_repairs[a.HoldSite], a.Team)
+        bool valid = (uint)a.HoldSite < (uint)_repairs.Length && Holdable(a.HoldSite, a.Team)
             && (a.HoldDuty != DutyFront || front[a.HoldSite]);
         if (!valid || _now >= a.HoldReviewAt)
         {
@@ -127,6 +160,21 @@ public sealed partial class World
             }
         }
         return a.HoldSite >= 0;
+    }
+
+    /// <summary>Whether everything a side has to hold is posts that guard nothing.</summary>
+    private bool AllIdlePosts(byte team)
+    {
+        bool any = false;
+        foreach (ref readonly RepairSiteState r in _repairs.AsSpan())
+        {
+            if (r.Home != team)
+                continue;
+            if (!IdlePost(r))
+                return false;
+            any = true;
+        }
+        return any;
     }
 
     /// <summary>The structure to hold: a front one (its own squad's area first), or another worth keeping; spread over holders, nearer ones likelier.</summary>
@@ -152,7 +200,7 @@ public sealed partial class World
         for (int i = 0; i < _repairs.Length; i++)
         {
             ref RepairSiteState r = ref _repairs[i];
-            if (!Standing(r, a.Team) || i == a.NoRouteSite && _now < a.NoRouteUntil)
+            if (!Holdable(i, a.Team) || i == a.NoRouteSite && _now < a.NoRouteUntil)
                 continue;
             bool wanted = (a.HoldDuty == DutyFront || !hasNonFront) ? front[i] : !front[i] && r.Value >= _tuning.Objectives.GuardMinValue;
             if (!wanted)
@@ -162,7 +210,7 @@ public sealed partial class World
                 if (o != a && o.Alive && o.Team == a.Team && o.HoldSite == i)
                     holders++;
             float score = (a.HoldDuty == DutyFront ? 1f : ValueWeight(r.Value)) * LaneWeight(a, r.Squads)
-                / (1f + holders) / (1f + Vector2.Distance(from, r.Stand) / 200f) * a.SimRng.Range(0.8f, 1.2f);
+                / (1f + holders) / (1f + Vector2.Distance(from, r.Stand) / Scaled(200f)) * a.SimRng.Range(0.8f, 1.2f);
             if (i == a.HoldSite)
                 score *= 1.5f; // keeps what it holds unless something is clearly better
             if (score > bestScore)
@@ -181,7 +229,7 @@ public sealed partial class World
     /// </summary>
     internal void GuardSkill(Agent a, ref EntityRecord me, Vector2 position)
     {
-        if ((uint)a.HoldSite >= (uint)_repairs.Length || !Standing(_repairs[a.HoldSite], a.Team))
+        if ((uint)a.HoldSite >= (uint)_repairs.Length || !Holdable(a.HoldSite, a.Team))
         {
             a.HoldSite = -1;
             a.HasPost = false;
@@ -195,17 +243,23 @@ public sealed partial class World
         if (!a.HasPost || _now >= a.PostUntil)
         {
             a.HasPost = false;
+            if (CompanyLead(a) is { HasPost: true, Goal: Goal.Guard } friend && friend.HoldSite == a.HoldSite && PostBeside(a, friend))
+                a.PostDeep = false;
             // From the structure's stand spot when the map walks from it; from the structure itself when
             // the spot is sealed (a bunker's floor inside its walls, solid on the maps since 2026-12-05).
-            Vector2 centre = Connected(new Vector3(r.Stand, r.StandZ)) ? r.Stand : r.Position;
+            Vector2 centre = r.Round is null && Connected(new Vector3(r.Stand, r.StandZ)) ? r.Stand : r.Position;
             bool fromStand = centre == r.Stand;
+            // The restless and the bold go out to meet them, and come back (World.Routes.cs).
+            float sortie = FirstLineOn && a.P.Cast != CastKind.Holder && IndivFloat(a) < 0.2f + 0.6f * TraitNow(a, a.Char.Restless, 0.3f)
+                ? RouteT.SortieM * (0.4f + 0.6f * a.P.Aggression) : 0f;
             for (int attempt = 0; attempt < 20 && !a.HasPost; attempt++)
             {
+                float further = attempt < 12 ? sortie : 0f;
                 float yaw = toward + a.SimRng.Gaussian() * 0.9f;
-                Vector2 candidate = centre + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * a.SimRng.Range(fromStand ? _tuning.Objectives.HoldInner : _tuning.Objectives.HoldInner + 4f, _tuning.Objectives.HoldOuter + (fromStand ? 0f : 4f));
+                Vector2 candidate = centre + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * a.SimRng.Range(fromStand ? _tuning.Objectives.HoldInner : _tuning.Objectives.HoldInner + 4f, _tuning.Objectives.HoldOuter + (fromStand ? 0f : 4f)) + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * further;
                 if (!MapSnapToFloor(new Vector3(candidate, r.StandZ + 1f), out Vector3 floor) || MathF.Abs(floor.Z - r.StandZ) > 3f
-                    || !MapStandable(floor) || PostTaken(a, candidate) || !Connected(floor)
-                    || fromStand && !MapClearPath(new Vector3(r.Stand, r.StandZ), floor))
+                    || !MapStandable(floor, team: a.Team) || PostTaken(a, candidate) || !Connected(floor)
+                    || fromStand && further == 0f && !MapClearPath(new Vector3(r.Stand, r.StandZ), floor, team: a.Team))
                     continue;
                 a.PostPoint = new Vector2(floor.X, floor.Y);
                 a.PostZ = floor.Z;

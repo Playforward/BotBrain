@@ -18,6 +18,8 @@ public sealed partial class World
     {
         public byte Team;
         public Vector2 Position;
+        /// <summary>The height of the floor there; NaN when nobody said.</summary>
+        public float Z;
         public double At;
         /// <summary>K3/N4: how many reports of enemy gunfire this place holds (the minimap); 0 for a place only seen.</summary>
         public float Fire;
@@ -36,15 +38,16 @@ public sealed partial class World
     /// <summary>Contacts this close together are one place.</summary>
     private const float ContactMerge = 15f;
     /// <summary>How far a contact's pull reaches around it, metres.</summary>
-    private const float ContactReach = 35f;
+    private float ContactReach => Scaled(35f);
     /// <summary>How fast a contact goes cold (seconds to fall to a third), and when it is dropped.</summary>
-    private const float ContactFade = 25f, ContactLife = 60f;
+    private float ContactFade => ByLife(25f);
+    private float ContactLife => ByLife(60f);
     /// <summary>How far out of the way a point may be before it stops being worth roaming to: 0.25 = a quarter longer than the direct way.</summary>
     private const float RouteSpread = 0.25f;
     private const float FrontSpread = 0.22f;
     /// <summary>Gunfire carries further than the hearing that makes a bot turn round (HearRange): far enough to go and look.</summary>
-    private const float FarHearRange = 160f;
-    /// <summary>Hunts further than this go by the roam points' route fields first, then a route search for the last stretch.</summary>
+    private float FarHearRange => Scaled(160f);
+    /// <summary>Hunts further than this go by the roam points' route fields first, then a route search for the last stretch. How far a search is worth its cost, the same on any map.</summary>
     private const float HuntSearchRange = 50f;
 
     private readonly List<Contact> _contacts = [];
@@ -64,6 +67,7 @@ public sealed partial class World
         NavOverlaySnapshot? snap = NavOverlay;
         Parallel.For(0, roamFlow.Length, i => roamFlow[i] = _map.BuildFlowField(_map.PointAt(_roamPoints[i]), snap));
         _roamFlow = roamFlow;
+        BuildSideRoams();
         Stats.FlowFieldMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         return _roamFlow.Length > 0;
     }
@@ -93,8 +97,8 @@ public sealed partial class World
         float shortest = float.PositiveInfinity;
         for (int i = 0; i < n; i++)
         {
-            toOwn[i] = MeanDistance(_roamFlow![i], own);
-            toEnemy[i] = MeanDistance(_roamFlow[i], enemy);
+            toOwn[i] = MeanDistance(RoamFlow(team)[i], own);
+            toEnemy[i] = MeanDistance(_roamFlow![i], enemy);
             shortest = MathF.Min(shortest, toOwn[i] + toEnemy[i]);
         }
         for (int i = 0; i < n; i++)
@@ -138,7 +142,7 @@ public sealed partial class World
     }
 
     /// <summary>How much the team's recent contacts pull toward a place: 0 for nothing known, up to 2.</summary>
-    private float HeatAt(byte team, Vector2 position)
+    private float HeatAt(byte team, Vector2 position, float z = float.NaN)
     {
         float heat = 0;
         foreach (Contact c in _contacts)
@@ -146,7 +150,7 @@ public sealed partial class World
             if (c.Team != team)
                 continue;
             float age = (float)(_now - c.At);
-            float d2 = Vector2.DistanceSquared(c.Position, position);
+            float d2 = ApartSquared(c.Position, c.Z, position, z);
             heat += MathF.Exp(-age / ContactFade - d2 / (ContactReach * ContactReach));
         }
         return MathF.Min(heat, 2f);
@@ -157,13 +161,13 @@ public sealed partial class World
     /// a fresh contact within reach, metres. Players are careful where the
     /// fight has lately been (World.Skills.cs Travel jogs there, not sprints).
     /// </summary>
-    private bool ContactNear(byte team, Vector2 position, float reach)
+    private bool ContactNear(byte team, Vector2 position, float reach, float z = float.NaN)
     {
         foreach (Contact c in _contacts)
         {
             if (c.Team != team || _now - c.At > ContactFade)
                 continue;
-            if (Vector2.DistanceSquared(c.Position, position) < reach * reach)
+            if (ApartSquared(c.Position, c.Z, position, z) < reach * reach)
                 return true;
         }
         return false;
@@ -174,7 +178,7 @@ public sealed partial class World
     {
         RoamLayout layout = LayoutFor(team);
         float f = (layout.Front[point] - frontLine) / FrontSpread;
-        return layout.Route[point] * (0.15f + 0.85f * MathF.Exp(-f * f)) * (1f + 4f * HeatAt(team, _roamPoints[point].Position));
+        return layout.Route[point] * (0.15f + 0.85f * MathF.Exp(-f * f)) * (1f + 4f * HeatAt(team, _roamPoints[point].Position, RoamZ(point)));
     }
 
     /// <summary>
@@ -213,8 +217,8 @@ public sealed partial class World
             float flowDistance = float.PositiveInfinity;
             if (from is { } position)
             {
-                flowDistance = _roamFlow![i].DistanceFrom(position);
-                if (float.IsInfinity(flowDistance) || flowDistance <= 12f)
+                flowDistance = RoamFlow(team)[i].DistanceFrom(position);
+                if (float.IsInfinity(flowDistance) || flowDistance <= Scaled(12f))
                     continue;
             }
             weight[i] = RoamScore(team, i, frontLine);
@@ -227,7 +231,7 @@ public sealed partial class World
             // the mild version.
             if (oddRoutes > 0)
             {
-                float heat = HeatAt(team, _roamPoints[i].Position);
+                float heat = HeatAt(team, _roamPoints[i].Position, RoamZ(i));
                 weight[i] *= (1f + 0.5f * heat * oddRoutes) / (1f + 4f * heat)
                     * (1f + oddRoutes * 1.2f * (1f - LayoutFor(team).Route[i]));
             }
@@ -238,15 +242,15 @@ public sealed partial class World
             if (boredPush)
             {
                 double since = _now - _lastFightAt[team];
-                if (since is > 0 and < 180)
+                if (since > 0 && since < ByMatch(180f))
                 {
-                    if (Vector2.DistanceSquared(_roamPoints[i].Position, _lastFight[team]) > BoredPushReach * BoredPushReach)
+                    if (Vector2.DistanceSquared(_roamPoints[i].Position, _lastFight[team]) > Scaled(BoredPushReach) * Scaled(BoredPushReach))
                     {
                         weight[i] = 0;
                         continue;
                     }
                 }
-                else if (flowDistance < BoredFarLeg)
+                else if (flowDistance < Scaled(BoredFarLeg))
                 {
                     weight[i] = 0;
                     continue;
@@ -270,7 +274,7 @@ public sealed partial class World
                 Vector2 to = _roamPoints[i].Position - fromFlat;
                 float forward = to.LengthSquared() > 1f
                     ? Vector2.Dot(to / to.Length(), hd) : 0f;
-                float byDistance = MathF.Exp(-flowDistance / 70f);
+                float byDistance = MathF.Exp(-flowDistance / Scaled(70f));
                 float byTurns = 0.3f + 0.7f * MathF.Max(0f, forward);
                 weight[i] *= (1f - tilt) * byDistance + tilt * byTurns;
             }
@@ -352,6 +356,14 @@ public sealed partial class World
         Squad squad = _squads[a.Squad];
         int previous = a.RoamTarget, pick = -1;
         Vector3 feet = new(position, _entities[a.EntityIndex].Z);
+        // Where its friend is headed (World.Company.cs). There first: it hangs about until they move on.
+        if (CompanyLead(a) is { Goal: Goal.Roam, RoamTarget: >= 0 } friend && !float.IsInfinity(RoamFlow(a.Team)[friend.RoamTarget].DistanceFrom(feet)))
+        {
+            pick = friend.RoamTarget;
+            a.RegroupUntil = 0; // regrouping is what this is
+            if (own && pick == previous)
+                a.RoamPauseUntil = Math.Max(a.RoamPauseUntil, _now + 2);
+        }
         // Regroup after death (World.Parties.cs): the opening roam
         // pick of a member that respawned with living mates heads to the
         // party's standing anchor (when one is live and walkable) or the
@@ -360,14 +372,14 @@ public sealed partial class World
         // enemy never reaches here (they win in Decide first). A pick that
         // finds nothing walkable leaves the offer standing until the window
         // runs out.
-        if (!own && a.Party >= 0 && !a.LoneWolf && _now < a.RegroupUntil)
+        if (pick < 0 && !own && a.Party >= 0 && !a.LoneWolf && _now < a.RegroupUntil)
         {
             Party? mine = _parties.Find(p => p.Id == a.Party);
             Vector2? target = mine is not null && mine.RoamTarget >= 0
                 && (uint)mine.RoamTarget < (uint)_roamPoints.Length
-                && !float.IsInfinity(_roamFlow![mine.RoamTarget].DistanceFrom(feet))
+                && !float.IsInfinity(RoamFlow(a.Team)[mine.RoamTarget].DistanceFrom(feet))
                 ? _roamPoints[mine.RoamTarget].Position : PartyCentroid(a);
-            int regroup = target is { } at ? NearestRoamPoint(at, feet, previous) : -1;
+            int regroup = target is { } at ? NearestRoamPoint(at, feet, previous, a.Team) : -1;
             if (regroup >= 0)
             {
                 pick = regroup;
@@ -394,8 +406,8 @@ public sealed partial class World
             && (own || _zones.Length == 0)
             && a.SimRng.NextFloat() < (own ? 0.85f : 0.7f))
         {
-            float d = _roamFlow![a.FavouriteRoam].DistanceFrom(feet);
-            if (!float.IsInfinity(d) && d > 12f)
+            float d = RoamFlow(a.Team)[a.FavouriteRoam].DistanceFrom(feet);
+            if (!float.IsInfinity(d) && d > Scaled(12f))
                 pick = a.FavouriteRoam;
         }
         // Parties (World.Parties.cs), in front of the squad order:
@@ -417,7 +429,7 @@ public sealed partial class World
         if (pick < 0 && partyMate is not null && partyMate.Goal == Goal.Engage
             && Vector2.DistanceSquared(position, PositionOf(partyMate.EntityIndex)) < PartyCalloutReach * PartyCalloutReach
             && _partyRng.NextFloat() < Math.Clamp(a.P.Obedience + PartyCalloutExtra, 0f, 0.9f))
-        { pick = NearestRoamPoint(PositionOf(partyMate.EntityIndex), feet, previous); }
+        { pick = NearestRoamPoint(PositionOf(partyMate.EntityIndex), feet, previous, a.Team); }
         else if (pick < 0 && a.Party >= 0 && _partyRng.NextFloat() < PartyFollowChance)
         {
             // The party's own roam point, drawn the way a squad's is (world
@@ -437,7 +449,7 @@ public sealed partial class World
             Party? party = _parties.Find(p => p.Id == a.Party);
             if (party is not null && (party.RoamTarget < 0
                 || (uint)party.RoamTarget < (uint)_roamPoints.Length
-                && !float.IsInfinity(_roamFlow![party.RoamTarget].DistanceFrom(feet))
+                && !float.IsInfinity(RoamFlow(a.Team)[party.RoamTarget].DistanceFrom(feet))
                 && (PartyGathered(party, party.RoamTarget)
                     // The party wanders as one: the anchor stands until the
                     // whole living party has gathered at it and lingered —
@@ -459,7 +471,7 @@ public sealed partial class World
                 Vector2 hop = (uint)party.RoamTarget < (uint)_roamPoints.Length
                     ? _roamPoints[party.RoamTarget].Position : position;
                 int pick2 = fight
-                    ? NearestRoamPoint(PositionOf(partyMate!.EntityIndex), feet, party.RoamTarget)
+                    ? NearestRoamPoint(PositionOf(partyMate!.EntityIndex), feet, party.RoamTarget, a.Team)
                     : ChooseRoamPoint(a.Team, 0.5f, ref _partyRng, new Vector3(hop, _entities[a.EntityIndex].Z),
                         party.RoamTarget, heading: Vector2.UnitX, tilt: 1f);
                 party.RoamTarget = pick2 >= 0 ? pick2 : _partyRng.NextInt(_roamPoints.Length);
@@ -467,11 +479,11 @@ public sealed partial class World
                 party.GatheredAt = 0;
             }
             if (party is null || party.RoamTarget < 0
-                || float.IsInfinity(_roamFlow![party.RoamTarget].DistanceFrom(feet)))
+                || float.IsInfinity(RoamFlow(a.Team)[party.RoamTarget].DistanceFrom(feet)))
             {
                 // No anchor to take (nobody left to hold it, or it cannot be
                 // walked to): hang near the nearest mate.
-                pick = NearestRoamPoint(partyMate is null ? position : PositionOf(partyMate.EntityIndex), feet, previous);
+                pick = NearestRoamPoint(partyMate is null ? position : PositionOf(partyMate.EntityIndex), feet, previous, a.Team);
             }
             else
             {
@@ -486,16 +498,16 @@ public sealed partial class World
         }
         if (pick < 0 && a.Party < 0 && !a.LoneWolf
             && StrongBuddyPos(a, position, out Vector2 friendPos, out float friendPull, out _)
-            && friendPull >= 0.65f && Vector2.Distance(position, friendPos) <= 55f
-            && a.SimRng.NextFloat() < 0.50f)
+            && friendPull >= 0.65f && Vector2.Distance(position, friendPos) <= Scaled(55f)
+            && a.SimRng.NextFloat() < 0.50f * PaceT.Herd)
         {
-            pick = NearestRoamPoint(friendPos, feet, previous);
+            pick = NearestRoamPoint(friendPos, feet, previous, a.Team);
         }
-        if (pick < 0 && !own && squad.RoamTarget >= 0 && squad.RoamTarget != previous && a.SimRng.NextFloat() < ObeyOrder(a)
+        if (pick < 0 && !own && squad.RoamTarget >= 0 && squad.RoamTarget != previous && a.SimRng.NextFloat() < ObeyOrder(a) * PaceT.Herd
             && a.Mood != Mood.Bored) // bored (World.Moods.cs): the one push is the bot's own; the squad's stale order sits this pick out
         {
-            float distance = _roamFlow![squad.RoamTarget].DistanceFrom(feet);
-            if (!float.IsInfinity(distance) && distance > 12f)
+            float distance = RoamFlow(a.Team)[squad.RoamTarget].DistanceFrom(feet);
+            if (!float.IsInfinity(distance) && distance > Scaled(12f))
                 pick = squad.RoamTarget;
         }
         if (pick < 0)
@@ -527,8 +539,8 @@ public sealed partial class World
                     {
                         if (i == previous)
                             continue;
-                        float d = _roamFlow![i].DistanceFrom(feet);
-                        if (float.IsInfinity(d) || d <= 12f)
+                        float d = RoamFlow(a.Team)[i].DistanceFrom(feet);
+                        if (float.IsInfinity(d) || d <= Scaled(12f))
                             continue;
                         float off = Vector2.DistanceSquared(_roamPoints[i].Position, spot);
                         if (off < best)
@@ -554,6 +566,13 @@ public sealed partial class World
                     boredPush: a.Mood == Mood.Bored,
                     memory: a,
                     antiCompany: a.LoneWolf);
+                // Somewhere no teammate is already going, where the game wants a side spread out.
+                for (int again = 0; PaceT.SpreadM > 0 && pick >= 0 && again < 3 && TakenByMate(a, pick); again++)
+                {
+                    int other = ChooseRoamPoint(a.Team, a.P.FrontLine, ref a.SimRng, feet, pick, a.LifeNoiseSeed + (ulong)again + 1, 1f, a.P.Seed, a.P.LaneSigma, face, a.P.RouteTilt);
+                    if (other >= 0)
+                        pick = other;
+                }
             }
             // favourite_spot: on the first life with a pick of its
             // own, that point is the bot's favourite for the rest of the
@@ -570,8 +589,20 @@ public sealed partial class World
         // order or the bot's other habits.
         if (a.Mood == Mood.Bored && pick >= 0)
             SetMood(a, Mood.Steady, "spent it on one push");
-        a.Flow = _roamFlow![pick];
+        a.Flow = RoamFlow(a.Team)[pick];
         a.HasSteer = false;
+    }
+
+    /// <summary>Whether a living teammate roams to a place near this one already (PaceTuning.SpreadM).</summary>
+    private bool TakenByMate(Agent a, int point)
+    {
+        foreach (Agent m in _agents)
+        {
+            if (m != a && m.Team == a.Team && m.Alive && m.Goal == Goal.Roam && (uint)m.RoamTarget < (uint)_roamPoints.Length
+                && Vector2.DistanceSquared(_roamPoints[m.RoamTarget].Position, _roamPoints[point].Position) < PaceT.SpreadM * PaceT.SpreadM)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>The nearest living teammate of one team (follows_mate), or -1.</summary>
@@ -599,17 +630,18 @@ public sealed partial class World
     {
         if (_now < s.RoamSince + 8)
             return false;
-        float here = HeatAt(s.Team, _roamPoints[s.RoamTarget].Position), best = 0;
+        float here = HeatAt(s.Team, _roamPoints[s.RoamTarget].Position, RoamZ(s.RoamTarget)), best = 0;
         for (int i = 0; i < _roamPoints.Length; i++)
-            best = MathF.Max(best, HeatAt(s.Team, _roamPoints[i].Position));
+            best = MathF.Max(best, HeatAt(s.Team, _roamPoints[i].Position, RoamZ(i)));
         return best >= 0.6f && here < 0.2f * best;
     }
 
     /// <summary>Remembers, for a team, that an enemy was at a place just now.</summary>
-    internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f, float? z = null, float? flowWeight = null)
+    internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f, float? z = null, float? flowWeight = null, float height = float.NaN)
     {
+        float at = z ?? height; // where it is, for telling floors apart (World.Height.cs)
         // Enemy flow: every contact sighting, gunshot, or sensor report feeds the per-team flow grid.
-        ReportFlow(team, position, z, flowWeight ?? (seen ? FlowT.SeenWeight : FlowT.HeardWeight));
+        ReportFlow(team, position, z ?? (HeightOn && !float.IsNaN(at) ? at : null), flowWeight ?? (seen ? FlowT.SeenWeight : FlowT.HeardWeight));
         // 2026-11-24: an enemy SEEN near an objective ends its
         // quiet. A guessed position (heard fire) does not: the fire itself
         // is what NoteSiteFire counts, and the guess of a far shooter
@@ -621,18 +653,18 @@ public sealed partial class World
         for (int i = 0; i < _contacts.Count; i++)
         {
             Contact c = _contacts[i];
-            if (c.Team == team && Vector2.DistanceSquared(c.Position, position) < ContactMerge * ContactMerge)
+            if (c.Team == team && ApartSquared(c.Position, c.Z, position, at) < Scaled(ContactMerge) * Scaled(ContactMerge))
             {
                 // Same place: keep it fresh, drifting toward the newest report.
                 // Fire reports pile up (and cool with the contact's age); a plain sighting adds none.
                 float kept = c.Fire * MathF.Exp(-(float)(_now - c.At) / FireFade);
-                _contacts[i] = c with { Position = Vector2.Lerp(c.Position, position, 0.3f), At = _now, Fire = kept + fire };
+                _contacts[i] = c with { Position = Vector2.Lerp(c.Position, position, 0.3f), Z = float.IsNaN(at) ? c.Z : at, At = _now, Fire = kept + fire };
                 return;
             }
             if (oldest < 0 || c.At < _contacts[oldest].At)
                 oldest = i;
         }
-        Contact added = new() { Team = team, Position = position, At = _now, Fire = fire };
+        Contact added = new() { Team = team, Position = position, Z = at, At = _now, Fire = fire };
         if (_contacts.Count < MaxContacts)
             _contacts.Add(added);
         else
@@ -684,12 +716,24 @@ public sealed partial class World
         a.StuckRun = 0;
         float targetRespect = reason == HuntReason.Revenge ? EdgeOf(a, a.RevengeEntity, RelationKind.Respect) : MaxTrackedEnemyRespect(a);
         float flankChance = Math.Clamp((a.P.Flank + (targetRespect >= 0.35f ? 0.35f * targetRespect : 0f)) * FlankLean(a), 0f, 0.95f);
-        a.HasHuntVia = a.SimRng.NextFloat() < flankChance && FlankPoint(a, position, target, out a.HuntVia, out a.HuntViaZ);
+        bool shared = PaceT.FlankShared && MateHunts(a, target);
+        a.HasHuntVia = (a.SimRng.NextFloat() < flankChance || shared) && FlankPoint(a, position, target, out a.HuntVia, out a.HuntViaZ);
         a.NeedsDecision = true;
         Stats.Hunts[(int)reason]++;
         if (a.HasHuntVia)
             Stats.Flanks++;
         RecordHunt(a);
+    }
+
+    /// <summary>Whether a living teammate is already on its way to about the same spot (PaceTuning.FlankShared).</summary>
+    private bool MateHunts(Agent a, Vector2 target)
+    {
+        foreach (Agent m in _agents)
+        {
+            if (m != a && m.Team == a.Team && m.Alive && m.Goal == Goal.Hunt && Vector2.DistanceSquared(m.HuntPoint, target) < PaceT.SpreadM * PaceT.SpreadM)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -703,10 +747,11 @@ public sealed partial class World
         viaZ = 0;
         Vector2 to = target - from;
         float distance = to.Length();
-        if (distance < 25f)
+        if (distance < PaceT.FlankFromM)
             return false;
         Vector2 forward = to / distance, side = new(-forward.Y, forward.X);
-        float reach = Math.Clamp(distance * 0.45f, 20f, 45f);
+        float least = MathF.Min(20f, 0.8f * PaceT.FlankFromM);
+        float reach = Math.Clamp(distance * 0.45f, least, MathF.Max(least, Scaled(45f)));
         float first = a.SimRng.NextFloat() < 0.5f ? -1 : 1;
         for (int attempt = 0; attempt < 2; attempt++)
         {
@@ -716,7 +761,7 @@ public sealed partial class World
                 continue;
             Vector2 cell = Flat(floor);
             // Snapping must not have dragged it back onto the direct line or far from where it was meant to be.
-            if (Vector2.DistanceSquared(cell, candidate) > 10f * 10f)
+            if (Vector2.DistanceSquared(cell, candidate) > Scaled(10f) * Scaled(10f))
                 continue;
             via = cell;
             viaZ = floor.Z;
@@ -735,6 +780,8 @@ public sealed partial class World
             a.Hunt = HuntReason.None;
             return 0;
         }
+        if (a.Hunt == HuntReason.Company)
+            return a.Goal == Goal.Hunt ? 1.1f : 0.95f; // World.Company.cs
         float left = (float)((a.HuntUntil - _now) / Math.Max(1, a.HuntUntil - a.HuntStarted));
         // Avenging (World.Parties.cs) wants a little more than the
         // plain revenge does [guess]: the friend is gone and the killer is
@@ -750,6 +797,7 @@ public sealed partial class World
             HuntReason.Vehicle => VehicleHuntWant(a), // World.Armour.cs
             HuntReason.Flock => 0.85f + 0.3f * a.P.Rush, // World.Pushes.cs
             HuntReason.SpawnPress => 0.6f + 0.4f * a.P.Rush,
+            HuntReason.Plan => 0.85f, // World.Plans.cs
             _ => 0.5f + 0.4f * a.P.Rush,
         } * (a.Hunt == HuntReason.Revenge ? MathF.Max(1f, MoodHuntMult(a)) : MoodHuntMult(a));
         // A supporter seeks fights less; a brawler more; a marksman still
@@ -768,6 +816,8 @@ public sealed partial class World
     /// </summary>
     private bool HuntSteer(Agent a, Vector2 position)
     {
+        if (a.Hunt == HuntReason.Company)
+            return CompanySteer(a, position); // World.Company.cs
         // The search is done: the hunt is over, roaming picks the next long leg.
         if (a.HuntArsUntil > 0 && _now >= a.HuntArsUntil)
         {
@@ -777,7 +827,7 @@ public sealed partial class World
         // In the search: steer to the current tight-turn waypoint.
         if (a.HuntArsUntil > _now)
         {
-            if (Vector2.DistanceSquared(position, a.ArsPoint) < 9f || _now >= a.ArsNextAt)
+            if (Vector2.DistanceSquared(position, a.ArsPoint) < 3f * 3f || _now >= a.ArsNextAt)
             {
                 DrawArsPoint(a, position);
                 a.HasSteer = false;
@@ -787,7 +837,7 @@ public sealed partial class World
         }
         Vector2 leg = a.HasHuntVia ? a.HuntVia : a.HuntPoint;
         float legZ = a.HasHuntVia ? a.HuntViaZ : a.HuntZ;
-        if (Vector2.DistanceSquared(position, leg) < 9f)
+        if (Vector2.DistanceSquared(position, leg) < 3f * 3f)
         {
             if (!a.HasHuntVia)
             {
@@ -833,8 +883,8 @@ public sealed partial class World
         {
             float turn = a.SimRng.Range(0.5f, 1.7f) * (a.SimRng.NextFloat() < 0.5f ? -1f : 1f);
             float angle = heading + turn;
-            Vector2 candidate = position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * a.SimRng.Range(8f, 18f);
-            if (!MapStandable(new Vector3(candidate, z)))
+            Vector2 candidate = position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * Scaled(a.SimRng.Range(8f, 18f));
+            if (!MapStandable(new Vector3(candidate, z), team: a.Team))
                 continue;
             a.ArsPoint = candidate;
             a.ArsNextAt = _now + a.SimRng.Range(0.7f, 1.4f);
@@ -851,7 +901,7 @@ public sealed partial class World
     /// way there. The caller clears <c>a.Path</c> and <c>a.HuntFlow</c> when
     /// the place changes.
     /// </summary>
-    private bool RouteTo(Agent a, Vector2 position, Vector2 leg, float legZ)
+    private bool RouteTo(Agent a, Vector2 position, Vector2 leg, float legZ, bool allowBreachable = false)
     {
         Vector3 feet = Feet(a);
         if (a.Path.Count > 0 && a.PathGoal == leg)
@@ -862,6 +912,9 @@ public sealed partial class World
         }
 
         bool near = Vector2.DistanceSquared(position, leg) < HuntSearchRange * HuntSearchRange;
+        if ((!near || a.OwnWay.Count > 0) && OwnWaySteer(a, position, leg, legZ, breach: allowBreachable))
+            return true; // its own way there (World.Routes.cs)
+        bool ownComing = !near && RoutesOn && (a.OwnWayJob is not null || _now >= a.OwnWayRetryAt); // being worked out, or in the queue for it
         if (a.HuntFlow is null && !near && EnsureRoamFields())
         {
             // The roam point nearest the leg's end that can be walked to from here.
@@ -870,28 +923,49 @@ public sealed partial class World
             for (int i = 0; i < _roamPoints.Length; i++)
             {
                 float d = Vector2.DistanceSquared(_roamPoints[i].Position, leg);
-                if (d < bestDistance && !float.IsInfinity(_roamFlow![i].DistanceFrom(feet)))
+                if (d < bestDistance && !float.IsInfinity(RoamFlow(a.Team)[i].DistanceFrom(feet)))
                 {
                     bestDistance = d;
                     best = i;
                 }
             }
             if (best >= 0)
-                a.HuntFlow = _roamFlow![best];
+                a.HuntFlow = RoamFlow(a.Team)[best];
         }
-        bool atFlowEnd = a.HuntFlow is not null && Vector2.DistanceSquared(position, a.HuntFlow.Target) < 36f;
-        if ((near || a.HuntFlow is null || atFlowEnd) && _pathBudget > 0)
+        bool atFlowEnd = a.HuntFlow is not null && Vector2.DistanceSquared(position, a.HuntFlow.Target) < 6f * 6f;
+        bool wantSearch = near || a.HuntFlow is null || atFlowEnd;
+        if (ownComing && a.HuntFlow is not null)
+            wantSearch = false; // a moment along the shared field, not the whole of the shortest way
+        if (wantSearch && RouteHeldBack(a, feet, leg))
+        {
+            // A search here failed a moment ago: the answer is the same, and asking again only takes
+            // the tick's budget from the bots who have a route to find (Canal 2026-12-21: 99% of one
+            // side's objective searches failed, retried about 40 times a second).
+            Stats.RouteHeldBack++;
+            a.Path.Clear();
+            return false;
+        }
+        if (wantSearch && _pathBudget <= 0)
+            Stats.RouteStarved++;
+        if (wantSearch && _pathBudget > 0)
         {
             _pathBudget--;
             Stats.PathRequests++;
-            if (MapFindPath(feet, new Vector3(leg, legZ), a.Path, _options.MaxPathNodes))
+            int goal = (int)a.Goal, team = Math.Min((int)a.Team, BrainStats.RouteTeams - 1);
+            Stats.RouteAsks[goal]++;
+            Stats.RouteAsksTeam[team]++;
+            if (MapFindPath(feet, new Vector3(leg, legZ), a.Path, _options.MaxPathNodes, allowBreachable, team: a.Team))
             {
+                a.RouteFailStreak = 0;
                 a.PathIndex = 0;
                 a.PathGoal = leg;
                 a.Steer = Flat(a.Path[0]);
                 return true;
             }
             Stats.PathFailures++;
+            Stats.RouteFails[goal]++;
+            Stats.RouteFailsTeam[team]++;
+            NoteRouteFailed(a, feet, leg);
             a.Path.Clear();
             if (near || atFlowEnd || a.HuntFlow is null)
                 return false;
@@ -900,6 +974,33 @@ public sealed partial class World
             return true; // waiting for a route search; keep the last steering point
         a.Steer = a.HuntFlow.SteerPoint(feet);
         return true;
+    }
+
+    /// <summary>[guess] How long a failed leg is not searched again: 1 s, doubling with each failure in a row, at most 30 s.</summary>
+    private const float RouteBackoffFirst = 1f, RouteBackoffMax = 30f;
+    /// <summary>[guess] Failures in a row (any leg) from about one spot that read as a bot with no way off it: it then searches no leg until it moves or the wait ends.</summary>
+    private const int RouteCutOffStreak = 3;
+    /// <summary>[guess] Moving this far (m) from where the last search failed lifts the backoff: the bot may have found its way off.</summary>
+    private const float RouteBackoffMove = 6f;
+    /// <summary>[guess] A leg within this (m) of the one that failed is the same leg.</summary>
+    private const float RouteSameLeg = 4f;
+
+    /// <summary>Whether a route search from <paramref name="feet"/> to <paramref name="leg"/> is held back: the same leg failed from about here moments ago, or every search from here has.</summary>
+    private bool RouteHeldBack(Agent a, Vector3 feet, Vector2 leg)
+    {
+        if (a.RouteFailStreak == 0 || _now >= a.RouteFailUntil)
+            return false;
+        if (Vector3.DistanceSquared(feet, a.RouteFailFeet) > RouteBackoffMove * RouteBackoffMove)
+            return false;
+        return a.RouteFailStreak >= RouteCutOffStreak || Vector2.DistanceSquared(leg, a.RouteFailLeg) < RouteSameLeg * RouteSameLeg;
+    }
+
+    private void NoteRouteFailed(Agent a, Vector3 feet, Vector2 leg)
+    {
+        a.RouteFailStreak = Vector3.DistanceSquared(feet, a.RouteFailFeet) <= RouteBackoffMove * RouteBackoffMove ? a.RouteFailStreak + 1 : 1;
+        a.RouteFailLeg = leg;
+        a.RouteFailFeet = feet;
+        a.RouteFailUntil = _now + MathF.Min(RouteBackoffMax, RouteBackoffFirst * MathF.Pow(2f, Math.Min(a.RouteFailStreak, 8) - 1));
     }
 
     /// <summary>
@@ -927,6 +1028,8 @@ public sealed partial class World
         // Logging off tired, or quitting a lost cause (World.Session.cs, World.Agendas.cs).
         if (!left && !SessionDeath(a))
             CollapseDeath(a);
+        PlanDeath(a); // its plan (World.Plans.cs): again, or something else
+        FeelDeath(a); // feelings (World.Feelings.cs): before the grudge below grows, so "again" means an earlier death
         MoodDeath(a); // moods (World.Moods.cs): confidence ends here, quick deaths tilt
         RememberDeath(a); // memory (World.Memory.cs): the place joins the death list
         NoteWayDeath(a); // objectives (World.Objectives.cs): the switcher's count of deaths on one approach way
@@ -942,6 +1045,9 @@ public sealed partial class World
         if (!_hostile[a.Team * 256 + _entities[killer].Team])
             return;
         Vector2 at = PositionOf(killer);
+        a.KilledFrom = at;
+        a.KilledFromZ = _entities[killer].Z;
+        NoteFall(a.Team, PositionOf(a.EntityIndex)); // World.UnderFire.cs
         AddContact(a.Team, at, seen: true, z: _entities[killer].Z, flowWeight: FlowT.DeathWeight);
         // Avenging (World.Parties.cs): the death is a callout to
         // the party, and to the strong friends the web knows about. The web
@@ -987,6 +1093,7 @@ public sealed partial class World
         a.SpawnBeat = Math.Clamp(a.SimRng.LogNormal(0.6f + 0.8f * (1f - a.P.Aggression), 0.5f), 0.4f, 2.5f);
         if (a.P.Cast == CastKind.Rusher)
             a.SpawnBeat = Math.Min(a.SpawnBeat, 0.35f);
+        a.SpawnBeat *= PaceT.Beats;
         a.SpawnBeatUntil = _now + a.SpawnBeat;
         a.SpawnReadyUntil = Math.Max(ready, a.SpawnBeatUntil);
         ref EntityRecord body = ref _entities[a.EntityIndex];
@@ -1086,11 +1193,11 @@ public sealed partial class World
                 continue;
             Vector2 position = PositionOf(a.EntityIndex);
             float distance = Vector2.Distance(position, source);
-            if (distance < 25f)
+            if (distance < Scaled(25f))
                 continue; // close enough that the near-hearing alert handles it
             // Heard, roughly: the further away, the worse the guess of where.
             Vector2 guess = source + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (3f + 0.08f * distance);
-            AddContact(a.Team, guess, seen: false, fire: _k3Off ? 0f : 0.5f);
+            AddContact(a.Team, guess, seen: false, fire: _k3Off ? 0f : 0.5f, height: sourceZ);
             a.HeardPoint = new Vector3(guess, sourceZ + ChestHeight);
             a.HeardAt = _now;
             // Rookies run toward the noise; veterans mostly do not (x1.8 to x0.3) [guess].

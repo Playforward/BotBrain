@@ -7,15 +7,38 @@ namespace BotBrain.Core;
 public sealed partial class World
 {
     private NavOverlay? _navOverlay;
+    private readonly HashSet<int> _barrierObjectives = [];
+    private readonly Dictionary<int, BlockedVolume> _barrierVolumes = [];
     internal NavOverlaySnapshot? NavOverlay => _navOverlay?.Snapshot;
+    internal bool IsBarrierObjective(int objectiveId) => _barrierObjectives.Contains(objectiveId);
+
+    /// <summary>[guess] How near a barrier's outside a repair tool reaches it, m (inside the body's own 2 m).</summary>
+    private const float RepairTouchM = 1.5f;
+
+    /// <summary>
+    /// Whether a repair tool reaches this structure from here. The owner, 2026-12-21: a gate, roadblock or
+    /// bridge is repaired at any point of it the tool touches; the wiki says the same of bridges. Its middle
+    /// cannot be reached at all when the thing blocks the way to it (a bridge that is down).
+    /// </summary>
+    private bool TouchesBarrier(int objectiveId, Vector3 feet) =>
+        _barrierVolumes.TryGetValue(objectiveId, out BlockedVolume v)
+        && (v.ContainsPoint(feet, RepairTouchM) || v.ContainsPoint(feet + new Vector3(0, 0, 1f), RepairTouchM));
 
     private void InitBarriers(Manifest manifest)
     {
         if (manifest.Barriers is not { Count: > 0 })
             return;
-        _navOverlay = new NavOverlay(_map);
+        _navOverlay ??= new NavOverlay(_map);
+        _barrierObjectives.Clear();
+        _barrierVolumes.Clear();
+        foreach (BarrierSpec b in manifest.Barriers)
+            if (b.ObjectiveId is int oid)
+            {
+                _barrierObjectives.Add(oid);
+                _barrierVolumes[oid] = BlockedVolume.Box(new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, oid);
+            }
         _navOverlay.RegisterBarriers(manifest.Barriers.Select(b =>
-            new BarrierDefinition(b.Id, new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, b.InitiallyBlocked, b.ObjectiveId)));
+            new BarrierDefinition(b.Id, new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, b.InitiallyBlocked, b.ObjectiveId, b.BlocksSight)));
         Dictionary<int, bool> initial = [];
         foreach (BarrierSpec b in manifest.Barriers)
             initial[b.Id] = b.InitiallyBlocked;
@@ -45,22 +68,31 @@ public sealed partial class World
             return;
 
         NavOverlaySnapshot snap = _navOverlay.Snapshot;
-        if (_zoneFlow.Length > 0)
-            Parallel.For(0, _zoneFlow.Length, i => _zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height), snap));
-        if (_sites.Length > 0)
-            Parallel.For(0, _sites.Length, i => _sites[i].Flow = _map.BuildFlowField(new Vector3(_sites[i].Stand, _sites[i].StandZ), snap));
-        if (_roamFlow is { Length: > 0 } roamFlow)
-            Parallel.For(0, roamFlow.Length, i => roamFlow[i] = _map.BuildFlowField(_map.PointAt(_roamPoints[i]), snap));
+        bool structuralChanged = change.NewlyBlocked.Any(v => !v.IsCylinder) || change.NewlyOpened.Any(v => !v.IsCylinder);
+        if (structuralChanged)
+        {
+            if (_zoneFlow.Length > 0)
+                Parallel.For(0, _zoneFlow.Length, i => _zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height), snap));
+            if (_sites.Length > 0)
+                Parallel.For(0, _sites.Length, i => _sites[i].Flow = _map.BuildFlowField(new Vector3(_sites[i].Stand, _sites[i].StandZ), snap));
+            if (_roamFlow is { Length: > 0 } roamFlow)
+                Parallel.For(0, roamFlow.Length, i => roamFlow[i] = _map.BuildFlowField(_map.PointAt(_roamPoints[i]), snap));
+            BuildSideZones();
+            BuildSideSites();
+            if (_roamFlow is not null)
+                BuildSideRoams();
+            MeasureLineWalks(); // another way to an objective may have another line before it (World.Routes.cs)
+        }
 
         float replanRadius = _tuning.Navigation.BarrierReplanRadiusM;
         foreach (Agent a in _agents)
         {
             if (a.Goal == Goal.Objective && a.Site >= 0 && a.Site < _sites.Length)
-                a.Flow = _sites[a.Site].Flow;
+                a.Flow = SiteFlow(a.Site, a.Team);
             else if (a.Goal == Goal.GoZone && a.Zone >= 0 && a.Zone < _zoneFlow.Length)
-                a.Flow = _zoneFlow[a.Zone];
+                a.Flow = ZoneFlow(a.Zone, a.Team);
             else if (a.Goal == Goal.Roam && a.RoamTarget >= 0 && _roamFlow is { } rf && a.RoamTarget < rf.Length)
-                a.Flow = rf[a.RoamTarget];
+                a.Flow = RoamFlow(a.Team)[a.RoamTarget];
             if (a.Goal == Goal.Hunt)
                 a.HuntFlow = null;
 
@@ -134,14 +166,27 @@ public sealed partial class World
 
     internal FlowField MapBuildFlowField(Vector3 target) => _map.BuildFlowField(target, NavOverlay);
 
-    internal bool MapFindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes) =>
-        _map.FindPath(from, to, path, maxNodes, CancellationToken.None, NavOverlay);
+    // A team given: by that side's own ground (World.PlayAreas.cs). NoTeam: anyone's.
 
-    internal bool MapClearPath(Vector3 a, Vector3 b) => _map.ClearPath(a, b, NavOverlay);
+    internal bool MapFindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, bool allowBreachable = false, int team = NoTeam)
+    {
+        NavOverlaySnapshot? overlay = OverlayOf(team, from);
+        if (!_map.FindPath(from, to, path, maxNodes, CancellationToken.None, overlay, allowBreachable))
+            return false;
+        if (_map.Nav is not null)
+            KeepOffCorners(_map, overlay, path, from); // corners taken wide, off the wall's edge (World.Routes.cs)
+        return true;
+    }
+
+    internal bool MapClearPath(Vector3 a, Vector3 b, int team = NoTeam) => _map.ClearPath(a, b, OverlayOf(team, a));
+
+    internal bool MapLineOfSight(Vector3 a, Vector3 b) => _map.LineOfSight(a, b, NavOverlay);
+
+    internal float MapRaycast(Vector3 origin, Vector3 direction, float maxDistance) => _map.Raycast(origin, direction, maxDistance, NavOverlay);
 
     internal bool MapOpenLine(Vector3 a, Vector3 b) => _map.OpenLine(a, b, NavOverlay);
 
-    internal bool MapStandable(Vector3 feet) => _map.Standable(feet, NavOverlay);
+    internal bool MapStandable(Vector3 feet, int team = NoTeam) => _map.Standable(feet, NavOverlay) && InPlayArea(team, Flat(feet));
 
     internal bool MapOnFloor(Vector3 feet) => _map.OnFloor(feet, NavOverlay);
 

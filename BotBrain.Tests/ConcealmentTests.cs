@@ -418,8 +418,8 @@ public sealed class ConcealmentTests
             Agent a = r.World.Agents.First(x => x.Slot == bot.Slot);
             if (a.HasCover)
             {
-                Vector3 shooterEye = new(shooter.Position, World.EyeHeight);
-                Vector3 coverChest = a.CoverPoint + new Vector3(0f, 0f, World.ChestHeight);
+                Vector3 shooterEye = new(shooter.Position, BodyHeights.Usual.Eye);
+                Vector3 coverChest = a.CoverPoint + new Vector3(0f, 0f, BodyHeights.Usual.Chest);
                 if (!map.LineOfSight(shooterEye, coverChest))
                     reachedHardCover = true;
             }
@@ -428,7 +428,7 @@ public sealed class ConcealmentTests
         rig.Run(30 * 4);
         Agent finalAgent = rig.World.Agents.First(x => x.Slot == bot.Slot);
         Assert.True(reachedHardCover, "bot hit inside bush must pick solid wall cover that blocks solid LOS");
-        Assert.True(finalAgent.CoverPoint.X > 66f || !map.LineOfSight(new(shooter.Position, World.EyeHeight), finalAgent.CoverPoint + new Vector3(0, 0, World.ChestHeight)));
+        Assert.True(finalAgent.CoverPoint.X > 66f || !map.LineOfSight(new(shooter.Position, BodyHeights.Usual.Eye), finalAgent.CoverPoint + new Vector3(0, 0, BodyHeights.Usual.Chest)));
     }
 
     /// <summary>

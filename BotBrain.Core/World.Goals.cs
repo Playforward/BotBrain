@@ -58,6 +58,7 @@ public sealed partial class World
                 break;
             case Goal.Cover:
             case Goal.Resupply:
+            case Goal.Carry:
             case Goal.Assist:
             case Goal.Repair:
             case Goal.Charge:

@@ -71,7 +71,7 @@ public sealed partial class World
             chance += 0.10f;
         if (a.P.Skill <= -0.5f)
             chance += ct.LowSkillPushBonus;
-        if (MannerOf(a.P) == AttackManner.HangBack)
+        if (MannerNow(a) == AttackManner.HangBack)
             chance *= 0.5f;
         if (trigger == PushTrigger.Kill)
             chance *= 0.85f;
@@ -289,7 +289,7 @@ public sealed partial class World
                     if (IsOverwatchOnly(a) || Pushing(a))
                         continue;
                     float dist = MathF.Sqrt(d2);
-                    AttackManner manner = MannerOf(a.P);
+                    AttackManner manner = MannerNow(a);
                     float score = (manner == AttackManner.Rush ? 1.5f : manner == AttackManner.Middle ? 0.8f : 0f)
                         + (a.P.Archetype == PlayArchetype.Breacher ? 0.6f : 0f)
                         + (IndividualityOn && a.Agenda == MatchAgenda.PlayToWin ? 0.5f : 0f)
@@ -328,7 +328,7 @@ public sealed partial class World
     /// <summary>Teammates further than this from the objective under attack don't hear the call of it, metres [guess].</summary>
     private const float FlockReachM = 160f;
     /// <summary>How long a flocker keeps at it before thinking again, seconds [guess].</summary>
-    private const float FlockSeconds = 45f;
+    private float FlockSeconds => ByLife(45f);
 
     /// <summary>
     /// An objective's state changed (World.Objectives.cs OnSiteEvent): for
@@ -359,11 +359,11 @@ public sealed partial class World
                 if (a.HasPost && a.P.Discipline > -0.5f)
                     continue; // a post is kept, unless it is a careless player's
                 float d = Vector2.Distance(PositionOf(a.EntityIndex), stand);
-                if (d > FlockReachM || d < 12f)
+                if (d > Scaled(FlockReachM) || d < Scaled(12f))
                     continue;
                 bool idle = a.Goal is Goal.None or Goal.Roam or Goal.Camp || !OwesItsSite(a);
                 float go = Math.Clamp(0.28f - 0.14f * a.P.Discipline + 0.12f * a.P.Boldness + 0.25f * (a.P.Aggression - 0.55f)
-                    + (idle ? 0.15f : 0f) - 0.25f * (d / FlockReachM), 0.02f, 0.7f);
+                    + (idle ? 0.15f : 0f) - 0.25f * (d / Scaled(FlockReachM)), 0.02f, 0.7f);
                 if (HabitFloat(a) >= go)
                     continue;
                 sent++;
@@ -392,7 +392,8 @@ public sealed partial class World
     /// <summary>Kills heard in the last while, by the killer's team and the victim's: what "winning" is read from.</summary>
     private readonly Queue<(double At, byte Killer, byte Victim)> _recentKills = new();
     /// <summary>How far back the kill count looks, seconds; the lead that counts as winning (ratio and least kills) [guess, all].</summary>
-    private const float WinWindowS = 120f, WinRatio = 1.6f, WinLeastKills = 8f;
+    private const float WinRatio = 1.6f, WinLeastKills = 8f;
+    private float WinWindowS => ByMatch(120f);
     /// <summary>How far short of an enemy spawn point the push stops, metres [guess: games kill or punish whoever goes further].</summary>
     private const float SpawnEdgeM = 28f;
 
@@ -469,12 +470,12 @@ public sealed partial class World
             return;
         Vector2 from = position - s.Position;
         float length = from.Length();
-        if (length < SpawnEdgeM + 10f)
+        if (length < Scaled(SpawnEdgeM) + 10f)
             return; // already there
         Vector3 floor = _map.PointAt(s);
         Vector2 dir = from / length;
         // Somewhere along the edge, not all at one spot [guess: within 12 m either side].
-        Vector2 edge = s.Position + dir * (SpawnEdgeM + MathF.Max(0, s.Radius)) + new Vector2(-dir.Y, dir.X) * HabitRange(a, -12f, 12f);
+        Vector2 edge = s.Position + dir * (Scaled(SpawnEdgeM) + MathF.Max(0, s.Radius)) + new Vector2(-dir.Y, dir.X) * Scaled(HabitRange(a, -12f, 12f));
         Stats.SpawnPushes++;
         StartHunt(a, HuntReason.SpawnPress, edge, floor.Z, HabitRange(a, 45f, 90f));
     }

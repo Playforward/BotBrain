@@ -260,11 +260,17 @@ internal sealed class InteractObjectives
         Progress = s.Progress,
         Requires = [.. s.Spec.Requires],
         Squads = s.Spec.Squads,
-        Locked = s.Locked,
+        Locked = Shut(s),
     }).Concat(Demolition?.Infos() ?? []);
 
     /// <summary>Whether <paramref name="team"/> holds objective <paramref name="id"/>, settled (a transport's hack: its vehicle opens).</summary>
     public bool Holds(int id, int team) => ById(id) is { } s && s.Owner == team && s.Progress >= 1f;
+
+    /// <summary>
+    /// Nobody can work it now: locked, or taken for good (its first owners may not take it back: a hacked
+    /// transport's console, until the transport is destroyed). The MAG body says the same.
+    /// </summary>
+    private static bool Shut(State s) => s.Locked || !s.Spec.Retake && s.Spec.Carry is null && s.Owner != s.Spec.Owner && s.Progress >= 1f;
 
     /// <summary>A transport destroyed: its hack goes back to its first owners (MAG's LoseTransport), unless it is locked.</summary>
     public void Lose(int id, List<EventRecord> events)
@@ -367,7 +373,7 @@ internal sealed class InteractObjectives
                 if (s.Progress >= 1f)
                 {
                     s.SettledAt = now;
-                    events.Add(new EventRecord { Kind = EventKind.Objective, A = (uint)s.Spec.Id, B = (uint)s.Owner, Value = 1f });
+                    events.Add(new EventRecord { Kind = EventKind.Objective, A = (uint)s.Spec.Id, B = (uint)s.Owner, C = (uint)(Shut(s) ? ObjectiveFlags.Locked : ObjectiveFlags.None), Value = 1f });
                     if (s.Spec.Final && s.Owner != s.Spec.Owner)
                     {
                         s.Done = true;

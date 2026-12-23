@@ -27,31 +27,39 @@ namespace BotBrain.Core;
 public sealed partial class World
 {
     /// <summary>How far a team's eyes pick out an enemy vehicle, metres [guess: a vehicle is big and loud].</summary>
-    private const float VehicleSpotRange = 170f;
+    private float VehicleSpotRange => Scaled(170f);
     /// <summary>How long a vehicle sighting counts for the team, seconds.</summary>
     private const double VehicleSpotLife = 20;
-    /// <summary>The furthest and nearest a launcher is fired at a vehicle, metres: the reach of an unguided rocket a person would try, and clear of its own blast.</summary>
-    private const float RocketVehicleReach = 120f, RocketVehicleMin = 12f;
+    /// <summary>The furthest and nearest a launcher is fired at a vehicle, metres: a long shot a person would try with an unguided rocket, and clear of its own blast (a blast is as big in any game).</summary>
+    private float RocketVehicleReach => ByGun(120f);
+    private const float RocketVehicleMin = 12f;
     /// <summary>How far a launcher carrier goes after a vehicle its team has seen, metres.</summary>
-    private const float VehicleHuntRange = 240f;
+    private float VehicleHuntRange => Scaled(240f);
     /// <summary>Within this a person in a gun's arc is shot before an enemy vehicle, metres (35 m halved the guns' kills in the first Sver run).</summary>
-    private const float GunPersonFirst = 70f;
+    private float GunPersonFirst => ByGun(70f);
     /// <summary>A vehicle below this share of its health is worth a repair kit.</summary>
     private const float VehicleRepairBelow = 0.95f;
     /// <summary>How far a carrier of a repair item goes to its side's damaged vehicle, metres.</summary>
-    private const float VehicleRepairRange = 150f;
+    private float VehicleRepairRange => Scaled(150f);
     /// <summary>Repair-site numbers from here on name a vehicle (the rest a structure, World.Gear.cs).</summary>
     private const int VehicleSiteBase = 1 << 20;
     /// <summary>How far a bot goes to set a charge on an enemy structure, or to pull one from its own, metres.</summary>
-    private const float ChargeRange = 320f, DefuseRange = 140f;
+    private float ChargeRange => Scaled(320f);
+    private float DefuseRange => Scaled(140f);
     /// <summary>The most of a side going to set a charge on one structure at once, and to pull one.</summary>
     private const int ChargeCrew = 4, DefuseCrew = 4;
-    /// <summary>Distance within which any attacker opportunistically plants on an enemy structure, and radius around a structure to detect a stalled friendly vehicle.</summary>
-    private const float OpportunisticChargeRange = 32f, VehicleBlockRadius = 24f;
+    /// <summary>How far from a structure's middle a stalled friendly vehicle counts as held up by it.</summary>
+    private float VehicleBlockReach(in RepairSiteState r) => Beyond(r.Radius, 24f);
+    /// <summary>Distance within which any attacker opportunistically plants on an enemy structure.</summary>
+    private float OpportunisticChargeRange => Scaled(32f);
+    /// <summary>[guess] Someone fighting at a structure of the line before its objective (World.Routes.cs) goes for it from this far.</summary>
+    private float LineChargeReach => Scaled(60f);
     /// <summary>The share of a leader's strike thinks that consider the other side's structure (more for a good striker).</summary>
     private const float StructureStrikeShare = 0.2f;
     /// <summary>How long it holds interact at a structure with nothing happening before it gives up, seconds.</summary>
     private const float ChargeGiveUpS = 12f;
+    /// <summary>Not at the structure yet and within this far of one spot for this long: it cannot get there, and leaves it a while [guess].</summary>
+    private const float ChargeStandM = 4f, ChargeStandS = 20f;
 
     /// <summary>Per vehicle (index into the world's vehicles), when each team last saw it, and where.</summary>
     private double[][] _vehicleSpotted = [];
@@ -116,7 +124,7 @@ public sealed partial class World
                 if (Vector3.DistanceSquared(eye, aim) > VehicleSpotRange * VehicleSpotRange)
                     continue;
                 tries[a.Team]++;
-                if (!_map.LineOfSight(eye, aim))
+                if (!MapLineOfSight(eye, aim))
                     continue;
                 _vehicleSpotted[k][a.Team] = _now;
                 _vehicleSpottedAt[k] = aim;
@@ -129,7 +137,7 @@ public sealed partial class World
     private bool SeesVehicle(Agent a, VehicleState v, float range)
     {
         Vector3 eye = Feet(a) + new Vector3(0, 0, EyeHeight), aim = VehicleAimPoint(v);
-        return Vector3.DistanceSquared(eye, aim) <= range * range && _map.LineOfSight(eye, aim);
+        return Vector3.DistanceSquared(eye, aim) <= range * range && MapLineOfSight(eye, aim);
     }
 
     // ---- Launchers at vehicles ----
@@ -287,7 +295,7 @@ public sealed partial class World
             if (d > reach || d >= nearest || !InArc(a, gun, aim, 0.05f))
                 continue;
             ref EntityRecord me = ref _entities[a.EntityIndex];
-            if (!_map.LineOfSight(new Vector3(me.X, me.Y, me.Z + EyeHeight), aim))
+            if (!MapLineOfSight(new Vector3(me.X, me.Y, me.Z + EyeHeight), aim))
                 continue;
             nearest = d;
             best = k;
@@ -361,7 +369,7 @@ public sealed partial class World
             float health = VehicleHealth(v);
             bool job = a.Goal == Goal.Repair && a.RepairSite == VehicleSiteBase + k;
             if (float.IsNaN(health) || health >= (job ? 0.999f : VehicleRepairBelow) || (!calloutBypass && _now - v.MovingAt < 2) || k == a.VehicleIndex
-                || a.NoRouteSite == VehicleSiteBase + k && _now < a.NoRouteUntil)
+                || a.NoRouteSite == VehicleSiteBase + k && _now < a.NoRouteUntil || RepairNoRoute(a, VehicleSiteBase + k))
                 continue;
             float d = Vector2.Distance(position, PositionOf(v.EntityIndex));
             if (d > VehicleRepairRange)
@@ -382,23 +390,67 @@ public sealed partial class World
         return best;
     }
 
-    /// <summary>Where to stand to repair a vehicle: beside its hull, on the side it is coming from.</summary>
+    /// <summary>[guess] Clearance (m) a repair stand keeps off a vehicle's hull.</summary>
+    private const float RepairHullClear = 0.9f;
+    /// <summary>[guess] How far below a vehicle's own height (its origin) a moving vehicle's repair stand may be; a fixed one's goes down to <see cref="FixedGunBelow"/> (a bunker's origin stands about 4 m above its floor).</summary>
+    private const float RepairStandBelow = 3f;
+
+    /// <summary>
+    /// Where to stand to repair a vehicle: outside its hull (its length and width where the game
+    /// gives them, turned with it), within its reach, on floor that joins the map, the side nearest
+    /// the bot first. Worked out once per vehicle and kept while the vehicle stays put (2026-12-21):
+    /// the old stand was 2.15 m from the centre toward the bot, which is inside a 6 m hull seen
+    /// from the front and inside a bunker, and it moved with every step the bot took, so the route
+    /// was searched again at every steering refresh. False when no such spot exists.
+    /// </summary>
     private bool VehicleStand(Agent a, VehicleState v, Vector2 position, out Vector2 stand, out float z)
     {
         Vector3 at = VehicleAt(v);
-        Vector2 from = Flat(at), side = position - from;
-        float len = side.Length();
-        side = len > 0.1f ? side / len : new Vector2(1, 0);
-        float off = 0.5f * (v.Class.Spec.Drive?.WidthM ?? 2.5f) + 0.9f;
-        if (MapSnapToFloor(new Vector3(from + side * off, at.Z), out Vector3 floor))
+        Vector2 from = Flat(at);
+        if (a.RepairStandFor == v.Id && Vector2.DistanceSquared(a.RepairStandFrom, from) < 1f)
         {
-            stand = Flat(floor);
-            z = floor.Z;
-            return true;
+            stand = a.RepairStand;
+            z = a.RepairStandZ;
+            return a.RepairStandOk;
         }
+        float reach = MathF.Max(2.5f, v.Class.Spec.ReachM);
+        DriveSpec? drive = v.Class.Spec.Drive;
+        float halfLength = 0.5f * (drive?.LengthM ?? 0f), halfWidth = 0.5f * (drive?.WidthM ?? 2.5f);
+        if (drive is null)
+            halfLength = halfWidth = MathF.Max(halfWidth, 0.5f * reach - RepairHullClear); // a fixed one's size is not given: half its reach [guess]
+        float yaw = v.EntityIndex >= 0 ? _entities[v.EntityIndex].Yaw : 0f;
+        Vector2 axis = new(MathF.Cos(yaw), MathF.Sin(yaw)), across = new(-axis.Y, axis.X);
+        Vector2 toBot = position - from;
+        float start = toBot.LengthSquared() > 0.01f ? MathF.Atan2(toBot.Y, toBot.X) : 0f;
+        float below = v.Class.Spec.Moves ? RepairStandBelow : FixedGunBelow;
+        bool found = false;
         stand = from;
         z = at.Z;
-        return false;
+        // Bearings out from the bot's side, alternating left and right of it.
+        for (int i = 0; i < 16 && !found; i++)
+        {
+            float bearing = start + (i % 2 == 0 ? 1 : -1) * ((i + 1) / 2) * (MathF.Tau / 16);
+            Vector2 dir = new(MathF.Cos(bearing), MathF.Sin(bearing));
+            // Where the ray leaves the hull's box, then the clearance.
+            float ax = MathF.Abs(Vector2.Dot(dir, axis)), ac = MathF.Abs(Vector2.Dot(dir, across));
+            float exit = MathF.Min(ax > 1e-3f ? halfLength / ax : float.MaxValue, ac > 1e-3f ? halfWidth / ac : float.MaxValue);
+            float dist = MathF.Min(exit + RepairHullClear, reach * 0.9f);
+            for (float down = 0f; down <= below && !found; down += 1.5f)
+            {
+                if (!MapSnapToFloor(new Vector3(from + dir * dist, at.Z - down), out Vector3 floor)
+                    || Vector2.Distance(Flat(floor), from) > reach * 0.95f || floor.Z > at.Z + 1.5f || !Connected(floor))
+                    continue;
+                stand = Flat(floor);
+                z = floor.Z;
+                found = true;
+            }
+        }
+        a.RepairStandFor = v.Id;
+        a.RepairStandFrom = from;
+        a.RepairStand = stand;
+        a.RepairStandZ = z;
+        a.RepairStandOk = found;
+        return found;
     }
 
     private bool VehicleRepairSteer(Agent a, Vector2 position)
@@ -408,8 +460,7 @@ public sealed partial class World
             return false;
         if (VehicleStand(a, _vehicleList[k], position, out Vector2 stand, out float z) && RouteTo(a, position, stand, z))
             return true;
-        a.NoRouteSite = a.RepairSite;
-        a.NoRouteUntil = _now + 10;
+        NoteRepairNoRoute(a, a.RepairSite);
         return false;
     }
 
@@ -431,7 +482,7 @@ public sealed partial class World
         if (d > reach)
         {
             Travel(a, ref me, position);
-            if (d < 12f)
+            if (d < 12f) // the last few steps to a vehicle, which is bigger than what LastStepsM is for
             {
                 a.Intent.HasLook = true;
                 a.Intent.LookPoint = at + new Vector3(0, 0, 1f);
@@ -537,7 +588,7 @@ public sealed partial class World
             return 0;
         float best = 0;
         float engineer = a.Gear?.Habits.Engineer ?? 0.3f;
-        bool saboteurs = IsScout(a);
+        bool saboteurs = IsScout(a) || a.Plan == PlanKind.Wreck;
         int marked = MarkedStructureFor(a);
         float chargeReach = ChargeRange * (saboteurs ? ScoutReach : 1f);
         for (int i = 0; i < _repairs.Length; i++)
@@ -570,17 +621,34 @@ public sealed partial class World
             }
             else if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f)
             {
-                bool vehicleBlocked = d <= 55f && FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockRadius);
-                bool eligible = saboteurs || current || i == marked || (_sites.Length > 0 && d <= OpportunisticChargeRange) || vehicleBlocked;
-                if (!eligible || d > chargeReach && i != marked || !current && ChargeCrewOn(a, i, false) >= ChargeCrew)
+                bool isBarrier = IsBarrierObjective(r.Id);
+                bool vehicleBlocked = d <= Scaled(55f) && FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockReach(r));
+                // Owner, 2026-12-21: "some people will seek out those objectives themselves while others
+                // will join in when tagged". The seekers are the scouts; the rest go when their leader's mark
+                // is heeded, or for one in their way. A barrier counts only when it stands between the bot and
+                // the objective it plays: live Unalaska 2026-12-20, every gate within 45 m drew bots off the
+                // push (30% of the attacking side's time in Charge, 70% of it 6-30 m short of a gate).
+                bool barrierInWay = isBarrier && d <= Scaled(45f) && InWayToSite(a, position, r.Position);
+                // A structure the other side rebuilt after it was down is to be taken care of again (owner,
+                // 2026-12-21: "unless the enemies managed to repair a bunker then that should be taken care of").
+                bool rebuilt = !double.IsNaN(r.BrokeAt);
+                bool eligible = saboteurs || current || i == marked || (StaysAtLine(a) && a.LineSite == i && d <= LineChargeReach) || (_sites.Length > 0 && d <= OpportunisticChargeRange) || barrierInWay || vehicleBlocked
+                    || (rebuilt && d <= RebuiltChargeReach);
+                if (!eligible || (d > chargeReach && i != marked && !current) || (!current && ChargeCrewOn(a, i, false) >= ChargeCrew))
                     continue;
                 // What it is worth to them, proximity/blocked-vehicle urgency, and whether it is where the fight is.
                 float s = (0.75f + 0.5f * engineer + 0.2f * a.P.Savvy) * MathF.Max(0.15f, 1f - MathF.Pow(d / (chargeReach * 1.1f), 1.5f))
                     * ValueWeight(r.Value) * FrontWeight(a.Team, i) * LaneWeight(a, r.Squads)
                     * (a.P.Archetype == PlayArchetype.Flanker ? 1.55f : a.P.Archetype == PlayArchetype.Breacher ? 1.35f : 1f);
-                if (d < 25f)
+                if (isBarrier)
+                    s *= 1.35f;
+                if (rebuilt)
+                    s *= RebuiltChargeBoost;
+                if (d < Scaled(25f))
                     s *= 1.45f;
-                s *= GrindChargeMult(a, defuse: false); // grinding plants or structures (World.Challenges.cs)
+                if (IdlePost(r)) // blowing up what guards nothing (World.Guns.cs)
+                    s *= IdlePostWork(a, PlanKind.Wreck);
+                s *= PlanChargeMult(a) * GrindChargeMult(a, defuse: false); // grinding plants or structures (World.Challenges.cs)
                 if (vehicleBlocked)
                     s *= 2.2f;
                 if (i == marked)
@@ -598,12 +666,33 @@ public sealed partial class World
         return best;
     }
 
+    /// <summary>[guess] How far a rebuilt enemy structure draws anyone (not only scouts or the tagged), and how much more it is worth.</summary>
+    private const float RebuiltChargeBoost = 1.4f;
+    private float RebuiltChargeReach => Scaled(120f);
+
+    /// <summary>
+    /// Whether a point lies roughly on the way from the bot to the objective it
+    /// plays: going by it adds little to the straight walk [guess: a quarter
+    /// plus 10 m]. A bot with no objective to play has no way to block.
+    /// </summary>
+    private bool InWayToSite(Agent a, Vector2 position, Vector2 point)
+    {
+        if (!PlaysSite(a))
+            return false;
+        return OnTheWay(position, point, _sites[a.Site].Stand, Scaled(10f));
+    }
+
+    /// <summary>True when going from <paramref name="from"/> by <paramref name="point"/> to <paramref name="to"/> adds at most a quarter plus <paramref name="spare"/> metres to the straight walk [guess].</summary>
+    internal static bool OnTheWay(Vector2 from, Vector2 point, Vector2 to, float spare) =>
+        Vector2.Distance(from, point) + Vector2.Distance(point, to) <= Vector2.Distance(from, to) * 1.25f + spare;
+
     private bool ChargeSteer(Agent a, Vector2 position)
     {
         if ((uint)a.ChargeSite >= (uint)_repairs.Length)
             return false;
         ref RepairSiteState r = ref _repairs[a.ChargeSite];
-        if (RouteTo(a, position, r.Stand, r.StandZ))
+        Vector3 place = WorkPlace(a, r);
+        if (RouteTo(a, position, Flat(place), place.Z, allowBreachable: true))
             return true;
         a.NoRouteSite = a.ChargeSite;
         a.NoRouteUntil = _now + 10;
@@ -630,11 +719,26 @@ public sealed partial class World
             return;
         }
         float d = Vector2.Distance(position, r.Position);
-        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f)
+        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f && !TouchesBarrier(r.Id, Feet(a)))
         {
             a.ChargeWorkSince = double.NaN;
+            // A gap in the ticks is time spent on something else (a fight): counted afresh.
+            if (_now - a.ChargeTravelAt > 1 || Vector2.Distance(position, a.ChargeStoodAt) > ChargeStandM)
+            {
+                a.ChargeStoodAt = position;
+                a.ChargeStoodSince = _now;
+            }
+            a.ChargeTravelAt = _now;
+            if (_now - a.ChargeStoodSince > ChargeStandS)
+            {
+                Stats.ChargesUnreached++;
+                a.NoRouteSite = a.ChargeSite;
+                a.NoRouteUntil = _now + 60;
+                EndCharge(a);
+                return;
+            }
             Travel(a, ref me, position);
-            if (d < 10f)
+            if (d < LastStepsM)
             {
                 a.Intent.HasLook = true;
                 a.Intent.LookPoint = new Vector3(r.Position, r.Height + 1f);
@@ -671,8 +775,49 @@ public sealed partial class World
         SetGoal(a, Goal.None);
         a.ChargeSite = -1;
         a.ChargeWorkSince = double.NaN;
+        a.ChargeTravelAt = double.NegativeInfinity;
         a.NeedsDecision = true;
         a.NextChargeThinkAt = _now + a.SimRng.Range(8f, 20f); // done or refused: back to the fight a while
+    }
+
+    private int RepairSiteByObjectiveId(int objectiveId)
+    {
+        for (int i = 0; i < _repairs.Length; i++)
+            if (_repairs[i].Id == objectiveId)
+                return i;
+        return -1;
+    }
+
+    /// <summary>
+    /// If the direct path to <paramref name="to"/> is blocked by a toggleable barrier objective,
+    /// tasks the agent to breach a standing hostile barrier or repair a downed friendly barrier.
+    /// </summary>
+    private bool TryTaskBlockingBarrier(Agent a, Vector3 from, Vector3 to)
+    {
+        if (_repairs.Length == 0 || _map.Nav?.FindBlockingObjective(from, to, NavOverlay) is not int objectiveId)
+            return false;
+        int idx = RepairSiteByObjectiveId(objectiveId);
+        if (idx < 0)
+            return false;
+        ref RepairSiteState r = ref _repairs[idx];
+        if (!r.Reachable || (idx == a.NoRouteSite && _now < a.NoRouteUntil))
+            return false;
+        if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f
+            && (a.Goal == Goal.Charge && a.ChargeSite == idx || ChargeCrewOn(a, idx, false) < ChargeCrew))
+        {
+            StartCharge(a, idx, defuse: false);
+            return true;
+        }
+        if (r.Owner == a.Team && r.Integrity < 1f && a.Gear is { Forgot: false } g && ToolIndex(g, GearEffect.Repair) >= 0)
+        {
+            a.RepairSite = idx;
+            a.JobAt = _now;
+            a.HasSteer = false;
+            a.Path.Clear();
+            SetGoal(a, Goal.Repair);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Takes up a charge job Decide chose.</summary>
@@ -705,7 +850,7 @@ public sealed partial class World
     /// and now and then forgets it). Null for none.
     /// </summary>
     /// <summary>[guess] Seconds into the match before a leader's strike may go onto a structure (a mortar battery).</summary>
-    private const float StructureStrikeAfterS = 240f;
+    private float StructureStrikeAfterS => ByMatch(240f);
 
     private (Vector2 At, float Score)? StructureStrikeTarget(Agent a, float sense)
     {
@@ -725,10 +870,14 @@ public sealed partial class World
             ref RepairSiteState r = ref _repairs[i];
             if (r.Home == NoTeam || !HostileTo(a.Team, (byte)r.Home) || r.Owner != r.Home || r.Integrity < 1f)
                 continue;
-            if (FriendsNear(a.Team, r.Position, 20f) > 0 && sense >= CarelessStriker)
+            // 20 m: what a strike's blast may reach, as big in any game.
+            if (FriendsNear(a.Team, r.Position, 20f) > 0 && sense >= CarelessStriker
+                || _now < a.StrikeShutUntil && Vector2.DistanceSquared(r.Position, a.StrikeShutPoint) < StrikeShutM * StrikeShutM)
                 continue;
             // A good striker picks what is worth most (2026-12-03): the AA before a roadblock.
             float score = (1.2f + 1.8f * sense + 0.4f * a.SimRng.NextFloat()) * (1f + sense * (ValueWeight(r.Value) - 1f));
+            if (IdlePost(r)) // a strike is for the enemy, not for a post that guards nothing (World.Guns.cs)
+                score *= GunT.IdleWork;
             if (best is not { } b || score > b.Score)
                 best = (r.Position, score);
         }

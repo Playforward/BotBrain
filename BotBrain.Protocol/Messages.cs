@@ -33,6 +33,8 @@ public sealed class Manifest
     public Dictionary<string, ControlModeSpec> ControlModes { get; set; } = [];
     public TeamsSpec Teams { get; set; } = new();
     public List<ItemSpec> Items { get; set; } = [];
+    /// <summary>What a player on foot can do besides walk, sprint and crouch (optional, 2026-12-23): jumps, hooks, gliders, dashes. Null: the game does not say.</summary>
+    public List<MoveVerb>? Moves { get; set; }
     /// <summary>Vehicle classes, guns on them and fixed guns (agreed 2026-11-29); empty for a game without.</summary>
     public List<VehicleSpec> Vehicles { get; set; } = [];
     /// <summary>A leader's abilities: orders, reveals and strikes (spec 6.5); empty for a game without.</summary>
@@ -54,6 +56,11 @@ public sealed class Manifest
     public LoadoutRulesSpec? LoadoutRules { get; set; }
     /// <summary>Optional static toggleable volumes (gates, bridges, roadblocks) whose blocked state changes mid-match.</summary>
     public List<BarrierSpec>? Barriers { get; set; }
+    /// <summary>
+    /// The ground each side may stand on, for a game that holds players to it (agreed 2026-12-23); null or no
+    /// entry for a side that may go anywhere on the map. The brain plans a side's ways and places inside its own.
+    /// </summary>
+    public List<PlayAreaSpec>? PlayAreas { get; set; }
     /// <summary>Optional snake_case <see cref="CalloutNames"/> supported by this game body; absent or empty emits zero <see cref="CommandKind.Callout"/> commands.</summary>
     public List<string>? Callouts { get; set; }
 }
@@ -64,6 +71,17 @@ public sealed class ControlModeSpec
     public List<string> Actions { get; set; } = [];
     public LookSpec Look { get; set; } = new();
     public MoveSpec Move { get; set; } = new();
+    /// <summary>How tall a standing body is (2026-12-23). Absent/null: the game does not say, and the brain takes a usual one.</summary>
+    public BodySpec? Body { get; set; }
+}
+
+/// <summary>Heights above the floor a body stands on, metres (2026-12-23).</summary>
+public sealed class BodySpec
+{
+    /// <summary>Where it looks and shoots from, standing. 0 or absent: a usual body's, 1.6.</summary>
+    public float EyeM { get; set; }
+    /// <summary>The middle of its chest, standing. 0 or absent: in a usual body's proportion to the eye.</summary>
+    public float ChestM { get; set; }
 }
 
 /// <summary>
@@ -95,6 +113,54 @@ public sealed class MoveSpec
     public float ParachuteGlideMS { get; set; }
     /// <summary>Down under an open canopy, m/s.</summary>
     public float ParachuteDescentMS { get; set; }
+    /// <summary>How hard things fall, m/s² (optional, 2026-12-23): games often fall faster than the earth's 9.81, which is taken when this is 0.</summary>
+    public float GravityMS2 { get; set; }
+}
+
+/// <summary>
+/// One way of getting about that takes a button (2026-12-23). The brain knows only the few <see cref="MoveKinds"/> and
+/// the numbers; what the game calls it, and what it looks like, are the game's. The map tool is given the same list
+/// (<c>--moves</c>) and finds where each one leads, so a new game's jump pack needs numbers here and no code.
+/// </summary>
+public sealed class MoveVerb
+{
+    /// <summary>Its name: the map package's links are looked up by it.</summary>
+    public string Id { get; set; } = "";
+    /// <summary>One of <see cref="MoveKinds"/>.</summary>
+    public string Kind { get; set; } = MoveKinds.Leap;
+    /// <summary>The action (of the control mode's list) that does it; empty: the one named as <see cref="Id"/>.</summary>
+    public string Action { get; set; } = "";
+    /// <summary>Only for whoever has this item on them (their loadout's items, or an <see cref="EventKind.Carries"/> event); null: everybody.</summary>
+    public int? Item { get; set; }
+    /// <summary>Seconds after one before the same player can do it again.</summary>
+    public float CooldownS { get; set; }
+
+    /// <summary>A leap: the speed up it starts with, and that of a second press in the air (0: none), m/s.</summary>
+    public float UpMS { get; set; }
+    public float SecondUpMS { get; set; }
+    /// <summary>A leap: the speed across it is taken at (0: from a standstill), and how it is steered in the air (m/s² and top m/s).</summary>
+    public float RunMS { get; set; }
+    public float AirAccelMS2 { get; set; }
+    public float AirMaxMS { get; set; }
+    /// <summary>What pulls a leap down again, m/s²; 0: as everything in the game falls (<see cref="MoveSpec.GravityMS2"/>).</summary>
+    public float GravityMS2 { get; set; }
+
+    /// <summary>A pull: how far the hook reaches, and how far above the feet, metres.</summary>
+    public float ReachM { get; set; }
+    public float RiseM { get; set; }
+    /// <summary>How fast a pull or a glide goes, m/s; a glide sinks at <see cref="SinkMS"/> meanwhile.</summary>
+    public float SpeedMS { get; set; }
+    public float SinkMS { get; set; }
+
+    /// <summary>A burst: how many times the sprint, and for how long.</summary>
+    public float SpeedMult { get; set; }
+    public float DurationS { get; set; }
+}
+
+/// <summary>The kinds of <see cref="MoveVerb"/>: up and over; drawn along a line to a ledge; down slowly and far; fast along the ground.</summary>
+public static class MoveKinds
+{
+    public const string Leap = "leap", Pull = "pull", Glide = "glide", Burst = "burst";
 }
 
 /// <summary>
@@ -191,17 +257,56 @@ public sealed class ItemSpec
 public sealed class VehicleSpec
 {
     public int Id { get; set; }
-    /// <summary>"emplacement", "wheeled", "tracked" or "air".</summary>
+    /// <summary>"emplacement", "wheeled", "tracked", "water" (a boat: it keeps to the map's water) or "air".</summary>
     public string Class { get; set; } = "";
     /// <summary>False for a gun that never moves (a bunker).</summary>
     public bool Moves { get; set; } = true;
     public float Health { get; set; }
     /// <summary>How close a body must stand to the vehicle's position to get in, metres.</summary>
     public float ReachM { get; set; } = 3;
+    /// <summary>
+    /// Where a body gets in and out (2026-12-21), for a vehicle entered only there (MAG's bunker):
+    /// offsets from the vehicle's position in its own frame, metres, as [forward, left, up] (forward
+    /// along the vehicle's yaw). Empty: it is entered from anywhere within <see cref="ReachM"/>. With
+    /// doors a body must stand within <see cref="DoorReachM"/> of one to get in, and a
+    /// <see cref="SeatCommand"/> to get out names the door to leave by.
+    /// </summary>
+    public List<float[]> Doors { get; set; } = [];
+    /// <summary>How close to a door a body must stand to get in by it, metres.</summary>
+    public float DoorReachM { get; set; } = 2;
     public List<SeatSpec> Seats { get; set; } = [];
     public List<GunSpec> Guns { get; set; } = [];
     /// <summary>How it drives, for a vehicle with a <c>drive</c> seat (2026-11-30); null when the body gives no numbers (the brain then uses its own defaults).</summary>
     public DriveSpec? Drive { get; set; }
+    /// <summary>How it flies, for a vehicle with a <c>fly</c> seat (2026-12-23).</summary>
+    public FlySpec? Fly { get; set; }
+}
+
+/// <summary>
+/// An aircraft's handling, for the <c>fly</c> control mode (2026-12-23). In that mode ACT axis 0 turns it (+ right), axis 1
+/// is the throttle (for one that hovers forward and back, its nose dipping as it goes; for a wing from its slowest speed
+/// at −1 to its fastest at 1), axis 2 slides it sideways (+ right; one that hovers only) and axis 3 climbs (+ up). The body
+/// turns that into its game's own sticks and moves the aircraft; the entity's yaw and pitch are its nose's.
+/// </summary>
+public sealed class FlySpec
+{
+    /// <summary>It can stand still in the air (a helicopter); otherwise it is a wing and must keep going.</summary>
+    public bool Hover { get; set; } = true;
+    public float TopSpeedMs { get; set; } = 30;
+    /// <summary>A wing's slowest speed in the air, m/s; under it, it stays on the ground.</summary>
+    public float MinSpeedMs { get; set; }
+    public float SideSpeedMs { get; set; } = 10;
+    /// <summary>How fast it goes up and down with the climb axis held, m/s.</summary>
+    public float ClimbMs { get; set; } = 8;
+    public float AccelMs2 { get; set; } = 8;
+    public float TurnDegS { get; set; } = 60;
+    /// <summary>How far its nose dips at full throttle (hover), or how steeply it may dive and climb (a wing), degrees.</summary>
+    public float PitchDeg { get; set; } = 25;
+    /// <summary>The highest it is let fly, as a height of the map (z), metres; null for no lid.</summary>
+    public float? CeilingZ { get; set; }
+    public float LengthM { get; set; } = 10;
+    public float WidthM { get; set; } = 10;
+    public float HeightM { get; set; } = 3;
 }
 
 /// <summary>
@@ -227,6 +332,10 @@ public sealed class DriveSpec
     /// <summary>The hull's length and width, metres: how much room it needs.</summary>
     public float LengthM { get; set; } = 6.5f;
     public float WidthM { get; set; } = 3f;
+    /// <summary>The side pull it holds in a bend before it slides, m/s² (2026-12-23); null when the game does not say (the brain then goes by a careful person's).</summary>
+    public float? LateralMs2 { get; set; }
+    /// <summary>How long its way takes to follow its nose, seconds (2026-12-23): a boat slides on. 0: it goes where it points.</summary>
+    public float DriftS { get; set; }
 }
 
 /// <summary>A seat, or <see cref="Count"/> alike in a row. Seat indexes count every one.</summary>
@@ -496,6 +605,40 @@ public sealed class ObjectiveInfo
     /// members work and defend there first. Absent (null) for everyone's.
     /// </summary>
     public List<int>? Squads { get; set; }
+    /// <summary>
+    /// <c>score_race</c> (agreed 2026-12-23): the score that ends the match, and the seconds left when this is sent.
+    /// Absent: not known, or no such limit. The scores themselves come as <see cref="EventKind.Score"/> events; a
+    /// body that sends none has its kills counted.
+    /// </summary>
+    public float? Target { get; set; }
+    public float? TimeLeftS { get; set; }
+    /// <summary>
+    /// <c>carry</c> (agreed 2026-12-23): the thing carried (<see cref="AttachedEntity"/>) is a flag, a battery, a bomb:
+    /// taken by walking onto it and brought to X, Y, Z within <see cref="Radius"/> on foot. The entity's
+    /// <see cref="EntityRecord.Parent"/> is whoever has it, 0 while it lies about. Absent means false: a vehicle.
+    /// </summary>
+    public bool ByHand { get; set; }
+    /// <summary>
+    /// With <see cref="ByHand"/>: the one team that scores by bringing it here. A thing either side may take is one
+    /// objective for each side, with the same entity. Absent (null) for whichever team brings it.
+    /// </summary>
+    public int? ForTeam { get; set; }
+    /// <summary>
+    /// <c>checkpoints</c> (2026-12-23): the points in order, each [x, y, z, half the width it may be passed in], metres.
+    /// While <see cref="Locked"/> the race has not started. Who has passed what comes as <see cref="EventKind.Checkpoint"/>
+    /// events; a body that sends none has the brain count for itself.
+    /// </summary>
+    public List<float[]>? Points { get; set; }
+    /// <summary>How many times round; the last point leads back to the first. Absent or 0: once, from the first to the last.</summary>
+    public int? Laps { get; set; }
+}
+
+/// <summary>One side's play area (<see cref="Manifest.PlayAreas"/>): an outline seen from above, the last corner joined to the first.</summary>
+public sealed class PlayAreaSpec
+{
+    public int Team { get; set; }
+    /// <summary>Corners in order round it, each [x, y], three or more. It may have notches, but does not cross itself.</summary>
+    public List<float[]> Outline { get; set; } = [];
 }
 
 /// <summary>A toggleable volume declared in <see cref="Manifest.Barriers"/> (destructible gates, roadblocks, bridges).</summary>
@@ -511,6 +654,8 @@ public sealed class BarrierSpec
     public float Yaw { get; set; }
     public bool InitiallyBlocked { get; set; }
     public int? ObjectiveId { get; set; }
+    /// <summary>Whether this barrier blocks sight and bullets when blocked (true for gates/fortifications, false for destroyed bridges).</summary>
+    public bool BlocksSight { get; set; } = true;
 }
 
 /// <summary>A transient dynamic obstacle cylinder (e.g. a parked or wrecked vehicle hull).</summary>

@@ -23,7 +23,7 @@ public sealed class LoadoutScorer
     private static readonly Dictionary<string, float> Generic = new(StringComparer.Ordinal)
     {
         ["assault"] = 0.45f, ["smg"] = 0.30f, ["lmg"] = 0.30f, ["sniper"] = 0.25f, ["shotgun"] = 0.20f, ["sidearm"] = 0.20f, ["launcher"] = 0.30f,
-        ["heal_self"] = 0.35f, ["medkit"] = 0.25f, ["revive"] = 0.20f, ["repair"] = 0.20f, ["frag"] = 0.35f, ["smoke"] = 0.20f,
+        ["heal_self"] = 0.60f, /* 0.35 until 2026-12-22: half a live match's lives had no way to heal [guess] */ ["medkit"] = 0.25f, ["revive"] = 0.20f, ["repair"] = 0.20f, ["frag"] = 0.35f, ["smoke"] = 0.20f,
         ["flash"] = 0.20f, ["gas"] = 0.15f, ["mine_ap"] = 0.15f, ["mine_at"] = 0.15f, ["sensor"] = 0.15f, ["jammer"] = 0.10f,
         ["optic_short"] = 0.55f, ["optic_mid"] = 0.45f, ["optic_long"] = 0.10f, ["suppressor"] = 0.15f, ["foregrip"] = 0.25f,
         ["bipod"] = 0.05f, ["ext_mag"] = 0.20f, ["underbarrel_gl"] = 0.15f,

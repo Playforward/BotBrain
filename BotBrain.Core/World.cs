@@ -10,6 +10,8 @@ public sealed class BrainOptions
     /// <summary>Run every agent at full fidelity whether or not a human can see it (the worst case).</summary>
     public bool ForceFullFidelity { get; set; }
     public ulong Seed { get; set; } = 1;
+    /// <summary>A due vehicle route is waited for (a simulation running faster than real time, where a search would seem to take far longer than it does). Never in a live match.</summary>
+    public bool WaitForDriveRoutes { get; set; }
 
     /// <summary>
     /// K3/N4 (2026-11-29): skill reaches decisions (awareness, fight picking,
@@ -101,12 +103,15 @@ public readonly record struct PlayerIdentity(uint Entity, string Name, string Ac
 public sealed partial class World
 {
     internal const int MaxTracks = 4;
-    internal const float EyeHeight = 1.6f, ChestHeight = 1.2f;
-    internal const float ViewRange = 120f, HearRange = 60f, BucketSize = 32f;
+    internal const float BucketSize = 32f;
+    private readonly BodyHeights _body;
+    internal float EyeHeight => _body.Eye;
+    internal float ChestHeight => _body.Chest;
 
     private readonly GridMap _map;
     private readonly BrainOptions _options;
-    internal readonly TuningProfile _tuning;
+    /// <summary>As read, with the settings marked for it scaled to this match (World.Rulers.cs).</summary>
+    internal TuningProfile _tuning;
     public string TuningHash { get; }
     private readonly int _squadSize;
     private readonly float _minimapRange;
@@ -236,6 +241,9 @@ public sealed partial class World
         }
         _tuning = options.Tuning ?? TuningProfile.Load(options.TuningPath, manifest.Title);
         TuningHash = _tuning.ComputeHash();
+        MeasureGame(); // the ground and the guns (World.Rulers.cs)
+        _body = BodyHeights.Of(mode?.Body);
+        _motor.EyeHeight = _body.Eye;
         _motor.Hands = _tuning.Individuality.Enabled ? _tuning.Individuality.Hands : null;
         _friendlyFire = manifest.Teams.FriendlyFireShare is > 0;
         _squadSize = manifest.Teams.SquadSize is > 0 ? manifest.Teams.SquadSize.Value : Math.Max(1, _tuning.Objectives.SquadSize);
@@ -286,7 +294,9 @@ public sealed partial class World
         InitCallouts(manifest);
         StartRecording(manifest);
         InitBarriers(manifest);
+        InitPlayAreas(manifest); // each side's own ground (World.PlayAreas.cs)
         InitTraversal(mode?.Move ?? new MoveSpec()); // ladders, vaults, swimming, the canopy (World.Traversal.cs)
+        InitMoves(manifest, mode); // the game's own jumps, hooks and dashes (World.Moves.cs)
     }
 
     private static uint BitOf(ControlModeSpec mode, string action)
@@ -477,6 +487,7 @@ public sealed partial class World
     {
         long t0 = Stopwatch.GetTimestamp();
         double gc0 = ProcessStalls.GcPauseMs;
+        double jit0 = ProcessStalls.JitMs;
         long faults0 = ProcessStalls.MajorFaults();
         double now = frame.TimeMs / 1000.0;
         float dt = _started ? (float)Math.Clamp(now - _now, 0.001, 0.25) : 1f / _tickHz;
@@ -514,7 +525,8 @@ public sealed partial class World
                 0, 0,
                 Stopwatch.GetElapsedTime(tSuspend, tRec).TotalMilliseconds,
                 ProcessStalls.GcPauseMs - gc0,
-                faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0);
+                faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0,
+                ProcessStalls.JitMs - jit0);
             return;
         }
         if (_tick % (uint)_tickHz == 0)
@@ -527,6 +539,8 @@ public sealed partial class World
             UpdateSmokePushCues();
             ConsiderWavePush();
             SweepSensors(); // passive gear (World.Gear.Passive.cs)
+            UpdateRulers(); // how long people live and how many they are (World.Rulers.cs)
+            UpdateRace(); // who is in front (World.Race.cs)
             UpdateScoreboard(); // the late-match collapse (World.Agendas.cs)
         }
         if (_tick % 15 == 0)
@@ -617,7 +631,8 @@ public sealed partial class World
             Stopwatch.GetElapsedTime(t2, t3).TotalMilliseconds,
             Stopwatch.GetElapsedTime(t3, t4).TotalMilliseconds,
             ProcessStalls.GcPauseMs - gc0,
-            faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0);
+            faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0,
+            ProcessStalls.JitMs - jit0);
     }
 
     private void Ingest(ObserveFrame frame)
@@ -625,6 +640,7 @@ public sealed partial class World
         _entityStore.IngestEntities(frame, _now);
         _entityStore.EvictIfDue(this, _tick, _now, _tuning.Social.EntityEvictInterval, _tuning.Social.EntityEvictSeconds);
         IngestVehicles();
+        UpdateCourse(); // who is where in a race (World.Racing.cs)
         if (VehiclesActive)
             SpotVehicles(); // which enemy vehicles each side has in view (World.Armour.cs)
 
@@ -735,7 +751,7 @@ public sealed partial class World
         {
             if (a.EntityIndex < 0)
                 continue;
-            bool full = _options.ForceFullFidelity || a.Mode == ControlMode.Drive; // a driver steers every tick
+            bool full = _options.ForceFullFidelity || a.Mode is ControlMode.Drive or ControlMode.Fly; // a driver steers every tick
             Vector2 position = PositionOf(a.EntityIndex);
             Vector3 head = new(position, _entities[a.EntityIndex].Z + EyeHeight);
             for (int i = 0; i < _observerCount && !full; i++)
@@ -744,7 +760,7 @@ public sealed partial class World
                 float d2 = Vector2.DistanceSquared(new Vector2(eye.X, eye.Y), position);
                 full = _observers[i].Spectating == a.EntityId
                     || d2 < 30f * 30f
-                    || (d2 < 150f * 150f && _map.LineOfSight(eye, head));
+                    || (d2 < 150f * 150f && MapLineOfSight(eye, head));
             }
             if (!full && a.Goal == Goal.Engage && _entityIndex.TryGetValue(a.TargetEntity, out int target))
                 full = (_entities[target].Flags & EntityFlags.Human) != 0;

@@ -26,6 +26,7 @@ public sealed partial class World
     private TellsTuning TellsT => _tuning.Individuality.Tells;
 
     internal bool HasAimBit => _bitAim != 0;
+    internal uint AimBit => _bitAim;
 
     /// <summary>Where every player stood half a second and a second ago (snapshots twice a second), for the startle's "out of nowhere".</summary>
     private Dictionary<uint, Vector3> _posOlder = [], _posOld = [];
@@ -148,7 +149,7 @@ public sealed partial class World
             if (relBefore.Length() < range + 1f)
                 continue;
             bool outOfView = MathF.Abs(WrapAngle(MathF.Atan2(relBefore.Y, relBefore.X) - me.Yaw)) > a.P.FovHalfAngle;
-            if (!outOfView && _map.LineOfSight(eye, new Vector3(before2, before.Z + ChestHeight)))
+            if (!outOfView && MapLineOfSight(eye, new Vector3(before2, before.Z + ChestHeight)))
                 continue;
             a.StartleEntity = mate.Id;
             a.NextStartleAt = _now + 20;
@@ -272,10 +273,10 @@ public sealed partial class World
         if (pull <= 0 || a.Intent.Speed <= 0 || a.Intent.Move.LengthSquared() < 0.01f
             || a.Goal is not (Goal.Roam or Goal.GoZone or Goal.Hunt or Goal.Objective) || a.Interacting)
             return;
-        if (a.Goal == Goal.Objective && (uint)a.Site < (uint)_sites.Length && Vector2.DistanceSquared(position, _sites[a.Site].Stand) < 20f * 20f)
+        if (a.Goal == Goal.Objective && (uint)a.Site < (uint)_sites.Length && Vector2.DistanceSquared(position, _sites[a.Site].Stand) < BySite(_sites[a.Site], 20f) * BySite(_sites[a.Site], 20f))
             return;
         Vector2 dir = Vector2.Normalize(a.Intent.Move);
-        int count = QueryNear(position, 30f);
+        int count = QueryNear(position, Scaled(30f));
         float best = float.MaxValue;
         Vector2 toward = default;
         for (int i = 0; i < count; i++)

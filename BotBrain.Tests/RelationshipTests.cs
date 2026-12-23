@@ -166,6 +166,7 @@ public sealed class RelationshipTests
         for (int t = 0; t < 3 * Simulation.TickHz; t++)
         {
             sim.Step();
+            attacker.Alive = false; // the simulation would bring it back
             humanAlly.Position = bot.Position + new Vector2(3.0f, 0);
             humanAlly.Yaw = MathF.PI;
             humanAlly.Crouched = t is >= 35 and <= 41 or >= 48 and <= 54 or >= 61 and <= 67;
@@ -370,7 +371,9 @@ public sealed class RelationshipTests
         {
             List<float> dists = [];
             int sameSite = 0, totalSite = 0;
-            foreach (ulong seed in (ulong[])[101UL, 202UL, 303UL])
+            // Thirty matches (twelve were still too few, 2026-12-23): in some, the two without a party happen to walk side by side all the way (7.8 m in the
+            // median), so three were seed luck whatever the brain did (2026-12-22).
+            for (ulong seed = 101; seed <= 130; seed++)
             {
                 Simulation sim = new(map, seed);
                 for (int i = 0; i < 8; i++)

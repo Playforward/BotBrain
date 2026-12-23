@@ -17,6 +17,9 @@ internal static class ProcessStalls
     /// <summary>The runtime's total GC pause so far, milliseconds.</summary>
     public static double GcPauseMs => GC.GetTotalPauseDuration().TotalMilliseconds;
 
+    /// <summary>The runtime's total time compiling code so far (all threads), milliseconds (2026-12-21): a slow first use of a code path shows here, not in the brain's work.</summary>
+    public static double JitMs => System.Runtime.JitInfo.GetCompilationTime(currentThread: false).TotalMilliseconds;
+
     /// <summary>
     /// Page faults so far that needed the disk (Linux <c>/proc/self/stat</c>
     /// majflt), or -1 where that cannot be read.

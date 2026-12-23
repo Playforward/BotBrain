@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 
 namespace BotBrain.Core;
 
-internal readonly record struct LookTuning(float MaxTurn, float MaxPitch, float Deadzone, float InverseExponent, float AimScale = 1f)
+internal readonly record struct LookTuning(float MaxTurn, float MaxPitch, float Deadzone, float InverseExponent, float AimScale = 1f, float AimTime = 1f)
 {
     public static LookTuning Of(LookSpec look) =>
         new(
@@ -29,7 +29,9 @@ internal readonly record struct ActionBits(
     uint Melee,
     uint SwapWeapon,
     uint Vault = 0,
-    uint Climb = 0);
+    uint Climb = 0,
+    uint DriveFire = 0,
+    uint FlyFire = 0);
 
 /// <summary>
 /// Translates high-level <see cref="Intent"/> into human-like gamepad stick inputs
@@ -38,7 +40,8 @@ internal readonly record struct ActionBits(
 /// </summary>
 internal sealed class HumanMotor
 {
-    private const float EyeHeight = World.EyeHeight;
+    /// <summary>Where a standing body looks from, metres above its feet.</summary>
+    public float EyeHeight = BodyHeights.Usual.Eye;
     private const float FlickFloor = 0.25f;
 
     /// <summary>The hand styles' sizes (individuality, layer 1); null turns them off.</summary>
@@ -119,8 +122,8 @@ internal sealed class HumanMotor
                         a.WeaveUntil = now + 0.4;
                     }
                 }
-                float yawRate = yawError / p.AimTimeConstant * whip * gain + intent.LookYawRate * p.Pursuit;
-                float pitchRate = pitchError / p.AimTimeConstant;
+                float yawRate = yawError / (p.AimTimeConstant * tune.AimTime) * whip * gain + intent.LookYawRate * p.Pursuit;
+                float pitchRate = pitchError / (p.AimTimeConstant * tune.AimTime) + intent.LookPitchRate * p.Pursuit;
                 if (a.Mode == ControlMode.FootShooter && a.FireHeld && a.RecoilShots >= 2
                     && (MathF.Abs(a.RecoilKickPitch) > 1e-4f || MathF.Abs(a.RecoilKickYaw) > 1e-4f))
                 {
@@ -189,6 +192,12 @@ internal sealed class HumanMotor
         a.MoveStick += (wanted - a.MoveStick) * (1 - MathF.Exp(-dt / 0.07f));
         if (a.Mode == ControlMode.Drive)
             a.MoveStick = a.DriveStick;
+        else if (a.Mode == ControlMode.Fly)
+        {
+            Vector4 stick = a.Vehicle.Pilot.Stick;
+            a.MoveStick = new Vector2(stick.X, stick.Y);
+            look = new Vector2(stick.Z, stick.W); // sliding and climbing: a pilot looks where the nose does
+        }
         else if (a.Mode != ControlMode.FootShooter)
             a.MoveStick = default;
 
@@ -205,7 +214,14 @@ internal sealed class HumanMotor
 
         uint held = 0;
         if (a.FireHeld)
-            held |= a.Mode == ControlMode.Turret ? bits.GunFire : a.Mode == ControlMode.FootShooter ? bits.Fire : 0;
+            held |= a.Mode switch
+            {
+                ControlMode.Turret => bits.GunFire,
+                ControlMode.FootShooter => bits.Fire,
+                ControlMode.Drive => bits.DriveFire,
+                ControlMode.Fly => bits.FlyFire,
+                _ => 0,
+            };
         if (a.Mode == ControlMode.FootShooter)
         {
             bool sprintBlocked = (intent.Aim && bits.Aim != 0)
@@ -236,7 +252,10 @@ internal sealed class HumanMotor
                 held |= bits.Vault;
             if (intent.Climb && bits.Climb != 0)
                 held |= bits.Climb;
+            held |= intent.Special;
         }
+        else if (a.Mode is ControlMode.Drive or ControlMode.Fly)
+            held |= intent.Special; // its own buttons only: another mode's bits mean other things here
         else
         {
             if (intent.Sprint)

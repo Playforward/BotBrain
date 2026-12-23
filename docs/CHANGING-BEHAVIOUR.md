@@ -5,10 +5,13 @@ lives in the code, what the numbers are today, and how to try a change
 safely. The other guides: [adding things bots can do](ADDING-CAPABILITIES.md)
 and [adding a game](ADDING-A-GAME.md).
 
-**One thing to know first.** Every value below is a constant in C#. There
-is no settings file for behaviour yet, so a change means editing the code,
-rebuilding and deploying. Making the common ones loadable from a file is a
-sensible next step and has not been done.
+**One thing to know first.** A number here is one of four things. *Derived*:
+a share of the map, the guns, the match or the people, on a ruler
+(section 2.10), so it fits any game. *Persona*: people differ. *Setting*: a
+game's taste, in the tuning file (section 2.7), no rebuild. *Fixed*: maths,
+bodies, search budgets, with a name and a reason. A new distance in metres is
+almost always the first kind; a test (`FixedDistanceTests`) fails when a file
+of the brain gains a fixed one.
 
 ## 1. The loop
 
@@ -280,6 +283,30 @@ roams, repaired 2026-11-18), `follows_mate` lands most picks 8–15 m
 off the nearest living teammate, and `high_ground` fancies points that
 stand above their surroundings.
 
+**Friends go about together** (2026-12-23, `World.Company.cs`, tuning
+`social.company`; `enabled: false` leaves only the leans described next).
+One friend of a party leads (`CompanyLead`): the living member on foot who
+has been out longest, so those who come back join those who are there. The
+others:
+
+- play the lead's objective (`CompanySite`) or hold its structure
+  (`CompanyHold`), and take posts, hang-back spots, walks round and ways in
+  by the lead's;
+- roam where the lead roams, and go after it when they fall more than
+  `slack_m` further behind than they like (`ConsiderCompany`, the hunt
+  `Company`), up to `reach_m`;
+- mostly leave jobs, guns and camp spots further than `job_m` from the lead
+  (`job_away_share`), and make no plans that take them off alone;
+- pick the spawn near a living friend, or the one a waiting friend has just
+  picked (`spawn_together`).
+
+The lead eases off, or stops a moment, for a friend close behind
+(`EaseForCompany`). `CompanyBusy` lists what comes first: a fight, work in
+hand, a push, an order, an objective being taken. Party members get one kind
+of role when seats are dealt or moved (`AlignPartyRoles`), never on mere
+news. Nothing here draws from `SimRng`. All numbers [guess]. Measure with
+`python3 iteration/tools/friends.py <recordings>`.
+
 **Parties and lone wolves** (2026-11-19, `World.Parties.cs`). Drawn once at seating, from a world-level
 seeded stream in the `_roleRng` pattern: a free seat opens a party on an
 18% roll [guess] and takes the next 2–4 seats of its team for sure, so
@@ -408,6 +435,8 @@ objectives. Each team draws a plan once a match:
 |---|---|---|
 | `SeekerShareLow`, `High` | 6 to 14% of the team | Seekers: play for kills, ignore objectives (they roam and hunt as in a match with none). Until a chain end's requirements lock: then every seeker joins the play for it (a design rule, 2026-11-22; see the objectives part of 2.3, `CallEveryoneToTheEnd`). [guess] "A small number". a slayer is preferred for the role whenever the team can still take one (they play for kills), and an overwatch, anchor or objective bot never takes it while an objective seat is open — the count of seekers is unchanged. |
 | `MajorShareLow`, `High` | 51 to 57% of the rest | The team's natural side (defending for the team that starts with more objectives). Whole-number targets keep it a majority, never level. [guess] |
+| Stake (`HasStake`, `RebalanceStakes`, `World.Objectives.cs`) | a side whose natural role is attack has **no defender seats** while it owns nothing it can lose (no settled objective of its own that an enemy can work: stance Hold, the Sabotage pre-empt included; a claim still running does not count, both roles guard their own claims); once it does, the seats come back in proportion to what it holds at risk against what it can still take (`StakeShare`: held ÷ (held + takeable) of the split above; all of it with nothing left to take), and go again when that locks | Owner, 2026-12-21, after live Unalaska Domination (the attacking side kept 43-49% defenders a median 151 m from their objective): "if all bunkers are destroyed there is no need to defend the back unless the enemies managed to repair a bunker then that should be taken care of". Re-checked at every objective change; patient styles (Holder, camper, gearhead, medic) take the seats first and leave them last; a 0.4-2.5 s HUD beat (keyed draw). Stats: `seats moved with the stake` on the objectives line. A side whose natural role is defence is unchanged. |
+| Charges on the other side's structures (`ChargeScore`, `World.Armour.cs`) | who goes: scouts on their own (`IsScout`, 5.5-30% by persona, reach 320 m × `ScoutReach`); the rest when they heed their leader's mark (`HeedChance` by `Obedience`), for one within 32 m, for a stopped friendly vehicle, or for a **barrier within 45 m only when it stands between the bot and the objective it plays** (`OnTheWay`: the detour by it at most a quarter plus 10 m [guess]); and anyone for a structure the other side **rebuilt** after it was down, within 120 m, worth ×1.4 (leaders' marks ×1.4 too) [guess] | Owner, 2026-12-21: "some people will seek out those objectives themselves while others will join in when tagged to get extra xp"; a repaired bunker "should be taken care of", and AA, radar and the like in the back still destroyed (scouts and marks). Before: every gate within 45 m drew bots off the push (live Unalaska 2026-12-20: 30% of the attacking side's time in Charge, 70% of it 6-30 m short of a gate). |
 | `RoleWeight` | stop 3, guard 1.6, hold 1 (defenders), take 1 (attackers), calm 0.25 (defenders) | How much a role wants an objective in each stance. |
 | `FallbackWeight` | defenders take 1; attackers hold 1, calm 0.25 | With nothing of its own kind anywhere, the other kind's business. |
 | `ChooseSite` weighting | × 1 / (1 + teammates on it / its share) × 1 / (1 + walking distance / 150 m); the current one × 4. Its share = role players × its weight / all weights. | Spread over objectives in proportion to how much each matters (C before it opens gets a few), nearer likelier, sticky. One the map cannot stand anyone at (not workable) × 0.3 when it wants working. |
@@ -634,6 +663,47 @@ within a second (a dead bot, else the newest); a team left short is
 topped up after 10 s, four bots a second (`RefillDelayMs`, `RefillBatch`
 in `BotGame.cs`).
 
+### 2.10 Rulers: `World.Rulers.cs`, `RulerTuning.cs`, `BodyHeights.cs`
+
+Each is 1 in a match as big as the numbers were set for, less in a smaller
+one, never more. The report and the sandbox print all five at the end.
+
+| Ruler | Measured from | 1 from | For | In code |
+|---|---|---|---|---|
+| Map | the span of the interest points | 230 m (`pace.map_reference_m`) | how far off something is worth going to | `Scaled(m)`; from an objective's own edge `BySite(site, m)` |
+| Gun | the middle rifle (`class: rifle`, `range_m[1]`) | 80 m (`rulers.rifle_reference_m`) | what is a long or a close fight, kit roles | `ByGun(m)`; in a player's own fight `ByGun(a, m)`, by the gun it holds |
+| Lives | seconds alive for each death, 20 usual lives assumed first | 60 s (`rulers.life_reference_s`) | moods, what is fresh | `ByLife(s)` |
+| Match | `time_left_s` of an objective, where the game sends it | 1200 s (`rulers.match_reference_s`) | what is remembered, what starts late | `ByMatch(s)` |
+| Sides | the biggest side, 30 s in | 32 (`rulers.side_reference`) | head counts | `BySide(n)` |
+
+- A setting marked `[ScalesWith(...)]` shrinks with its ruler too, unless the
+  game set it for itself under `titles`: that is already right for it.
+- `rulers.fire_reach` (0, off): no shot from the feet at someone further off
+  than this many times the held gun's range, unless fired on. On for GCI (1.5). Tried
+  on MAG and left off (2026-12-23): shotgun users lost about a tenth of their kills.
+- Heights come from the game's `body.eye_m` and `body.chest_m`; without them
+  1.6 and 1.2 m.
+- Not on a ruler, on purpose: a blast, a reach, how far a footstep carries,
+  how near is dangerously close, how far a search looks (`HuntSearchRange`).
+- Turn one off with a reference of 0. All off is the brain before them, to the
+  shot (checked in the sandbox, 2026-12-23).
+
+### 2.11 Getting about: height, moves, vehicles (2026-12-23)
+
+| What | Code | Tuning, and its off switch |
+|---|---|---|
+| Fights on more than one floor: leading somebody who rises or falls, reports and heat by floor, what a climb costs | `World.Height.cs` | `height.enabled` |
+| Special moves a game lists | `World.Moves.cs` | `moves.enabled`; `least_saved_m`, `most_saved_m`: how much walking it must save |
+| Driving with no objective, how far ahead to look | `World.DriveReasons.cs`, `World.Handling.cs` | `driving.own_reasons`, `driving.steer_ahead_s` |
+| Guns fired from the wheel or the stick | `World.WheelGun.cs` | with the two above and below |
+| Races | `World.Racing.cs`, `RacingLine.cs` | `racing.enabled`; `slow_pace`, `quick_pace` |
+| Aircraft | `World.Flying.cs` | `flying.enabled`; `low_lengths`, `high_lengths` |
+
+Numbers over many seeds: `VEHICLE_SURVEY=12 dotnet
+BotBrain.Tests/bin/Release/net10.0/BotBrain.Tests.dll -class
+BotBrain.Tests.VehicleSurvey -showliveoutput`. What was measured:
+`iteration/sims/moves-2026-12-23/RESULTS.md`.
+
 ## 3. Rules for a change
 
 - **No game knowledge in `BotBrain.Core`.** If a behaviour depends on the
@@ -714,7 +784,8 @@ After a live Baku match ("they really love rockets and are deadly accurate with 
   Each shot at a person draws a miss once, when the launcher is raised:
   Gaussian, σ = range × (`RocketMissPerM` 0.025 + `RocketMissNoisePerM` 0.08
   × the persona's AimNoise) in x and y, a third of that in height. The bot
-  lines up on the point plus the miss. Rockets at vehicles take neither.
+  lines up on the point plus the miss. Rockets at vehicles and
+  guns take the same miss (since 2026-12-22), not the rarity.
   All [guess]. Sandbox (sver, MAG's kits as `--gear`, seeds
   1–3): rockets 23 → 9, kills 223 → 222.
 - `DefendsNear` (`World.Guns.cs`), the "a site we defend is near this gun"
@@ -916,6 +987,7 @@ Measured in `BrainStats` (`traversal` line: canopy landings and metres steered, 
 | `SpottedMinTransmittance` / `SpottedWindowS` | `0.30` / `8.0` | Transmittance floor and recency window for squad-pinged targets. |
 | `PartialClampMin` | `0.20` | Minimum transmittance divisor slowing awareness buildup in partial brush. |
 | `ProneChestHeight` / `CrouchChestHeight` / `CrouchHeadHeight` | `0.35` / `0.85` / `1.05` | Posture sample heights above ground, metres. |
+| `CrouchAimHeight` / `ProneAimHeight`, `CrouchGunHeight` / `ProneGunHeight` (constants, `World.Posture.cs`) | `0.8` / `0.22`, `1.1` / `0.35` | Where a fight aims on a low body, and where a low bot's gun is, metres. |
 | `BushSuppressRangeM` / `BushSuppressMinS`..`MaxS` / `BushSuppressScatterDeg` | `45` / `1.5`..`3.0` / `3.5` | Max range, burst duration range (s), and aim scatter (deg) for loose bush suppression. |
 | `BushSuppressMinAggression` | `0.40` | Minimum aggression for generalist riflemen to suppress bushes. |
 | `ConcealmentBonus` / `OutwardMinTransmittance` / `OutwardProbeM` | `0.45` / `0.45` / `20` | Max camp/post/overwatch bonus, outward sight floor, and probe distance (m). |
@@ -948,3 +1020,304 @@ Brain, Sandbox harness and `CalloutTests` (2026-12-16); `.bbrec` block `21` `cal
 | `PickupRangeM` / `PickupPauseMinS`..`MaxS` / `PickupAbortDamage` / `PickupAbortHealthBelow` | `55` / `4.5`..`7.0` / `25` / `0.45` | APC pickup pause hail radius, stop window, and lethal AT fire abort thresholds. |
 | `AmmoRangeM` / `AmmoTtlS` / `MarkRangeM` / `MarkTtlMinS`..`MaxS` / `MarkScoreBoost` | `35` / `14` / `65` / `15`..`25` / `1.15` | Ammo carrier and `AttackMark`/`DefendMark` responder bounds and TTLs. |
 | `ThanksFriend` / `ThanksRespect` / `AnswerFriend` / `AnswerRespect` / `ThanksNodChance` | `0.08` / `0.05` / `0.10` / `0.04` / `0.45` | `World.Relations` gains on `Thanks` and answered requests, plus safe nod chance. |
+
+## Route storms, repair trips, objective switches and vehicle routes (2026-12-21)
+
+From the 2026-12-21 simulation round (`iteration/sims/round2-2026-12-21/FINDINGS.md`, results in `FIXES.md` beside it). No wire change, no new tuning fields; the constants are `[guess]` and live where named.
+
+- **Route search backoff (`World.Roaming.cs` `RouteTo`, `RouteHeldBack`, `NoteRouteFailed`).** A failed search for a leg is not repeated for that leg from about the same spot for `RouteBackoffFirst` 1 s, doubling with each failure in a row to `RouteBackoffMax` 30 s. Three failures in a row (`RouteCutOffStreak`) from within `RouteBackoffMove` 6 m read as a bot with no way off its spot: it searches no leg until it moves 6 m or the wait ends. A leg within `RouteSameLeg` 4 m is the same leg. A held-back ask returns "no route" at once, as a failed search would, so every caller's own fallback still runs.
+- **Objective walks (`World.Skills.cs`).** A bot whose objective's own flow field has no walk from where it stands skips the search (`RouteNoWalk`) and takes the existing no-route fallback.
+- **Per-side reachability log (`World.Objectives.cs` `SideReach`).** Each objective's report line now ends with `walked to from spawns: team 0 a/b, team 1 c/d (n with no floor)`, from each spawn point's floor (the mesh within 4 m of its own height, else the floor under it).
+- **Repair stands and no-route memory (`World.Armour.cs` `VehicleStand`, `World.Gear.cs` `NoteRepairNoRoute`).** A vehicle's repair stand is outside its hull's box (length and width from `drive`, turned with the vehicle; a fixed one counts as half its reach across), within reach, on floor that `Connected` says joins the map, nearest the bot's side first, down to `FixedGunBelow` 6 m below a fixed one's origin (`RepairStandBelow` 3 m for a moving one). It is worked out once and kept while the vehicle stays within 1 m. A repair site with no route is left alone for `RepairNoRouteFirstS` 10 s, then ×`RepairNoRouteGrowth` 3 each time running, to `RepairNoRouteMaxS` 90 s. Four sites are remembered at once; before, one slot let a bot alternate between two unreachable vehicles every 10 s.
+- **Objective switches (`World.Objectives.cs` `ReviewSite`).** A review prompted by news about another objective keeps the bot's own objective unless the new pick is more urgent for its role (`RoleWeight`: Stop 3 > Guard 1.6 > Hold/Take 1) or is an order. The 35–70 s recheck moves it to an equally urgent one only `SiteDriftShare` 0.25 of the time, plus `SiteDriftFollows` 0.3 × `Follows` (a keyed draw, `HabitFloat`). A first pick (a new role) no longer counts as a switch. Stats: `SiteStays`.
+- **Mounting from another floor (`World.Guns.cs` `ConsiderGun`).** A gun is not walked to when the only stand in reach is more than `FixedGunBelow` (fixed) or 3 m (moving) above or below it (`MountsOtherFloor`).
+- **Vehicle routes against solid things (`BotBrain.Maps/GridMap.cs` `VehicleRoute`, `FirstSolidOnRoute`).** Each route leg is cast at bumper height (0.7 m over the ground) down its middle. Where it meets the level's collision, or a 2 m leg climbs or drops more than `tan(22°)` × its length + 0.3 m, the floor within the half width + `VehicleSolidMargin` 1.5 m of that point is avoided, and the route is searched again, up to `VehicleRouteRounds` 6 times. The points met are marked on the map for every later route of that width (`MarkVehicleStuck`, on the brain's thread, at collect time). The walkers' mesh crosses thin things a hull cannot: a 35 m diagonal fence at Valor's team-1 gate wedged drivers again and again. Casting the hull's edges as well was tried: it found 500–650 "solid" points a match, from walls the body slides along, and bent every later route.
+- **The hull's ground probe (`BotBrain.Maps/GroundVehicle.cs` `Off`).** Each test point's ground is probed from its own nav-floor height, not the vehicle middle's. Where the collision probe falls through a seam to more than 0.5 m under the nav floor, the nav floor is used. Before, a bank of more than about 21° (Valor's west gate) and a seam in a bridge (Raven) stopped hulls dead on routes the planner allowed. This is shared body code: MAG's `BotDrive` gets it at its next build.
+- **Stalls.** The worst-tick line gives the tick's compile time (`compiling code`), and the `stalls` line counts slow ticks that were mostly compiling. The first spawn wave's 0.45–0.96 s tick is first-use compilation (570 of 674 ms on Panama), not brain work; a second match in the same process has no such tick.
+
+## Feelings, tastes and own business (`FeelingsTuning`, 2026-12-21)
+
+`World.Feelings.cs`, tuning `individuality.feelings`; `enabled: false` there
+gives the brain as it was before. All sizes are [guess]. All draws are keyed
+hashes, never `SimRng`, except the ordinary roll inside `ConsiderCamping`.
+
+Why it exists: in 72 recorded sandbox matches a bot's archetype explained
+about 9% of how it differed from the others of its side and role. With an
+objective to play, a bot never roamed, and the camping, wide routes, favourite
+spots, pauses and own pace were nearly all reached only from roaming.
+
+- **Feelings.** Anger, fear and pride, 0 to 1, rise with deaths (more from the
+  same killer), a teammate falling within 15 m, near misses, kills,
+  objectives won or lost and being revived, and halve every 18–50 s or so.
+  `TemperamentOf` says how strongly a persona takes each: low `Composure`
+  angers, low `Nerve` scares. Anger drives a hot-headed player on and a
+  composed one back.
+- **What they do.** A push or fright of `shift_at` moves `MannerNow` and
+  `BandNow` one step (a camper that snaps comes out; a rusher that has had
+  enough hangs back) until it fades to `shift_end_at`. Use those two, not
+  `MannerOf`/`BandOf`, for anything a bot does now: the latter are only its
+  own nature. Chase, hunt, push, camp, ducking and pace lean with
+  `FeltDrive` as well.
+- **Tastes.** A stable like or dislike per bot for hunting, chasing, camping
+  and objectives (`taste_spread`), and for particular objectives
+  (`site_taste_spread`).
+- **The walk to work.** More than `own_walk_from_m` from its objective, with
+  nothing pressing, a bot walks at its own pace, on its own side of the way,
+  with its own habits and stops. Its eyes stay on the way ahead: when they
+  followed the lean, bots noticed enemies late.
+- **Own business.** On such a walk an independent player (`Independence`)
+  may go off roaming for 30–75 s, at most `errand_team_share` of a side at once,
+  never against an order it heeds or with a claim to stop. One with
+  `Camper` at or over `camper_at` looks for a spot by its objective instead.
+- **Far hunts.** `FarHuntShare`: how much of a hunt far from its objective is
+  left, 0.2 (medic, breacher) to 0.9 (menace); it was 0.35 for all.
+
+- **Others have it in hand.** An errand, a camp search and the larger far-hunt
+  share all wait for `CrewHasIt`: `crew_at_least` others, and `crew_share` of
+  those sent, on the objective. Without it, held-out matches lost 39% of their
+  time at work on objectives.
+
+**Too much fear makes everyone the same.** The first sizes had medics
+frightened for half the match, and nobody pushed. Check the `feelings` line
+in the match summary: pushes and frights should come out about even.
+
+## Match goals, plans and fighting styles (`PlansTuning`, 2026-12-21)
+
+`World.Plans.cs`, `World.FightStyles.cs`, `Character.cs`, tuning
+`individuality.plans`; `enabled: false` there gives the brain as it was
+before. All sizes are [guess]. All draws are keyed hashes, never `SimRng`.
+
+A bot's goals come in three layers:
+
+1. **What it wants from the match** (`MatchAgenda`, drawn once in
+   `DrawAgenda`). To the older eight this adds `TopScorer`, `Strategist`,
+   `Raider`, `Watchdog`, `Fixer` and `Sidekick`. Base weights: `goal_weights`,
+   in the enum's order.
+2. **What it is set on for the next minute or two** (`PlanKind`, picked in
+   `PickPlan` from the weights in `PlanWants`). A plan ends when it comes off,
+   when its time is up, after too many deaths at it (more for the stubborn),
+   or when its side needs it back. The next is rarely the same one.
+3. **What it does right now** (`Goal`), weighed in `Decide` as before.
+
+A plan away from the objective cuts the objective's pull to
+`away_objective`, rather than nudging the other scores up: nudging did
+nothing measurable. Its legs are ordinary hunts (`HuntReason.Plan`), and
+only go where the bot has a reason to look: its own last sight of an enemy,
+its side's contacts, the map.
+
+**What keeps a side on its objectives.** `MayGoAway`: at most `away_share` of a
+side is away at once (fewer when it is losing), only while `CrewHasIt`, never
+against an order it heeds. `PlanCalledBack`: most come back when an objective
+has to be stopped from falling. Raise `away_share` for looser matches.
+
+- **Characters.** `Character` has ten traits drawn so that the ends are more
+  common than the middle; the older traits are bell curves, and most players
+  are average at most of them. `TraitNow` moves a trait with the bot's
+  feelings and a slow drift. Read traits through it where it matters now.
+- **Round the objective.** `TryPatrol`: with no attack on, a restless
+  defender walks to another place round its objective and looks about, instead
+  of standing at its post. At most `patrol_share` of them at once; Holders
+  stay put.
+- **Fighting styles.** `FightNow` picks one per enemy from `FightWants`;
+  `StyleFeet` moves the feet. Aim and trigger are untouched, except that a
+  stalker holds fire until it is close or seen. Marksmen, campers, knifers and
+  a bot already pushing in keep their own footwork.
+- **Letting them be.** `LetsThemBe`: a busy, dutiful player may ignore an enemy
+  far off who is not shooting at it.
+
+**Check after changing any of it:** the `plans` and `fights` lines in the match
+summary, stuck recoveries, and objective claims. More walking means more
+places to get stuck: `RoomToStand` and `PatrolStuck` are there for that.
+
+## Own ways and the first line (`RoutesTuning`, 2026-12-22)
+
+`World.Routes.cs`, tuning `individuality.routes`. With `enabled` off the old
+brain is reproduced exactly. It needs a map with a navigation mesh.
+
+**Why.** Everyone sent to one place followed the same field, which holds one
+shortest way. A side therefore ran across the map in single file.
+
+**Own ways.** A walk over `from_m` (45 m) is searched for the player itself, on
+a worker thread, over ground it likes more or less (`WayTaste`):
+
+- **Taste:** smooth noise over the ground, part habit and part this life.
+  `Strays` sets its strength: the nosy, the sly, flankers and loners stray
+  furthest. A party shares its taste, so friends walk together.
+- **Crowd:** ground teammates have lately set out over counts against (`crowd`,
+  `crowd_fade_s`).
+- **Danger:** places the enemy was lately met, and where it last died.
+  `MindsDanger`: the timid go round, the bold hardly care. If the enemy is met
+  on the way ahead, some look for another way.
+- **Length:** a way that is too long is searched again with a weaker taste. In a
+  hurry (an objective to stop, a push) the taste counts a quarter.
+- **Bends:** long straights are swung to the sides (`bend_m`) and corners taken
+  about a metre wide, where the floor allows.
+
+`FollowOwnWay` never goes back along a way. Letting it do so made bots walk to
+and fro between two corners, which doubled the stuck recoveries.
+
+**What a search costs.** About 7 ms on a big level (135 ms before 2026-12-22,
+late). `NavMap.Search.cs` does it on flat arrays with a heap, and finds the
+same routes as DotRecast's own search, polygon for polygon (`RouteSearchTests`).
+Do not call `DtNavMeshQuery.FindPath` or its sliced search: DotRecast 2026.3.1
+sorts its whole open list for nearly every polygon it takes. `WayTaste.Cost` is
+asked tens of thousands of times a search, so it stays a lookup by 4 m square.
+
+**The first line.** `FirstLineOf` an objective is the valuable structures
+(`line_value`) of the side that holds it, well out from it and on the attackers'
+way: from one of their spawns at least, nearer to walk to than the objective and
+no more than 1.35 times the walk there when gone by. What stands behind the
+objective or off to the side is not in it. Attackers go to places round those first (`AtFirstLine`), close in or well off by manner, and
+may set charges there. They go on when enough of the line is down for them,
+after `line_min_s` to `line_max_s` spent there, or when already past it.
+`HeedsFirstLine`: roughly one in ten runs past, more of the raiders, flankers
+and loners. Restless and bold defenders of such a structure go out up to
+`sortie_m` further to meet the enemy.
+
+**Something to be brought in.** An objective that names a vehicle (`carry`) is
+played where the vehicle is (`GoesWithCarried`): beside it, out of its path, and
+at its wreck too. While it is on its way the objective pulls harder
+(`carried_pull`). Before, that side stood where the vehicle was to arrive, and a
+spread-out attack left it with one or two people.
+
+**Check after changing any of it:** the `own ways` line in the match summary
+(few lost, almost none not found), stuck recoveries, and that attackers still
+win some matches.
+
+## Fixed guns that guard nothing
+
+Where every objective starts out nobody's, a side's fixed guns by its spawn guard nothing. A bot used to man them, mend
+them, blow up the other side's, take a repair kit while one was down, and strike them, and a side without any won
+nearly every match. `World.Guns.cs`, tuning `individuality.guns` (off: as before):
+
+- **What counts:** `NothingToGuard`: the gun's side has no objective of its own still in play, and none is within
+  `near_m` (100 m). A side with something to defend keeps its guns: they are its line. `IdlePost`: a structure with such
+  a gun on it (`post_m`). A structure without a gun (a mortar battery) has a use of its own and is not touched.
+- **At the gun:** it has work (`GunHasWork`) only for an enemy met close by; one the gunner itself sees keeps it there too.
+  Without work nearly everyone leaves within seconds (`idle_s`), a camper up to 45 s later, the restless sooner.
+- **The structure:** `idle_work` (0.02) of the usual wish to charge, mend, mark or strike it, or to take a repair kit for
+  it. Engineers at heart, and bots whose plan is to fix or wreck, keep a little more (`idle_keen`, 0.3). At 0.1 and 0.8 it
+  tipped such a mode again as soon as something else changed.
+
+Tests: `GunTests.A_gun_that_guards_nothing_is_left_when_the_fight_is_elsewhere`, `A_bunker_is_an_idle_post_only_when_it_guards_nothing`.
+
+## Getting stuck
+
+A stuck recovery (`CheckStuck`) is the last resort: a second lost, then a step to a random side. These keep it rare
+(about 0.1 per 1,000 seconds of walking; it was 7):
+
+- **Corners stand off the walls** (`KeepOffCorners`, on every mesh route, `MapFindPath`). A mesh route turns exactly on
+  the wall's edge, from where the next stretch cannot be seen.
+- **A corner is passed** once what lies behind it can be walked to (`FollowPath`). Between two corners the walker is on
+  its way whatever a straight look says; off it, it searches anew. Never steer back to the last corner to look again.
+- **Feeling a wall** (`World.Walls.cs`, `FeelTheWall`): pushing with nothing gained for 0.3 s, it slides along, or lines
+  up with a ledge it can step off, and drops a route it cannot see the next point of. It runs after every skill, so a new
+  skill gets it for nothing.
+- **What counts:** under 0.4 m walked in a second, or walked and back on the same spot two seconds running. Turning round
+  once does not. The clock starts afresh after standing still (`StuckGapS`): a skill that stands on purpose just does not call it.
+- **On a shelf** below or above its own way a walker is not on it (`FollowOwnWay`), and it steps off a ledge in line with it.
+- **Nearly there and crowded,** it stops where it is (`ApplyBodySpace`).
+
+A skill that asks `RouteTo` must walk to `a.Steer`, not straight at the place. Tests: `RoutesTests` (corners, walls, a
+field of blocks), `IndividualityTests.A_first_step_after_standing_still_is_no_stuck`.
+
+## Steady hands (`SteadinessTuning`, 2026-12-22)
+
+The game's gun may be exact through a sight whatever the feet do; the person holding it is not. `World.Steady.cs`, on foot
+only (off: as before):
+
+- **Shake:** `StepSteadiness` works out how unsteady the hands are (one standard deviation, radians): `move_rad` at a run
+  with the sight up, `move_scoped_rad` through a scope, `hip_rad` and `hip_move_rad` from the hip. Less crouched or prone,
+  less for skilled hands; it comes at once and settles a moment after stopping. It drifts where the bot believes its
+  target is, so the trigger does not know.
+- **Still and aimed** the standing misjudgement counts less (`still_bias`).
+- **Waiting:** past `long_m` most wait for the gun to be up, and through a scope for the feet to stop (`WaitsForSteady`); the hasty do not.
+- **Planting the feet:** past about `plant_m` for a burst at a time (`PlantsFeet`): marksmen nearly always, others by
+  discipline, fewer under fire, nobody while pushing.
+
+On a range (`SteadyTests`, where only feet and sight differ), 25 m: aimed and still 92%, strafing 64 -> 39%, through a scope
+30%, from the hip 87 -> 35%. In matches much else moves with the feet (who is under fire, how the target runs), so judge a change here on the range.
+
+## Rebuilding the front, throws and healing
+
+- **Where a structure is worked from** (`World.Gear.cs`, `PlacesRound`, `WorkPlace`). The floor nearest a structure can be
+  shut in: a bunker's own floor lies inside its solid walls. Then up to 16 places on the open ground round it, within the
+  game's reach, take its place: its own side works on the sheltered half, the other side on the near half. Give structures
+  their true reach in the manifest: with too small a radius no such place exists and nobody ever rebuilds it.
+- **Covering a rebuild** (`World.Front.cs`, `Holdable`). A valuable structure in ruins counts as part of the front while a
+  teammate mends it, so holders come and stand guard.
+- **Throws** (`gear.throw_scatter` 0.115 m of miss per metre, `throw_skill` 0.03 less per point of Skill): 1.4 times as much
+  along the throw as the base, 0.8 across it.
+- **Healing** (`gear.heal_sooner`, `heal_wait`, `tucked_savvy`): from more health left, after a shorter wait, and in cover
+  without being a veteran. `gear.heal_kit_pull` is how much more a kit that heals is picked at a spawn; that matters most,
+  because a bot with no kit cannot heal at all.
+- **Refused strikes** (`World.Leaders.cs`, `NoteStrikeRefused`). In a game that sends strike events, a strike with no event
+  after 1.5 s was refused: the leader's cooldown is given back and that ground is left alone for a minute.
+
+## Each side's own ground (`World.PlayAreas.cs`)
+
+A game may hold a side's players to part of the level (`play_areas` in the manifest). The brain then keeps a view of the
+floor per side, with everything outside its area shut, and walking fields per side to every objective, zone and roam point.
+
+- Ask the map with the bot's team: `MapFindPath(..., team: a.Team)`, `MapClearPath`, `MapStandable`, `StepOpen`; and
+  `SiteFlow(site, team)`, `RoamFlow(team)`, `ZoneFlow(zone, team)` instead of the shared fields. The shared ones know no side.
+- A floor the border runs across is walked when a third of it or more lies inside. Routes over such floors are then kept
+  inside (`KeepInside`): corners moved in, and taken round a corner of the border where a straight stretch would clip it.
+- A bot outside its area (thrown there, let out of a vehicle) plans by the shared floor until it is back in.
+- An objective outside a side's area is come up to at the nearest place inside.
+- Seeing, shooting and strikes do not care about the border.
+
+## Being shot at (`World.UnderFire.cs`)
+
+- A hit or a near miss marks its shooter for `perception.fired_on_s` seconds (`FiredOnBy`): they are made out much sooner once
+  looked at, and even beyond `view_range`, up to `far_sight`. It never makes anyone visible through a wall or behind the bot's back.
+- Someone within `near_m` is made out sooner even standing still or off to one side (`near_ease`).
+- A bot still after an enemy it has lost sight of turns to whoever hits it; one at work looks up when they are near, the stubborn less often.
+- Hit by someone unseen and too far to answer, most take cover at once.
+- Where a side's players fall is known to that side for a while (`fall_fade_s`); own ways weigh it by how much the bot minds danger.
+- There is no special case for snipers: going after one is the ordinary grudge and hunt, and differs by bot.
+- `perception.under_fire` off: as before all of this.
+
+## Quick matches with one thing to win by (2026-12-23)
+
+All sizes [guess], tuned in the sandbox only, not yet played live.
+
+- **Kill race** (`World.Race.cs`, `RaceTuning`). On when the body sends a `score_race` objective and there is nothing to
+  hold, work or carry. `RaceWants` turns what a player would have wanted of an objective into two plans of its own,
+  `HoldArea` (the busy ground, four places about it, then wherever is worth holding by then) and `CutOff` (68% of the way
+  to the enemy's spawn), and gives everybody some `Prowl` and `StickWith`; a player with a mate who is hunting goes to the
+  same fight. `Chase` (2) is how much more it goes after an enemy it lost sight of, `WoundedChase` (1.8) more again for
+  one it hit in the last 7 s.
+- **The scoreboard.** From 35% of the match (score or clock), a lead or gap of 8% of the target makes a side `Ahead`
+  (holds) or `Behind` (hunts), by how dutiful each player is; let go at half the margin. The late collapse
+  (World.Agendas.cs) starts at 60% of the race instead of after 480 s.
+- **Zones** (`World.ZonePlans.cs`, `PlansTuning.Zones`, `ZoneAwayShare` 0.5). Plans run where the objective is a zone:
+  up to half a side is off it, as long as somebody is on it; a zone that is not theirs with nobody on it calls them back.
+- **Carried on foot** (`World.HandCarry.cs`, `HandCarryTuning`). Nearest half of a side fetches a loose thing, a third goes
+  with a carrier, two thirds go after an enemy who has it, ahead of him on his way. A carrier fights only within 9 m.
+- **Map size** (section 2.10, `PaceTuning.MapReferenceM` 230). Distances about the map (how far off a fight is worth
+  going to, when two reports are one place, how far off a spawn to stop) shrink with the span of the interest points, to
+  no less than 0.45. The smallest level they were set on spans 237 m, so those stay at exactly 1.
+- Try them: `--mode race|zone|carry` in the sandbox, with `--verbs`: without a jump, bodies wedge under ledges the routes
+  jump up to.
+
+## How fast a game is played (`PaceTuning`, 2026-12-23)
+
+`TuningProfile.Pace` holds the numbers that make a player careful or quick: how near an enemy has to be before nobody
+sprints, how long a sprint lasts, how a blind corner is taken, how soon a gun is topped up, how fast someone is made out and
+shot at, how strongly teammates pull together, and how often a runner jumps. The defaults are the older numbers, set on big
+maps with long sight lines, and play exactly as before. A quick game on small maps sets its own in a tuning file, under its
+manifest title, so that no other game on the same Host is touched:
+
+```json
+{ "titles": { "<title>": { "pace": { "careful_enemy_m": 9, "run_corners": true, "reaction": 0.6, "run_hop_s": 7 } } } }
+```
+
+- Jumping needs the title's manifest to offer `jump`. The first jump of a life only starts the count, so a team that has just
+  spawned does not jump as one.
+- `trigger_ease` over 1 opens fire on the way onto the target: quicker, with more misses.
+- `flank_shared`: with a teammate already after the same spot, the next one comes at it from the side.
+- Not a switch, for every game: the top-up point is never above what the gun's magazine holds. Counted in a rifle's rounds, a
+  shotgun with six held the reload for good, and a bot that reloads does not sprint.
+
+Tests: `PaceTests.cs`.

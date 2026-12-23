@@ -368,13 +368,13 @@ internal sealed class SandboxGear
         float flatLen = flatDir.Length();
         foreach (SimPlayer q in players)
         {
-            if (!q.Alive || q == p || flatLen < 1e-4f)
+            if (!q.Alive || q == p || flatLen < 1e-4f || SandboxVehicles.Enclosed(q))
                 continue;
             float along = Vector2.Dot(q.Position - p.Position, flatDir / flatLen) / flatLen;
             if (along <= 0 || along >= reach)
                 continue;
             Vector3 at = eye + dir * along;
-            if (Vector2.DistanceSquared(new Vector2(at.X, at.Y), q.Position) < 0.5f * 0.5f && at.Z >= q.Z && at.Z <= q.Z + Simulation.BodyHeight)
+            if (Vector2.DistanceSquared(new Vector2(at.X, at.Y), q.Position) < 0.5f * 0.5f && at.Z >= q.Z && at.Z <= q.Z + Simulation.TallOf(q))
                 reach = along;
         }
         float speed = MathF.Max(gear.Spec.ProjectileMS, 10f);
@@ -513,7 +513,7 @@ internal sealed class SandboxGear
         Vector3 middle = at + new Vector3(0, 0, 0.3f);
         foreach (SimPlayer q in players)
         {
-            if (!q.Alive)
+            if (!q.Alive || SandboxVehicles.Enclosed(q))
                 continue;
             Vector3 chest = new(q.Position, q.Z + 1.2f);
             float d = Vector3.Distance(middle, chest);

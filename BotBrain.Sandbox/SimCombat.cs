@@ -127,13 +127,13 @@ internal sealed partial class Simulation
         p.Spread = MathF.Min(1f, p.Spread + GunSpread.Rifle.PerShot);
         float maxRange = p.UsingSidearm ? 40f : 150f;
         SimPlayer? hit = Trace(p, p.Yaw + off.X, p.Pitch + off.Y, maxRange, out float hitHeight, out _);
-        Events.Add(new EventRecord { Kind = EventKind.Shot, A = p.Id, X = p.Position.X, Y = p.Position.Y, Z = p.Z + Eye });
+        Events.Add(new EventRecord { Kind = EventKind.Shot, A = p.Id, X = p.Position.X, Y = p.Position.Y, Z = p.Z + EyeOf(p) });
         if (hit is not null)
         {
             p.Hits++;
             float dmg = p.UsingSidearm ? 22f : 25f;
             if (hit.Alive)
-                Damage(hit, p, hitHeight > HeadHeight ? dmg * 2f : dmg);
+                Damage(hit, p, hitHeight > HeadOf(hit) ? dmg * 2f : dmg);
             else
                 DamageDowned(hit, dmg); // a body on the ground: adds up to the finishing threshold
         }
@@ -159,7 +159,7 @@ internal sealed partial class Simulation
         if (Map.Mesh is { } mesh)
         {
             Vector3 aim = Vector3.Normalize(new Vector3(direction, slope));
-            float hitAt = mesh.Raycast(new Vector3(p.Position, p.Z + Eye), aim, range);
+            float hitAt = mesh.Raycast(new Vector3(p.Position, p.Z + EyeOf(p)), aim, range);
             reach = hitAt * MathF.Sqrt(aim.X * aim.X + aim.Y * aim.Y);
         }
         else
@@ -171,14 +171,14 @@ internal sealed partial class Simulation
         foreach (SimPlayer q in Players)
         {
             // The downed lie on the ground and can still be shot: damage while down finishes them (MAG).
-            if (!(q.Alive || q.Downed) || q.Team == p.Team)
+            if (!(q.Alive || q.Downed) || q.Team == p.Team || SandboxVehicles.Enclosed(q))
                 continue;
             Vector2 d = q.Position - p.Position;
             float along = Vector2.Dot(d, direction);
             if (along <= 0 || along >= reach || d.LengthSquared() - along * along > GridMap.AgentRadius * GridMap.AgentRadius)
                 continue;
-            float height = p.Z + Eye + slope * along - q.Z;
-            if (height < 0 || height > (q.Downed ? DownedBodyHeight : BodyHeight))
+            float height = p.Z + EyeOf(p) + slope * along - q.Z;
+            if (height < 0 || height > (q.Downed ? DownedBodyHeight : TallOf(q)))
                 continue;
             reach = along;
             hit = q;
@@ -214,7 +214,7 @@ internal sealed partial class Simulation
             SimPlayer? hit = Trace(p, p.Yaw + off.X, p.Pitch + off.Y, gun.MaxM, out float height, out float distance);
             if (hit is null)
                 continue;
-            float amount = SandboxProfile.DamageAt(gun, distance) * (height > HeadHeight ? gun.Head : 1f);
+            float amount = SandboxProfile.DamageAt(gun, distance) * (height > HeadOf(hit) ? gun.Head : 1f);
             int at = _pelletHits.FindIndex(h => h.Victim == hit);
             if (at < 0)
                 _pelletHits.Add((hit, amount));
@@ -222,7 +222,7 @@ internal sealed partial class Simulation
                 _pelletHits[at] = (hit, _pelletHits[at].Amount + amount);
         }
         p.Spread = MathF.Min(1f, p.Spread + spread.PerShot);
-        Events.Add(new EventRecord { Kind = EventKind.Shot, A = p.Id, X = p.Position.X, Y = p.Position.Y, Z = p.Z + Eye });
+        Events.Add(new EventRecord { Kind = EventKind.Shot, A = p.Id, X = p.Position.X, Y = p.Position.Y, Z = p.Z + EyeOf(p) });
         if (_pelletHits.Count > 0)
         {
             p.Hits++;

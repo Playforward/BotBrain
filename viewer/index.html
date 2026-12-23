@@ -84,8 +84,8 @@ body.live #goLive { display: inline-block; }
   <span id="meta">No recording open</span>
   <a id="to3d" href="3d.html" title="The same recording inside the level's 3D collision (3d.html)" style="color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:4px 9px">3D view</a>
   <span id="liveBox" hidden><select id="worldPick" title="Matches the brain is playing now"></select> <button id="live" title="Watch the match the brain is playing now (the live inspector)">Live</button></span>
-  <button id="open">Open recording…</button>
-  <input type="file" id="file" accept=".bbrec" hidden>
+  <button id="open" title="Open a .bbrec recording or .bbmap map package">Open…</button>
+  <input type="file" id="file" accept=".bbrec,.bbmap" hidden>
 </header>
 <main>
   <div id="stage">
@@ -93,8 +93,8 @@ body.live #goLive { display: inline-block; }
     <div id="feed"></div>
     <div id="hint"></div>
     <div id="drop">
-      <h2>Drop a recording here</h2>
-      <div>A <code>.bbrec</code> file from the brain's recording folder, or use “Open recording…”.</div>
+      <h2>Drop a recording or map here</h2>
+      <div>A <code>.bbrec</code> recording or <code>.bbmap</code> map package, or use “Open…”.</div>
       <div id="liveHint" hidden>Or watch live: start the brain with <code>--inspect</code> and open the address it prints.</div>
       <div id="status"></div>
     </div>
@@ -154,10 +154,10 @@ body.live #goLive { display: inline-block; }
 'use strict';
 const $ = id => document.getElementById(id);
 const TEAM = ['#4da3ff', '#ff8a4d', '#7ddc6f', '#e06bd6', '#e5d15a', '#5fd6c8'];
-const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c', Mount: '#a3e635', Gun: '#84cc16', Ride: '#94a3b8', Drive: '#f97316', Charge: '#dc2626', Guard: '#0ea5e9', Resupply: '#eab308' };
-const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire', Assist: 'going to help a teammate (revive or heal)', Repair: 'repairing a structure or a vehicle', Mount: 'going to get on a gun', Gun: 'on a gun, watching its arc', Ride: 'riding in a vehicle', Drive: 'driving a vehicle to a spot short of an objective', Charge: 'setting a charge on an enemy structure, or pulling one off its own' , Guard: 'holding a structure of its side', Resupply: 'going to a resupply point for ammunition' };
+const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c', Mount: '#a3e635', Gun: '#84cc16', Ride: '#94a3b8', Drive: '#f97316', Charge: '#dc2626', Guard: '#0ea5e9', Resupply: '#eab308', Carry: '#22d3ee' };
+const GOAL_TEXT = { None: 'nothing', Engage: 'fighting', Investigate: 'checking where an enemy was', GoZone: 'going to an objective', Hold: 'holding a position', Roam: 'roaming', Hunt: 'hunting', Camp: 'camping', Objective: 'playing the objective', Cover: 'taking cover from fire', Assist: 'going to help a teammate (revive or heal)', Repair: 'repairing a structure or a vehicle', Mount: 'going to get on a gun', Gun: 'on a gun, watching its arc', Ride: 'riding in a vehicle', Drive: 'driving a vehicle to a spot short of an objective', Charge: 'setting a charge on an enemy structure, or pulling one off its own' , Guard: 'holding a structure of its side', Resupply: 'going to a resupply point for ammunition', Carry: 'busy with a thing carried on foot' };
 const ROLE_TEXT = { Seeker: 'plays for kills', Defender: 'defender', Attacker: 'attacker' };
-const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard', Avenge: 'going after a friend\'s killer', Vehicle: 'going after an enemy vehicle with a launcher', Flock: 'heading for its side\'s objective under attack', SpawnPress: 'pushing up to the enemy spawn' };
+const HUNT_TEXT = { Revenge: 'going back for its killer', Gunfire: 'heading for gunfire it heard', Avenge: 'going after a friend\'s killer', Vehicle: 'going after an enemy vehicle with a launcher', Flock: 'heading for its side\'s objective under attack', SpawnPress: 'pushing up to the enemy spawn', Company: 'catching up with a friend' };
 const MOOD_COLOUR = { WarmUp: '#fbbf24', Confident: '#4ade80', Reckless: '#f87171', Sulky: '#a78bfa', Bored: '#8b95a3', Steady: '#6cb6ff' };
 const ALIVE = 1, HUMAN = 2, FIRING = 64;
 const EV_DAMAGE = 1, EV_DEATH = 2, EV_SHOT = 3, EV_EXPLOSION = 4, EV_REVIVE = 9;
@@ -194,7 +194,7 @@ function parse(bytes, cut, name) {
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   let o = 12 + hl;
   const raster = bytes.subarray(o, o + m.width * m.height); o += m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = [], barriers = [], lifecycles = [], flows = [], travs = []; let objectives = [], lower = null, travLinks = null, conceal = null;
+  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = [], barriers = [], lifecycles = [], flows = [], travs = []; let objectives = [], lower = null, travLinks = null, conceal = null, playAreas = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -215,6 +215,7 @@ function parse(bytes, cut, name) {
     else if (kind === 19) flows.push(JSON.parse(text(p, len)));
     else if (kind === 20) { const tr = JSON.parse(text(p, len)); if (tr.links) travLinks = tr.links; else travs.push(tr); }
     else if (kind === 22) { const c = JSON.parse(text(p, len)); if (c.volumes) conceal = c.volumes; }
+    else if (kind === 23) { const c = JSON.parse(text(p, len)); if (c.areas) playAreas = c.areas; }
     else if (kind === 9) lower = bytes.subarray(p, p + len);
     else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
     else if (kind === 4) {
@@ -298,7 +299,7 @@ function parse(bytes, cut, name) {
   for (const ob of objectives) { ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }]; }
   for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
   events.sort((a, b) => a.t - b.t);
-  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, travs, travLinks, conceal, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
+  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, travs, travLinks, conceal, playAreas, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
@@ -348,10 +349,85 @@ function measure() {
 
 // ---------- the open recording ----------
 
+function parseMap2D(buffer, name) {
+  const dv = new DataView(buffer), bytes = new Uint8Array(buffer); let o = 0;
+  const u8 = () => bytes[o++], i32 = () => { const v = dv.getInt32(o, true); o += 4; return v; }, u32 = () => { const v = dv.getUint32(o, true); o += 4; return v; };
+  const f32 = () => { const v = dv.getFloat32(o, true); o += 4; return v; }, i64 = () => { const v = Number(dv.getBigInt64(o, true)); o += 8; return v; };
+  const str = () => { let n = 0, sh = 0, b; do { b = bytes[o++]; n |= (b & 0x7f) << sh; sh += 7; } while (b & 0x80); const s = new TextDecoder().decode(bytes.subarray(o, o + n)); o += n; return s; };
+  if (bytes.byteLength < 16 || u32() !== 0x4D474242) throw new Error('This is not a BotBrain map package.');
+  const version = i32();
+  if (version < 2 || version > 5) throw new Error('Map package version ' + version + '; this page reads 2 to 5.');
+  const id = str(), width = i32(), height = i32(), cell = f32(), ox = f32(), oy = f32();
+  const nCells = width * height;
+  const blocked = bytes.subarray(o, o + nCells); o += nCells;
+  const ground = u8() ? new Float32Array(buffer.slice(o, o + 4 * nCells)) : null;
+  if (ground) o += 4 * nCells;
+  if (u8()) o += nCells;                                  // links
+  if (u8()) {
+    if (u32() !== 0x50534242 || i32() !== 1) throw new Error('The package\'s collision mesh is not a version-1 soup.');
+    const nv = i32(), nt = i32();
+    o += nv * 12 + nt * 12;
+  }
+  if (version >= 5 ? u8() : version >= 3) {
+    o += 20;
+    const length = i64();
+    o += length;
+  }
+  const count = i32(), points = [];
+  const KIND = { 1: 'Spawn', 2: 'Zone', 3: 'Interest', 4: 'Vantage' };
+  for (let i = 0; i < count; i++) {
+    const kind = KIND[u8()] || 'Point', team = u8(), pid = i32(), x = f32(), y = f32(), radius = f32(), z = version >= 4 ? f32() : NaN;
+    points.push({ kind, team, id: pid, x, y, radius, z });
+  }
+  const conceal = [];
+  if (version >= 5 && o + 12 <= bytes.length) {
+    if (u32() !== 0x43434242 || i32() !== 1) throw new Error('The package\'s concealment map is not version 1.');
+    const nVol = i32();
+    for (let i = 0; i < nVol; i++) {
+      const s = u8(), k = u8(), x = f32(), y = f32(), z = f32(), hx = f32(), hy = f32(), hz = f32(), yaw = f32(), d = f32();
+      conceal.push({ s, k, x, y, z, hx, hy, hz, yaw, d });
+    }
+  }
+  let low = Infinity, high = -Infinity;
+  if (ground) {
+    for (let i = 0; i < nCells; i++) if (blocked[i] === 0 && Number.isFinite(ground[i])) { if (ground[i] < low) low = ground[i]; if (ground[i] > high) high = ground[i]; }
+  }
+  if (!Number.isFinite(low)) { low = 0; high = 1; }
+  const span = high - low, raster = new Uint8Array(nCells);
+  for (let i = 0; i < nCells; i++) {
+    if (blocked[i] !== 0) continue;
+    if (!ground || !Number.isFinite(ground[i]) || span <= 1e-4) raster[i] = 128;
+    else raster[i] = 1 + Math.max(0, Math.min(254, Math.round(254 * (ground[i] - low) / span)));
+  }
+  const m = { id, version, width, height, cell, origin_x: ox, origin_y: oy, ground_low: low, ground_high: high, points, floors: false };
+  return {
+    mapOnly: true, name, header: { title: 'map', build: 'v' + version, map: m, items: [], actions: [], goals: [], track_states: [], tiers: [] },
+    map: m, raster, lower: null, F: 0, step: 1, duration: 0, t: new Float64Array(0),
+    agents: {}, thoughts: [], barriers: [], lifecycles: [], flows: [], travs: [], travLinks: null, conceal,
+    objectives: [], events: [], contacts: [], hunts: [], camps: [], roles: [], moods: [], edges: [], gears: [], leads: [],
+    loadouts: [], uses: [], itemById: new Map(), moodsBySlot: new Map(), edgesBySlot: new Map(), botBySlot: new Map(), ents: [], byId: new Map(), cut: false,
+    players: [], deaths: [], fireBit: 1,
+  };
+}
+
 async function openBlob(blob, name) {
   stopLive();
   $('status').textContent = 'Reading ' + name + '…';
   try {
+    const head = new DataView(await blob.slice(0, 4).arrayBuffer());
+    const isMap = blob.size >= 4 && head.getUint32(0, true) === 0x4D474242;
+    if (isMap) {
+      R = parseMap2D(await blob.arrayBuffer(), name);
+      cur = 0; playing = false; sel = null; detailFrame = -1;
+      mapImage = buildMapImage();
+      $('drop').hidden = true;
+      $('board').hidden = true; $('charts').hidden = true; $('histBox').hidden = true;
+      $('meta').textContent = `${R.map.id} · map package v${R.map.version} · ${R.map.width}×${R.map.height} (${R.map.cell} m)` + (R.conceal.length ? ` · ${R.conceal.length.toLocaleString()} foliage volumes` : '');
+      document.title = name + ' · BotBrain map';
+      opts.solo = false;
+      buildSoloPick(); showSelected(); fit(); syncButtons(); dirty = true;
+      return;
+    }
     const { bytes, cut } = await inflate(blob);
     R = parse(bytes, cut, name);
   } catch (e) { $('status').textContent = e.message || String(e); return; }
@@ -598,13 +674,22 @@ function drawMap() {
   vx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   vx.fillStyle = '#0e1116'; vx.fillRect(0, 0, vw, vh);
   if (!R) return;
-  const f = frameAtTime(cur), a = f + 1 < R.F ? Math.min(1, (cur - R.t[f]) / Math.max(1e-6, R.t[f + 1] - R.t[f])) : 0;
+  const f = R.mapOnly ? 0 : frameAtTime(cur), a = !R.mapOnly && f + 1 < R.F ? Math.min(1, (cur - R.t[f]) / Math.max(1e-6, R.t[f + 1] - R.t[f])) : 0;
   const z = cam.zoom, m = R.map;
   if (opts.follow && sel) { const p = at(sel, f, a); if (p) { cam.x = p.x; cam.y = p.y; } }
   vx.imageSmoothingEnabled = z < 2;
   vx.drawImage(mapImage, SX(m.origin_x), SY(m.origin_y + m.height * m.cell), m.width * m.cell * z, m.height * m.cell * z);
   vx.font = '11px system-ui, sans-serif'; vx.textBaseline = 'middle';
 
+  if (opts.points && R.playAreas) { // each side's own ground (block 23)
+    vx.setLineDash([10, 6]); vx.lineWidth = 1.5; vx.globalAlpha = 0.75;
+    for (const a of R.playAreas) {
+      vx.strokeStyle = TEAM[a.team % TEAM.length]; vx.beginPath();
+      a.outline.forEach((p, i) => i ? vx.lineTo(SX(p[0]), SY(p[1])) : vx.moveTo(SX(p[0]), SY(p[1])));
+      vx.closePath(); vx.stroke();
+    }
+    vx.setLineDash([]); vx.globalAlpha = 1; vx.lineWidth = 1;
+  }
   if (opts.points) {
     for (const p of m.points) {
       const x = SX(p.x), y = SY(p.y);
@@ -679,32 +764,44 @@ function drawMap() {
   }
   if (opts.conceal && R.conceal && R.conceal.length) {
     const KIND_COL = ['#4ade80', '#a3e635', '#22c55e', '#15803d', '#34d399'];
+    const wx0 = WX(0), wx1 = WX(vw), wy0 = WY(vh), wy1 = WY(0);
+    vx.lineWidth = 1;
     for (const v of R.conceal) {
+      const bound = v.s === 0 ? v.hx + v.hy : v.hx;
+      if (v.x + bound < wx0 || v.x - bound > wx1 || v.y + bound < wy0 || v.y - bound > wy1) continue;
       const col = KIND_COL[v.k] || '#4ade80';
       const alpha = Math.min(0.45, 0.14 + 0.12 * v.d);
-      vx.save();
-      vx.globalAlpha = alpha;
       vx.fillStyle = col;
       vx.strokeStyle = col;
-      vx.lineWidth = 1;
+      const sx = SX(v.x), sy = SY(v.y);
       if (v.s === 0) {
-        vx.translate(SX(v.x), SY(v.y));
-        vx.rotate(-(v.yaw || 0));
         const rw = Math.max(2, v.hx * 2 * z), rh = Math.max(2, v.hy * 2 * z);
-        vx.fillRect(-rw / 2, -rh / 2, rw, rh);
-        vx.globalAlpha = Math.min(0.7, alpha + 0.2);
-        vx.strokeRect(-rw / 2, -rh / 2, rw, rh);
+        const yaw = v.yaw || 0;
+        if (Math.abs(yaw) > 1e-3) {
+          vx.save();
+          vx.translate(sx, sy);
+          vx.rotate(-yaw);
+          vx.globalAlpha = alpha;
+          vx.fillRect(-rw / 2, -rh / 2, rw, rh);
+          if (rw >= 5 && rh >= 5) { vx.globalAlpha = Math.min(0.7, alpha + 0.2); vx.strokeRect(-rw / 2, -rh / 2, rw, rh); }
+          vx.restore();
+        } else {
+          vx.globalAlpha = alpha;
+          vx.fillRect(sx - rw / 2, sy - rh / 2, rw, rh);
+          if (rw >= 5 && rh >= 5) { vx.globalAlpha = Math.min(0.7, alpha + 0.2); vx.strokeRect(sx - rw / 2, sy - rh / 2, rw, rh); }
+        }
       } else {
+        const rp = Math.max(2, v.hx * z);
         vx.beginPath();
-        vx.arc(SX(v.x), SY(v.y), Math.max(2, v.hx * z), 0, 7);
+        vx.arc(sx, sy, rp, 0, 7);
+        vx.globalAlpha = alpha;
         vx.fill();
-        vx.globalAlpha = Math.min(0.7, alpha + 0.2);
-        vx.stroke();
+        if (rp >= 3) { vx.globalAlpha = Math.min(0.7, alpha + 0.2); vx.stroke(); }
       }
-      vx.restore();
     }
     vx.globalAlpha = 1;
   }
+  if (R.mapOnly) return;
   if (opts.flow && R.flows && R.flows.length) {
     const fl = latestBefore(R.flows, cur);
     if (fl && fl.teams) {
@@ -1119,7 +1216,7 @@ function drawPanel() {
 function drawTimeline() {
   const [g, w, h] = sized($('timeline'));
   g.fillStyle = '#10151c'; g.fillRect(0, 0, w, h);
-  if (!R) return;
+  if (!R || R.mapOnly) return;
   const X = t => t / R.duration * w;
   if (sel) {
     // when the selected player was alive, coloured by what a bot was doing
@@ -1157,25 +1254,28 @@ function frame(stamp) {
   if (dirty) {
     dirty = false;
     drawMap(); drawFeed(); drawTimeline(); drawPanel();
-    if (R) $('clock').textContent = R.live ? (live && live.edge ? 'live' : '−' + Math.max(0, R.duration - cur).toFixed(1) + ' s') + ' · last ' + fmt(R.duration) : fmt(cur) + ' / ' + fmt(R.duration);
-    $('hint').textContent = R ? 'drag to move · wheel to zoom · click a player · space plays · ← → step · o one bot' + (R.live ? ' · l back to live' : '') : '';
+    if (R) $('clock').textContent = R.mapOnly ? 'map only' : R.live ? (live && live.edge ? 'live' : '−' + Math.max(0, R.duration - cur).toFixed(1) + ' s') + ' · last ' + fmt(R.duration) : fmt(cur) + ' / ' + fmt(R.duration);
+    $('hint').textContent = !R ? '' : R.mapOnly ? 'drag to move · wheel to zoom · toggle Map points or Foliage' : 'drag to move · wheel to zoom · click a player · space plays · ← → step · o one bot' + (R.live ? ' · l back to live' : '');
   }
   requestAnimationFrame(frame);
 }
 
-function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, time)); if (live && R.live) { live.edge = false; syncButtons(); } dirty = true; }
-function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
+function seek(time) { if (!R || R.mapOnly) return; cur = Math.max(0, Math.min(R.duration, time)); if (live && R.live) { live.edge = false; syncButtons(); } dirty = true; }
+function stepFrames(n) { if (!R || R.mapOnly) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
   $('goLive').classList.toggle('on', !!(live && live.edge));
   for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel'], ['tFlow', 'flow'], ['tConceal', 'conceal'], ['tGear', 'gear']]) $(id).classList.toggle('on', opts[key]);
+  const nc = R && R.conceal ? R.conceal.length : 0;
+  $('tConceal').hidden = !nc;
+  $('tConceal').textContent = nc ? `Foliage (${nc.toLocaleString()})` : 'Foliage';
   $('tFloors').hidden = !(R && R.lower); $('tFloors').textContent = 'Floors: ' + opts.floor; $('tFloors').classList.toggle('on', opts.floor !== 'all');
 }
 function toggle(key) { opts[key] = !opts[key]; syncButtons(); dirty = true; }
 
 $('open').onclick = () => $('file').click();
 $('file').onchange = e => { const f = e.target.files[0]; if (f) openBlob(f, f.name); e.target.value = ''; };
-$('play').onclick = () => { if (!R) return; if (!R.live && cur >= R.duration) cur = 0; playing = !playing; if (live && !playing) live.edge = false; syncButtons(); };
+$('play').onclick = () => { if (!R || R.mapOnly) return; if (!R.live && cur >= R.duration) cur = 0; playing = !playing; if (live && !playing) live.edge = false; syncButtons(); };
 $('goLive').onclick = () => goLive();
 $('live').onclick = () => { const id = +$('worldPick').value; if (id) connectLive(id); else refreshWorlds(true); };
 $('worldPick').onchange = e => { if (+e.target.value) connectLive(+e.target.value); };
@@ -1204,7 +1304,7 @@ view.addEventListener('pointermove', e => {
 });
 view.addEventListener('pointerup', e => {
   view.classList.remove('dragging');
-  if (drag && !drag.moved && R) {
+  if (drag && !drag.moved && R && !R.mapOnly) {
     const box = view.getBoundingClientRect(), mx = e.clientX - box.left, my = e.clientY - box.top, f = frameAtTime(cur);
     let best = null, bestD = 16;
     for (const p of R.players) { if (!p.seen[f]) continue; const d = Math.hypot(SX(p.x[f]) - mx, SY(p.y[f]) - my); if (d < bestD) { bestD = d; best = p; } }
@@ -1222,12 +1322,12 @@ view.addEventListener('wheel', e => {
 
 const timeline = $('timeline'); let scrub = false;
 const scrubTo = e => { const box = timeline.getBoundingClientRect(); seek((e.clientX - box.left) / box.width * R.duration); };
-timeline.addEventListener('pointerdown', e => { if (!R) return; scrub = true; timeline.setPointerCapture(e.pointerId); scrubTo(e); });
+timeline.addEventListener('pointerdown', e => { if (!R || R.mapOnly) return; scrub = true; timeline.setPointerCapture(e.pointerId); scrubTo(e); });
 timeline.addEventListener('pointermove', e => { if (scrub) scrubTo(e); });
 timeline.addEventListener('pointerup', () => { scrub = false; });
 
 addEventListener('keydown', e => {
-  if (!R || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (!R || R.mapOnly || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
   if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? seek(cur - 1) : stepFrames(-1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); e.shiftKey ? seek(cur + 1) : stepFrames(1); }
@@ -1409,6 +1509,9 @@ function drawThought(alive) {
   html += `<div class="legend" style="margin:6px 0 0">Knows of: ${tracked.length ? tracked.join(' · ') : 'nobody'}</div>`;
   html += `<div class="kv"><div><span>Route</span><b title="path: a planned route (drawn on the map); flow: following a flow field toward its goal">${th.via}${th.path && th.path.length ? ' · ' + th.path.length + ' pts' : ''}</b></div><div><span>Stuck</span><b>${th.stuck}</b></div><div><span>Suppressed</span><b title="How rattled by fire, on the brain's own scale (0 to ${th.suppMax}); at ${th.suppPinned ?? '?'} or more it stays in cover"${th.suppPinned != null && th.suppression >= th.suppPinned ? ' style="color:var(--warn)"' : ''}>${th.suppression.toFixed(1)} / ${th.suppMax}${th.suppPinned != null && th.suppression >= th.suppPinned ? ' pinned' : ''}</b></div><div><span>Mood</span><b>${esc(th.mood)}</b></div>`
     + (th.session ? `<div><span>Tonight</span><b title="How it feels tonight (the session): drifts from match to match through a night">${esc(th.session)}</b></div><div><span>Agenda</span><b title="What it wants out of this match">${esc(th.agenda || '–')}</b></div>` : '')
+    + (th.feelings ? `<div style="grid-column:span 2"><span>Feels</span><b title="How angry, scared and pleased with itself it is, 0 to 1; a strong push or fright moves how it attacks and defends a step (its manner now)">anger ${th.feelings.anger.toFixed(2)} · fear ${th.feelings.fear.toFixed(2)} · pride ${th.feelings.pride.toFixed(2)} · ${esc(th.feelings.manner)}${th.feelings.shift > 0 ? ' (pushing)' : th.feelings.shift < 0 ? ' (shrinking back)' : ''}</b></div>` : '')
+    + (th.plan ? `<div style="grid-column:span 2"><span>Plan</span><b title="What it is set on for the next minute or two, because of what it wants from the match">${esc(th.plan)}${th.plan_note ? ' · ' + esc(th.plan_note) : ''}</b></div>` : '')
+    + (th.fight ? `<div><span>Fighting</span><b title="How it is going about this fight">${esc(th.fight)}</b></div>` : '')
     + (th.hand ? `<div><span>Hands</span><b title="How its thumbs work the pad">${esc(th.hand)}</b></div>` : '')
     + `<div><span>Eyes from</span><b title="Which part of the brain is steering the look stick">${esc(th.gaze)}</b></div><div><span>Feet from</span><b title="Which part of the brain is steering the move stick">${esc(th.move)}</b></div><div><span>Ammo</span><b>${th.ammo}/${th.reserve}</b></div><div><span>Seat</span><b>${esc(th.seat)}</b></div>`
     + (th.role !== 'None' ? `<div style="grid-column:span 2"><span>Role</span><b>${esc(th.role)}${th.site >= 0 ? ' · objective ' + th.site : ''}</b></div>` : '')
@@ -1452,11 +1555,15 @@ async function findInspector() {
 new ResizeObserver(resizeAll).observe(stage);
 resizeAll(); syncButtons(); requestAnimationFrame(frame);
 
-// Served over http, ?file=name.bbrec opens that file from the same folder as this page.
-const asked_for = new URLSearchParams(location.search).get('file');
+// Served over http, ?file=name.bbrec or ?map=name.bbmap opens that file from the same folder as this page.
+const urlParams = new URLSearchParams(location.search);
+const asked_for = urlParams.get('file');
+const asked_map = urlParams.get('map');
 if (asked_for) $('to3d').href = '3d.html?file=' + encodeURIComponent(asked_for);
+else if (asked_map) $('to3d').href = '3d.html?map=' + encodeURIComponent(asked_map);
 findInspector();
 if (asked_for) fetch(asked_for).then(r => { if (!r.ok) throw new Error(asked_for + ': ' + r.status); return r.blob(); }).then(b => openBlob(b, asked_for.split('/').pop())).catch(e => { $('status').textContent = e.message; });
+else if (asked_map) fetch(asked_map).then(r => { if (!r.ok) throw new Error(asked_map + ': ' + r.status); return r.blob(); }).then(b => openBlob(b, asked_map.split('/').pop())).catch(e => { $('status').textContent = e.message; });
 </script>
 </body>
 </html>

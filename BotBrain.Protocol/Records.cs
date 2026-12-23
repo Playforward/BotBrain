@@ -112,7 +112,11 @@ public static class CalloutNames
 /// Its target entity is the vehicle (0: get out of whatever it is in); X is the seat index, or
 /// NaN for any free seat of the role in Y (<see cref="AnyGunner"/> or
 /// <see cref="AnyPassenger"/>). The body applies the game's own rules (team,
-/// free, in reach) and silently refuses what they refuse.
+/// free, in reach) and silently refuses what they refuse. Getting out (target 0)
+/// of a vehicle with <see cref="VehicleSpec.Doors"/>: X is the door to leave by,
+/// NaN for any (2026-12-21). A game that seats people by a door first and then
+/// lets them change seats (MAG) may do the same for a bot asking for a gun from
+/// on foot: the bot is seated, then moved to the gun, as one person would be.
 /// </summary>
 public static class SeatCommand
 {
@@ -214,6 +218,14 @@ public enum EventKind : byte
     /// XYZ = world position (NaN none), Value = audience scope (0 team, 1 squad, 2 local proximity).
     /// </summary>
     Callout = 14,
+    /// <summary>
+    /// An agent has something on it that its loadout choice did not say, or has it no longer (2026-12-23):
+    /// A = the agent's entity, C = the manifest item id, Value = 1 has it, 0 does not. For gear that decides what it
+    /// can do (<see cref="MoveVerb.Item"/>).
+    /// </summary>
+    Carries = 15,
+    /// <summary>A racer passed a point (2026-12-23): A = its entity (or its vehicle's), B = how many points it has passed since the start, laps and all, C = the objective.</summary>
+    Checkpoint = 16,
 }
 
 /// <summary>The C field of an objective event. Added 2026-11-17; a body that sends 0 means none of them.</summary>

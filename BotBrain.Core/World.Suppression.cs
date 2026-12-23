@@ -100,7 +100,7 @@ public sealed partial class World
         {
             ref Track track = ref a.Tracks[t];
             if (track.State == TrackState.Visible
-                && _map.LineOfSight(new Vector3(track.Position, track.Height + EyeHeight), chest))
+                && MapLineOfSight(new Vector3(track.Position, track.Height + EyeHeight), chest))
                 return true;
         }
         return false;
@@ -140,7 +140,7 @@ public sealed partial class World
             float miss = MathF.Max(0, Vector3.Distance(pass, nearest) - BodyRadius);
             if (miss > Miss || _hitThisBatch.Contains(HitKey(body.Id, shooterId)))
                 continue;
-            if (!_map.LineOfSight(muzzle, pass))
+            if (!MapLineOfSight(muzzle, pass))
                 continue; // a wall took it first
             FiredAt(a, shooterId, muzzle, miss);
         }
@@ -165,9 +165,10 @@ public sealed partial class World
             {
                 Vector2 me = PositionOf(a.EntityIndex);
                 Vector2 to = new Vector2(from.X, from.Y) - me;
-                float distance = Math.Clamp(to.Length() * a.SimRng.Range(0.6f, 1.4f), 5f, 80f);
+                float distance = Math.Clamp(to.Length() * a.SimRng.Range(0.6f, 1.4f), 5f, GuessCap);
                 float bearing = MathF.Atan2(to.Y, to.X) + a.SimRng.Gaussian() * (near ? 0.15f : 0.3f);
                 Vector2 guess = me + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * distance;
+                NoteFiredOn(a, shooter);
                 Alert(a, shooter, guess);
                 LookToward(a, new Vector3(guess, from.Z - EyeHeight + ChestHeight));
             }
@@ -206,7 +207,15 @@ public sealed partial class World
         gaze.Submit(GazePriority.EmergencyThreat, GazeSource.ThreatLook, a.ThreatPoint, suppressSprint: true);
     }
 
-    internal void TurnToFire(Agent a, ref GazeArbitrator gaze) => TurnToFire(a, _now, ref gaze);
+    internal void TurnToFire(Agent a, ref GazeArbitrator gaze)
+    {
+        TurnToFire(a, _now, ref gaze);
+        if (FacesFireAnyway(a)) // World.UnderFire.cs
+        {
+            a.Intent.Interact = false;
+            gaze.Submit(GazePriority.EmergencyThreat, GazeSource.ThreatLook, a.ThreatPoint, suppressSprint: true);
+        }
+    }
 
     private void DrainSuppression(Agent a)
     {
@@ -227,6 +236,7 @@ public sealed partial class World
         a.ShotAtAt = _now;
         amount *= 1.5f - a.P.Nerve;
         a.Suppression = MathF.Min(_tuning.Combat.SuppressionMax, a.Suppression + amount);
+        FeelFire(a, amount); // feelings (World.Feelings.cs)
         // A flinch: where it believes its target's middle is gets knocked off a little.
         if (a.Goal == Goal.Engage)
             a.AimBias += new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (a.P.AimBias * amount / _tuning.Combat.SuppressionPerShot);
@@ -336,7 +346,7 @@ public sealed partial class World
         if (a.P.Cast != CastKind.Holder || a.Role != Role.Defender || _now < a.CoverSearchAt)
             return false;
         byte health = _entities[a.EntityIndex].Health;
-        if (health == 255 || health >= 0.75f * 254f || nearest > 70f)
+        if (health == 255 || health >= 0.75f * 254f || nearest > ByGun(a, 70f))
             return false;
         if (!TakeCoverFrom(a, from, shooter))
             return false;
@@ -375,7 +385,7 @@ public sealed partial class World
                 Vector3 spot = new(at, _map.FloorHeight(at, feet.Z));
                 if (MathF.Abs(spot.Z - feet.Z) > 1.5f || !MapOnFloor(spot))
                     continue;
-                if (_map.LineOfSight(from, spot + new Vector3(0, 0, ChestHeight)) || !MapClearPath(feet, spot))
+                if (MapLineOfSight(from, spot + new Vector3(0, 0, ChestHeight)) || !MapClearPath(feet, spot, team: a.Team))
                     continue;
                 // Hidden from the others it can see as well, not just the one
                 // shooting: cover from one of four is a spot
@@ -501,6 +511,9 @@ public sealed partial class World
         if (distance <= 0.5f)
             return;
         Vector2 direction = to / distance;
+        // The last of it is wall (it stands off the edge of what can be walked): here is behind it as well as there.
+        if (distance < 1.2f && !StepOpen(position, me.Z, direction, a.Team) && !MapClearPath(new Vector3(position, me.Z), new Vector3(spot.X, spot.Y, me.Z), team: a.Team))
+            return;
         CheckStuck(a, position, ref direction);
         if (a.StuckRun >= 2)
         {

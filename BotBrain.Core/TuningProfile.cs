@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -48,6 +49,20 @@ public sealed class TuningProfile
     public ConcealmentTuning Concealment { get; set; } = new();
     /// <summary>Non-verbal tactical pings and callouts: outbound cooldowns, anti-spam bubbles, responder caps, and human priority. All [guess].</summary>
     public CalloutTuning Callouts { get; set; } = new();
+    /// <summary>How fast the game is played: sprinting, reactions, spreading out (PaceTuning.cs). The defaults change nothing. All [guess].</summary>
+    public PaceTuning Pace { get; set; } = new();
+    /// <summary>A match won by a score, and what the scoreboard does to a side (RaceTuning.cs). All [guess].</summary>
+    public RaceTuning Race { get; set; } = new();
+    /// <summary>What the brain's distances and times were set against, so a smaller game gets smaller ones (RulerTuning.cs).</summary>
+    public RulerTuning Rulers { get; set; } = new();
+    /// <summary>Floors over each other, and people in the air (World.Height.cs).</summary>
+    public HeightTuning Height { get; set; } = new();
+    /// <summary>The game's special moves (World.Moves.cs).</summary>
+    public MovesTuning Moves { get; set; } = new();
+    public RacingTuning Racing { get; set; } = new();
+    public FlyingTuning Flying { get; set; } = new();
+    /// <summary>Things carried on foot (RaceTuning.cs). All [guess].</summary>
+    public HandCarryTuning HandCarry { get; set; } = new();
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? Titles { get; set; }
@@ -79,11 +94,15 @@ public sealed class TuningProfile
             rootObj.Remove(titlesKey);
         }
 
+        HashSet<string> own = [];
         if (!string.IsNullOrWhiteSpace(title) && titlesObj is not null)
         {
             string? titleKey = FindKey(titlesObj, title);
             if (titleKey is not null && titlesObj[titleKey] is JsonObject overrideObj)
+            {
                 MergeObjects(rootObj, overrideObj);
+                NamePaths(overrideObj, "", own);
+            }
         }
 
         TuningProfile profile = rootObj.Deserialize<TuningProfile>(JsonOptions) ?? new TuningProfile();
@@ -101,6 +120,8 @@ public sealed class TuningProfile
         profile.Individuality.Agenda ??= new AgendaTuning();
         profile.Individuality.Hands ??= new HandsTuning();
         profile.Individuality.Tells ??= new TellsTuning();
+        profile.Individuality.Feelings ??= new FeelingsTuning();
+        profile.Individuality.Plans ??= new PlansTuning();
         profile.Navigation ??= new NavigationTuning();
         profile.Lifecycle ??= new LifecycleTuning();
         profile.Flow ??= new FlowTuning();
@@ -108,8 +129,54 @@ public sealed class TuningProfile
         profile.Traversal ??= new TraversalTuning();
         profile.Concealment ??= new ConcealmentTuning();
         profile.Callouts ??= new CalloutTuning();
+        profile.Pace ??= new PaceTuning();
+        profile.Race ??= new RaceTuning();
+        profile.HandCarry ??= new HandCarryTuning();
+        profile.Rulers ??= new RulerTuning();
+        profile.Height ??= new HeightTuning();
+        profile.Moves ??= new MovesTuning();
         profile.Titles = null;
+        profile._ownPaths = own;
         return profile;
+    }
+
+    /// <summary>The settings this game gave a value of its own, as "section.setting": those are already right for it.</summary>
+    private HashSet<string> _ownPaths = [];
+
+    private static void NamePaths(JsonObject at, string prefix, HashSet<string> paths)
+    {
+        foreach (KeyValuePair<string, JsonNode?> kv in at)
+        {
+            string path = prefix + kv.Key.ToLowerInvariant();
+            if (kv.Value is JsonObject child)
+                NamePaths(child, path + ".", paths);
+            else
+                paths.Add(path);
+        }
+    }
+
+    /// <summary>A copy with every setting marked <see cref="ScalesWithAttribute"/> times its ruler's scale, but for those the game set for itself.</summary>
+    internal TuningProfile ScaledBy(Func<Ruler, float> scale)
+    {
+        TuningProfile copy = JsonSerializer.Deserialize<TuningProfile>(JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions), JsonOptions)!;
+        copy._ownPaths = _ownPaths;
+        ScaleMarked(copy, "", scale);
+        return copy;
+    }
+
+    private void ScaleMarked(object section, string prefix, Func<Ruler, float> scale)
+    {
+        foreach (PropertyInfo p in section.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            string path = prefix + JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name).ToLowerInvariant();
+            if (p.GetCustomAttribute<ScalesWithAttribute>() is { } marked)
+            {
+                if (!_ownPaths.Contains(path))
+                    p.SetValue(section, (float)p.GetValue(section)! * scale(marked.Ruler));
+            }
+            else if (p.PropertyType.Namespace == typeof(TuningProfile).Namespace && p.PropertyType.IsClass && p.GetValue(section) is { } child)
+                ScaleMarked(child, path + ".", scale);
+        }
     }
 
     public string ComputeHash()
@@ -170,6 +237,20 @@ public sealed class PerceptionTuning
     public float AwarenessFloor { get; set; } = 0.02f;
     public float FootstepRange { get; set; } = 15f;
     public float MinimapRange { get; set; } = 65f;
+    /// <summary>Fire gives its shooter away, near figures are made out sooner, and ground where the side is falling is minded (World.UnderFire.cs). Off: as before it.</summary>
+    public bool UnderFire { get; set; } = true;
+    /// <summary>Within this, metres, standing still or being off to one side hides less, by up to NearEase [guess].</summary>
+    public float NearM { get; set; } = 30f;
+    public float NearEase { get; set; } = 0.75f;
+    /// <summary>How long a hit or a near miss marks its shooter, seconds, and how hard they then are to make out (1 is a plain reaction) [guess].</summary>
+    public float FiredOnS { get; set; } = 5f;
+    public float FiredOnNotice { get; set; } = 0.7f;
+    /// <summary>Gunfire within this turns more heads the nearer it is, metres [guess].</summary>
+    public float NearFireM { get; set; } = 35f;
+    /// <summary>The farthest a shooter who has given themselves away can be seen, metres [guess].</summary>
+    public float FarSight { get; set; } = 260f;
+    /// <summary>How fast the memory of where the side has been falling fades, seconds [guess].</summary>
+    public float FallFadeS { get; set; } = 30f;
 }
 
 public sealed class CombatTuning
@@ -179,6 +260,7 @@ public sealed class CombatTuning
     public float SuppressionMax { get; set; } = 10f;
     public float SuppressionPinned { get; set; } = 4f;
     public float SuppressionRecovered { get; set; } = 1f;
+    [ScalesWith(Ruler.Gun)]
     public float HolderEngageRange { get; set; } = 45f;
     public float EngageHoldBase { get; set; } = 2f;
     public float EngageHoldAggression { get; set; } = 2.5f;
@@ -197,6 +279,7 @@ public sealed class ObjectiveTuning
     public int SquadSize { get; set; } = 8;
     public float FrontShare { get; set; } = 0.67f;
     public float GuardShare { get; set; } = 0.22f;
+    [ScalesWith(Ruler.Map)]
     public float FrontDepth { get; set; } = 40f;
     public float FrontMinValue { get; set; } = 0.5f;
     public float GuardMinValue { get; set; } = 0.3f;
@@ -208,8 +291,20 @@ public sealed class ObjectiveTuning
 public sealed class GearTuning
 {
     public double JobMemoryS { get; set; } = 12.0;
+    [ScalesWith(Ruler.Map)]
     public float DownedKnownM { get; set; } = 40f;
+    [ScalesWith(Ruler.Map)]
     public float SquadDownedKnownM { get; set; } = 70f;
+    /// <summary>A throw's miss, metres (one standard deviation) a metre of range, for a middling player [guess; 0.07 until 2026-12-22]; and how much less a point of Skill makes it.</summary>
+    public float ThrowScatter { get; set; } = 0.115f;
+    public float ThrowSkill { get; set; } = 0.03f;
+    /// <summary>Added to the share of health a bot patches itself up below, and the share of its waiting for quiet it keeps (2026-12-22, from playtests: bots "should heal a bit more") [guess].</summary>
+    public float HealSooner { get; set; } = 0.13f;
+    public float HealWait { get; set; } = 0.7f;
+    /// <summary>How much more a kit with something to patch oneself up is picked at a spawn (1.15 until 2026-12-22: live, two in three who stayed hurt had none) [guess].</summary>
+    public float HealKitPull { get; set; } = 1.7f;
+    /// <summary>Behind cover and not hit for a moment, anyone this savvy heals there with the fight still on [guess; was veterans only, 0.45].</summary>
+    public float TuckedSavvy { get; set; } = 0.15f;
 }
 
 /// <summary>
@@ -253,6 +348,55 @@ public sealed class DrivingTuning
 {
     public uint DriveJobMaxWaitTicks { get; set; } = 150;
     public double DriveJobMaxWallSeconds { get; set; } = 5.0;
+    /// <summary>Off: nobody drives in a match without objectives, no boost or handbrake, and a driver's own gun stays silent.</summary>
+    public bool OwnReasons { get; set; } = true;
+    /// <summary>[guess] How far ahead a driver steers, in seconds at the vehicle's top speed; never less than 14 m.</summary>
+    public float SteerAheadS { get; set; } = 0.7f;
+    /// <summary>[guess] How old news of an enemy may be for an armed driver or pilot to go after it, seconds.</summary>
+    public float NewsS { get; set; } = 25f;
+    /// <summary>[guess] An unarmed driver on the way to a fight stops this far short of it, metres.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float ShortOfM { get; set; } = 35f;
+    /// <summary>[guess] How far from a goal on land a boat may lie to it, metres.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float ShoreReachM { get; set; } = 90f;
+}
+
+/// <summary>Racing round checkpoints (World.Racing.cs). All [guess].</summary>
+public sealed class RacingTuning
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>The share of the corner speed the car can hold that the slowest and the quickest hands use.</summary>
+    public float SlowPace { get; set; } = 0.8f;
+    public float QuickPace { get; set; } = 0.98f;
+    /// <summary>The share of the brakes a driver plans its braking with.</summary>
+    public float BrakeShare { get; set; } = 0.8f;
+    /// <summary>The chance of braking late for one bend: careful and skilled, and wild and clumsy; twice that with somebody right behind.</summary>
+    public float LeastMistake { get; set; } = 0.01f;
+    public float MostMistake { get; set; } = 0.12f;
+    /// <summary>Reaction to the start, seconds.</summary>
+    public float StartMinS { get; set; } = 0.18f;
+    public float StartMaxS { get; set; } = 0.55f;
+    /// <summary>A side pull for a game that gives none, m/s².</summary>
+    public float UsualGripMs2 { get; set; } = 7f;
+    /// <summary>Half the width of a gate that does not say how wide it is, metres.</summary>
+    public float UsualGateM { get; set; } = 8f;
+}
+
+/// <summary>Flying (World.Flying.cs). All [guess].</summary>
+public sealed class FlyingTuning
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>How far over everything one flies, in lengths of the aircraft: the boldest and the most careful.</summary>
+    public float LowLengths { get; set; } = 1.2f;
+    public float HighLengths { get; set; } = 3.5f;
+    /// <summary>Metres along that a metre up is worth when choosing the way.</summary>
+    public float ClimbCost { get; set; } = 3f;
+    /// <summary>An attack is broken off within this share of the gun's reach (one that hovers), or this many seconds from hitting (a wing).</summary>
+    public float BreakShare { get; set; } = 0.25f;
+    public float BreakS { get; set; } = 1.8f;
+    /// <summary>Under this share of its health it leaves the fight.</summary>
+    public float RetreatBelow { get; set; } = 0.3f;
 }
 
 public sealed class SocialTuning
@@ -262,6 +406,34 @@ public sealed class SocialTuning
     public float LoneWolfSpace { get; set; } = 2.6f;
     public float EntityEvictSeconds { get; set; } = 5f;
     public double EntityEvictInterval { get; set; } = 1.0;
+    public CompanyTuning Company { get; set; } = new();
+}
+
+/// <summary>Friends of one party go about together (World.Company.cs). All [guess]; metres and seconds.</summary>
+public sealed class CompanyTuning
+{
+    /// <summary>Off: a party is the loose leans of World.Parties.cs only.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>How near is near enough: each bot has its own between these.</summary>
+    public float NearMinM { get; set; } = 6f;
+    public float NearMaxM { get; set; } = 12f;
+    /// <summary>How much further than that a friend gets before it goes after them; and how far off counts as together once both have a place at one objective.</summary>
+    public float SlackM { get; set; } = 8f;
+    public float SettledM { get; set; } = 24f;
+    /// <summary>Further off than this it does not go after them, but to the objective they play.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float ReachM { get; set; } = 120f;
+    /// <summary>How much more a spawn by a friend is worth (or by where a friend who is waiting too has picked): up to this many times over, less the further off.</summary>
+    public float SpawnTogether { get; set; } = 8f;
+    /// <summary>A job of its own (a repair, a charge, a gun, a spot to sit) further than this from its friend keeps only this share of its pull.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float JobM { get; set; } = 40f;
+    public float JobAwayShare { get; set; } = 0.35f;
+    /// <summary>The one in front eases off for a friend no further behind than this, stops for them this long, and not again for this long.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float WaitReachM { get; set; } = 50f;
+    public float WaitS { get; set; } = 3.5f;
+    public float WaitEveryS { get; set; } = 12f;
 }
 
 public sealed class ArchetypeTuning
@@ -290,6 +462,142 @@ public sealed class IndividualityTuning
     public AgendaTuning Agenda { get; set; } = new();
     public HandsTuning Hands { get; set; } = new();
     public TellsTuning Tells { get; set; } = new();
+    public FeelingsTuning Feelings { get; set; } = new();
+    public PlansTuning Plans { get; set; } = new();
+    public RoutesTuning Routes { get; set; } = new();
+    public GunsTuning Guns { get; set; } = new();
+    public SteadinessTuning Steadiness { get; set; } = new();
+}
+
+/// <summary>How the feet and the sights tell on the aim (World.Steady.cs). All [guess]; angles are one standard deviation, radians.</summary>
+public sealed class SteadinessTuning
+{
+    /// <summary>Off: the hands are as steady at a run as standing, and from the hip as through the sight.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>Sights up, at a full run: with an ordinary sight, and through a scope.</summary>
+    public float MoveRad { get; set; } = 0.022f;
+    public float MoveScopedRad { get; set; } = 0.05f;
+    /// <summary>From the hip standing still: an ordinary gun, a scoped one; and what a full run adds.</summary>
+    public float HipRad { get; set; } = 0.012f;
+    public float HipScopedRad { get; set; } = 0.035f;
+    public float HipMoveRad { get; set; } = 0.012f;
+    /// <summary>The speed of a full run, m/s, and how long the gun takes to come up, seconds.</summary>
+    public float RunMS { get; set; } = 3.2f;
+    public float RaiseS { get; set; } = 0.25f;
+    /// <summary>From this far a shot is a long one, worth waiting for the sight; and about how far off someone is worth standing still for, metres.</summary>
+    [ScalesWith(Ruler.Gun)]
+    public float LongM { get; set; } = 20f;
+    [ScalesWith(Ruler.Gun)]
+    public float PlantM { get; set; } = 28f;
+    /// <summary>What is left of its standing misjudgement of where they are, feet planted and gun up; and what a run adds back.</summary>
+    public float StillBias { get; set; } = 0.45f;
+    public float MoveBias { get; set; } = 0.75f;
+}
+
+/// <summary>Fixed guns that guard nothing are left alone or left again, by personality (World.Guns.cs). All [guess].</summary>
+public sealed class GunsTuning
+{
+    /// <summary>Off: any fight within a gun's reach, seen from it or not, keeps its gunner there.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>A gun with an objective still in play this near guards it, metres.</summary>
+    public float NearM { get; set; } = 100f;
+    /// <summary>How long nearly everyone sits at such a gun with nothing to do, seconds; a camper up to 45 more.</summary>
+    public float IdleS { get; set; } = 8f;
+    /// <summary>How long an enemy met before the gun counts as work, seconds; one this near counts wherever it stands, metres.</summary>
+    public float WorkS { get; set; } = 12f;
+    public float CloseM { get; set; } = 40f;
+    /// <summary>What is left of the wish to take such a gun with nothing before it, for one who never camps (a camper: all of it).</summary>
+    public float IdleTake { get; set; } = 0.15f;
+    /// <summary>A structure this near a fixed gun is that gun's post, metres; and what is left of the wish to blow up or mend a post that guards nothing.</summary>
+    public float PostM { get; set; } = 15f;
+    public float IdleWork { get; set; } = 0.02f;
+    /// <summary>What engineers at heart, and those out to do just that, keep of it on top.</summary>
+    public float IdleKeen { get; set; } = 0.3f;
+}
+
+/// <summary>Everybody's own way across the map, and the line before the objective (World.Routes.cs). All [guess].</summary>
+public sealed class RoutesTuning
+{
+    /// <summary>Off: everyone going to one place takes the one shortest way, and attackers head straight for their objective.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>Scales how far from the shortest way everyone strays.</summary>
+    public float Stray { get; set; } = 1f;
+    /// <summary>How much a teammate having lately gone that way counts against it, and how fast that is forgotten, seconds.</summary>
+    public float Crowd { get; set; } = 1f;
+    public float CrowdFadeS { get; set; } = 40f;
+    /// <summary>The widest a walker swings off a long straight, about, metres.</summary>
+    public float BendM { get; set; } = 5f;
+    /// <summary>A walk longer than this is walked its own way, and within the second of its end the usual steering takes over, metres.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float FromM { get; set; } = 45f;
+    [ScalesWith(Ruler.Map)]
+    public float HandOverM { get; set; } = 18f;
+    /// <summary>Whether attackers fight at the valuable structures before their objective first, and from what value (0 to 1) one counts.</summary>
+    public bool FirstLine { get; set; } = true;
+    public float LineValue { get; set; } = 0.85f;
+    /// <summary>How long, over the match, a player spends at that line at most before it goes on regardless, seconds.</summary>
+    public float LineMinS { get; set; } = 60f;
+    public float LineMaxS { get; set; } = 200f;
+    /// <summary>How much more an attacker wants its objective while a vehicle is on its way to it.</summary>
+    public float CarriedPull { get; set; } = 1.5f;
+    /// <summary>How much further out than usual the restless and the bold among those holding a structure go to meet the enemy, metres.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float SortieM { get; set; } = 16f;
+}
+
+/// <summary>What players want from a match, the plans they make for it, and how they fight (World.Plans.cs, World.FightStyles.cs). All [guess].</summary>
+public sealed class PlansTuning
+{
+    /// <summary>Off: the older eight agendas, no plans, nobody walks round an objective, and one way of fighting.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>Base weights of what a player wants from the match, in <c>MatchAgenda</c>'s order (used instead of the agenda's own while this is on).</summary>
+    public float[] GoalWeights { get; set; } = [0.18f, 0.12f, 0.07f, 0.08f, 0.07f, 0.05f, 0.08f, 0.09f, 0.12f, 0.08f, 0.07f, 0.09f, 0.06f, 0.07f];
+    /// <summary>How long a plan lasts, seconds, before the stubbornness of the player.</summary>
+    public float MinS { get; set; } = 60f;
+    public float MaxS { get; set; } = 150f;
+    /// <summary>The most of a side away from its objectives on plans of their own at once, and what is left of the objective's pull for them.</summary>
+    public float AwayShare { get; set; } = 0.32f;
+    public float AwayObjective { get; set; } = 0.3f;
+    /// <summary>Plans where the objective is a zone to stand in (World.ZonePlans.cs), and how much of a side may be off the zone on one.</summary>
+    public bool Zones { get; set; } = true;
+    public float ZoneAwayShare { get; set; } = 0.5f;
+    /// <summary>The most of an objective's defenders walking round it at once.</summary>
+    public float PatrolShare { get; set; } = 0.6f;
+}
+
+/// <summary>Feelings, tastes and the walk to work (World.Feelings.cs). All [guess].</summary>
+public sealed class FeelingsTuning
+{
+    /// <summary>Off: no feelings, no tastes, and everyone walks to an objective alike.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>A push or a fright this strong (0 to 1) moves the way it attacks and defends one step, until it fades to the second.</summary>
+    public float ShiftAt { get; set; } = 0.45f;
+    public float ShiftEndAt { get; set; } = 0.2f;
+    /// <summary>A teammate falling this close is felt, metres.</summary>
+    public float WitnessM { get; set; } = 15f;
+    /// <summary>How far apart tastes in what to do, and in which objective, put two players.</summary>
+    public float TasteSpread { get; set; } = 0.5f;
+    public float SiteTasteSpread { get; set; } = 0.3f;
+    /// <summary>Further than this from its objective a quiet walk is walked its own way, metres.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float OwnWalkFromM { get; set; } = 35f;
+    public float OwnWalkSlowest { get; set; } = 0.78f;
+    /// <summary>The most a walk leans to the player's own side of the shared way, as a share of the way on.</summary>
+    public float OwnWalkLean { get; set; } = 0.35f;
+    /// <summary>Base chance, per glance, of a stop to look about on that walk.</summary>
+    public float OwnWalkStopShare { get; set; } = 0.06f;
+    /// <summary>A while off the objective on its own business: how much of a side at once, and how long, seconds.</summary>
+    public float ErrandTeamShare { get; set; } = 0.14f;
+    public float ErrandMinS { get; set; } = 30f;
+    public float ErrandMaxS { get; set; } = 75f;
+    /// <summary>Going its own way (an errand, a spot to sit, a far hunt) waits until this many others, and this share of those sent, are on its objective.</summary>
+    public int CrewAtLeast { get; set; } = 4;
+    public float CrewShare { get; set; } = 0.5f;
+    /// <summary>A bot at least this much of a camper (0 to 1) looks for a spot to sit on its way to an objective.</summary>
+    public float CamperAt { get; set; } = 0.5f;
+    /// <summary>The most further out than usual a player takes its own way in, metres.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float OwnWayInExtraM { get; set; } = 40f;
 }
 
 /// <summary>Layer 2: how a player feels tonight (SessionState.cs, World.Session.cs). All [guess].</summary>
@@ -345,6 +653,7 @@ public sealed class AgendaTuning
     /// <summary>The score deficit (0..1 of the objective state, or kill share) that counts as trailing decisively.</summary>
     public float CollapseDeficit { get; set; } = 0.35f;
     /// <summary>The collapse only starts this far into the match, seconds.</summary>
+    [ScalesWith(Ruler.Match)]
     public float CollapseAfterS { get; set; } = 480f;
     /// <summary>A tilted player on a collapsing side quits at a death with this chance ("rage_quit").</summary>
     public float CollapseQuitChance { get; set; } = 0.05f;
@@ -391,6 +700,7 @@ public sealed class TellsTuning
     /// <summary>Chance per glance refresh on a quiet leg of an aim-button tap.</summary>
     public float FidgetChance { get; set; } = 0.04f;
     /// <summary>An ally death or blast this close draws a look, metres, with this chance.</summary>
+    [ScalesWith(Ruler.Map)]
     public float RubberneckRangeM { get; set; } = 40f;
     public float RubberneckChance { get; set; } = 0.45f;
     /// <summary>Chance per quiet minute in cover of a 2–3 s "checking the scoreboard" stand.</summary>
@@ -439,6 +749,7 @@ public sealed class FlowTuning
 {
     public float CellM { get; set; } = 8f;
     public float RecentHalfLifeS { get; set; } = 45f;
+    [ScalesWith(Ruler.Match)]
     public float HabitHalfLifeS { get; set; } = 240f;
     public float SeenWeight { get; set; } = 1.0f;
     public float HeardWeight { get; set; } = 0.5f;
@@ -446,24 +757,29 @@ public sealed class FlowTuning
     public float DeathWeight { get; set; } = 1.0f;
     public float KillWeight { get; set; } = 0.5f;
     public float PriorWeight { get; set; } = 0.2f;
+    [ScalesWith(Ruler.Map)]
     public float ObjectiveFlipDampenRadiusM { get; set; } = 65f;
     public float ObjectiveFlipDampenFactor { get; set; } = 0.15f;
     public float CacheTtlS { get; set; } = 5f;
     public float CacheZStepM { get; set; } = 3f;
     public int MaxFlowRebuildsPerTick { get; set; } = 8;
     public float RecordIntervalS { get; set; } = 5f;
+    [ScalesWith(Ruler.Gun)]
     public float DefaultReachMinM { get; set; } = 60f;
     public float DefaultReachMaxM { get; set; } = 150f;
     public float MarksmanReachMult { get; set; } = 2f;
     public float MarksmanReachMaxM { get; set; } = 150f;
     public float WallClearanceM { get; set; } = 3f;
     public float GlanceSaccadeRad { get; set; } = 0.15f;
+    [ScalesWith(Ruler.Map)]
     public float RearMateRadiusM { get; set; } = 25f;
     public float RearThreatWindowS { get; set; } = 10f;
     public float ChecksBehindMinS { get; set; } = 10f;
     public float ChecksBehindMaxS { get; set; } = 25f;
     public float RubberneckCooldownS { get; set; } = 6f;
+    [ScalesWith(Ruler.Map)]
     public float OverwatchMinM { get; set; } = 60f;
+    [ScalesWith(Ruler.Map)]
     public float OverwatchMaxM { get; set; } = 150f;
     public float OverwatchRescoreS { get; set; } = 45f;
     public float OverwatchShiftDeg { get; set; } = 60f;
@@ -487,26 +803,36 @@ public sealed class CommitTuning
     public float StickBailRangeMaxM { get; set; } = 18f;
     public float StickRecentHitWindowS { get; set; } = 1.2f;
     public float StickBailHealth { get; set; } = 0.55f;
+    [ScalesWith(Ruler.Map)]
     public float StickCoverRadiusM { get; set; } = 12f;
     public int RefuseDistinctWorkers { get; set; } = 2;
     public float RefuseWindowS { get; set; } = 60f;
 
     // Broadened push cues & coordinated wave entry
+    [ScalesWith(Ruler.Map)]
     public float CueAreaM { get; set; } = 18f;
+    [ScalesWith(Ruler.Map)]
     public float CueHearM { get; set; } = 80f;
     public float SelfThrowFollowBase { get; set; } = 0.75f;
     public float SelfThrowFollowBold { get; set; } = 0.20f;
+    [ScalesWith(Ruler.Map)]
     public float KillCueSiteRadiusM { get; set; } = 20f;
+    [ScalesWith(Ruler.Map)]
     public float KillCueHearM { get; set; } = 45f;
     public int WaveMinStaged { get; set; } = 3;
+    [ScalesWith(Ruler.Map)]
     public float WaveStagedMinM { get; set; } = 12f;
+    [ScalesWith(Ruler.Map)]
     public float WaveStagedMaxM { get; set; } = 60f;
+    [ScalesWith(Ruler.Map)]
     public float WaveInsideClearM { get; set; } = 10f;
     public float WaveStallS { get; set; } = 6f;
     public float WaveCooldownS { get; set; } = 25f;
     public int WavePusherMin { get; set; } = 2;
     public int WavePusherMax { get; set; } = 4;
+    [ScalesWith(Ruler.Map)]
     public float SmokeSurgeRadiusM { get; set; } = 25f;
+    [ScalesWith(Ruler.Map)]
     public float SmokeSurgeBehindM { get; set; } = 10f;
     public float PushMinS { get; set; } = 6f;
     public float PushMaxS { get; set; } = 14f;
@@ -516,10 +842,14 @@ public sealed class CommitTuning
     public float PushSprintStopM { get; set; } = 4f;
 
     // Assault advance, cover-the-planter & low-Skill support rail
+    [ScalesWith(Ruler.Map)]
     public float AssaultEngageRadiusM { get; set; } = 45f;
     public float AssaultAdvanceBias { get; set; } = 1.25f;
+    [ScalesWith(Ruler.Map)]
     public float AssaultBypassSiteDistM { get; set; } = 15f;
+    [ScalesWith(Ruler.Map)]
     public float AssaultBypassSideDistM { get; set; } = 20f;
+    [ScalesWith(Ruler.Map)]
     public float CoverPlanterRangeM { get; set; } = 15f;
     public int CoverPlanterMax { get; set; } = 2;
     public float CoverPlanterInnerM { get; set; } = 4f;
@@ -555,11 +885,17 @@ public sealed class TraversalTuning
     public float LzReviewS { get; set; } = 2f;
     public float LzCompromisedDrop { get; set; } = 1.5f;
     /// <summary>How far from the objective a rusher or breacher, a marksman or overwatch, and anyone else likes to land, m (min, max).</summary>
+    [ScalesWith(Ruler.Map)]
     public float RusherLandMinM { get; set; } = 15f;
+    [ScalesWith(Ruler.Map)]
     public float RusherLandMaxM { get; set; } = 30f;
+    [ScalesWith(Ruler.Map)]
     public float MarksmanLandMinM { get; set; } = 45f;
+    [ScalesWith(Ruler.Map)]
     public float MarksmanLandMaxM { get; set; } = 80f;
+    [ScalesWith(Ruler.Map)]
     public float DefaultLandMinM { get; set; } = 20f;
+    [ScalesWith(Ruler.Map)]
     public float DefaultLandMaxM { get; set; } = 45f;
     /// <summary>Hard cover within this of a landing zone counts for it, m.</summary>
     public float LzCoverRadiusM { get; set; } = 8f;
@@ -571,6 +907,7 @@ public sealed class TraversalTuning
     public float LzMatesWeight { get; set; } = 1f;
     public float LzSteerCostPerM { get; set; } = 0.01f;
     /// <summary>Known enemies further than this from a landing zone do not count against it, m.</summary>
+    [ScalesWith(Ruler.Map)]
     public float LzEnemyRangeM { get; set; } = 120f;
     /// <summary>In the last seconds before touchdown it turns to where the enemy is likely to be.</summary>
     public float LandReadyS { get; set; } = 2f;
@@ -633,6 +970,7 @@ public sealed class ConcealmentTuning
     public float ProneChestHeight { get; set; } = 0.35f;
     public float CrouchChestHeight { get; set; } = 0.85f;
     public float CrouchHeadHeight { get; set; } = 1.05f;
+    [ScalesWith(Ruler.Gun)]
     public float BushSuppressRangeM { get; set; } = 45f;
     public float BushSuppressMinS { get; set; } = 1.5f;
     public float BushSuppressMaxS { get; set; } = 3.0f;
@@ -652,21 +990,30 @@ public sealed class CalloutTuning
     public float CooldownMinS { get; set; } = 8f;
     public float CooldownMaxS { get; set; } = 16f;
     public float SpotDedupS { get; set; } = 10f;
+    [ScalesWith(Ruler.Map)]
     public float BubbleRadiusM { get; set; } = 35f;
     public float BubbleIntervalS { get; set; } = 4f;
     public float SpotAwarenessMin { get; set; } = 0.75f;
+    [ScalesWith(Ruler.Gun)]
     public float SpotSniperMinM { get; set; } = 40f;
+    [ScalesWith(Ruler.Map)]
     public float SpotFlankMinM { get; set; } = 20f;
     public float SpotPointBlankM { get; set; } = 10f;
     public float NeedHealBelow { get; set; } = 0.45f;
+    [ScalesWith(Ruler.Map)]
     public float NeedHealRangeM { get; set; } = 30f;
     public float NeedReviveDelayMinS { get; set; } = 1.2f;
     public float NeedReviveDelayMaxS { get; set; } = 3.0f;
+    [ScalesWith(Ruler.Map)]
     public float NeedReviveRangeM { get; set; } = 45f;
     public float NeedRepairVehicleBelow { get; set; } = 0.65f;
+    [ScalesWith(Ruler.Map)]
     public float NeedRepairRangeM { get; set; } = 40f;
+    [ScalesWith(Ruler.Map)]
     public float NeedAmmoRangeM { get; set; } = 25f;
+    [ScalesWith(Ruler.Map)]
     public float NeedPickupObjectiveMinM { get; set; } = 70f;
+    [ScalesWith(Ruler.Map)]
     public float NeedPickupTransportRangeM { get; set; } = 40f;
     public float ThanksDelayMinS { get; set; } = 0.6f;
     public float ThanksDelayMaxS { get; set; } = 1.6f;
@@ -680,26 +1027,32 @@ public sealed class CalloutTuning
     public int MaxRequestResponders { get; set; } = 2;
     public int MaxMarkResponders { get; set; } = 3;
     public float SpotTtlS { get; set; } = 10f;
+    [ScalesWith(Ruler.Map)]
     public float SpotGlanceRangeM { get; set; } = 65f;
     public float SpotGlanceDurationS { get; set; } = 1.8f;
     public float SpotFlowWeight { get; set; } = 2.4f;
     public float SpotRelocateToleranceM { get; set; } = 8f;
     public float SpotNoticeMult { get; set; } = 0.55f;
+    [ScalesWith(Ruler.Map)]
     public float HealReviveRangeM { get; set; } = 50f;
     public float HealReviveTtlS { get; set; } = 14f;
     public float AssistBoost { get; set; } = 2.6f;
     public float AssistOverflowDampen { get; set; } = 0.12f;
+    [ScalesWith(Ruler.Map)]
     public float RepairRangeM { get; set; } = 45f;
     public float RepairTtlS { get; set; } = 16f;
     public float RepairBoost { get; set; } = 2.8f;
     public float RepairOverflowDampen { get; set; } = 0.18f;
+    [ScalesWith(Ruler.Map)]
     public float PickupRangeM { get; set; } = 55f;
     public float PickupPauseMinS { get; set; } = 4.5f;
     public float PickupPauseMaxS { get; set; } = 7.0f;
     public float PickupAbortDamage { get; set; } = 25f;
     public float PickupAbortHealthBelow { get; set; } = 0.45f;
+    [ScalesWith(Ruler.Map)]
     public float AmmoRangeM { get; set; } = 35f;
     public float AmmoTtlS { get; set; } = 14f;
+    [ScalesWith(Ruler.Map)]
     public float MarkRangeM { get; set; } = 65f;
     public float MarkTtlMinS { get; set; } = 15f;
     public float MarkTtlMaxS { get; set; } = 25f;

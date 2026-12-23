@@ -380,4 +380,378 @@ public sealed class NavBarriersTests
         Assert.True(w.MapFindPath(new Vector3(18, 52, 0), new Vector3(110, 52, 0), path, 40000));
         Assert.DoesNotContain(path, c => c.Y > 85f);
     }
+
+    [Fact]
+    public void World_MapFindPath_allows_breachable_stand_points_when_requested_and_obstacle_updates_block_without_clearing_barriers()
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        Manifest manifest = FootManifest(map, [DirectGate(initiallyBlocked: true, objectiveId: 77)]);
+        World world = new(1, manifest, map, new BrainOptions { Seed = 3 });
+
+        Vector3 from = new(15, 16, 0);
+        Vector3 insideGate = new(45, 16, 0);
+        List<Vector3> path = [];
+
+        Assert.False(world.MapFindPath(from, insideGate, path, 40000, allowBreachable: false));
+        Assert.True(world.MapFindPath(from, insideGate, path, 40000, allowBreachable: true));
+
+        // Wrecked vehicle cylinder blocks bypass corridor (y=60) without needing structural barrier state changes.
+        Vector3 acrossMap = new(80, 16, 0);
+        Assert.True(world.MapFindPath(from, acrossMap, path, 40000));
+        world.SetNavBarriers(new NavBarriersMessage
+        {
+            Obstacles = [new DynamicObstacleSpec { Id = 9001, X = 45, Y = 60, Z = 0, RadiusM = 9f, HeightM = 3f }],
+        });
+        Assert.False(world.MapFindPath(from, acrossMap, path, 40000));
+        world.Close();
+    }
+
+    private static TriangleMesh FlatCorridorMesh(float minX, float maxX, float minY, float maxY, float z = 0f) => new(
+        [new(minX, minY, z), new(maxX, minY, z), new(maxX, maxY, z), new(minX, maxY, z)],
+        [0, 1, 2, 0, 2, 3]);
+
+    private static TriangleMesh BoxTriangleMesh(Vector3 center, Vector3 half)
+    {
+        float x0 = center.X - half.X, x1 = center.X + half.X;
+        float y0 = center.Y - half.Y, y1 = center.Y + half.Y;
+        float z0 = center.Z - half.Z, z1 = center.Z + half.Z;
+        return new TriangleMesh(
+            [
+                new(x0, y0, z0), new(x1, y0, z0), new(x1, y1, z0), new(x0, y1, z0),
+                new(x0, y0, z1), new(x1, y0, z1), new(x1, y1, z1), new(x0, y1, z1),
+            ],
+            [
+                0, 1, 2, 0, 2, 3,
+                4, 5, 6, 4, 6, 7,
+                0, 1, 5, 0, 5, 4,
+                2, 3, 7, 2, 7, 6,
+                1, 2, 6, 1, 6, 5,
+                3, 0, 4, 3, 4, 7,
+            ],
+            bucketSize: 2f);
+    }
+
+    [Fact]
+    public void GridMap_Serialize_Deserialize_preserves_BarrierGeometryMap_v6_and_legacy_when_null()
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 80, 0, 40);
+        GridMap baseMap = MeshMapBuilder.Build("v6-test", floor, [new MapSeed(new(40, 20, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 2f }, out _);
+
+        byte[] rawNull = baseMap.Serialize();
+        Assert.Equal(2, BitConverter.ToInt32(rawNull, 4));
+        GridMap roundNull = GridMap.Deserialize(rawNull);
+        Assert.Null(roundNull.Barriers);
+
+        TriangleMesh gateMesh = BoxTriangleMesh(new Vector3(40, 20, 1.5f), new Vector3(0.15f, 3f, 1.5f));
+        BarrierGeometryMap bgm = new([
+            new BarrierMesh(1, new Vector3(40, 20, 1.5f), new Vector3(0.15f, 3f, 1.5f), yaw: 0.25f, blocksSight: true, gateMesh),
+            new BarrierMesh(2, new Vector3(60, 20, 0.5f), new Vector3(5f, 3f, 0.5f), yaw: 0f, blocksSight: false, mesh: null),
+        ]);
+        GridMap mapV6 = baseMap.WithBarriers(bgm);
+        byte[] rawV6 = mapV6.Serialize();
+        Assert.Equal(6, BitConverter.ToInt32(rawV6, 4));
+        Assert.True(rawV6.Length > rawNull.Length);
+
+        GridMap roundV6 = GridMap.Deserialize(rawV6);
+        Assert.NotNull(roundV6.Barriers);
+        BarrierMesh? b1 = roundV6.Barriers!.Find(1);
+        BarrierMesh? b2 = roundV6.Barriers!.Find(2);
+        Assert.NotNull(b1);
+        Assert.NotNull(b2);
+        Assert.Equal(new Vector3(40, 20, 1.5f), b1!.Center);
+        Assert.Equal(new Vector3(0.15f, 3f, 1.5f), b1.HalfExtents);
+        Assert.Equal(0.25f, b1.Yaw, 4);
+        Assert.True(b1.BlocksSight);
+        Assert.NotNull(b1.Mesh);
+        Assert.Equal(12, b1.Mesh!.TriangleCount);
+        Assert.False(b1.LineOfSight(new Vector3(38, 20, 1.5f), new Vector3(42, 20, 1.5f)));
+
+        Assert.False(b2!.BlocksSight);
+        Assert.Null(b2.Mesh);
+    }
+
+    [Fact]
+    public void GridMap_LineOfSight_and_Raycast_respect_BarrierMesh_OBB_fallback_and_BlocksSight_false()
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 80, 0, 40, z: 10f);
+        GridMap baseMap = MeshMapBuilder.Build("los-test", floor, [new MapSeed(new(10, 20, 10.5f), 0, 1)], new MeshMapOptions { CellSize = 2f }, out _);
+        BarrierGeometryMap bgm = new([
+            new BarrierMesh(1, new Vector3(20, 20, 11.5f), new Vector3(0.2f, 2f, 1.5f), 0f, blocksSight: true,
+                BoxTriangleMesh(new Vector3(20, 20, 11.5f), new Vector3(0.2f, 2f, 1.5f))),
+            new BarrierMesh(2, new Vector3(40, 20, 11.5f), new Vector3(0.5f, 2f, 1.5f), 0f, blocksSight: true, mesh: null),
+            new BarrierMesh(3, new Vector3(60, 20, 11.5f), new Vector3(4f, 2f, 1f), 0f, blocksSight: false, mesh: null),
+        ]);
+        GridMap map = baseMap.WithBarriers(bgm);
+
+        NavOverlay overlay = new(map);
+        overlay.RegisterBarriers([
+            new BarrierDefinition(1, new Vector3(20, 20, 11.5f), new Vector3(0.2f, 2f, 1.5f), 0f, InitiallyBlocked: true, ObjectiveId: null, BlocksSight: true),
+            new BarrierDefinition(2, new Vector3(40, 20, 11.5f), new Vector3(0.5f, 2f, 1.5f), 0f, InitiallyBlocked: true, ObjectiveId: null, BlocksSight: true),
+            new BarrierDefinition(3, new Vector3(60, 20, 11.5f), new Vector3(4f, 2f, 1f), 0f, InitiallyBlocked: true, ObjectiveId: null, BlocksSight: false),
+        ]);
+        NavOverlaySnapshot blocked = overlay.Snapshot;
+
+        Assert.False(map.LineOfSight(new Vector3(15, 20, 11.5f), new Vector3(25, 20, 11.5f), blocked));
+        Assert.InRange(map.Raycast(new Vector3(15, 20, 11.5f), Vector3.UnitX, 15f, blocked), 4.7f, 4.9f);
+
+        Assert.False(map.LineOfSight(new Vector3(35, 20, 11.5f), new Vector3(45, 20, 11.5f), blocked));
+        Assert.InRange(map.Raycast(new Vector3(35, 20, 11.5f), Vector3.UnitX, 15f, blocked), 4.4f, 4.6f);
+
+        Assert.True(map.LineOfSight(new Vector3(52, 20, 11.5f), new Vector3(68, 20, 11.5f), blocked));
+
+        overlay.ApplyUpdate(new Dictionary<int, bool> { [1] = false, [2] = false }, null);
+        NavOverlaySnapshot open = overlay.Snapshot;
+        Assert.True(map.LineOfSight(new Vector3(15, 20, 11.5f), new Vector3(25, 20, 11.5f), open));
+        Assert.Equal(15f, map.Raycast(new Vector3(15, 20, 11.5f), Vector3.UnitX, 15f, open), 3);
+        Assert.True(map.LineOfSight(new Vector3(35, 20, 11.5f), new Vector3(45, 20, 11.5f), open));
+        Assert.Equal(15f, map.Raycast(new Vector3(35, 20, 11.5f), Vector3.UnitX, 15f, open), 3);
+    }
+
+    [Fact]
+    public void NavMap_Move_FootBodyMotor_WalkOnMesh_and_GroundVehicle_Step_block_when_closed_and_pass_when_open()
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 100, 0, 40, z: 0f);
+        GridMap map = MeshMapBuilder.Build("body-move-test", floor, [new MapSeed(new(20, 20, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 1f }, out _)
+            .WithNav(NavMeshBuild.Build(floor, NavMeshBuild.Default, out _));
+        NavMap nav = map.Nav!;
+
+        NavOverlay overlay = new(map);
+        overlay.RegisterBarriers([
+            new BarrierDefinition(1, new Vector3(50, 20, 1f), new Vector3(1f, 20f, 2f), 0f, InitiallyBlocked: true, ObjectiveId: 77, BlocksSight: true),
+        ]);
+        NavOverlaySnapshot closed = overlay.Snapshot;
+
+        long poly = 0;
+        Vector3 movedClosed = nav.Move(new Vector3(48.5f, 20f, 0f), new Vector3(53f, 20f, 0f), ref poly, closed);
+        Assert.True(movedClosed.X < 49.1f, $"expected NavMap.Move to stop at barrier, got X={movedClosed.X}");
+
+        BotBrain.BodyKit.FootBodyMotor motor = new(new BotBrain.BodyKit.FootMotorConfig());
+        Vector2 footPos = new(47.5f, 20f), footVel = Vector2.Zero;
+        float footH = 0f, footFall = 0f;
+        long footPoly = 0;
+        for (int i = 0; i < 30; i++)
+            motor.WalkOnMesh(nav, ref footPos, ref footVel, ref footH, ref footFall, ref footPoly, new Vector2(60f, 20f), 0.1f, overlay: closed);
+        Assert.True(footPos.X < 49.1f, $"expected WalkOnMesh to stop at barrier, got X={footPos.X}");
+
+        GroundVehicle.Handling apcSpec = new(TopSpeed: 12f, ReverseSpeed: 4f, Accel: 6f, Brake: 8f, TurnRadius: 5f, MaxYawRate: 1f, HalfLength: 2f, HalfWidth: 1.2f);
+        GroundVehicle apc = new(apcSpec, new Vector3(44f, 20f, 0f), 0f);
+        for (int i = 0; i < 40; i++)
+            apc.Step(map, steer: 0f, pedal: 1f, dt: 0.05f, overlay: closed);
+        Assert.True(apc.Position.X < 49.1f, $"expected GroundVehicle.Step to stop before barrier, got X={apc.Position.X}");
+
+        overlay.ApplyUpdate(new Dictionary<int, bool> { [1] = false }, null);
+        NavOverlaySnapshot open = overlay.Snapshot;
+
+        Vector3 movedOpen = nav.Move(new Vector3(48.5f, 20f, 0f), new Vector3(53f, 20f, 0f), ref poly, open);
+        Assert.True(movedOpen.X > 52.5f, $"expected NavMap.Move to cross open barrier, got X={movedOpen.X}");
+
+        for (int i = 0; i < 30; i++)
+            motor.WalkOnMesh(nav, ref footPos, ref footVel, ref footH, ref footFall, ref footPoly, new Vector2(60f, 20f), 0.1f, overlay: open);
+        Assert.True(footPos.X > 51.5f, $"expected WalkOnMesh to cross open barrier, got X={footPos.X}");
+
+        for (int i = 0; i < 40; i++)
+            apc.Step(map, steer: 0f, pedal: 1f, dt: 0.05f, overlay: open);
+        Assert.True(apc.Position.X > 51.5f, $"expected GroundVehicle.Step to cross open barrier, got X={apc.Position.X}");
+    }
+
+    /// <summary>
+    /// A bridge that is down is in the way to its own middle: a bot with a repair kit at its end starts there, where the
+    /// tool touches it (the owner, 2026-12-21), and one further off does not.
+    /// </summary>
+    [Theory]
+    [InlineData(62.8f, true)]
+    [InlineData(55f, false)]
+    public void A_downed_bridge_is_repaired_from_its_end(float x, bool repairs)
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 100, 0, 20, z: 0f);
+        GridMap map = MeshMapBuilder.Build("bridge-end-test", floor, [new MapSeed(new(10, 10, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 1f }, out _)
+            .WithNav(NavMeshBuild.Build(floor, NavMeshBuild.Default, out _));
+        Manifest manifest = FootManifest(map, [new BarrierSpec { Id = 1, X = 70, Y = 10, Z = 0, HalfX = 6f, HalfY = 12f, HalfZ = 2f, InitiallyBlocked = true, ObjectiveId = 77, BlocksSight = false }]);
+        manifest.Items.Add(new ItemSpec { Id = 14, Class = "repair_tool", Use = "structure", Effects = ["repair"], CooldownS = 0.5f, ReachM = 2f });
+        World world = new(2, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 42 });
+        try
+        {
+            world.AddAgent(0, 0);
+            world.OnChoice(new ChoiceMessage { Slot = 0, Kind = "loadout", Options = [new ChoiceOption { Items = [1, 14] }], Current = 0 });
+            world.SetObjectives(new ObjectivesMessage
+            {
+                Objectives =
+                [
+                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 70, Y = 10, Z = 0, Radius = 2.5f, OwnerTeam = 0, Progress = 0.2f },
+                ],
+            });
+            ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
+            ActFrame act = new();
+            for (int t = 0; t < 60; t++)
+            {
+                obs.Tick = (uint)t;
+                obs.TimeMs = (uint)(t * 33);
+                obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = x, Y = 10, Z = 0, Health = 100 };
+                obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+                world.Tick(obs, act);
+            }
+            Assert.Equal(Goal.Repair, world.Agents[0].Goal);
+            Assert.Equal(repairs, world.Stats.RepairTicks > 0);
+        }
+        finally
+        {
+            world.Close();
+        }
+    }
+
+    /// <summary>
+    /// A barrier marks whole the floor polygons it touches, and those reach far past it: a body walks up to the
+    /// barrier's own box, not to the edge of the marked floor (bots stopped 11 m short of gates, live 2026-12-21).
+    /// </summary>
+    [Fact]
+    public void A_body_walks_right_up_to_a_closed_gate_on_a_large_floor_polygon()
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 100, 0, 40, z: 0f);
+        GridMap map = MeshMapBuilder.Build("gate-reach-test", floor, [new MapSeed(new(20, 20, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 1f }, out _)
+            .WithNav(NavMeshBuild.Build(floor, NavMeshBuild.Default, out _));
+        NavOverlay overlay = new(map);
+        overlay.RegisterBarriers([new BarrierDefinition(1, new Vector3(50, 20, 1f), new Vector3(1f, 4f, 2f), 0f, InitiallyBlocked: true, ObjectiveId: 77, BlocksSight: true)]);
+        BotBrain.BodyKit.FootBodyMotor motor = new(new BotBrain.BodyKit.FootMotorConfig());
+        foreach (float from in new[] { 20f, 80f })
+        {
+            Vector2 at = new(from, 20f), speed = Vector2.Zero;
+            float height = 0f, fall = 0f;
+            long polygon = 0;
+            for (int i = 0; i < 400; i++)
+                motor.WalkOnMesh(map.Nav!, ref at, ref speed, ref height, ref fall, ref polygon, at + new Vector2(from < 50 ? 0.2f : -0.2f, 0), 0.033f, overlay: overlay.Snapshot);
+            float gap = MathF.Abs(at.X - 50f) - 1f;
+            Assert.InRange(gap, 0f, 1f);
+        }
+    }
+
+    /// <summary>A charge is set on a gate from its outside when its middle is out of reach; from further off it is not begun, and a bot that gets no nearer gives it up.</summary>
+    [Theory]
+    [InlineData(63.8f, true)]
+    [InlineData(50f, false)]
+    public void A_gate_is_charged_by_touch_and_left_when_it_cannot_be_reached(float x, bool charges)
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 100, 0, 20, z: 0f);
+        GridMap map = MeshMapBuilder.Build("gate-touch-test", floor, [new MapSeed(new(10, 10, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 1f }, out _)
+            .WithNav(NavMeshBuild.Build(floor, NavMeshBuild.Default, out _));
+        Manifest manifest = FootManifest(map, [new BarrierSpec { Id = 1, X = 70, Y = 10, Z = 1, HalfX = 5f, HalfY = 12f, HalfZ = 2f, InitiallyBlocked = true, ObjectiveId = 77, BlocksSight = true }]);
+        World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
+        try
+        {
+            world.AddAgent(0, 0);
+            world.SetObjectives(new ObjectivesMessage
+            {
+                Objectives =
+                [
+                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 70, Y = 10, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1f },
+                ],
+            });
+            ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
+            ActFrame act = new();
+            for (int t = 0; t < 30 * 30; t++)
+            {
+                obs.Tick = (uint)t;
+                obs.TimeMs = (uint)(t * 33);
+                obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = x, Y = 10, Z = 0, Health = 100 };
+                obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+                world.Tick(obs, act);
+            }
+            Assert.True(world.Stats.ChargesStarted >= 1);
+            Assert.Equal(charges, world.Stats.ChargeTicks > 0);
+            Assert.Equal(charges, world.Stats.ChargesUnreached == 0);
+            Assert.Equal(0, world.Stats.Faults);
+        }
+        finally
+        {
+            world.Close();
+        }
+    }
+
+    [Fact]
+    public void World_TryTaskBlockingBarrier_assigns_charge_for_hostile_barrier_and_repair_for_downed_friendly_barrier()
+    {
+        TriangleMesh floor = FlatCorridorMesh(0, 100, 0, 20, z: 0f);
+        GridMap map = MeshMapBuilder.Build("proactive-barrier-test", floor, [new MapSeed(new(10, 10, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 1f }, out _)
+            .WithNav(NavMeshBuild.Build(floor, NavMeshBuild.Default, out _));
+
+        BarrierSpec corridorBarrier = new()
+        {
+            Id = 1, X = 70, Y = 10, Z = 1, HalfX = 1.5f, HalfY = 12f, HalfZ = 2f,
+            InitiallyBlocked = true, ObjectiveId = 77, BlocksSight = true,
+        };
+
+        // Case 1: hostile standing barrier blocks path to hold_zone -> bot switches to Goal.Charge on it.
+        Manifest chargeManifest = FootManifest(map, [corridorBarrier]);
+        World chargeWorld = new(1, chargeManifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
+        try
+        {
+            chargeWorld.AddAgent(0, 0);
+            chargeWorld.SetObjectives(new ObjectivesMessage
+            {
+                Objectives =
+                [
+                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 67, Y = 10, Z = 0, Radius = 3.5f, OwnerTeam = 1, Progress = 1f },
+                ],
+            });
+            ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
+            ActFrame act = new();
+            for (int t = 0; t < 15; t++)
+            {
+                obs.Tick = (uint)t;
+                obs.TimeMs = (uint)(t * 33);
+                obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = 8, Y = 10, Z = 0, Health = 100 };
+                obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+                chargeWorld.Tick(obs, act);
+            }
+            Agent charger = chargeWorld.Agents[0];
+            Assert.Equal(Goal.Charge, charger.Goal);
+            Assert.Equal(0, charger.ChargeSite);
+            Assert.False(charger.ChargeDefuse);
+        }
+        finally
+        {
+            chargeWorld.Close();
+        }
+
+        // Case 2: friendly destroyed barrier (e.g., blown bridge) blocks path + bot has repair kit -> Goal.Repair.
+        Manifest repairManifest = FootManifest(map, [corridorBarrier]);
+        repairManifest.Items.Add(new ItemSpec
+        {
+            Id = 14, Class = "repair_tool", Use = "structure", Effects = ["repair"], CooldownS = 0.5f, ReachM = 2f,
+        });
+        World repairWorld = new(2, repairManifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 42 });
+        try
+        {
+            repairWorld.AddAgent(0, 0);
+            repairWorld.OnChoice(new ChoiceMessage { Slot = 0, Kind = "loadout", Options = [new ChoiceOption { Items = [1, 14] }], Current = 0 });
+            repairWorld.SetObjectives(new ObjectivesMessage
+            {
+                Objectives =
+                [
+                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 67, Y = 10, Z = 0, Radius = 3.5f, OwnerTeam = 0, Progress = 0.2f },
+                ],
+            });
+            ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
+            ActFrame act = new();
+            for (int t = 0; t < 15; t++)
+            {
+                obs.Tick = (uint)t;
+                obs.TimeMs = (uint)(t * 33);
+                obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = 8, Y = 10, Z = 0, Health = 100 };
+                obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+                repairWorld.Tick(obs, act);
+            }
+            Agent engineer = repairWorld.Agents[0];
+            Assert.False(engineer.Gear!.Forgot);
+            Assert.Equal(Goal.Repair, engineer.Goal);
+            Assert.Equal(0, engineer.RepairSite);
+        }
+        finally
+        {
+            repairWorld.Close();
+        }
+    }
 }

@@ -36,12 +36,13 @@ public sealed partial class World
         float cosFov = MathF.Cos(a.P.FovHalfAngle);
         int[] near = t_near is { } buffer && buffer.Length >= _near.Length ? buffer : t_near = new int[_near.Length];
         int count = QueryNear(eye, _tuning.Perception.ViewRange, near);
-        if (into is null || into.Length < count)
-            into = new Sighting[Math.Max(count, 16)];
+        int far = FarShooter(a, eye); // World.UnderFire.cs
+        if (into is null || into.Length < count + 1)
+            into = new Sighting[Math.Max(count + 1, 16)];
         int found = 0;
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < (far >= 0 ? count + 1 : count); i++)
         {
-            int index = near[i];
+            int index = i < count ? near[i] : far;
             if (index == a.EntityIndex)
                 continue;
             ref EntityRecord other = ref _entities[index];
@@ -63,26 +64,26 @@ public sealed partial class World
             float concealment = 1f;
             if (inView)
             {
+                ConcealmentTuning ct = ConcealT;
+                float chestH = ChestHeight, headH = EyeHeight - 0.05f;
+                if ((other.Flags & EntityFlags.Prone) != 0)
+                    chestH = headH = ct.ProneChestHeight;
+                else if ((other.Flags & EntityFlags.Crouched) != 0)
+                {
+                    chestH = ct.CrouchChestHeight;
+                    headH = ct.CrouchHeadHeight;
+                }
                 if (_map.Concealment is not { Count: > 0 } cm)
                 {
-                    visible = _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + ChestHeight))
-                        || _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + EyeHeight - 0.05f));
+                    visible = MapLineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + chestH))
+                        || (headH != chestH && MapLineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + headH)));
                     solidVisible = visible;
                 }
                 else
                 {
-                    ConcealmentTuning ct = ConcealT;
-                    float chestH = ChestHeight, headH = EyeHeight - 0.05f;
-                    if ((other.Flags & EntityFlags.Prone) != 0)
-                        chestH = headH = ct.ProneChestHeight;
-                    else if ((other.Flags & EntityFlags.Crouched) != 0)
-                    {
-                        chestH = ct.CrouchChestHeight;
-                        headH = ct.CrouchHeadHeight;
-                    }
                     Vector3 chestPt = new(other.X, other.Y, other.Z + chestH);
-                    bool chestSolid = _map.LineOfSight(eye3, chestPt);
-                    bool headSolid = headH != chestH && _map.LineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + headH));
+                    bool chestSolid = MapLineOfSight(eye3, chestPt);
+                    bool headSolid = headH != chestH && MapLineOfSight(eye3, new Vector3(other.X, other.Y, other.Z + headH));
                     solidVisible = chestSolid || headSolid;
                     if (solidVisible)
                     {
@@ -212,6 +213,7 @@ public sealed partial class World
                     difficulty = MathF.Min(difficulty, HeardNotice);
                 else if (close && cos < cosFov)
                     difficulty = MathF.Min(difficulty, StillCloseNotice);
+                difficulty = EasedNotice(a, other.Id, difficulty, distance); // World.UnderFire.cs
                 if (track.Reacquiring)
                     difficulty = MathF.Min(difficulty, 1f);
                 // Close-threat reflex [guess]: an enemy firing or sprinting within CloseThreatRange
@@ -226,7 +228,7 @@ public sealed partial class World
                 float smokeMult = 1f + 2f * (1f - clearness);
                 float foliageMult = foliageClearness < 0.95f ? 1f / Math.Clamp(foliageClearness, ConcealT.PartialClampMin, 1f) : 1f;
                 float spotMult = IsActiveSpottedTarget(a.Team, other.Id, new Vector2(other.X, other.Y)) ? _tuning.Callouts.SpotNoticeMult : 1f;
-                float noticeTime = MathF.Max(0.01f, a.P.Reaction * track.NoticeFactor * track.BestDifficulty * MoodNoticeMult(a) * smokeMult * foliageMult * spotMult);
+                float noticeTime = MathF.Max(0.01f, a.P.Reaction * PaceT.Reaction * track.NoticeFactor * track.BestDifficulty * MoodNoticeMult(a) * smokeMult * foliageMult * spotMult);
                 if (!fresh)
                     track.Awareness = MathF.Min(1f, track.Awareness + dt / noticeTime);
                 if (track.Awareness >= 1f)
@@ -246,6 +248,8 @@ public sealed partial class World
             {
                 track.ConcealedLost = false;
                 track.Position = new Vector2(other.X, other.Y);
+                track.Rise = RiseOf(other, track);
+                track.Falls = (other.Flags & (EntityFlags.Climbing | EntityFlags.Parachuting)) == 0;
                 track.Height = other.Z;
                 track.Velocity = new Vector2(other.Vx, other.Vy);
                 track.SeenAt = _now;
@@ -314,8 +318,8 @@ public sealed partial class World
             return;
         }
         ref EntityRecord e = ref _entities[nearest];
-        bool open = _map.LineOfSight(eye3, new Vector3(e.X, e.Y, e.Z + ChestHeight))
-            || _map.LineOfSight(eye3, new Vector3(e.X, e.Y, e.Z + EyeHeight - 0.05f));
+        bool open = MapLineOfSight(eye3, new Vector3(e.X, e.Y, e.Z + ChestHeight))
+            || MapLineOfSight(eye3, new Vector3(e.X, e.Y, e.Z + EyeHeight - 0.05f));
         if (!open)
             Stats.CloseWalled++;
         else if (FindTrack(a, e.Id) is int t and >= 0 && a.Tracks[t].State == TrackState.Noticing)
@@ -564,6 +568,12 @@ public sealed partial class World
                     Rubberneck(new Vector3(e.X, e.Y, e.Z), 0, anyTeam: true); // a look at the blast (World.Tells.cs)
                     OnPushCue(ref e); // a teammate's grenade into the objective (World.Pushes.cs)
                     break;
+                case EventKind.Carries:
+                    OnCarries(e);
+                    break;
+                case EventKind.Checkpoint:
+                    OnCheckpoint(ref e); // World.Racing.cs
+                    break;
                 case EventKind.Unit:
                     OnUnit(ref e); // leadership (World.Leaders.cs)
                     break;
@@ -583,6 +593,7 @@ public sealed partial class World
     /// <summary>Being hit tells you roughly which way it came from, not where the shooter is.</summary>
     private void OnDamage(ref EventRecord e)
     {
+        NoteWounded(e.B, e.A); // the hit marker: worth finishing (World.Race.cs)
         if (!_entityIndex.TryGetValue(e.A, out int victim) || _agentOfEntity[victim] < 0)
             return;
         Agent a = _agents[_agentOfEntity[victim]];
@@ -616,7 +627,7 @@ public sealed partial class World
         bool numb = !_k3Off && a.SimRng.NextFloat() < MathF.Min(0.4f, 0.12f * a.P.MistakeRate);
         if (numb)
             Stats.Mistakes++;
-        float distance = 25f;
+        float distance = ByGun(25f);
         bool known = _entityIndex.TryGetValue(e.B, out int attacker);
         // A teammate's bullet stings the friendship (World.Relations.cs), and it
         // is no enemy (2026-12-15, friendly fire): a look at the friend, no
@@ -631,9 +642,11 @@ public sealed partial class World
         }
         if (known)
             distance = Vector2.Distance(position, PositionOf(attacker));
-        distance = Math.Clamp(distance * a.SimRng.Range(0.6f, 1.4f), 5f, 80f);
+        distance = Math.Clamp(distance * a.SimRng.Range(0.6f, 1.4f), 5f, GuessCap);
         float bearing = MathF.Atan2(e.Y, e.X) + a.SimRng.Gaussian() * 0.25f;
         Vector2 guess = position + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * distance;
+        if (known && !numb)
+            NoteFiredOn(a, e.B);
         Alert(a, e.B, guess);
         // The red marker: turn to it, and it rattles like the closest of near misses.
         Vector3 from = known
@@ -667,6 +680,8 @@ public sealed partial class World
             }
         }
         AddSuppression(a, SuppressionPerShot, from, sees, e.B);
+        if (known && !numb)
+            HitFromAfar(a, e.B, from, sees); // World.UnderFire.cs
     }
 
     /// <summary>
@@ -684,6 +699,7 @@ public sealed partial class World
         ReportFlow(killerTeam, new Vector2(_entities[victim].X, _entities[victim].Y), _entities[victim].Z, FlowT.KillWeight);
         CountKillForWinning(killerTeam, _entities[victim].Team); // who is winning (World.Pushes.cs)
         OnSiteKillCue(killerTeam, new Vector2(_entities[victim].X, _entities[victim].Y));
+        _deaths++; // how long people live (World.Rulers.cs)
         _matchKills[killerTeam]++; // the whole match's scoreboard (World.Agendas.cs)
         Rubberneck(new Vector3(_entities[victim].X, _entities[victim].Y, _entities[victim].Z), _entities[victim].Team, anyTeam: false); // World.Tells.cs
         RecordEntityKill(e.B, e.A);
@@ -699,8 +715,10 @@ public sealed partial class World
         a.RageQuitDeaths = 0;
         a.LastKillOrStartAt = _now;
         MoodKill(a); // moods (World.Moods.cs): a kill breaks a tilt, 2 confident, 3+ OnFire
+        PlanKill(a, _entities[victim].Id); // the one it was after (World.Plans.cs)
         AgendaKill(a, _entities[victim].Id); // a grudge settled (World.Agendas.cs)
         float angerBefore = EdgeOf(a, _entities[victim].Id, RelationKind.Anger);
+        FeelKill(a, angerBefore); // feelings (World.Feelings.cs)
         if (angerBefore >= 0.6f)
         {
             MoodNemesisPayback(a);
@@ -709,7 +727,7 @@ public sealed partial class World
         }
         a.PostKillUntil = a.Mood == Mood.OnFire
             ? _now + a.SimRng.Range(0.10f, 0.25f)
-            : _now + a.SimRng.Range(0.7f, 1.1f) + (1f - a.P.Aggression) * a.SimRng.Range(0.6f, 1.4f);
+            : _now + (a.SimRng.Range(0.7f, 1.1f) + (1f - a.P.Aggression) * a.SimRng.Range(0.6f, 1.4f)) * PaceT.Beats;
         if (a.AtCamp || a.BackHold)
             a.OverwatchKills++;
         RememberGoodKill(a); // memory (World.Memory.cs): the spot it won at becomes a good place
@@ -758,7 +776,7 @@ public sealed partial class World
             if (agentIndex < 0)
                 continue;
             Agent a = _agents[agentIndex];
-            if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage)
+            if (!a.Alive || !_hostile[a.Team * 256 + team] || a.Goal == Goal.Engage && (!SeeT.UnderFire || SeesAnyone(a)))
                 continue;
             if (_map.Concealment is { Count: > 0 } cm)
             {
@@ -772,7 +790,7 @@ public sealed partial class World
                     {
                         Vector3 eye3 = new(me.X, me.Y, me.Z + EyeHeight);
                         Vector3 targetPt = new(source, e.Z);
-                        if (_map.LineOfSight(eye3, targetPt) && cm.RayTransmittance(eye3, targetPt) < ConcealT.OpaqueThreshold)
+                        if (MapLineOfSight(eye3, targetPt) && cm.RayTransmittance(eye3, targetPt) < ConcealT.OpaqueThreshold)
                         {
                             int existing = FindTrack(a, e.A);
                             if (existing < 0 || a.Tracks[existing].State != TrackState.Visible)
@@ -790,7 +808,7 @@ public sealed partial class World
                     }
                 }
             }
-            if (a.SimRng.NextFloat() > (_k3Off ? 0.25f : 0.12f + 0.38f * a.P.Savvy)) // K3: rookies often do not turn to gunfire (was a flat 0.25) [guess]
+            if (a.SimRng.NextFloat() > HearChance(_k3Off ? 0.25f : 0.12f + 0.38f * a.P.Savvy, Vector2.Distance(source, PositionOf(a.EntityIndex)))) // K3: rookies often do not turn to gunfire (was a flat 0.25) [guess]
                 continue;
             a.QuietSince = _now; // moods (World.Moods.cs): shots heard, the quiet is over
             Alert(a, e.A, source + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * 8f);
@@ -820,7 +838,7 @@ public sealed partial class World
         };
         a.NeedsDecision = true;
         a.QuietSince = _now; // moods (World.Moods.cs): something is believed, the quiet is over
-        AddContact(a.Team, guess, seen: false);
+        AddContact(a.Team, guess, seen: false, height: a.Tracks[slot].Height);
         Stats.Alerts++;
     }
 
@@ -873,7 +891,7 @@ public sealed partial class World
             if (seen >= 0 && a.Tracks[seen].State == TrackState.Visible)
                 continue;
             if (distance > _footstepRange * FootstepThroughWall
-                && !_map.LineOfSight(ear, new Vector3(other.X, other.Y, other.Z + EyeHeight)))
+                && !MapLineOfSight(ear, new Vector3(other.X, other.Y, other.Z + EyeHeight)))
                 continue;
             if (a.SimRng.NextFloat() >= chance)
                 continue;

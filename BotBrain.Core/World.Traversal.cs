@@ -153,6 +153,7 @@ public sealed partial class World
     /// <summary>After the goal's skill and every other pass: the ladder queue and mount, the vault press, and the swimmer's limits.</summary>
     internal void TraversalPostPass(Agent a, ref EntityRecord me, Vector2 position)
     {
+        RunMoves(a, ref me, position); // World.Moves.cs
         if (_map.Nav is not { } nav)
             return;
         Vector3 feet = new(position, me.Z);
@@ -357,7 +358,7 @@ public sealed partial class World
             if (!_map.LandingUnder(new Vector3(c, z), out float floorZ, out _) || floorZ > z - 1f)
                 continue;
             Vector3 lz = new(c, floorZ);
-            if (!MapStandable(lz))
+            if (!MapStandable(lz, team: a.Team))
                 continue;
             float score = ScoreLandingZone(a, lz, position, z, anchor, anchorZ);
             if (score > best)
@@ -396,7 +397,7 @@ public sealed partial class World
     {
         TraversalTuning t = TraversalT;
         Vector2 at = Flat(lz);
-        float heat = FlowHeat(a.Team, at);
+        float heat = FlowHeat(a.Team, at, lz.Z);
         float score = -t.LzHeatWeight * heat / (1f + heat);
         Vector3 chest = new(lz.X, lz.Y, lz.Z + ChestHeight);
         Vector3? threat = null;
@@ -413,7 +414,7 @@ public sealed partial class World
             Vector3 eye = new(c.Position, _map.GroundAt(c.Position) + EyeHeight);
             if (MapSnapToFloor(new Vector3(c.Position, lz.Z), out Vector3 floor))
                 eye = new Vector3(floor.X, floor.Y, floor.Z + EyeHeight);
-            if (_map.LineOfSight(eye, chest))
+            if (MapLineOfSight(eye, chest))
                 score -= t.LzSeenWeight;
             if (d < nearestThreat)
             {
@@ -461,7 +462,7 @@ public sealed partial class World
                 Vector3 q = new(at + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * ring, lz.Z);
                 if (!MapSnapToFloor(q, out Vector3 floor) || MathF.Abs(floor.Z - lz.Z) > 1.5f)
                     continue;
-                if (!_map.LineOfSight(threat, new Vector3(floor.X, floor.Y, floor.Z + ChestHeight)))
+                if (!MapLineOfSight(threat, new Vector3(floor.X, floor.Y, floor.Z + ChestHeight)))
                     return true;
             }
         return false;
@@ -728,7 +729,7 @@ public sealed partial class World
         }
         bool bold = a.P.Archetype is PlayArchetype.Rusher or PlayArchetype.Flanker or PlayArchetype.Breacher;
         bool cautious = !bold && (a.P.Archetype == PlayArchetype.Camper || (a.Gear is { Kit: { } kp } && kp.Role == KitRole.Marksman) || a.P.Aggression < 0.35f);
-        if (cautious && FlowHeat(a.Team, Flat(link.End)) >= t.VaultHotHeat)
+        if (cautious && FlowHeat(a.Team, Flat(link.End), link.End.Z) >= t.VaultHotHeat)
         {
             if (m.HesitateSince == 0)
                 m.HesitateSince = _now;

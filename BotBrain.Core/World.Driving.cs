@@ -24,9 +24,28 @@ public sealed partial class World
     private static readonly DriveSpec DefaultDrive = new();
 
     /// <summary>A vehicle further than this (straight) from every objective its team has business at is worth driving, metres.</summary>
-    private const float DriveWorthM = 110f;
+    private float DriveWorthM => Scaled(110f);
     /// <summary>How close on foot a bot thinks of taking a free wheel, metres.</summary>
-    private const float WheelSearchRange = 25f;
+    private float WheelSearchRange => Scaled(25f);
+    /// <summary>[guess] The same for a vehicle to bring in (a hacked transport): people run back for the one that wins the match.</summary>
+    private float CarryWheelSearchRange => Scaled(40f);
+    /// <summary>
+    /// [guess] A vehicle to bring in that stands with nobody aboard calls this many of its side's nearest free bots, from
+    /// this far, and gives them this long to walk there. Until 2026-12-21 only bots within 40 m came: the others went to
+    /// the place it was to be brought to, and transports stood empty for minutes on the road.
+    /// </summary>
+    private const int CarryCallCrew = 3;
+    private float CarryCallRange => Scaled(250f);
+    private const double CarryCallWalkS = 75;
+    /// <summary>[guess] How often a driver gets stuck before giving a vehicle up, and one to bring in.</summary>
+    private const int GiveUpStucks = 6, CarryGiveUpStucks = 18;
+    /// <summary>
+    /// [guess] The share of its health at which a driver under fire gets out. One bringing a vehicle in never does (the
+    /// owner, 2026-12-21: a driver leaves it only when it is stuck).
+    /// </summary>
+    private const float BailHealth = 0.25f;
+    /// <summary>[guess] This much nearer its goal than where it was stuck, a driver has got past that, metres.</summary>
+    private float PastStuckM => Scaled(30f);
     /// <summary>Another bot asked for this wheel this recently: leave it to them, seconds.</summary>
     private const double WheelClaimS = 4;
 
@@ -35,14 +54,14 @@ public sealed partial class World
     private static int DriverSeat(VehicleClass c)
     {
         for (int s = 0; s < c.Role.Count; s++)
-            if (c.Role[s] == "driver" && c.Mode[s] == ControlMode.Drive)
+            if (c.Role[s] == "driver" && c.Mode[s] is ControlMode.Drive or ControlMode.Fly)
                 return s;
         return -1;
     }
 
     /// <summary>A vehicle a bot could take the wheel of: it moves, has a free driver's seat, is alive, and nobody has just asked for it.</summary>
     private bool WheelFree(VehicleState v) =>
-        _driveMode && v.Class.Spec.Moves && VehicleAlive(v) && DriverSeat(v.Class) is int seat and >= 0 && v.Occupant[seat] < 0
+        (_driveMode || _flyMode) && v.Class.Spec.Moves && VehicleAlive(v) && DriverSeat(v.Class) is int seat and >= 0 && v.Occupant[seat] < 0
         && _now - v.WheelClaimAt > WheelClaimS;
 
     private bool _driveMode;
@@ -91,8 +110,10 @@ public sealed partial class World
     /// <summary>Whether a vehicle stands far from every objective its team's vehicles should go to, so driving it there is worth it.</summary>
     private bool DriveWorth(VehicleState v)
     {
-        if (_sites.Length == 0 || v.EntityIndex < 0)
+        if (v.EntityIndex < 0)
             return false;
+        if (_sites.Length == 0 || Flies(v) || _course is not null)
+            return OwnReasons(v); // World.DriveReasons.cs
         if (CarrySiteOf(v) >= 0)
             return Deliverable(v, out int carry) && Vector2.Distance(Flat(VehicleAt(v)), _sites[carry].Position) > _sites[carry].Radius;
         byte team = _entities[v.EntityIndex].Team;
@@ -132,11 +153,37 @@ public sealed partial class World
     /// <summary>How much a bot on foot wants the free wheel of a vehicle close by (0: not at all).</summary>
     private float WheelWant(Agent a, VehicleState v, float distance)
     {
-        if (distance > WheelSearchRange || !WheelFree(v) || !DriveWorth(v))
+        bool carry = CarrySiteOf(v) >= 0;
+        float range = carry ? CarryWheelSearchRange : WheelSearchRange;
+        if (!WheelFree(v) || !DriveWorth(v))
+            return 0;
+        if (carry && distance > range && CalledToCarry(a, v, distance))
+            return 0.9f;
+        if (distance > range)
             return 0;
         // [guess] A vehicle to bring in (a hacked transport) draws anyone near it, not only those who like driving.
-        float love = CarrySiteOf(v) >= 0 ? MathF.Max(0.75f, a.P.DriveLove) : a.P.DriveLove;
-        return love * 1.2f * (1f - 0.5f * distance / WheelSearchRange) * VehicleDevoteeMult(a); // a vehicle devotee's pull (World.Agendas.cs)
+        float love = carry ? MathF.Max(0.75f, a.P.DriveLove) : a.P.DriveLove;
+        return love * 1.2f * (1f - 0.5f * distance / range) * VehicleDevoteeMult(a); // a vehicle devotee's pull (World.Agendas.cs)
+    }
+
+    /// <summary>Whether this bot is one of the nearest free ones of its side to a vehicle to bring in that stands empty.</summary>
+    private bool CalledToCarry(Agent a, VehicleState v, float distance)
+    {
+        if (distance > CarryCallRange || Aboard(v) > 0)
+            return false;
+        Vector2 at = Flat(VehicleAt(v));
+        int nearer = 0;
+        foreach (Agent o in _agents)
+        {
+            if (o == a || o.Team != a.Team || (uint)o.EntityIndex >= (uint)_entityCount || _entitySeenTick[o.EntityIndex] != _tick)
+                continue;
+            ref EntityRecord body = ref _entities[o.EntityIndex];
+            if (o.VehicleIndex >= 0 || body.Health == 0 || o.Goal == Goal.Engage || (o.LeftVehicle == v.Id && _now < o.LeftVehicleUntil))
+                continue;
+            if (Vector2.Distance(new Vector2(body.X, body.Y), at) < distance && ++nearer >= CarryCallCrew)
+                return false;
+        }
+        return true;
     }
 
     /// <summary>Riders wait for a vehicle that has a driver, or one coming, before giving up on it.</summary>
@@ -164,11 +211,13 @@ public sealed partial class World
     private void DecideDriving(Agent a, VehicleState v, Vector2 position)
     {
         SetGoal(a, Goal.Drive);
+        if (Racing(a))
+            return; // the hands race (World.Racing.cs)
         if (_now - a.SeatAskedAt < 1.5)
             return; // a seat change asked for: wait for it
         ref EntityRecord vehicle = ref _entities[v.EntityIndex];
         float health = vehicle.Health / 254f;
-        if (vehicle.Health != 255 && health < 0.25f && _now - v.HurtAt < 3)
+        if (CarrySiteOf(v) < 0 && vehicle.Health != 255 && health < BailHealth && _now - v.HurtAt < 3)
         {
             GetOff(a, GunLeave.Losing);
             return;
@@ -176,9 +225,11 @@ public sealed partial class World
         switch (a.DrivePhase)
         {
             case DrivePhase.None:
-                if (_now - a.SeatedAt < 0.5)
+                if (_now - a.SeatedAt < 0.5 && !Roves(v))
                     return; // settling in
-                if (a.HasDrivePark)
+                if (a.HasDrivePark && Roves(v))
+                    a.DrivePhase = DrivePhase.Going; // nobody to wait for
+                else if (a.HasDrivePark)
                 {
                     // [guess] A patient driver waits longer for passengers; a full vehicle goes at once.
                     // A vehicle to bring in goes sooner: the other side is on its way to stop it.
@@ -190,7 +241,7 @@ public sealed partial class World
                 if (a.DriveJob is null && !a.DriveNoPlan)
                     RequestDrive(a, v);
                 // Nowhere worth going (or no way there): out again after a moment.
-                if (a.DriveJob is null && _now - a.SeatedAt > 3)
+                if (a.DriveJob is null && _now - a.SeatedAt > 3 && !NextErrand(a, v))
                     LeaveWheel(a, v);
                 return;
             case DrivePhase.Boarding:
@@ -209,6 +260,8 @@ public sealed partial class World
                     a.DrivePhase = DrivePhase.Going;
                 return;
             case DrivePhase.Going:
+                if (ChaseNews(a, v) || OnToTheNext(a, v))
+                    return; // World.DriveReasons.cs
                 if (a.DriveNeedsReroute && a.DriveJob is null)
                 {
                     if (a.HasDrivePark)
@@ -217,7 +270,8 @@ public sealed partial class World
                         RequestDrive(a, v);
                     return;
                 }
-                if (a.DriveStucks >= 2 && BlockingEnemyStructure(vehicle.Team, Flat(VehicleAt(v)), 20f) is int blocker and >= 0)
+                if (a.DriveStucks >= 2 && _now - a.DriveStuckAt < 12 && VehicleSpeed(v) < 1.5f
+                    && BlockingEnemyStructure(vehicle.Team, Flat(VehicleAt(v)), 20f) is int blocker and >= 0 && OnTheWay(a, v, blocker))
                 {
                     // Stopped by an enemy roadblock or gate: get out and blow it up rather than wedging here.
                     Stats.DrivesGivenUp++;
@@ -228,7 +282,7 @@ public sealed partial class World
                     a.NeedsDecision = true;
                     return;
                 }
-                if (a.DriveStucks >= 6)
+                if (a.DriveStucks >= (CarrySiteOf(v) >= 0 ? CarryGiveUpStucks : GiveUpStucks))
                 {
                     Stats.DrivesGivenUp++;
                     Park(a, v, meant: false);
@@ -247,8 +301,41 @@ public sealed partial class World
                 if (a.DriveNoPlan)
                 {
                     a.DriveNoPlan = false;
+                    if (a.DriveSite >= 0 && (uint)a.DriveSite < (uint)_sites.Length
+                        && _map.Nav?.FindBlockingObjective(VehicleAt(v), new Vector3(_sites[a.DriveSite].Stand, _sites[a.DriveSite].StandZ), NavOverlay) is int blkObj)
+                    {
+                        int idx = RepairSiteByObjectiveId(blkObj);
+                        if (idx >= 0 && _repairs[idx].Reachable)
+                        {
+                            ref RepairSiteState blk = ref _repairs[idx];
+                            Park(a, v, meant: false);
+                            if (blk.Home != NoTeam && HostileTo(a.Team, (byte)blk.Home) && blk.Owner == blk.Home && blk.Integrity >= 1f)
+                            {
+                                a.ChargeSite = idx;
+                                a.ChargeDefuse = false;
+                                a.NextChargeThinkAt = _now;
+                                a.NeedsDecision = true;
+                                return;
+                            }
+                            if (blk.Owner == a.Team && blk.Integrity < 1f && a.Gear is { Forgot: false } g && ToolIndex(g, GearEffect.Repair) >= 0)
+                            {
+                                a.RepairSite = idx;
+                                a.JobAt = _now;
+                                a.NeedsDecision = true;
+                                return;
+                            }
+                        }
+                    }
                     Park(a, v, meant: false); // no way on to the next
                     return;
+                }
+                // A route that ends short of the goal: the rest of the way, asked for a little before its end [guess: 15 m; time to plan it at a vehicle's speed, the same on any map].
+                if (a.DriveJob is null && a.HasDrivePark && a.DrivePath.Count > 0 && _now - a.DrivePlannedAt > 2
+                    && Vector2.Distance(Flat(a.DrivePath[^1]), Flat(a.DrivePark)) >= 3f
+                    && Vector2.Distance(Flat(VehicleAt(v)), Flat(a.DrivePath[^1])) < 15f)
+                {
+                    a.DrivePlannedAt = _now;
+                    RequestReroute(a, VehicleAt(v), DriveOf(v.Class), urgent: true);
                 }
                 // Bringing it in: stopped is not enough, it must be inside the objective's reach.
                 float stopWithin = a.DriveSite >= 0 && _sites[a.DriveSite].Carry == v.Id ? MathF.Min(5f, 0.7f * _sites[a.DriveSite].Radius) : 5f;
@@ -263,6 +350,8 @@ public sealed partial class World
                 // Getting nowhere (held up, going round and round, pushing gently at something): after a while back
                 // off and route again, and in the end give it up [guess: 10 m in 25 s].
                 float left = Vector2.Distance(Flat(VehicleAt(v)), Flat(a.DrivePark));
+                if (a.DriveStucks > 0 && left < a.DriveStuckLeft - PastStuckM)
+                    a.DriveStucks = 0; // well past where it was stuck: until 2026-12-21 every stuck of a long drive added up
                 if (left < a.DriveBest - 10f || double.IsNaN(a.DriveBestAt))
                 {
                     a.DriveBest = left;
@@ -272,14 +361,14 @@ public sealed partial class World
                 {
                     a.DriveBestAt = _now;
                     a.DriveBest = left;
-                    a.DriveStucks += 2;
+                    CountStuck(a, v, 2);
                     Stats.DriveStalls++;
                     a.DriveReverseUntil = _now + a.SimRng.Range(1.5f, 2.5f);
                 }
                 return;
             case DrivePhase.Parked:
                 // [guess] A beat at the wheel, then out to fight, or onto the gun for the gun-lovers.
-                if (_now - a.DriveParkedAt < 1 + 2 * PatienceShare(a))
+                if (_now - a.DriveParkedAt < 1 + 2 * PatienceShare(a) || NextErrand(a, v))
                     return;
                 int gun = FreeGunSeat(v);
                 if (gun >= 0 && a.SimRng.NextFloat() < 0.6f * a.P.GunLove)
@@ -295,6 +384,51 @@ public sealed partial class World
 
     /// <summary>Patience (a temperament around 0) as a share, 0 to 1.</summary>
     private static float PatienceShare(Agent a) => Math.Clamp(0.5f + 0.25f * a.P.Patience, 0f, 1f);
+
+    private void CountStuck(Agent a, VehicleState v, int by)
+    {
+        a.DriveStucks += by;
+        a.DriveStuckAt = _now;
+        if (a.HasDrivePark)
+            a.DriveStuckLeft = Vector2.Distance(Flat(VehicleAt(v)), Flat(a.DrivePark));
+    }
+
+    /// <summary>
+    /// Whether a structure stands on the next 25 m of a driver's route (or just off the nose). Until 2026-12-21 any
+    /// enemy roadblock or gate within 20 m counted, and drivers got out at full speed to blow up one they were passing.
+    /// </summary>
+    private bool OnTheWay(Agent a, VehicleState v, int structure)
+    {
+        ref RepairSiteState r = ref _repairs[structure];
+        return OnTheWay(Flat(VehicleAt(v)), _entities[v.EntityIndex].Yaw, a.DrivePath, a.DrivePathIndex, r.Position, r.Radius + DriveOf(v.Class).WidthM / 2 + 1f);
+    }
+
+    internal static bool OnTheWay(Vector2 at, float yaw, List<Vector3> path, int index, Vector2 thing, float near)
+    {
+        // 10 m off the nose and 25 m of road: what a vehicle needs to stop in, whatever the map.
+        if (SegmentDistance(at, at + 10f * new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)), thing) < near)
+            return true;
+        float ahead = 25f;
+        for (int i = Math.Max(0, index); i < path.Count && ahead > 0; i++)
+        {
+            Vector2 next = Flat(path[i]);
+            float length = Vector2.Distance(at, next);
+            if (length > ahead)
+                next = at + (next - at) * (ahead / length);
+            if (SegmentDistance(at, next, thing) < near)
+                return true;
+            ahead -= length;
+            at = next;
+        }
+        return false;
+
+        static float SegmentDistance(Vector2 from, Vector2 to, Vector2 p)
+        {
+            Vector2 d = to - from;
+            float l2 = d.LengthSquared();
+            return Vector2.Distance(p, l2 < 1e-4f ? from : from + d * Math.Clamp(Vector2.Dot(p - from, d) / l2, 0f, 1f));
+        }
+    }
 
     private void LeaveWheel(Agent a, VehicleState v)
     {
@@ -371,8 +505,10 @@ public sealed partial class World
     /// </summary>
     private bool RequestDrive(Agent a, VehicleState v)
     {
-        if (_closed || _sites.Length == 0 || _pathBudget <= 1 || a.DriveJob is not null)
+        if (_closed || _pathBudget <= 1 || a.DriveJob is not null)
             return false;
+        if (_sites.Length == 0 || Floats(v))
+            return RequestErrand(a, v); // World.DriveReasons.cs
         CancellationToken ct;
         try
         {
@@ -391,24 +527,7 @@ public sealed partial class World
             if (!Deliverable(v, out int carry))
                 return false;
             Vector3 into = new(_sites[carry].Stand, _sites[carry].StandZ);
-            float halfWidth = drive.WidthM / 2;
-            int nodes = _options.MaxPathNodes;
-            GridMap routeMap = _map;
-            NavOverlaySnapshot? carryOverlay = NavOverlay;
-            _pathBudget--;
-            Stats.PathRequests++;
-            a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-            a.DriveJobOverlayVersion = carryOverlay?.Version ?? 0;
-            a.DriveJob = System.Threading.Tasks.Task.Run(() =>
-            {
-                if (ct.IsCancellationRequested)
-                    return null;
-                List<Vector3> path = [];
-                bool found = routeMap.Nav is { } nav ? nav.VehicleRoute(from, into, halfWidth, path, ct, carryOverlay) : routeMap.FindPath(from, into, path, nodes, ct, carryOverlay);
-                return !ct.IsCancellationRequested && found && path.Count > 0 ? new DrivePlan(carry, into, path) : null;
-            }, ct);
-            a.DriveJobTick = _tick + DriveJobTicks;
-            a.DriveJobReroute = false;
+            AskRoute(a, v, into, carry, stopShort: 0, ct);
             Stats.CarryDrives++;
             return true;
         }
@@ -422,30 +541,66 @@ public sealed partial class World
             foreach (VehicleState other in _vehicleList)
                 if (other != v && VehicleAlive(other) && other.DriveSite == i && _entities[other.EntityIndex].Team == team)
                     served++;
-            order.Add((i, Vector2.Distance(Flat(from), _sites[i].Stand) + (business < 1 ? 80f : 0f)
-                + served * (60f + 120f * a.P.Savvy) + 40f * a.SimRng.NextFloat()));
+            order.Add((i, Vector2.Distance(Flat(from), _sites[i].Stand) + (business < 1 ? Scaled(80f) : 0f)
+                + served * Scaled(60f + 120f * a.P.Savvy) + Scaled(40f) * a.SimRng.NextFloat()));
         }
         if (order.Count == 0)
             return false;
         order.Sort((x, y) => x.Score.CompareTo(y.Score));
+        float want = 40f + 35f * a.P.DriveCare - 12f * a.P.Aggression;
         DriveTarget[] targets = [.. order.Take(2).Select(o => new DriveTarget(o.Site, new Vector3(_sites[o.Site].Stand, _sites[o.Site].StandZ),
-            new Vector3(_sites[o.Site].Position, _sites[o.Site].Height + EyeHeight)))];
+            new Vector3(_sites[o.Site].Position, _sites[o.Site].Height + EyeHeight),
+            new ParkingRule(BySite(_sites[o.Site], want), BySite(_sites[o.Site], 25f), BySite(_sites[o.Site], want + 45f), Scaled(25f), Scaled(30f), Scaled(15f))))];
         List<Vector2> others = [];
         foreach (VehicleState other in _vehicleList)
             if (other != v && VehicleAlive(other))
                 others.Add(Flat(VehicleAt(other)));
-        float want = 40f + 35f * a.P.DriveCare - 12f * a.P.Aggression;
         _pathBudget -= 2;
         Stats.PathRequests += 2 * targets.Length;
         GridMap map = _map;
-        NavOverlaySnapshot? overlay = NavOverlay;
+        NavOverlaySnapshot? overlay = OverlayOf(a.Team, from);
         int maxNodes = _options.MaxPathNodes;
         a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         a.DriveJobOverlayVersion = overlay?.Version ?? 0;
-        a.DriveJob = System.Threading.Tasks.Task.Run(() => ComputeDrive(map, overlay, from, targets, want, drive.WidthM / 2, [.. others], maxNodes, ct), ct);
+        a.DriveJob = System.Threading.Tasks.Task.Run(() => ComputeDrive(map, overlay, from, targets, drive.WidthM / 2, [.. others], maxNodes, ct), ct);
         a.DriveJobTick = _tick + DriveJobTicks;
         a.DriveJobReroute = false;
         return true;
+    }
+
+    /// <summary>Asks for a route fit for the vehicle straight to a place (<paramref name="site"/>: the objective it is, -1 none), on a worker thread; it ends <paramref name="stopShort"/> metres before it.</summary>
+    private void AskRoute(Agent a, VehicleState v, Vector3 to, int site, float stopShort, CancellationToken ct)
+    {
+        Vector3 from = VehicleAt(v);
+        float halfWidth = DriveOf(v.Class).WidthM / 2;
+        bool water = Floats(v);
+        int nodes = _options.MaxPathNodes;
+        GridMap map = _map;
+        NavOverlaySnapshot? overlay = OverlayOf(a.Team, from);
+        _pathBudget--;
+        Stats.PathRequests++;
+        a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        a.DriveJobOverlayVersion = overlay?.Version ?? 0;
+        a.DriveJob = System.Threading.Tasks.Task.Run(() =>
+        {
+            if (ct.IsCancellationRequested)
+                return null;
+            List<Vector3> path = [];
+            List<Vector3> solid = [];
+            bool found = map.VehicleRoute(from, to, halfWidth, path, ct, overlay, nodes, solid, water);
+            if (ct.IsCancellationRequested || !found || path.Count == 0)
+                return null;
+            Vector3 end = to;
+            if (stopShort > 0)
+            {
+                while (path.Count > 1 && Vector2.Distance(Flat(path[^1]), Flat(to)) < stopShort)
+                    path.RemoveAt(path.Count - 1);
+                end = path[^1];
+            }
+            return new DrivePlan(site, end, path, solid, halfWidth);
+        }, ct);
+        a.DriveJobTick = _tick + DriveJobTicks;
+        a.DriveJobReroute = false;
     }
 
     /// <summary>A route again to the same parking spot from where the vehicle is (after backing off), on the worker thread.</summary>
@@ -466,10 +621,11 @@ public sealed partial class World
             _pathBudget--;
         Stats.PathRequests++;
         GridMap map = _map;
-        NavOverlaySnapshot? overlay = NavOverlay;
+        NavOverlaySnapshot? overlay = OverlayOf(a.Team, at);
         Vector3 park = a.DrivePark;
         int site = a.DriveSite, maxNodes = _options.MaxPathNodes;
         float half = drive.WidthM / 2;
+        bool water = (uint)a.VehicleIndex < (uint)_vehicleList.Count && Floats(_vehicleList[a.VehicleIndex]);
         a.DriveJobStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         a.DriveJobOverlayVersion = overlay?.Version ?? 0;
         a.DriveJob = System.Threading.Tasks.Task.Run(() =>
@@ -477,8 +633,9 @@ public sealed partial class World
             if (ct.IsCancellationRequested)
                 return null;
             List<Vector3> path = [];
-            bool found = map.Nav is { } nav ? nav.VehicleRoute(at, park, half, path, ct, overlay) : map.FindPath(at, park, path, maxNodes, ct, overlay);
-            return !ct.IsCancellationRequested && found && path.Count > 0 ? new DrivePlan(site, park, path) : null;
+            List<Vector3> solid = [];
+            bool found = map.VehicleRoute(at, park, half, path, ct, overlay, maxNodes, solid, water);
+            return !ct.IsCancellationRequested && found && path.Count > 0 ? new DrivePlan(site, park, path, solid, half) : null;
         }, ct);
         a.DriveJobTick = _tick + (urgent ? _tuning.Navigation.UrgentDriveRerouteTicks : DriveJobTicks);
         a.DriveJobReroute = true;
@@ -499,6 +656,8 @@ public sealed partial class World
     {
         if (a.DriveJob is not { } job || _tick < a.DriveJobTick)
             return;
+        if (!job.IsCompleted && _options.WaitForDriveRoutes)
+            System.Threading.Tasks.Task.WaitAny([job], 5000);
         if (!job.IsCompleted)
         {
             bool timedOut = _tick >= a.DriveJobTick + _tuning.Driving.DriveJobMaxWaitTicks
@@ -524,6 +683,13 @@ public sealed partial class World
         Stats.DrivePlanMs += ms;
         Stats.DrivePlanMsMax = Math.Max(Stats.DrivePlanMsMax, ms);
         a.DriveJob = null;
+        if (plan?.Solid is { Count: > 0 } solid && _map.Nav is { } solidNav)
+        {
+            // What the hull would have met, for every later route of this width (as a stuck nose is).
+            foreach (Vector3 point in solid)
+                solidNav.MarkVehicleStuck(point, plan.HalfWidth, plan.HalfWidth + GridMap.VehicleSolidMargin);
+            Stats.DriveSolidReroutes += solid.Count;
+        }
         if (a.DriveJobOverlayVersion != (NavOverlay?.Version ?? 0))
         {
             a.DriveNeedsReroute = true;
@@ -537,7 +703,7 @@ public sealed partial class World
             {
                 a.DrivePath.Clear();
                 a.DrivePath.AddRange(plan.Path);
-                EndAtPark(a);
+                a.DrivePark = EndAtPark(a.DrivePath, a.DrivePark, keepGoal: CarrySiteOf(v) >= 0);
                 a.DrivePathIndex = 0;
             }
             else if (a.HasDrivePark)
@@ -556,7 +722,7 @@ public sealed partial class World
         a.DrivePath.AddRange(plan.Path);
         a.DrivePark = plan.Park;
         a.HasDrivePark = true;
-        EndAtPark(a);
+        a.DrivePark = EndAtPark(a.DrivePath, a.DrivePark, keepGoal: CarrySiteOf(v) >= 0);
         a.DriveSite = plan.Site;
         v.DriveSite = plan.Site;
         a.DrivePathIndex = 0;
@@ -569,27 +735,45 @@ public sealed partial class World
         Stats.DrivesPlanned++;
     }
 
-    private static void EndAtPark(Agent a)
+    /// <summary>
+    /// A route that got only part of the way (the search's budget ran out) parks where it ends, unless
+    /// <paramref name="keepGoal"/>: a vehicle to bring in must get there, so its goal stays and the rest of the way is
+    /// asked for near the route's end (<see cref="DecideDriving"/>). Until 2026-12-21 the goal moved to the route's end
+    /// for it too: every later route led to where it already stood, and it stayed there, driver and all.
+    /// </summary>
+    internal static Vector3 EndAtPark(List<Vector3> path, Vector3 goal, bool keepGoal)
     {
-        // A route that got only part of the way (the search's budget ran out) parks where it ends.
-        if (Vector2.Distance(Flat(a.DrivePath[^1]), Flat(a.DrivePark)) < 3f)
-            a.DrivePath[^1] = a.DrivePark;
-        else
-            a.DrivePark = a.DrivePath[^1];
+        if (Vector2.Distance(Flat(path[^1]), Flat(goal)) < 3f)
+            path[^1] = goal;
+        else if (!keepGoal)
+            return path[^1];
+        return goal;
     }
 
     /// <summary>An objective to drive toward: its index, where one stands to work it, and its eye (for out-of-sight parking).</summary>
-    private readonly record struct DriveTarget(int Site, Vector3 Stand, Vector3 Eye);
+    private readonly record struct DriveTarget(int Site, Vector3 Stand, Vector3 Eye, ParkingRule Rule);
+
+    /// <summary>
+    /// How to park short of an objective, metres on this map, worked out before the search leaves for its worker thread:
+    /// the distance wanted, the nearest and furthest taken, how much nearer to the wanted distance a spot must be to make
+    /// up for being seen from the objective or crowding another vehicle, and the shortest drive worth it.
+    /// </summary>
+    private readonly record struct ParkingRule(float Want, float Nearest, float Furthest, float SeenCost, float CrowdCost, float ShortestDrive);
+
+    /// <summary>Vehicles parked closer than this are in each other's way, metres: the size of vehicles, the same on any map.</summary>
+    private const float ParkingRoomM = 10f;
+    /// <summary>One vehicle gives way to another closing within this, metres: two hulls and a moment to stop, the same on any map.</summary>
+    private const float GiveWayM = 9f;
 
     /// <summary>
     /// The plan, worked out on a worker thread from a snapshot (nothing of the
     /// world's is touched; the map's queries are safe from several threads):
     /// for each objective in turn, the way people walk there, a parking spot
-    /// on it 30 to 75 m short (<paramref name="want"/>, scored toward that
+    /// on it 30 to 75 m short (on a full-sized map; <see cref="ParkingRule"/>, scored toward that
     /// distance, out of the objective's sight, with room for the hull, clear
     /// of the other vehicles), and a route fit for the hull to the spot.
     /// </summary>
-    private static DrivePlan? ComputeDrive(GridMap map, NavOverlaySnapshot? overlay, Vector3 from, DriveTarget[] targets, float want, float halfWidth, Vector2[] others, int maxNodes, CancellationToken ct)
+    private static DrivePlan? ComputeDrive(GridMap map, NavOverlaySnapshot? overlay, Vector3 from, DriveTarget[] targets, float halfWidth, Vector2[] others, int maxNodes, CancellationToken ct)
     {
         List<Vector3> walk = [];
         foreach (DriveTarget target in targets)
@@ -598,19 +782,21 @@ public sealed partial class World
                 return null;
             if (!map.FindPath(from, target.Stand, walk, maxNodes, ct, overlay) || walk.Count == 0)
                 continue;
-            if (ChooseParking(map, overlay, walk, from, target, want, halfWidth + 0.6f, others, ct) is not { } park)
+            if (ChooseParking(map, overlay, walk, from, target, halfWidth + 0.6f, others, ct) is not { } park)
                 continue;
             List<Vector3> path = [];
-            bool found = map.Nav is { } nav ? nav.VehicleRoute(from, park, halfWidth, path, ct, overlay) : map.FindPath(from, park, path, maxNodes, ct, overlay);
+            List<Vector3> solid = [];
+            bool found = map.VehicleRoute(from, park, halfWidth, path, ct, overlay, maxNodes, solid);
             if (!ct.IsCancellationRequested && found && path.Count > 0)
-                return new DrivePlan(target.Site, park, path);
+                return new DrivePlan(target.Site, park, path, solid, halfWidth);
         }
         return null;
     }
 
-    private static Vector3? ChooseParking(GridMap map, NavOverlaySnapshot? overlay, List<Vector3> route, Vector3 from, DriveTarget target, float want, float room, Vector2[] others, CancellationToken ct)
+    private static Vector3? ChooseParking(GridMap map, NavOverlaySnapshot? overlay, List<Vector3> route, Vector3 from, DriveTarget target, float room, Vector2[] others, CancellationToken ct)
     {
         Vector2 post = Flat(target.Eye);
+        ParkingRule rule = target.Rule;
         float best = float.MaxValue;
         Vector3 bestAt = default;
         Vector3 previous = from;
@@ -623,9 +809,9 @@ public sealed partial class World
             {
                 Vector3 at = length > 0 ? Vector3.Lerp(previous, corner, s / length) : corner;
                 float d = Vector2.Distance(Flat(at), post);
-                if (d < 25f || d > want + 45f)
+                if (d < rule.Nearest || d > rule.Furthest)
                     continue;
-                float cost = MathF.Abs(d - want);
+                float cost = MathF.Abs(d - rule.Want);
                 if (cost >= best)
                     continue;
                 if (overlay is { IsEmpty: false } && overlay.PointBlocked(at, room))
@@ -633,10 +819,10 @@ public sealed partial class World
                 if (map.Nav is { } nav && nav.Clearance(at, room) < room - 0.01f)
                     continue; // no room for the hull here
                 if (map.LineOfSight(target.Eye, at + new Vector3(0, 0, 2f)))
-                    cost += 25f; // the objective would see it
+                    cost += rule.SeenCost; // the objective would see it
                 foreach (Vector2 other in others)
-                    if (Vector2.DistanceSquared(other, Flat(at)) < 10f * 10f)
-                        cost += 30f; // room for each
+                    if (Vector2.DistanceSquared(other, Flat(at)) < ParkingRoomM * ParkingRoomM)
+                        cost += rule.CrowdCost; // room for each
                 if (cost < best)
                 {
                     best = cost;
@@ -645,7 +831,7 @@ public sealed partial class World
             }
             previous = corner;
         }
-        if (best == float.MaxValue || Vector2.Distance(Flat(from), Flat(bestAt)) < 15f)
+        if (best == float.MaxValue || Vector2.Distance(Flat(from), Flat(bestAt)) < rule.ShortestDrive)
             return null;
         return bestAt;
     }
@@ -682,7 +868,9 @@ public sealed partial class World
             float speed = Vector2.Dot(new Vector2(body.Vx, body.Vy), forward);
             Stats.DriveMeters += MathF.Abs(speed) * dt;
             DriveSpec drive = DriveOf(v.Class);
-            if (UpdateDriverPickupPause(a, v, at, body.Yaw, speed, out Vector2 pauseStick))
+            if (Racing(a))
+                want = RaceSkill(a, v, at, body.Z, body.Yaw, speed, drive, dt); // World.Racing.cs
+            else if (UpdateDriverPickupPause(a, v, at, body.Yaw, speed, out Vector2 pauseStick))
                 want = pauseStick;
             else if (a.DrivePhase == DrivePhase.Going && a.DrivePath.Count > 0)
                 want = Pursue(a, v, at, body.Z, body.Yaw, speed, drive, dt);
@@ -691,6 +879,8 @@ public sealed partial class World
                 want = new Vector2(0, speed > 0.3f ? -0.7f : speed < -0.3f ? 0.7f : 0f); // standing on the brake
                 DriverWaitGlance(a, body.Team, at);
             }
+            if (DriveT.OwnReasons)
+                WheelGun(a, v, ref me, dt); // World.WheelGun.cs
         }
         // The hands: a quick but not instant reach for the wheel and pedals, with a little tremor on the wheel.
         float k = 1 - MathF.Exp(-dt * (4f + 0.15f * a.P.ThumbSpeed));
@@ -721,7 +911,7 @@ public sealed partial class World
             }
         }
         a.DrivePathIndex = onLeg;
-        float lookahead = Math.Clamp(4f + 0.7f * MathF.Abs(speed), 5f, 14f);
+        float lookahead = Math.Clamp(4f + 0.7f * MathF.Abs(speed), 5f, SteerAheadMost(drive)) + drive.DriftS * MathF.Abs(speed);
         // Far off the route (pushed off, backed off): aim back at it first.
         Vector2 aim = PointAhead(path, a.DrivePathIndex, on, MathF.Max(1f, lookahead - MathF.Sqrt(nearest)), out float remaining);
         remaining += MathF.Sqrt(nearest);
@@ -732,8 +922,8 @@ public sealed partial class World
         {
             Vector2 dir = Vector2.Normalize(aim - at), side = new(dir.Y, -dir.X);
             float half = 0.9f * drive.WidthM / 2;
-            bool rightOpen = MapClearPath(new Vector3(at, z), new Vector3(aim + side * half, z));
-            bool leftOpen = MapClearPath(new Vector3(at, z), new Vector3(aim - side * half, z));
+            bool rightOpen = MapClearPath(new Vector3(at, z), new Vector3(aim + side * half, z), team: a.Team);
+            bool leftOpen = MapClearPath(new Vector3(at, z), new Vector3(aim - side * half, z), team: a.Team);
             if (rightOpen != leftOpen)
                 aim += side * (rightOpen ? 1.5f : -1.5f);
         }
@@ -749,8 +939,12 @@ public sealed partial class World
             else if (_now - a.DriveStuckSince > 1.5)
             {
                 a.DriveReverseUntil = _now + a.SimRng.Range(1.5f, 2.5f);
+                // [guess] The way on well off the nose: a three-point turn, back until it has come round (ended below).
+                a.DriveTurning = MathF.Abs(alpha) > 0.9f;
+                if (a.DriveTurning)
+                    a.DriveReverseUntil = _now + 6;
                 a.DriveStuckSince = double.NaN;
-                a.DriveStucks++;
+                CountStuck(a, v, 1);
                 Stats.DriveStucks++;
                 // Remembered for every later route of this width: no squeezing in there again.
                 Vector2 nose = at + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * drive.LengthM / 2;
@@ -763,6 +957,18 @@ public sealed partial class World
             a.DriveStuckSince = double.NaN;
         if (reversing)
         {
+            // Come round, or something behind stops it: that is far enough back.
+            if (MathF.Abs(speed) >= 0.3f || a.DriveStick.Y > -0.3f)
+                a.DriveStuckSince = double.NaN;
+            else if (double.IsNaN(a.DriveStuckSince))
+                a.DriveStuckSince = _now;
+            bool jammedBack = _now - a.DriveStuckSince > 0.8;
+            if (jammedBack || (a.DriveTurning && MathF.Abs(alpha) < 0.5f))
+            {
+                a.DriveReverseUntil = _now + 0.01;
+                a.DriveTurning = false;
+                a.DriveStuckSince = double.NaN;
+            }
             if (a.DriveReverseUntil - _now < 0.1)
                 a.DrivePlannedAt = -1; // marks a fresh route wanted, below
             return new Vector2(MathF.Sign(alpha), -0.8f);
@@ -770,11 +976,12 @@ public sealed partial class World
         if (a.DrivePlannedAt < 0)
         {
             // Off the line after backing off: a route to the same parking spot from here (worker thread).
+            a.Vehicle.Gun.Chasing = false;
             RequestReroute(a, new Vector3(at, z), drive);
             a.DrivePlannedAt = _now;
         }
         // Waiting for that route: standing on the brake, not back into what it just backed out of.
-        if (a.DriveJob is not null && a.DriveJobReroute)
+        if (a.DriveJob is not null && a.DriveJobReroute && !a.Vehicle.Gun.Chasing)
         {
             a.DriveStuckSince = double.NaN;
             return new Vector2(0, speed > 0.3f ? -0.7f : speed < -0.3f ? 0.7f : 0f);
@@ -813,7 +1020,7 @@ public sealed partial class World
                 for (int attempt = 0; attempt < 2 && !open; attempt++)
                 {
                     round = Flat(_entities[blocker.EntityIndex].X, _entities[blocker.EntityIndex].Y) + r * a.DrivePassSide * width + f * 4f;
-                    open = MapClearPath(new Vector3(at, z), new Vector3(round, z));
+                    open = MapClearPath(new Vector3(at, z), new Vector3(round, z), team: a.Team);
                     if (!open)
                         a.DrivePassSide = -a.DrivePassSide;
                 }
@@ -823,7 +1030,8 @@ public sealed partial class World
                     to = aim - at;
                     alpha = WrapAngle(MathF.Atan2(to.Y, to.X) - yaw);
                     Limit(ref target, 5f, 2);
-                    a.DriveWaitSince = double.NaN;
+                    // DriveWaitSince stays: cleared here (until 2026-12-21), the next tick waited afresh and two
+                    // drivers nose to nose never went round each other.
                 }
                 else
                 {
@@ -835,7 +1043,7 @@ public sealed partial class World
                     {
                         a.DriveWaitSince = double.NaN;
                         a.DriveReverseUntil = _now + a.SimRng.Range(1.5f, 2.5f);
-                        a.DriveStucks++;
+                        CountStuck(a, v, 1);
                         Stats.DriveStucks++;
                     }
                 }
@@ -868,8 +1076,9 @@ public sealed partial class World
         // side pull a driver takes: a person turned an APC on radii of 16-24 m (p50) at 8-10.5 m/s (p50),
         // about 5 m/s² (Valor and Sver, 2026-11-29/30) [measured; the spread by care a guess].
         float comfort = 0.5f * drive.BrakeMs2;
-        float pull = 4f + 3f * (1f - a.P.DriveCare);
-        for (float d = 10f; d <= 40f; d += 10f)
+        float pull = SidePull(a, drive);
+        // Every 10 m, every 20 m from 40 m on: how finely the road is read, the same on any map.
+        for (float d = 10f; d <= BendsAhead(drive, speed); d += d < 40f ? 10f : 20f)
         {
             Vector2 ahead = PointAhead(path, a.DrivePathIndex, on, d, out _);
             Vector2 chord = ahead - at;
@@ -881,12 +1090,14 @@ public sealed partial class World
             Limit(ref target, MathF.Sqrt(bend * bend + 2f * comfort * 0.5f * d), 5);
         }
         // The stop at the parking spot.
-        Limit(ref target, MathF.Sqrt(2f * comfort * MathF.Max(0f, remaining - 2f)), 6);
+        if (!Roves(v))
+            Limit(ref target, MathF.Sqrt(2f * comfort * MathF.Max(0f, remaining - 2f)), 6);
         // A teammate on foot just ahead: down to a pace that pushes, not hurts (a run-over hurts from
         // 7 m/s [data]); bots ran over 20 teammates in a live Valor match [guess: 15 m, 30 degrees, 6 m/s].
         if (TeammateAhead(v, at, yaw))
             Limit(ref target, 6f, 7);
         Stats.DriveLimits[_limitBy]++;
+        PressForSpeed(a, target - speed, alpha, speed); // World.Handling.cs
         float pedal = Math.Clamp((target - speed) * 0.5f + (target > 0.5f ? 0.15f : 0f), -1f, 1f);
         return new Vector2(steer, pedal);
     }
@@ -975,7 +1186,7 @@ public sealed partial class World
             ref EntityRecord e = ref _entities[o.EntityIndex];
             Vector2 d = new Vector2(e.X, e.Y) - at;
             Vector2 velocity = new(e.Vx, e.Vy);
-            if (d.LengthSquared() > 9f * 9f || Vector2.Dot(d, f) <= 0 || velocity.LengthSquared() < 1f)
+            if (d.LengthSquared() > GiveWayM * GiveWayM || Vector2.Dot(d, f) <= 0 || velocity.LengthSquared() < 1f)
                 continue;
             if (Vector2.Dot(d, velocity - myVelocity) < 0)
                 return true; // closing
@@ -1011,4 +1222,5 @@ public sealed partial class World
 }
 
 /// <summary>A drive worked out (World.Driving.cs): the objective (site index), the parking spot, and the route to it.</summary>
-internal sealed record DrivePlan(int Site, Vector3 Park, List<Vector3> Path);
+/// <summary>A drive worked out on a worker thread; <c>Solid</c> are points the hull would have met that the route was searched round (GridMap.VehicleRoute), remembered for the map on the brain's thread.</summary>
+internal sealed record DrivePlan(int Site, Vector3 Park, List<Vector3> Path, List<Vector3>? Solid = null, float HalfWidth = 0);

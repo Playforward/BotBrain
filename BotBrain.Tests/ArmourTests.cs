@@ -162,6 +162,30 @@ public sealed class ArmourTests
     }
 
     /// <summary>
+    /// A rocket at a vehicle far off carries a person's miss too (a live match,
+    /// 2026-12-21: every turret was down within two minutes): some sail past,
+    /// most still hit something that big.
+    /// </summary>
+    [Fact]
+    public void Rockets_at_a_far_vehicle_sometimes_miss()
+    {
+        int fired = 0, hit = 0;
+        for (ulong seed = 1; seed <= 8; seed++)
+        {
+            Simulation sim = Field(96, seed);
+            sim.Gear = Gear(Launchers);
+            sim.Vehicles = Apcs(sim, (82, 48, 1, 90));
+            for (int i = 0; i < 3; i++)
+                sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10, 40 + 8 * i), yaw: 0);
+            Run(sim, 12 * Simulation.TickHz);
+            fired += sim.Gear.RocketsFired;
+            hit += sim.Vehicles.BlastVehicleHits;
+        }
+        Assert.True(fired >= 10, $"{fired} rockets fired");
+        Assert.InRange(hit / (float)fired, 0.3f, 0.95f);
+    }
+
+    /// <summary>
     /// A damaged APC of their own side, standing: the engineers notice after
     /// a beat, walk to its side and hold the kit on it until it is whole. The
     /// other side does not repair it.

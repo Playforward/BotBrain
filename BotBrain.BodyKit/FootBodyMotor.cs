@@ -182,26 +182,39 @@ public sealed class FootBodyMotor(FootMotorConfig config)
     }
 
     public float WalkOnMesh(NavMap nav, ref Vector2 position, ref Vector2 velocity, ref float height,
-        ref float fallSpeed, ref long polygon, Vector2 target, float dt, bool applyVelocityProjection = true, bool immediateDrop = false)
+        ref float fallSpeed, ref long polygon, Vector2 target, float dt, bool applyVelocityProjection = true, bool immediateDrop = false, NavOverlaySnapshot? overlay = null)
     {
         Vector2 oldPos = position;
         float floor;
         Vector2 flat;
         if (!immediateDrop && (fallSpeed > 0 || height > FloorUnder(nav, position, height, polygon) + Config.StepTolerance))
         {
-            Vector3 across = nav.Move(new Vector3(position, height), new Vector3(target, height), ref polygon);
-            flat = new Vector2(across.X, across.Y);
-            floor = across.Z;
+            float currentFloor = FloorUnder(nav, position, height, polygon);
+            if (height > currentFloor + Config.StepUpHeight)
+            {
+                flat = position;
+                floor = currentFloor;
+                velocity = Vector2.Zero;
+            }
+            else
+            {
+                Vector3 across = nav.Move(new Vector3(position, height), new Vector3(target, height), ref polygon, overlay);
+                flat = new Vector2(across.X, across.Y);
+                floor = across.Z;
+            }
         }
         else
         {
-            Vector3 moved = nav.Move(new Vector3(position, height), new Vector3(target, height), ref polygon);
+            Vector3 moved = nav.Move(new Vector3(position, height), new Vector3(target, height), ref polygon, overlay);
             flat = new Vector2(moved.X, moved.Y);
             floor = moved.Z;
             if (Vector2.DistanceSquared(flat, target) > 1e-4f)
             {
                 bool stopped = Vector2.Distance(flat, oldPos) < 0.5f * Vector2.Distance(target, oldPos);
-                if (stopped && velocity.LengthSquared() > Config.DropMinSpeedSq && nav.DropAt(moved, velocity, out Vector3 landing))
+                if (stopped && velocity.LengthSquared() > Config.DropMinSpeedSq
+                    && nav.LinkAt(moved, velocity, out _, out Vector3 landing, out byte linkArea)
+                    && NavMap.IsWalkOffLink(linkArea) && linkArea != NavMap.JumpArea
+                    && landing.Z < height - Config.StepTolerance)
                 {
                     flat = new Vector2(landing.X, landing.Y);
                     if (immediateDrop)
@@ -245,10 +258,19 @@ public sealed class FootBodyMotor(FootMotorConfig config)
     }
 
     public float WalkOnGrid(GridMap map, ref Vector2 position, ref Vector2 velocity, ref float height,
-        ref float fallSpeed, Vector2 target, float dt, float dropTolerance = 0.15f)
+        ref float fallSpeed, Vector2 target, float dt, float dropTolerance = 0.15f, NavOverlaySnapshot? overlay = null)
     {
         Vector2 oldPos = position;
         Vector2 next = map.Move(position, target);
+        if (overlay is { ActiveVolumes.Count: > 0 } && !overlay.PointBlocked(new Vector3(position, height), map.BodyRadius)
+            && (overlay.PointBlocked(new Vector3(next, height), map.BodyRadius) || overlay.SegmentIntersectsBlocked(new Vector3(position, height), new Vector3(next, height), map.BodyRadius)))
+        {
+            Vector2 tryX = map.Move(position, new Vector2(target.X, position.Y));
+            Vector2 tryY = map.Move(position, new Vector2(position.X, target.Y));
+            next = !overlay.PointBlocked(new Vector3(tryX, height), map.BodyRadius) && !overlay.SegmentIntersectsBlocked(new Vector3(position, height), new Vector3(tryX, height), map.BodyRadius) ? tryX
+                : !overlay.PointBlocked(new Vector3(tryY, height), map.BodyRadius) && !overlay.SegmentIntersectsBlocked(new Vector3(position, height), new Vector3(tryY, height), map.BodyRadius) ? tryY
+                : position;
+        }
         if (Vector2.DistanceSquared(next, target) > 1e-4f && dt > 1e-5f)
             velocity = (next - oldPos) / dt;
         position = next;
@@ -288,7 +310,7 @@ public sealed class FootBodyMotor(FootMotorConfig config)
     /// </summary>
     public bool StepParachute(GridMap? map, ref Vector2 position, ref Vector2 velocity, ref float height,
         ref float landHeight, ref long landPolygon, float moveX, float moveY, float yaw, float dt,
-        Func<Vector2, bool>? blocked = null, bool glideByDefault = true)
+        Func<Vector2, bool>? blocked = null, bool glideByDefault = true, NavOverlaySnapshot? overlay = null)
     {
         Vector2 forward = new(MathF.Cos(yaw), MathF.Sin(yaw));
         Vector2 right = new(forward.Y, -forward.X);
@@ -303,7 +325,7 @@ public sealed class FootBodyMotor(FootMotorConfig config)
         {
             Vector3 from = new(position, height), to = new(next, height);
             if (blocked?.Invoke(next) == true || !map.LandingUnder(to, out float land, out long polygon) || land > height - 0.5f
-                || (map.Mesh is not null && !map.LineOfSight(from, to)))
+                || (map.Mesh is not null && !map.LineOfSight(from, to, overlay)))
             {
                 velocity = default;
                 next = position;

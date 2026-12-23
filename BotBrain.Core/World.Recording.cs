@@ -80,12 +80,13 @@ namespace BotBrain.Core;
 ///  20 traversal   JSON: tick, links {ladders, vaults} once; or rows (World.Traversal.cs)
 ///  21 callouts    JSON: tick, dir ("in"|"out"), kind, caller, slot, target, x, y, z, scope, responders (World.Callouts.cs)
 ///  22 concealment JSON: tick, volumes [{s, k, x, y, z, hx, hy, hz, yaw, d}] emitted once at match start
+///  23 playareas   JSON: areas [{team, outline [[x, y], ...]}] (World.PlayAreas.cs), once at match start
 /// Readers skip block kinds they do not know, so these leave version 1 readable.
 /// </code>
 /// </summary>
 public sealed partial class World
 {
-    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13, BlockPlayer = 14, BlockBarriers = 17, BlockLifecycle = 18;
+    private const byte BlockAgent = 1, BlockObjectives = 2, BlockFrame = 3, BlockEvents = 4, BlockContacts = 5, BlockHunt = 6, BlockCamp = 7, BlockRole = 8, BlockMood = 10, BlockEdge = 11, BlockGear = 12, BlockLead = 13, BlockPlayer = 14, BlockBarriers = 17, BlockLifecycle = 18, BlockPlayAreas = 23;
 
     /// <summary>The file this match is being recorded to, or null.</summary>
     public string? RecordingPath => _recorder.RecordingPath;
@@ -209,8 +210,9 @@ public sealed partial class World
                     seen_s = R2((float)(_now - track.SeenAt)),
                 });
             }
-            List<Vector3> route = a.Mode == ControlMode.FootShooter ? a.Path : a.DrivePath;
-            int from = a.Mode == ControlMode.FootShooter ? Math.Clamp(a.PathIndex, 0, route.Count) : 0;
+            bool ownWay = a.OwnWay.Count > 0;
+            List<Vector3> route = a.Mode != ControlMode.FootShooter ? a.DrivePath : ownWay ? a.OwnWay : a.Path;
+            int from = a.Mode == ControlMode.FootShooter ? Math.Clamp(ownWay ? a.OwnWayIndex : a.PathIndex, 0, route.Count) : 0;
             float[][] path = route.Skip(from).Take(40).Select(p => new[] { R2(p.X), R2(p.Y), R2(p.Z) }).ToArray();
             string via = path.Length > 0 ? "path" : (a.HuntFlow ?? a.Flow) is not null ? "flow" : "none";
             bool site = (uint)a.Site < (uint)_sites.Length;
@@ -244,8 +246,14 @@ public sealed partial class World
                 agenda = a.Individual ? a.Agenda.ToString() : null,
                 session_note = a.SessionNote,
                 agenda_note = a.AgendaNote,
+                // What it is set on for now, and how it is fighting (World.Plans.cs, World.FightStyles.cs).
+                plan = a.Plan == PlanKind.None ? null : a.Plan.ToString(),
+                plan_note = a.PlanNote,
+                fight = PlansOn && a.Goal == Goal.Engage ? a.Style.ToString() : null,
                 callout_note = a.CalloutNote,
                 hand = a.Individual ? a.Hand.ToString() : null,
+                // Feelings (World.Feelings.cs): how angry, scared and pleased with itself it is, and how it attacks because of it.
+                feelings = a.Individual && FeelingsOn ? new { anger = R2(a.Anger), fear = R2(a.Fear), pride = R2(a.Pride), shift = a.FeltShift, manner = MannerNow(a).ToString() } : null,
             });
         }
         RecordJson(MatchRecorder.BlockThought, new
@@ -443,6 +451,7 @@ public sealed partial class World
             hand = agent.Individual ? agent.Hand.ToString() : null,
             familiarity = agent.Individual ? MathF.Round(agent.Familiarity, 2) : (float?)null,
             cadence = agent.Individual ? agent.Cadence.ToString() : null,
+            character = agent.Individual && PlansOn ? agent.Char : (Character?)null,
             clan_stack = agent.ClanStack ? true : (bool?)null });
 
     private void RecordPlayer(PlayerIdentity player)

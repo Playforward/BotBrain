@@ -26,18 +26,49 @@ internal sealed partial class Simulation
         return _motor;
     }
 
+    /// <summary>
+    /// Spawn points nobody can walk off: on a scrap of floor cut off from the rest (less than half
+    /// the biggest island's reach, the body kit's rule, as MAG's body drops them), or with no floor
+    /// at all at their own height or under them. MAG's spawning vehicles (bunkers, APCs) stand on
+    /// points like that and put their riders out at the vehicle's exit; the sandbox has no exits,
+    /// so before 2026-12-21 bots spawned at these points stood under the map (the grid's ground, 0,
+    /// where the cell is blocked) or on the scrap, and asked for routes to every objective, about
+    /// 40 a second on Canal, Baku and Panama, until they died.
+    /// </summary>
     private void DropTrappedSpawns()
     {
         if (Map.Nav is not { } nav)
             return;
         List<MapPoint> all = [.. _spawns.SelectMany(list => list)];
-        List<Vector3> coords = [.. all.Select(Map.PointAt)];
-        HashSet<int> trappedIdx = TrappedTracker.FindTrappedIndices(nav, coords, 0.5f);
+        List<Vector3> coords = [.. all.Select(p => FloorOfSpawn(Map.PointAt(p), out Vector3 floor) ? floor : new Vector3(p.Position, float.NaN))];
+        HashSet<int> trappedIdx = TrappedTracker.FindTrappedIndices(nav, [.. coords.Select(c => float.IsNaN(c.Z) ? default : c)], 0.5f);
+        for (int i = 0; i < coords.Count; i++)
+            if (float.IsNaN(coords[i].Z))
+                trappedIdx.Add(i); // no floor at all: as cut off as a scrap
         HashSet<MapPoint> trapped = [.. trappedIdx.Select(i => all[i])];
         foreach (List<MapPoint> list in _spawns)
             if (list.Any(p => !trapped.Contains(p)))
                 list.RemoveAll(trapped.Contains);
         TrappedSpawns = trapped.Count;
+    }
+
+    /// <summary>
+    /// The floor a body spawned at <paramref name="at"/> stands on: the mesh within 4 m of the
+    /// point's own height, else the first floor under it (a drop zone high in the air, which the
+    /// sandbox puts straight on the ground). Never the grid's ground, which is 0 under a blocked cell.
+    /// </summary>
+    private bool FloorOfSpawn(Vector3 at, out Vector3 floor)
+    {
+        floor = at;
+        if (Map.Nav is not { } nav)
+            return true;
+        if (nav.Snap(at, 4f, out floor))
+            return true;
+        if (Map.LandingUnder(at + new Vector3(0, 0, 1.5f), out float land, out long polygon) && polygon != 0
+            && nav.Snap(new Vector3(at.X, at.Y, land), 1.5f, out floor))
+            return true;
+        floor = at;
+        return false;
     }
 
     private List<MapPoint> OpenSpawns(int team)
@@ -146,8 +177,14 @@ internal sealed partial class Simulation
     private void Spawn(SimPlayer p)
     {
         ForwardSpawnSpec? forward = null;
+        float spawnZ = float.NaN;
+        bool choseSpawn = false;
+        SandboxVehicles.SimVehicle? chosenVehicle = null;
         p.Parachuting = false;
         p.Step = default;
+        p.Flight = null;
+        p.SpawnedAt = Now;
+        p.MoveItemTold = false;
         p.Swimming = false;
         SandboxVehicles.Vacate(p);
         if (p.FixedSpawn is { } fixedPosition)
@@ -158,8 +195,11 @@ internal sealed partial class Simulation
         else
         {
             List<MapPoint> spawns = OpenSpawns(Math.Min((int)p.Team, TeamCount - 1));
-            forward = ChosenSpawn(p, out ForwardSpawnSpec? chosen) ? chosen : Interacts?.PickForwardSpawn(p.Team, ref _rng);
-            Vector2 at = forward is not null ? new Vector2(forward.X, forward.Y) : spawns[_rng.NextInt(spawns.Count)].Position;
+            choseSpawn = ChosenSpawn(p, out ForwardSpawnSpec? chosen, out chosenVehicle);
+            forward = choseSpawn ? chosen : Interacts?.PickForwardSpawn(p.Team, ref _rng);
+            MapPoint point = spawns[_rng.NextInt(spawns.Count)];
+            Vector2 at = forward is not null ? new Vector2(forward.X, forward.Y) : point.Position;
+            spawnZ = forward is not null ? forward.Z : Map.PointAt(point).Z;
             if (forward is not null && Map.Nav is { } fnav && Interacts?.Demolition?.Infos().Any(i => Vector2.Distance(new Vector2(i.X, i.Y), at) < 7f) == true)
             {
                 Vector3 home = spawns.Count > 0 ? Map.PointAt(spawns[0]) : new Vector3(at, forward.Z);
@@ -192,7 +232,14 @@ internal sealed partial class Simulation
         p.Velocity = default;
         p.Z = Map.GroundAt(p.Position);
         p.Polygon = 0;
-        if (Map.Nav is { } nav && nav.Snap(new Vector3(p.Position, p.Z), 4f, out Vector3 floor))
+        // The point's own height first (2026-12-21): the grid's ground is 0 where its cell is blocked, and
+        // Panama's and Canal's bots spawned there under the map.
+        if (Map.Nav is not null && !float.IsNaN(spawnZ) && FloorOfSpawn(new Vector3(p.Position, spawnZ), out Vector3 spawnFloor))
+        {
+            p.Position = new Vector2(spawnFloor.X, spawnFloor.Y);
+            p.Z = spawnFloor.Z;
+        }
+        else if (Map.Nav is { } nav && nav.Snap(new Vector3(p.Position, p.Z), 4f, out Vector3 floor))
         {
             p.Position = new Vector2(floor.X, floor.Y);
             p.Z = floor.Z;
@@ -242,7 +289,7 @@ internal sealed partial class Simulation
         p.SidearmReserve = 36;
         Gear?.Equip(p);
         if (p.FixedSpawn is null)
-            Vehicles?.SpawnIn(p, ref _rng);
+            Vehicles?.SpawnIn(p, ref _rng, chosenVehicle, choseSpawn);
     }
 
     private void Turn(SimPlayer p)
@@ -276,6 +323,8 @@ internal sealed partial class Simulation
         else if (p.Crouched)
             p.CrouchTicks++;
 
+        if (StepMoves(p))
+            return; // in the air by a special move (SimMoves.cs)
         FootBodyMotor motor = Motor();
         if (Traversal && Map.Nav is { } tnav)
         {
@@ -303,6 +352,8 @@ internal sealed partial class Simulation
         }
         if (Profile is not null)
             wanted *= Profile.File.Bodies[p.Body].Speed;
+        if (Now < p.BurstUntil && sprinting)
+            wanted *= p.BurstSpeed;
         p.Sprinting = sprinting;
         p.Velocity = motor.StepVelocity(p.Velocity, wanted, Dt);
 
@@ -310,10 +361,18 @@ internal sealed partial class Simulation
         float oldZ = p.Z;
         long oldPolygon = p.Polygon;
         Vector2 wantedPosition = p.Position + p.Velocity * Dt;
+        if (PlayAreas.TryGetValue(p.Team, out PlayArea? area) && area.Leaves(p.Position, wantedPosition))
+        {
+            Vector2 slid = PlayArea.Slide(area.Outline, p.Position, wantedPosition);
+            if (Vector2.Distance(slid, p.Position) < 0.5f * Vector2.Distance(wantedPosition, p.Position))
+                BorderTicks++;
+            p.Velocity = (slid - p.Position) / Dt;
+            wantedPosition = slid;
+        }
         if (Map.Nav is { } nav)
         {
             float walked = motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,
-                wantedPosition, Dt, applyVelocityProjection: true, immediateDrop: true);
+                wantedPosition, Dt, applyVelocityProjection: true, immediateDrop: true, overlay: BodyOverlay());
             if (PointBlockedByBarrier(new Vector3(p.Position, p.Z), Map.BodyRadius) && !PointBlockedByBarrier(new Vector3(oldPosition, oldZ), Map.BodyRadius))
             {
                 p.Position = oldPosition;

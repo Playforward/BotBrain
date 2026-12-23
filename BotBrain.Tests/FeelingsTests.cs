@@ -1,0 +1,157 @@
+using System.Numerics;
+using BotBrain.Core;
+using BotBrain.Maps;
+using BotBrain.Protocol;
+using BotBrain.Sandbox;
+
+namespace BotBrain.Tests;
+
+/// <summary>Feelings, tastes and the walk to work (World.Feelings.cs).</summary>
+public sealed class FeelingsTests
+{
+    private static World NewWorld(BrainOptions options)
+    {
+        GridMap map = MapGenerator.Generate(3, 128, buildings: false);
+        Manifest manifest = new()
+        {
+            Title = "test", Build = "1", TickHz = 30,
+            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
+        };
+        manifest.ControlModes["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint"], Look = new LookSpec(), Move = new MoveSpec() };
+        World world = new(1, manifest, map, options);
+        world.AddAgent(0, 0);
+        return world;
+    }
+
+    private static World NewWorld(ulong seed = 4, bool on = true)
+    {
+        TuningProfile tuning = new();
+        tuning.Individuality.Feelings.Enabled = on;
+        return NewWorld(new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
+    }
+
+    /// <summary>A world whose one bot has such a persona.</summary>
+    private static (World World, Agent Bot) With(Func<Persona, bool> want)
+    {
+        for (ulong seed = 1; seed < 20000; seed++)
+        {
+            if (!want(Persona.Generate(seed * 1000003UL + 17)))
+                continue;
+            World world = NewWorld(seed);
+            return (world, world.Agents[0]);
+        }
+        throw new InvalidOperationException("no such persona");
+    }
+
+    [Fact]
+    public void The_same_event_leaves_players_feeling_differently()
+    {
+        var all = Enumerable.Range(1, 2000).Select(s => World.TemperamentOf(Persona.Generate((ulong)s))).ToList();
+        static float Ratio(IEnumerable<float> v)
+        {
+            float[] s = [.. v.Order()];
+            return s[s.Length * 9 / 10] / s[s.Length / 10];
+        }
+        Assert.True(Ratio(all.Select(t => t.Anger)) > 2.5f, "everyone angers alike");
+        Assert.True(Ratio(all.Select(t => t.Fear)) > 2.5f, "everyone scares alike");
+        Assert.InRange(all.Average(t => t.Anger), 0.6f, 1.3f);
+        Assert.InRange(all.Average(t => t.Fear), 0.6f, 1.3f);
+    }
+
+    [Fact]
+    public void A_strong_feeling_moves_the_manner_a_step_and_it_wears_off()
+    {
+        (World world, Agent camper) = With(p => p.Archetype == PlayArchetype.Camper && p.Composure < 0f);
+        Assert.Equal(AttackManner.HangBack, world.MannerNow(camper));
+        world.FeelForTest(camper);
+        camper.Anger = 1f;
+        world.FeelForTest(camper, anger: 0.01f);
+        Assert.Equal(AttackManner.Middle, world.MannerNow(camper)); // it snapped, and comes out
+
+        (world, Agent rusher) = With(p => p.Archetype == PlayArchetype.Rusher);
+        world.FeelForTest(rusher);
+        rusher.Fear = 1f;
+        world.FeelForTest(rusher, fear: 0.01f);
+        Assert.Equal(AttackManner.Middle, world.MannerNow(rusher)); // it has had enough
+        rusher.Fear = 0.01f;
+        world.FeelForTest(rusher);
+        Assert.Equal(AttackManner.Rush, world.MannerNow(rusher));
+    }
+
+    [Fact]
+    public void Two_players_of_one_archetype_have_their_own_tastes_and_keep_them()
+    {
+        List<float> hunt = [];
+        for (ulong seed = 1; hunt.Count < 60; seed++)
+        {
+            if (Persona.Generate(seed * 1000003UL + 17).Archetype != PlayArchetype.Duelist)
+                continue;
+            World world = NewWorld(seed);
+            Agent a = world.Agents[0];
+            a.Agenda = MatchAgenda.PlayToWin;
+            a.Collapse = CollapseResponse.None;
+            AgentBias one = new() { HuntMult = 1, ChaseMult = 1, CampMult = 1, ObjectiveMult = 1 }, two = one;
+            world.ApplyIndividualityBias(a, ref one);
+            world.ApplyIndividualityBias(a, ref two);
+            Assert.Equal(one.HuntMult, two.HuntMult);
+            hunt.Add(one.HuntMult);
+        }
+        hunt.Sort();
+        Assert.True(hunt[54] / hunt[6] > 1.5f, $"duelists all like hunting alike ({hunt[6]:F2} to {hunt[54]:F2})");
+    }
+
+    [Fact]
+    public void Switched_off_nothing_is_felt()
+    {
+        World world = NewWorld(on: false);
+        Agent a = world.Agents[0];
+        world.FeelForTest(a, anger: 1f, fear: 1f, pride: 1f);
+        Assert.Equal(0f, a.Anger + a.Fear + a.Pride);
+        Assert.Equal(0f, world.FeltDrive(a));
+        Assert.Equal(World.MannerOf(a.P), world.MannerNow(a));
+        Assert.False(world.WalksOwnWay(a, new Vector2(10, 10)));
+    }
+
+    [Fact]
+    public void Loners_wander_off_and_team_players_do_not()
+    {
+        (World w1, Agent loner) = With(p => p.Archetype == PlayArchetype.Flanker && p.Obedience < 0.5f && p.Cast == CastKind.Regular);
+        loner.Agenda = MatchAgenda.JustVibing;
+        (World w2, Agent medic) = With(p => p.Archetype == PlayArchetype.Medic && p.Obedience > 0.5f);
+        medic.LoneWolf = false;
+        medic.Agenda = MatchAgenda.PlayToWin;
+        Assert.True(w1.Independence(loner) > 0.45f, $"the loner stays with the team ({w1.Independence(loner):F2})");
+        Assert.True(w2.Independence(medic) < 0.1f, $"the medic wanders off ({w2.Independence(medic):F2})");
+    }
+
+    [Fact]
+    public void Nobody_goes_their_own_way_while_the_objective_is_short_of_hands()
+    {
+        Simulation sim = new(MapGenerator.Generate(3, 128, buildings: false), 4);
+        for (int i = 0; i < 9; i++)
+            sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(20 + 2 * i, 20));
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 4 });
+        foreach (SeatInfo seat in sim.BuildSeats().Slots)
+            world.AddAgent(seat.Slot, seat.Team);
+        ObjectivesMessage objectives = new();
+        objectives.Objectives.Add(new ObjectiveInfo { Id = 0, Primitive = "interact", X = 100, Y = 100, Radius = 2.5f, OwnerTeam = 0, Progress = 1, Requires = [] });
+        world.SetObjectives(objectives);
+        ObserveFrame observe = new();
+        ActFrame act = new();
+        sim.Step();
+        sim.FillObserve(observe);
+        world.Tick(observe, act);
+        foreach (Agent m in world.Agents)
+        {
+            m.Role = Role.Attacker;
+            m.Site = 0;
+            m.Goal = Goal.Objective;
+        }
+        Agent a = world.Agents[0];
+        Assert.True(world.CrewHasIt(a), "eight on the way is not enough hands");
+        for (int i = 1; i < 6; i++)
+            world.Agents[i].Goal = Goal.Hunt; // off hunting, far from it
+        Assert.False(world.CrewHasIt(a), "three left on it is enough");
+    }
+}

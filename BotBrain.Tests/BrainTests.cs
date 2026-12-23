@@ -423,7 +423,7 @@ public class BrainTests
     /// different bots. Hit rate per shot, by how far the target was when the
     /// shot went out (the bot may walk closer first).
     /// </summary>
-    internal static (int Shots, int Hits)[] Range(float[] bands, float[] starts, int people, bool underFire = false, int seconds = 8)
+    internal static (int Shots, int Hits)[] Range(float[] bands, float[] starts, int people, bool underFire = false, int seconds = 8, EntityFlags posture = EntityFlags.None)
     {
         var table = new (int Shots, int Hits)[bands.Length - 1];
         foreach (float start in starts)
@@ -444,7 +444,12 @@ public class BrainTests
                 int shots = 0, hits = 0;
                 for (int t = 0; t < seconds * Simulation.TickHz; t++)
                 {
+                    target.Crouched = posture == EntityFlags.Crouched;
+                    target.Prone = posture == EntityFlags.Prone;
                     sim.Step();
+                    // The step stands the target up again; the bot is told how it lies.
+                    target.Crouched = posture == EntityFlags.Crouched;
+                    target.Prone = posture == EntityFlags.Prone;
                     // The target shoots at the bot now and then (a graze): the bot knows where from and answers at any range.
                     if (underFire && t % 45 == 15)
                     {
@@ -494,6 +499,39 @@ public class BrainTests
         // slice now carries 8 campers instead of 5 (campers fire at any
         // range), 14 far shots instead of under 10 — the bound follows.
         Assert.True(calm[3].Shots < 20, text);
+    }
+
+    [Theory]
+    [InlineData(EntityFlags.Crouched, 0.2f)]
+    [InlineData(EntityFlags.Prone, 0.1f)]
+    public void Bots_hit_someone_crouched_or_prone(EntityFlags posture, float least)
+    {
+        // Live 2026-12-21: every aimed shot at a prone person went over them, and most at a crouched one.
+        // 120 shooters: with 24, further off, where posture tells little, the order was luck (2026-12-23).
+        float[] bands = [0, 15, 45];
+        var down = Range(bands, [12, 28], people: 120, underFire: true, posture: posture);
+        var up = Range(bands, [12, 28], people: 120, underFire: true);
+        string text = $"{posture} {RangeText(bands, down)} | standing {RangeText(bands, up)}";
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.True(down[i].Shots >= 50, text);
+            Assert.True(down[i].Hits >= least * down[i].Shots * (i == 0 ? 1f : 0.5f), text);
+            Assert.True(down[i].Hits * (float)up[i].Shots < up[i].Hits * (float)down[i].Shots * 1.05f, "lying low gained nothing: " + text);
+        }
+    }
+
+    [Theory]
+    [InlineData(EntityFlags.None)]
+    [InlineData(EntityFlags.Crouched)]
+    [InlineData(EntityFlags.Prone)]
+    public void A_bots_gun_and_aim_follow_posture(EntityFlags posture)
+    {
+        float tall = posture == EntityFlags.Prone ? 0.5f : posture == EntityFlags.Crouched ? 1.2f : 1.8f;
+        Assert.InRange(BodyHeights.Usual.AimOf(posture), 0.1f, tall - 0.1f);
+        Assert.InRange(BodyHeights.Usual.GunOf(posture), 0.1f, tall);
+        // In a seat or in the air the posture bits mean nothing.
+        Assert.Equal(BodyHeights.Usual.AimOf(EntityFlags.None), BodyHeights.Usual.AimOf(posture | EntityFlags.InSeat));
+        Assert.Equal(BodyHeights.Usual.GunOf(EntityFlags.None), BodyHeights.Usual.GunOf(posture | EntityFlags.Airborne));
     }
 
     [Fact]
@@ -634,7 +672,9 @@ public class BrainTests
                 int players = Count(team, Role.Defender) + Count(team, Role.Attacker);
                 int major = Math.Max(Count(team, Role.Defender), Count(team, Role.Attacker));
                 // Team 1 owns every objective: 80% defend (2026-12-03, Domination's defenders hung back in the middle).
-                (float low, float high) = team == 1 ? (0.8f, 0.8f) : (0.51f, 0.57f);
+                // Team 0 owns nothing it can lose: no rear guard (owner, 2026-12-21; World.Objectives.cs
+                // RebalanceStakes), so from 51% (an uplink of its own still at risk) to all of them attack.
+                (float low, float high) = team == 1 ? (0.8f, 0.8f) : (0.51f, 1f);
                 Assert.InRange(major, (int)MathF.Floor(players * low), (int)MathF.Ceiling(players * high) + 1);
             }
             objectiveShare += world.Stats.GoalTicks[(int)Goal.Objective] / (float)world.Stats.GoalTicks.Sum();
@@ -1519,7 +1559,9 @@ public class BrainTests
         var (with, _) = QuirkPair("favourite_spot", p => p.Camper < 0.2f && p.Obedience < 0.45f && MathF.Abs(p.Skill) < 0.8f); // a bot that mostly goes its own way, so its picks are its own; K2 2026-11-26: pin an average hand so the quirk, not the skill, is under test
         Simulation sim = new(FavouriteField(), with);
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0);
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = with });
+        TuningProfile tuning = new();
+        tuning.Individuality.Plans.Enabled = false; // a player set on sitting somewhere roams less: the habit is under test, not the plan
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = with, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         world.SetObjectives(sim.BuildObjectives());
@@ -1635,6 +1677,8 @@ public class BrainTests
                 if (deathAt < 0 && !other.Alive)
                 {
                     deathAt = t;
+                    if (bot.Ammo == 0 || bot.ReloadTimer > 0)
+                        return (false, 0); // the last round did it: the reload already on its way is no top-up
                     bot.Ammo = 20; // rounds left, far above the run-dry point
                 }
                 if (bot.ReloadTimer > 0 && wasAmmo < 0)
@@ -2660,7 +2704,7 @@ public class BrainTests
     /// and a dozen interest points spread along the whole way between them:
     /// sparse enough that company is a choice, not a crowd.
     /// </summary>
-    private static GridMap PartiesField()
+    internal static GridMap PartiesField()
     {
         const int size = 160;
         byte[] blocked = new byte[size * size];
@@ -2977,7 +3021,7 @@ public class BrainTests
     /// against the way to the mate).
     /// </summary>
     private sealed record CompanySample(
-        float Distance, Goal Goal, float Speed, float Alignment, Vector2 Drift, float DriftDot);
+        float Distance, Goal Goal, float Speed, float Alignment, Vector2 Drift, float DriftDot, float Near);
 
     /// <summary>
     /// The ambient-company fixture: one team-0 member roams from 30,80 on
@@ -2997,7 +3041,11 @@ public class BrainTests
         SimPlayer parked = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(78, 80));
         if (enemy)
             sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(55, 86));
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
+        TuningProfile tuning = new();
+        tuning.Individuality.Plans.Enabled = false; // the party's pull alone: with plans on, the control may choose to go about with the other bot
+        // The lean by itself: friends who go about together (World.Company.cs) are seldom far enough apart to feel it.
+        tuning.Social.Company.Enabled = false;
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
@@ -3041,7 +3089,7 @@ public class BrainTests
             float alignment = speed > 1f ? Vector2.Dot(vel / speed, toMate) : 0;
             float driftDot = ra.CompanyDrift.LengthSquared() > 0.0001f
                 ? Vector2.Dot(Vector2.Normalize(ra.CompanyDrift), toMate) : 0;
-            samples.Add(new CompanySample(d, ra.Goal, speed, alignment, ra.CompanyDrift, driftDot));
+            samples.Add(new CompanySample(d, ra.Goal, speed, alignment, ra.CompanyDrift, driftDot, 25f * world.MapScale)); // drawn from 25 m on a full-sized map
         }
         Assert.Equal(0, world.Stats.Faults);
         return (samples, world);
@@ -3075,11 +3123,11 @@ public class BrainTests
                 if (s.Drift.LengthSquared() > 0.0001f)
                 {
                     driftActive++;
-                    Assert.True(s.Distance > 18f, $"the drift reached inside the near edge: {s.Distance:F1} m");
+                    Assert.True(s.Distance > 0.7f * s.Near, $"the drift reached inside the near edge: {s.Distance:F1} m");
                     Assert.True(s.Drift.Length() < 0.36f, $"the drift leaned {s.Drift.Length():F2} of the road");
                     Assert.True(s.DriftDot > 0.95f, $"the drift did not point at the living mate (dot {s.DriftDot:F2})");
                 }
-                if (s.Distance is > 25f and < 70f && s.Speed > 1.5f)
+                if (s.Distance > s.Near && s.Distance < 2.8f * s.Near && s.Speed > 1.5f)
                 {
                     partyInBandMoving++;
                     partyInBand.Add(s.Alignment);
@@ -3089,7 +3137,7 @@ public class BrainTests
             {
                 controlDistances.Add(s.Distance);
                 Assert.True(s.Drift == default, "a dissolved party still carried a drift term");
-                if (s.Distance is > 25f and < 70f && s.Speed > 1.5f)
+                if (s.Distance > s.Near && s.Distance < 2.8f * s.Near && s.Speed > 1.5f)
                     controlInBand.Add(s.Alignment);
             }
         }

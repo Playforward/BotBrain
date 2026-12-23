@@ -234,7 +234,7 @@ public sealed class FlowTests
 
         Agent a = world.Agents[0];
         EntityRecord me = frame.Entities[0];
-        Vector3 eye = new(61, 100, World.EyeHeight);
+        Vector3 eye = new(61, 100, BodyHeights.Usual.Eye);
         int rear = 0, walledGlances = 0;
         for (int i = 0; i < 500; i++)
         {

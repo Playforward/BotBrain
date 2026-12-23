@@ -130,4 +130,16 @@ public sealed class SandboxProfileTests
         foreach (SimPlayer bot in sim.Players)
             Assert.Equal(bot.Loadout, bot.Gun);
     }
+
+    /// <summary>With respawn waves a player is in the frame before it was ever dressed: nothing in hand, not a crash (2026-12-23).</summary>
+    [Fact]
+    public void Somebody_waiting_for_the_first_wave_holds_nothing()
+    {
+        Simulation sim = new(MapGenerator.Generate(5, 64, buildings: false), 5) { Profile = Load() };
+        SimPlayer waiting = sim.AddPlayer(PlayerKind.Bot, 0);
+        waiting.Gun = -1;
+        ObserveFrame frame = new();
+        sim.FillObserve(frame);
+        Assert.Equal(0, frame.Entities[0].HeldItem);
+    }
 }

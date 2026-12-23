@@ -22,6 +22,18 @@ public enum MatchAgenda : byte
     StatProtector,
     /// <summary>Hanging out: skirmishes, goofy flanks, ignores orders.</summary>
     JustVibing,
+    /// <summary>Wants to top the board: goes where the fighting is.</summary>
+    TopScorer,
+    /// <summary>Plays to win and thinks about it: takes objectives properly, one after another, and hears orders.</summary>
+    Strategist,
+    /// <summary>Lives up by the enemy's spawn.</summary>
+    Raider,
+    /// <summary>Keeps round its objective and runs down whoever comes sniffing.</summary>
+    Watchdog,
+    /// <summary>Mends whatever its side has lost.</summary>
+    Fixer,
+    /// <summary>Goes about with one teammate.</summary>
+    Sidekick,
 }
 
 /// <summary>A challenge grinder's self-set focus.</summary>
@@ -73,6 +85,9 @@ public enum LeaderCadence : byte
 /// </summary>
 public sealed partial class World
 {
+    /// <summary>[guess] Somebody who would rather fight from further off than this, metres, likes a duel from the back line: a taste, the same in every game.</summary>
+    private const float MarksmanTasteM = 35f;
+    internal const int AgendaKinds = 14;
     private AgendaTuning AgendaT => _tuning.Individuality.Agenda;
 
     /// <summary>Kills over the whole match, per team (the kill feed): a scoreboard every body has.</summary>
@@ -82,8 +97,8 @@ public sealed partial class World
 
     private void DrawAgenda(Agent a)
     {
-        Span<float> w = stackalloc float[8];
-        float[] base_ = AgendaT.Weights;
+        Span<float> w = stackalloc float[AgendaKinds];
+        float[] base_ = PlansOn ? PlanT.GoalWeights : AgendaT.Weights;
         for (int i = 0; i < w.Length; i++)
             w[i] = i < base_.Length ? MathF.Max(0f, base_[i]) : 0f;
         Persona p = a.P;
@@ -91,12 +106,20 @@ public sealed partial class World
         w[(int)MatchAgenda.LostNewbie] *= (p.Skill < -0.6f ? 3f : p.Skill < 0f ? 1f : 0.15f) * (a.Familiarity < 0.3f ? 2f : a.Familiarity > 0.6f ? 0.2f : 1f);
         w[(int)MatchAgenda.GrudgeHunter] *= 0.6f + 1.8f * p.Grudge + (p.Composure < 0 ? 0.5f : 0f)
             + (p.Archetype is PlayArchetype.Duelist or PlayArchetype.Flanker ? 0.6f : 0f);
-        w[(int)MatchAgenda.BacklineDuelist] *= p.Archetype == PlayArchetype.Camper ? 4f : p.PreferredRange > 35f ? 1.4f : 0.35f;
+        w[(int)MatchAgenda.BacklineDuelist] *= p.Archetype == PlayArchetype.Camper ? 4f : p.PreferredRange > MarksmanTasteM ? 1.4f : 0.35f;
         w[(int)MatchAgenda.VehicleDevotee] *= VehiclesActive ? (p.Archetype == PlayArchetype.Gearhead ? 2f : 1f) : 0f;
         w[(int)MatchAgenda.StatProtector] *= p.Cast switch { CastKind.StatPadder => 5f, CastKind.Holder => 1.5f, CastKind.Rusher => 0.15f, _ => 1f };
         w[(int)MatchAgenda.JustVibing] *= p.Archetype is PlayArchetype.Casual or PlayArchetype.Wildcard ? 2.5f : 1f;
         w[(int)MatchAgenda.ChallengeGrinder] *= p.Archetype is PlayArchetype.Gearhead or PlayArchetype.Medic ? 1.8f : 1f;
         w[(int)MatchAgenda.PlayToWin] *= (p.Obedience > 0.6f ? 1.3f : 1f) * (p.Archetype is PlayArchetype.Breacher or PlayArchetype.Medic ? 1.3f : 1f);
+        a.Char = Character.Of(p);
+        Character c = a.Char;
+        w[(int)MatchAgenda.TopScorer] *= 0.3f + 1.4f * c.Greedy;
+        w[(int)MatchAgenda.Strategist] *= (0.3f + 1.6f * p.Leadership) * (0.5f + c.Dutiful) * (p.Skill < -0.8f ? 0.3f : 1f);
+        w[(int)MatchAgenda.Raider] *= (0.3f + 0.8f * c.Restless + 0.6f * c.Closeness) * (p.Archetype == PlayArchetype.Camper ? 0.2f : p.Cast == CastKind.Rusher ? 1.8f : 1f);
+        w[(int)MatchAgenda.Watchdog] *= 0.3f + 0.9f * c.Restless + 0.5f * c.Dutiful;
+        w[(int)MatchAgenda.Fixer] *= _repairs.Length > 0 || VehiclesActive ? 0.2f + 2f * GearHabits.Of(p).Engineer : 0f;
+        w[(int)MatchAgenda.Sidekick] *= a.LoneWolf ? 0f : (0.2f + 1.6f * c.Loyal) * (a.Party >= 0 ? 1.6f : 1f);
         // Tonight.
         switch (a.Session)
         {
@@ -107,7 +130,7 @@ public sealed partial class World
         }
         // The team: a lobby where everyone already grinds or vibes has less room for one more.
         int mates = 0;
-        Span<int> have = stackalloc int[8];
+        Span<int> have = stackalloc int[AgendaKinds];
         foreach (Agent m in _agents)
         {
             if (m == a || m.Team != a.Team)
@@ -190,6 +213,8 @@ public sealed partial class World
         MatchAgenda.GrudgeHunter => a.GrudgeLivesLeft > 0 ? 0.4f : 0.9f,
         MatchAgenda.StatProtector => 0.8f,
         MatchAgenda.BacklineDuelist => 0.7f,
+        MatchAgenda.Strategist => 1.25f,
+        MatchAgenda.TopScorer or MatchAgenda.Raider => 0.65f,
         _ => 1f,
     };
 
@@ -199,6 +224,12 @@ public sealed partial class World
         if (!IndividualityOn)
             return;
         bias.ObjectiveMult *= SessionObjectiveMult(a);
+        // What it likes doing, and what it feels like doing (World.Feelings.cs).
+        float taste = FeelT.TasteSpread;
+        bias.ChaseMult *= Taste(a, "taste_chase", taste);
+        bias.HuntMult *= Taste(a, "taste_hunt", taste);
+        bias.CampMult *= Taste(a, "taste_camp", taste) * FeelCampMult(a);
+        bias.ObjectiveMult *= Taste(a, "taste_objective", 0.4f * taste);
         switch (a.Agenda)
         {
             case MatchAgenda.PlayToWin:
@@ -228,6 +259,24 @@ public sealed partial class World
                 bias.ObjectiveMult *= 0.75f;
                 bias.ChaseMult *= 1.15f;
                 bias.HuntMult *= 1.1f;
+                break;
+            case MatchAgenda.TopScorer:
+                bias.ChaseMult *= 1.35f;
+                bias.HuntMult *= 1.3f;
+                bias.ObjectiveMult *= 0.8f;
+                break;
+            case MatchAgenda.Strategist:
+                bias.ObjectiveMult *= 1.25f;
+                bias.ChaseMult *= 0.7f;
+                break;
+            case MatchAgenda.Raider:
+                bias.HuntMult *= 1.25f;
+                bias.CampMult *= 0.4f;
+                bias.ObjectiveMult *= 0.9f;
+                break;
+            case MatchAgenda.Watchdog:
+                bias.ChaseMult *= 1.25f;
+                bias.CampMult *= 0.6f;
                 break;
         }
         if (a.Familiarity > 0.7f)
@@ -382,7 +431,8 @@ public sealed partial class World
     {
         if (!IndividualityOn || _teamIds.Count < 2)
             return;
-        bool late = _now - _startedAt >= AgendaT.CollapseAfterS;
+        // A race says how far along it is; other matches go by the clock alone.
+        bool late = _race ? RaceDone() >= RaceT.CollapseFrom : _now - _startedAt >= AgendaT.CollapseAfterS;
         foreach (byte team in _teamIds)
         {
             bool now = late && Deficit(team) >= AgendaT.CollapseDeficit;

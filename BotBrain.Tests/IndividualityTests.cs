@@ -121,6 +121,32 @@ public sealed class IndividualityTests
         Assert.True(earlyTired <= 12, $"{earlyTired} of 40 tired after one match");
     }
 
+    /// <summary>
+    /// 2026-12-22: the stuck check does not run while a bot stands on purpose (behind cover, at a post). Its first step
+    /// after that is not a stuck, though it is still where it was; pushing on and getting nowhere is.
+    /// </summary>
+    [Fact]
+    public void A_first_step_after_standing_still_is_no_stuck()
+    {
+        GridMap map = MapGenerator.Generate(3, 128, buildings: false);
+        World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
+        world.AddAgent(0, 0);
+        Agent bot = world.Agents[0];
+        Vector2 at = new(40, 64), east = Vector2.UnitX;
+        Run(world, 0, 5, _ => [Body(map, 1, 0, at)]);
+        long stuck = world.Stats.StuckEvents;
+        double now = world.Now;
+        (bot.StuckReference, bot.StuckCheckAt, bot.StuckSeenAt, bot.SidestepUntil) = (at, now - 2, now - 3, 0);
+        Vector2 way = east;
+        world.CheckStuck(bot, at, ref way);
+        Assert.Equal(stuck, world.Stats.StuckEvents);
+        Assert.Equal(east, way); // no sidestep
+        (bot.StuckCheckAt, bot.StuckSeenAt) = (now - 0.01, now - 0.03);
+        world.CheckStuck(bot, at, ref way);
+        Assert.Equal(stuck + 1, world.Stats.StuckEvents);
+        Assert.NotEqual(east, way);
+    }
+
     [Fact]
     public void A_distracted_pause_stands_still_without_stuck_recovery_and_breaks_under_fire()
     {
@@ -326,7 +352,7 @@ public sealed class IndividualityTests
         {
             a.Intent = default;
             a.Intent.HasLook = true;
-            a.Intent.LookPoint = new Vector3(0, 20, World.EyeHeight);
+            a.Intent.LookPoint = new Vector3(0, 20, BodyHeights.Usual.Eye);
             a.Intent.Move = new Vector2(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw)); // walking the way it faces
             a.Intent.Speed = 1;
             act.Count = 0;

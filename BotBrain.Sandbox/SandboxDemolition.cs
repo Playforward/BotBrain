@@ -67,6 +67,14 @@ internal sealed class SandboxDemolition
 
     public int Count => _states.Count;
 
+    /// <summary>Whether someone at a point touches a structure's body with a repair tool, by its id (a gate, roadblock or bridge: Simulation's barriers).</summary>
+    public Func<int, Vector3, bool>? Touches { get; set; }
+
+    public IEnumerable<(int Id, string Name)> Named() => _states.Select(s => (s.Spec.Id, s.Spec.Name));
+
+    /// <summary>How whole a structure is, 0 to 1.</summary>
+    public float WholenessOf(int id) => _states.First(s => s.Spec.Id == id).Integrity;
+
     /// <summary>Over all structures: charges set, charges pulled, times destroyed (and by strikes), times repaired to whole.</summary>
     public int Charges => _states.Sum(s => s.Charges);
     public int Pulled => _states.Sum(s => s.Pulled);
@@ -136,7 +144,9 @@ internal sealed class SandboxDemolition
                 foreach (SimPlayer p in players)
                 {
                     if (p.Alive && !p.Downed && p.Vehicle is null && p.Team == spec.Team && (p.Held & Simulation.BitUseItem) != 0 && now >= p.BusyUntil
-                        && Vector2.Distance(p.Position, at) <= spec.Radius + 0.5f && MathF.Abs(p.Z - spec.Z) < 3f
+                        // At its middle, or touching any part of it (the owner, 2026-12-21).
+                        && (Vector2.Distance(p.Position, at) <= spec.Radius + 0.5f && MathF.Abs(p.Z - spec.Z) < 3f
+                            || Touches?.Invoke(spec.Id, new Vector3(p.Position, p.Z)) == true)
                         && p.Gear.Any(g => g.Spec.Use == "structure" && g.Spec.Effects?.Contains("repair") == true))
                         working++;
                 }
@@ -160,7 +170,8 @@ internal sealed class SandboxDemolition
             foreach (SimPlayer p in players)
             {
                 if (!p.Alive || p.Downed || p.Parachuting || p.Vehicle is not null || (p.Held & Simulation.BitInteract) == 0
-                    || Vector2.Distance(p.Position, at) > spec.Radius || MathF.Abs(p.Z - spec.Z) > 3f)
+                    || (Vector2.Distance(p.Position, at) > spec.Radius || MathF.Abs(p.Z - spec.Z) > 3f)
+                        && Touches?.Invoke(spec.Id, new Vector3(p.Position, p.Z)) != true)
                     continue;
                 bool may = s.ArmedBy >= 0 ? p.Team == spec.Team : p.Team != spec.Team;
                 if (!may)

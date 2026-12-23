@@ -27,6 +27,12 @@ internal static class NavMeshBuild
     /// </summary>
     public static readonly NavMap.Body Default = new(Radius: 0.25f, Height: 1.8f, Climb: 0.45f, MaxDrop: 4f, CellSize: 0.25f);
 
+    /// <summary>The steepest floor a body stands on, degrees (as the grid's MinLevelness 0.64).</summary>
+    public static float MaxSlopeDeg = 50f;
+
+    /// <summary>The body the clearances below were set for; another's are in proportion.</summary>
+    private const float UsualHeight = 1.8f;
+
     public static NavMap Build(TriangleMesh mesh, NavMap.Body body, out double seconds) => Build(mesh, body, [], out seconds);
 
     /// <summary>
@@ -159,7 +165,7 @@ internal static class NavMeshBuild
             agentHeight = body.Height,
             agentRadius = body.Radius,
             agentMaxClimb = body.Climb,
-            agentMaxSlope = 50f, // as the grid's MinLevelness 0.64
+            agentMaxSlope = MaxSlopeDeg,
             minRegionSize = 8,
             mergedRegionSize = 20,
             edgeMaxLen = 12f,
@@ -181,9 +187,13 @@ internal static class NavMeshBuild
             AddLadders(first.NavMesh, geometry, traversal.Ladders);
         foreach ((Vector3 from, Vector3 to) in links)
             geometry.AddOffMeshConnection(NavMap.ToRecast(from), NavMap.ToRecast(to), 0.3f, false, NavMap.DropArea, 8);
-        NavMeshBuildResult second = new TileNavMeshBuilder().Build(geometry, settings);
+        // The same floors again, with the links in: only the tiles are made anew.
+        TileNavMeshBuilder builder = new();
+        List<DtMeshData> tiles = builder.BuildMeshData(geometry, settings.cellSize, settings.cellHeight, settings.agentHeight, settings.agentRadius, settings.agentMaxClimb, first.RecastBuilderResults);
+        CrossTileLinks = LinkRoom.Make(tiles);
+        DtNavMesh linked = builder.BuildNavMesh(geometry, tiles, settings.cellSize, settings.tileSize, settings.vertsPerPoly);
         seconds = clock.Elapsed.TotalSeconds;
-        return new NavMap(second.NavMesh, body);
+        return new NavMap(linked, body);
     }
 
     /// <summary>
@@ -206,8 +216,8 @@ internal static class NavMeshBuild
 
     /// <summary>How many drop links the last build added (for the map tool's report).</summary>
     public static int Drops;
-    /// <summary>How many drops the last build left out for crossing a tile's edge.</summary>
-    public static int CrossTileDrops;
+    /// <summary>How many links the last build joined over a tile's edge (left out before 2026-12-23: <see cref="LinkRoom"/>).</summary>
+    public static int CrossTileLinks;
 
     /// <summary>
     /// One-way drop links by the grid's rule (MeshMapBuilder): along every
@@ -226,77 +236,36 @@ internal static class NavMeshBuild
         // Out to 2 m: a body stepping off at a run carries about 3 m forward on a 3 m fall, and a
         // wall top between an edge and the floor below (cosmodrome's spawn side) puts the floor 1.5 m out.
         float[] reach = [0.6f, 0.9f, 1.2f, 1.6f, 2.0f];
-        float[] probes = [0.5f, 1.0f, 1.5f];
+        float tall = body.Height / UsualHeight;
+        float[] probes = [0.5f * tall, 1.0f * tall, 1.5f * tall];
         int added = 0;
-        CrossTileDrops = 0;
-        for (int t = 0; t < nav.GetMaxTiles(); t++)
+        foreach ((Vector3 edge, Vector2 outward) in FloorEdges.Of(nav))
         {
-            if (nav.GetTile(t)?.data is not { header: not null } data)
-                continue;
-            for (int p = 0; p < data.header.polyCount; p++)
+            foreach (float d in reach)
             {
-                DtPoly poly = data.polys[p];
-                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
+                Vector2 out2 = new Vector2(edge.X, edge.Y) + outward * d;
+                // A floor below, under the point out there.
+                query.FindNearestPoly(NavMap.ToRecast(new Vector3(out2, edge.Z - (0.6f + body.MaxDrop) / 2)), new RcVec3f(0.15f, (body.MaxDrop - 0.6f) / 2 + 0.05f, 0.15f),
+                    filter, out long landRef, out RcVec3f landR, out bool over);
+                if (landRef == 0 || !over)
                     continue;
-                Vector3 Vert(int k) => NavMap.FromRecast(new RcVec3f(data.verts[poly.verts[k] * 3], data.verts[poly.verts[k] * 3 + 1], data.verts[poly.verts[k] * 3 + 2]));
-                Vector3 centre = default;
-                for (int k = 0; k < poly.vertCount; k++)
-                    centre += Vert(k) / poly.vertCount;
-                for (int k = 0; k < poly.vertCount; k++)
+                Vector3 land = NavMap.FromRecast(landR);
+                float drop = edge.Z - land.Z;
+                if (drop < 0.6f || drop > body.MaxDrop)
+                    continue;
+                bool clear = true;
+                foreach (float h in probes)
+                    clear &= mesh.LineOfSight(edge + new Vector3(0, 0, h), new Vector3(out2, edge.Z + h));
+                clear &= mesh.LineOfSight(new Vector3(out2, edge.Z + 0.5f), new Vector3(out2, land.Z + 0.3f));
+                if (!clear)
+                    break; // something in the way out there: no further try on this spot either
+                long key = ((long)MathF.Floor(edge.X) << 40) ^ ((long)MathF.Floor(edge.Y) << 20) ^ (long)MathF.Floor(edge.Z * 2);
+                    if (taken.Add(key))
                 {
-                    if (poly.neis[k] != 0)
-                        continue; // a neighbour (in this tile or the next): not an outer edge
-                    Vector3 a = Vert(k), b = Vert((k + 1) % poly.vertCount);
-                    Vector2 along = new(b.X - a.X, b.Y - a.Y);
-                    float length = along.Length();
-                    if (length < 0.3f)
-                        continue;
-                    along /= length;
-                    Vector2 outward = new(along.Y, -along.X);
-                    Vector2 mid = new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
-                    if (Vector2.Dot(outward, mid - new Vector2(centre.X, centre.Y)) < 0)
-                        outward = -outward;
-                    for (float s = Math.Min(0.25f, length / 2); s <= length - 0.1f; s += 0.5f)
-                    {
-                        Vector3 edge = Vector3.Lerp(a, b, s / length) - new Vector3(outward * 0.05f, 0);
-                        foreach (float d in reach)
-                        {
-                            Vector2 out2 = new Vector2(edge.X, edge.Y) + outward * d;
-                            // A floor below, under the point out there.
-                            query.FindNearestPoly(NavMap.ToRecast(new Vector3(out2, edge.Z - (0.6f + body.MaxDrop) / 2)), new RcVec3f(0.15f, (body.MaxDrop - 0.6f) / 2 + 0.05f, 0.15f),
-                                filter, out long landRef, out RcVec3f landR, out bool over);
-                            if (landRef == 0 || !over)
-                                continue;
-                            Vector3 land = NavMap.FromRecast(landR);
-                            float drop = edge.Z - land.Z;
-                            if (drop < 0.6f || drop > body.MaxDrop)
-                                continue;
-                            bool clear = true;
-                            foreach (float h in probes)
-                                clear &= mesh.LineOfSight(edge + new Vector3(0, 0, h), new Vector3(out2, edge.Z + h));
-                            clear &= mesh.LineOfSight(new Vector3(out2, edge.Z + 0.5f), new Vector3(out2, land.Z + 0.3f));
-                            if (!clear)
-                                break; // something in the way out there: no further try on this spot either
-                            long key = ((long)MathF.Floor(edge.X) << 40) ^ ((long)MathF.Floor(edge.Y) << 20) ^ (long)MathF.Floor(edge.Z * 2);
-                            // Both ends in one tile: DotRecast overflows a tile's links connecting a drop that lands
-                            // in the next tile (IndexOutOfRange in ConnectExtOffMeshLinks: Panama with 5.5 m drops and
-                            // its objective structures, 2026-12-05). A drop across a tile's edge is left out.
-                            nav.CalcTileLoc(NavMap.ToRecast(edge), out int etx, out int ety);
-                            nav.CalcTileLoc(NavMap.ToRecast(land), out int ltx, out int lty);
-                            if (etx != ltx || ety != lty)
-                            {
-                                CrossTileDrops++;
-                                break;
-                            }
-                            if (taken.Add(key))
-                            {
-                                geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(land), 0.3f, false, NavMap.DropArea, 8);
-                                added++;
-                            }
-                            break;
-                        }
-                    }
+                    geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(land), 0.3f, false, NavMap.DropArea, 8);
+                    added++;
                 }
+                break;
             }
         }
         return added;
@@ -309,7 +278,6 @@ internal static class NavMeshBuild
     /// step off past (a railing: the straight way out blocked at knee height, which <see cref="AddDrops"/> refuses).
     /// The arc, sampled every 0.1 s at the feet + 0.3 m and the head (1.7 m), must be clear, and the landing must
     /// have the body's height of room. One link per half metre of edge: the highest landing found there.
-    /// Like drops, a jump whose two ends are in different tiles is left out (DotRecast overflows on those).
     /// </summary>
     private static int AddJumps(DtNavMesh nav, TriangleMesh mesh, RcSampleInputGeomProvider geometry, NavMap.Body body, JumpSpec jump)
     {
@@ -319,80 +287,45 @@ internal static class NavMeshBuild
         float[] reach = [0.5f, 0.8f, 1.2f, 1.6f, 2.0f, 2.5f, 3.0f];
         float topRise = jump.Top - 0.25f;
         int added = 0;
-        for (int t = 0; t < nav.GetMaxTiles(); t++)
+        foreach ((Vector3 edge, Vector2 outward) in FloorEdges.Of(nav))
         {
-            if (nav.GetTile(t)?.data is not { header: not null } data)
+            long key = ((long)MathF.Floor(edge.X * 2) << 40) ^ ((long)MathF.Floor(edge.Y * 2) << 20) ^ (long)MathF.Floor(edge.Z * 2);
+            if (taken.Contains(key))
                 continue;
-            for (int p = 0; p < data.header.polyCount; p++)
+            bool blockedLow = !mesh.LineOfSight(edge + new Vector3(0, 0, 0.5f), new Vector3(new Vector2(edge.X, edge.Y) + outward * 0.8f, edge.Z + 0.5f));
+            Vector3? best = null;
+            foreach (float d in reach)
             {
-                DtPoly poly = data.polys[p];
-                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
-                    continue;
-                Vector3 Vert(int k) => NavMap.FromRecast(new RcVec3f(data.verts[poly.verts[k] * 3], data.verts[poly.verts[k] * 3 + 1], data.verts[poly.verts[k] * 3 + 2]));
-                Vector3 centre = default;
-                for (int k = 0; k < poly.vertCount; k++)
-                    centre += Vert(k) / poly.vertCount;
-                for (int k = 0; k < poly.vertCount; k++)
+                Vector2 out2 = new Vector2(edge.X, edge.Y) + outward * d;
+                // Floors out there, from the highest a jump reaches down to the drop limit, in 0.5 m bands.
+                for (float rise = topRise; rise >= -body.MaxDrop; rise -= 0.5f)
                 {
-                    if (poly.neis[k] != 0)
+                    query.FindNearestPoly(NavMap.ToRecast(new Vector3(out2, edge.Z + rise)), new RcVec3f(0.15f, 0.26f, 0.15f),
+                        filter, out long landRef, out RcVec3f landR, out bool over);
+                    if (landRef == 0 || !over)
                         continue;
-                    Vector3 a = Vert(k), b = Vert((k + 1) % poly.vertCount);
-                    Vector2 along = new(b.X - a.X, b.Y - a.Y);
-                    float length = along.Length();
-                    if (length < 0.3f)
+                    Vector3 land = NavMap.FromRecast(landR);
+                    float dz = land.Z - edge.Z;
+                    if (dz > topRise || dz < -body.MaxDrop)
                         continue;
-                    along /= length;
-                    Vector2 outward = new(along.Y, -along.X);
-                    Vector2 mid = new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
-                    if (Vector2.Dot(outward, mid - new Vector2(centre.X, centre.Y)) < 0)
-                        outward = -outward;
-                    for (float s = Math.Min(0.25f, length / 2); s <= length - 0.1f; s += 0.5f)
-                    {
-                        Vector3 edge = Vector3.Lerp(a, b, s / length) - new Vector3(outward * 0.05f, 0);
-                        long key = ((long)MathF.Floor(edge.X * 2) << 40) ^ ((long)MathF.Floor(edge.Y * 2) << 20) ^ (long)MathF.Floor(edge.Z * 2);
-                        if (taken.Contains(key))
-                            continue;
-                        bool blockedLow = !mesh.LineOfSight(edge + new Vector3(0, 0, 0.5f), new Vector3(new Vector2(edge.X, edge.Y) + outward * 0.8f, edge.Z + 0.5f));
-                        Vector3? best = null;
-                        foreach (float d in reach)
-                        {
-                            Vector2 out2 = new Vector2(edge.X, edge.Y) + outward * d;
-                            // Floors out there, from the highest a jump reaches down to the drop limit, in 0.5 m bands.
-                            for (float rise = topRise; rise >= -body.MaxDrop; rise -= 0.5f)
-                            {
-                                query.FindNearestPoly(NavMap.ToRecast(new Vector3(out2, edge.Z + rise)), new RcVec3f(0.15f, 0.26f, 0.15f),
-                                    filter, out long landRef, out RcVec3f landR, out bool over);
-                                if (landRef == 0 || !over)
-                                    continue;
-                                Vector3 land = NavMap.FromRecast(landR);
-                                float dz = land.Z - edge.Z;
-                                if (dz > topRise || dz < -body.MaxDrop)
-                                    continue;
-                                // Up: worth a jump past a step. Level: a gap (d past the edge). Down: only over something (else it is a drop).
-                                bool up = dz >= body.Climb, level = MathF.Abs(dz) < body.Climb && d >= 0.8f, down = dz <= -body.Climb && blockedLow;
-                                if (!up && !level && !down)
-                                    continue;
-                                float time = jump.TimeTo(dz);
-                                if (float.IsNaN(time) || jump.Across(time) < d)
-                                    continue;
-                                if (best is { } bb && bb.Z >= land.Z)
-                                    continue;
-                                if (!Clear(mesh, edge, land, jump, time, body.Height))
-                                    continue;
-                                nav.CalcTileLoc(NavMap.ToRecast(edge), out int etx, out int ety);
-                                nav.CalcTileLoc(NavMap.ToRecast(land), out int ltx, out int lty);
-                                if (etx != ltx || ety != lty)
-                                    continue;
-                                best = land;
-                            }
-                        }
-                        if (best is { } to && taken.Add(key))
-                        {
-                            geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(to), 0.3f, false, NavMap.JumpArea, 8);
-                            added++;
-                        }
-                    }
+                    // Up: worth a jump past a step. Level: a gap (d past the edge). Down: only over something (else it is a drop).
+                    bool up = dz >= body.Climb, level = MathF.Abs(dz) < body.Climb && d >= 0.8f, down = dz <= -body.Climb && blockedLow;
+                    if (!up && !level && !down)
+                        continue;
+                    float time = jump.TimeTo(dz);
+                    if (float.IsNaN(time) || jump.Across(time) < d)
+                        continue;
+                    if (best is { } bb && bb.Z >= land.Z)
+                        continue;
+                    if (!Clear(mesh, edge, land, jump, time, body.Height))
+                        continue;
+                    best = land;
                 }
+            }
+            if (best is { } to && taken.Add(key))
+            {
+                geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(to), 0.3f, false, NavMap.JumpArea, 8);
+                added++;
             }
         }
         return added;
@@ -402,8 +335,7 @@ internal static class NavMeshBuild
     /// Ladder links, from the game's own ladders: each foot and top
     /// put on the floor within a metre of it (a top straight over its foot is moved
     /// half a metre the way the climber faces, onto the floor a climber steps off on),
-    /// two-way unless the ladder says otherwise. A ladder with no floor at an end, or
-    /// whose ends are in different tiles (DotRecast overflows on those, as drops), is
+    /// two-way unless the ladder says otherwise. A ladder with no floor at an end is
     /// left out and counted in <see cref="LaddersSkipped"/>.
     /// </summary>
     private static void AddLadders(DtNavMesh nav, RcSampleInputGeomProvider geometry, IReadOnlyList<LadderSpec> ladders)
@@ -426,13 +358,6 @@ internal static class NavMeshBuild
                 LaddersSkipped++;
                 continue;
             }
-            nav.CalcTileLoc(NavMap.ToRecast(foot), out int ax, out int ay);
-            nav.CalcTileLoc(NavMap.ToRecast(head), out int bx, out int by);
-            if (ax != bx || ay != by)
-            {
-                LaddersSkipped++;
-                continue;
-            }
             geometry.AddOffMeshConnection(NavMap.ToRecast(foot), NavMap.ToRecast(head), ladder.Radius, ladder.Bidirectional, NavMap.LadderArea, 8);
             Ladders++;
         }
@@ -446,7 +371,7 @@ internal static class NavMeshBuild
     /// height just beyond it, the way over clear 0.4 m and 1 m above its top, and no
     /// short walk round already (a walk under 4 m longer than straight across is left to
     /// walking). One-way from this side; the far side's own edge adds the way back. One
-    /// link per half metre of edge; none across a tile's edge (DotRecast overflows on those).
+    /// link per half metre of edge.
     /// </summary>
     private static int AddVaults(DtNavMesh nav, TriangleMesh mesh, RcSampleInputGeomProvider geometry, NavMap.Body body, VaultSpec spec)
     {
@@ -455,91 +380,56 @@ internal static class NavMeshBuild
         NavMap walker = new(nav, body);
         HashSet<long> taken = [];
         int added = 0;
-        for (int t = 0; t < nav.GetMaxTiles(); t++)
+        foreach ((Vector3 edge, Vector2 outward) in FloorEdges.Of(nav, swimming: false))
         {
-            if (nav.GetTile(t)?.data is not { header: not null } data)
+            long key = ((long)MathF.Floor(edge.X * 2) << 40) ^ ((long)MathF.Floor(edge.Y * 2) << 20) ^ (long)MathF.Floor(edge.Z * 2);
+            if (taken.Contains(key))
                 continue;
-            for (int p = 0; p < data.header.polyCount; p++)
+            // The obstacle's profile out from the edge, every 0.1 m: the highest surface under 2.2 m over the floor.
+            float startT = -1, endT = -1, peak = 0;
+            for (float d = 0.05f; d <= 0.7f + spec.MaxThickness + 0.2f; d += 0.1f)
             {
-                DtPoly poly = data.polys[p];
-                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND || poly.GetArea() == NavMap.SwimArea)
-                    continue;
-                Vector3 Vert(int k) => NavMap.FromRecast(new RcVec3f(data.verts[poly.verts[k] * 3], data.verts[poly.verts[k] * 3 + 1], data.verts[poly.verts[k] * 3 + 2]));
-                Vector3 centre = default;
-                for (int k = 0; k < poly.vertCount; k++)
-                    centre += Vert(k) / poly.vertCount;
-                for (int k = 0; k < poly.vertCount; k++)
+                Vector2 at = new Vector2(edge.X, edge.Y) + outward * d;
+                float from = edge.Z + 2.2f;
+                float down = mesh.Raycast(new Vector3(at, from), -Vector3.UnitZ, 4f);
+                float rise = from - down - edge.Z;
+                if (startT < 0)
                 {
-                    if (poly.neis[k] != 0)
-                        continue;
-                    Vector3 a = Vert(k), b = Vert((k + 1) % poly.vertCount);
-                    Vector2 along = new(b.X - a.X, b.Y - a.Y);
-                    float length = along.Length();
-                    if (length < 0.3f)
-                        continue;
-                    along /= length;
-                    Vector2 outward = new(along.Y, -along.X);
-                    Vector2 mid = new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
-                    if (Vector2.Dot(outward, mid - new Vector2(centre.X, centre.Y)) < 0)
-                        outward = -outward;
-                    for (float s = Math.Min(0.25f, length / 2); s <= length - 0.1f; s += 0.5f)
-                    {
-                        Vector3 edge = Vector3.Lerp(a, b, s / length) - new Vector3(outward * 0.05f, 0);
-                        long key = ((long)MathF.Floor(edge.X * 2) << 40) ^ ((long)MathF.Floor(edge.Y * 2) << 20) ^ (long)MathF.Floor(edge.Z * 2);
-                        if (taken.Contains(key))
-                            continue;
-                        // The obstacle's profile out from the edge, every 0.1 m: the highest surface under 2.2 m over the floor.
-                        float startT = -1, endT = -1, peak = 0;
-                        for (float d = 0.05f; d <= 0.7f + spec.MaxThickness + 0.2f; d += 0.1f)
-                        {
-                            Vector2 at = new Vector2(edge.X, edge.Y) + outward * d;
-                            float from = edge.Z + 2.2f;
-                            float down = mesh.Raycast(new Vector3(at, from), -Vector3.UnitZ, 4f);
-                            float rise = from - down - edge.Z;
-                            if (startT < 0)
-                            {
-                                if (rise >= spec.MinHeight)
-                                    startT = d;
-                                else if (d > 0.7f)
-                                    break;
-                                peak = MathF.Max(peak, rise);
-                                continue;
-                            }
-                            if (rise >= 0.3f)
-                            {
-                                peak = MathF.Max(peak, rise);
-                                continue;
-                            }
-                            endT = d;
-                            break;
-                        }
-                        if (startT < 0 || endT < 0 || peak < spec.MinHeight || peak > spec.MaxHeight || endT - startT > spec.MaxThickness)
-                            continue;
-                        Vector2 beyond = new Vector2(edge.X, edge.Y) + outward * (endT + body.Radius + 0.15f);
-                        query.FindNearestPoly(NavMap.ToRecast(new Vector3(beyond, edge.Z)), new RcVec3f(0.2f, spec.MaxStep, 0.2f), filter,
-                            out long landRef, out RcVec3f landR, out bool over);
-                        if (landRef == 0 || !over)
-                            continue;
-                        Vector3 land = NavMap.FromRecast(landR);
-                        if (MathF.Abs(land.Z - edge.Z) > spec.MaxStep)
-                            continue;
-                        float top = MathF.Max(edge.Z, land.Z) + peak;
-                        if (!mesh.LineOfSight(new Vector3(edge.X, edge.Y, top + 0.4f), new Vector3(land.X, land.Y, top + 0.4f))
-                            || !mesh.LineOfSight(new Vector3(edge.X, edge.Y, top + 1f), new Vector3(land.X, land.Y, top + 1f)))
-                            continue;
-                        nav.CalcTileLoc(NavMap.ToRecast(edge), out int etx, out int ety);
-                        nav.CalcTileLoc(NavMap.ToRecast(land), out int ltx, out int lty);
-                        if (etx != ltx || ety != lty)
-                            continue;
-                        float straight = Vector3.Distance(edge, land);
-                        if (walker.WalkLength(edge, land) < straight + 4f)
-                            continue;
-                        taken.Add(key);
-                        geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(land), 0.3f, false, NavMap.VaultArea, 8);
-                        added++;
-                    }
+                    if (rise >= spec.MinHeight)
+                        startT = d;
+                    else if (d > 0.7f)
+                        break;
+                    peak = MathF.Max(peak, rise);
+                    continue;
                 }
+                if (rise >= 0.3f)
+                {
+                    peak = MathF.Max(peak, rise);
+                    continue;
+                }
+                endT = d;
+                break;
             }
+            if (startT < 0 || endT < 0 || peak < spec.MinHeight || peak > spec.MaxHeight || endT - startT > spec.MaxThickness)
+                continue;
+            Vector2 beyond = new Vector2(edge.X, edge.Y) + outward * (endT + body.Radius + 0.15f);
+            query.FindNearestPoly(NavMap.ToRecast(new Vector3(beyond, edge.Z)), new RcVec3f(0.2f, spec.MaxStep, 0.2f), filter,
+                out long landRef, out RcVec3f landR, out bool over);
+            if (landRef == 0 || !over)
+                continue;
+            Vector3 land = NavMap.FromRecast(landR);
+            if (MathF.Abs(land.Z - edge.Z) > spec.MaxStep)
+                continue;
+            float top = MathF.Max(edge.Z, land.Z) + peak;
+            if (!mesh.LineOfSight(new Vector3(edge.X, edge.Y, top + 0.4f), new Vector3(land.X, land.Y, top + 0.4f))
+                || !mesh.LineOfSight(new Vector3(edge.X, edge.Y, top + 1f), new Vector3(land.X, land.Y, top + 1f)))
+                continue;
+            float straight = Vector3.Distance(edge, land);
+            if (walker.WalkLength(edge, land) < straight + 4f)
+                continue;
+            taken.Add(key);
+            geometry.AddOffMeshConnection(NavMap.ToRecast(edge), NavMap.ToRecast(land), 0.3f, false, NavMap.VaultArea, 8);
+            added++;
         }
         return added;
     }
@@ -557,7 +447,7 @@ internal static class NavMeshBuild
             float t = time * i / steps;
             float f = total > 1e-4f ? MathF.Min(1f, jump.Across(t) / total) : 1f;
             Vector3 now = new(Vector2.Lerp(a, b, f), i == steps ? to.Z : from.Z + jump.Height(t));
-            foreach (float h in (ReadOnlySpan<float>)[0.3f, 1.7f])
+            foreach (float h in (ReadOnlySpan<float>)[0.3f, height - 0.1f])
                 if (!mesh.LineOfSight(last + new Vector3(0, 0, h), now + new Vector3(0, 0, h)))
                     return false;
             last = now;

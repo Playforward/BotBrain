@@ -42,15 +42,15 @@ public sealed partial class World
     /// <summary>How much wider a lone wolf's co-travel spacing band is than its SpaceKeep-scaled one [guess].</summary>
     private const float LoneWolfSpace = 2.2f;
     /// <summary>A lone wolf's own roam picks weigh points that would put it this close to a living teammate at AntiCompanyWeight [guess].</summary>
-    private const float AntiCompanyReach = 22f, AntiCompanyWeight = 0.35f;
+    private const float AntiCompanyWeight = 0.35f;
+    private float AntiCompanyReach => Scaled(22f);
     /// <summary>How near a party's members all must be to the anchor before the party moves on, metres, and how long it lingers once it has [guess].</summary>
-    private const float PartyGatheredReach = 25f, PartyDwell = 40f;
+    private float PartyGatheredReach => Scaled(25f);
+    private float PartyDwell => ByLife(40f);
     /// <summary>How long an anchor may stand before the party moves on without having gathered, seconds [guess].</summary>
-    private const float PartyAnchorAge = 120f;
-    /// <summary>How far the party's anchor may sit from a fighting mate before the anchor rides to the fight, metres [guess].</summary>
-    private const float PartyFightReach = 45f;
+    private float PartyAnchorAge => ByLife(120f);
     /// <summary>A fighting mate is a callout only from this near — a distant fight is the squad's business, not the party's [guess].</summary>
-    private const float PartyCalloutReach = 70f;
+    private float PartyCalloutReach => Scaled(70f);
     /// <summary>The ambient company pull on a party member's own roam picks, and the pull of a mate's fight (a callout) [guess].</summary>
     private const float PartyCalloutExtra = 0.2f;
     /// <summary>How often a party member's roam pick keeps loose company with the party (the rest: the squad order and its own habits) [guess; raised from 0.55: picks are rare (one a leg), so the roll must carry most of them].</summary>
@@ -74,11 +74,11 @@ public sealed partial class World
     /// share fell 34.1 → 24.9% and the >25 m share rose — so the band came
     /// back in; the far tail is the regroup's and the goals' business.
     /// </summary>
-    private const float PartyDriftNear = 25f, PartyDriftFar = 70f;
-    private const float PartyDriftFull = 45f;
+    private float PartyDriftNear => Scaled(25f);
+    private float PartyDriftFar => Scaled(70f);
     private const float PartyDriftLean = 0.35f;
     /// <summary>How long a respawned member keeps its regroup offer open on its opening roam picks, seconds [guess].</summary>
-    private const float PartyRegroupWindow = 60f;
+    private float PartyRegroupWindow => ByLife(60f);
 
     internal static readonly string[] ClanTagPool =
     [
@@ -331,7 +331,7 @@ public sealed partial class World
             if (p <= 0f)
                 continue;
             float d2 = Vector2.DistanceSquared(new Vector2(rec.X, rec.Y), position);
-            if (edge.Friend < friendMin && d2 > 35f * 35f)
+            if (edge.Friend < friendMin && d2 > Scaled(35f) * Scaled(35f))
                 continue; // Respect rally only applies within 35 m
             if (p > bestPull + 0.05f || (MathF.Abs(p - bestPull) <= 0.05f && d2 < bestDistSq))
             {
@@ -353,7 +353,7 @@ public sealed partial class World
         }
         else if (_sites.Length > 0)
         {
-            float nearSiteD2 = 25f * 25f;
+            float nearSiteD2 = Scaled(25f) * Scaled(25f);
             for (int s = 0; s < _sites.Length; s++)
             {
                 float d2 = Vector2.DistanceSquared(buddyPos, _sites[s].Position);
@@ -391,7 +391,7 @@ public sealed partial class World
         {
             if (m.Party != party.Id || m.Team != party.Team || !m.Alive || m.EntityIndex < 0)
                 continue;
-            float d = _roamFlow![anchor].DistanceFrom(Feet(m));
+            float d = RoamFlow(party.Team)[anchor].DistanceFrom(Feet(m));
             if (float.IsInfinity(d) || d > PartyGatheredReach)
                 return false;
         }
@@ -407,7 +407,7 @@ public sealed partial class World
     /// order's outright pick, so arrivals spread by the SpaceKeep band and
     /// personal space — company means near, not on top.
     /// </summary>
-    private int NearestRoamPoint(Vector2 at, Vector3 feet, int previous)
+    private int NearestRoamPoint(Vector2 at, Vector3 feet, int previous, int team)
     {
         if (!EnsureRoamFields())
             return -1;
@@ -417,8 +417,8 @@ public sealed partial class World
         {
             if (i == previous)
                 continue;
-            float d = _roamFlow![i].DistanceFrom(feet);
-            if (float.IsInfinity(d) || d <= 12f)
+            float d = RoamFlow(team)[i].DistanceFrom(feet);
+            if (float.IsInfinity(d) || d <= Scaled(12f))
                 continue;
             float off = Vector2.DistanceSquared(_roamPoints[i].Position, at);
             if (off < bestDistance)

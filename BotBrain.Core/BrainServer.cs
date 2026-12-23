@@ -108,7 +108,7 @@ public sealed class BrainServer : IDisposable
     {
         try
         {
-            while (true)
+            while (!_stopping)
             {
                 TcpClient client = _listener!.AcceptTcpClient();
                 if (_stopping)
@@ -128,6 +128,9 @@ public sealed class BrainServer : IDisposable
         {
         }
         catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException) when (_stopping)
         {
         }
     }
@@ -385,7 +388,7 @@ public sealed class BrainServer : IDisposable
     }
 
     internal static bool IsSupportedControlMode(string mode) =>
-        mode is "foot_shooter" or "turret" or "ride" or "drive";
+        mode is "foot_shooter" or "turret" or "ride" or "drive" or "fly";
 
     private World? Open(FrameStream frames, Manifest manifest)
     {
@@ -393,7 +396,7 @@ public sealed class BrainServer : IDisposable
         foreach (string mode in manifest.ControlModes.Keys)
             (IsSupportedControlMode(mode) ? welcome.Accepted : welcome.Rejected).Add("control_mode:" + mode);
         foreach (string objective in manifest.Objectives)
-            (objective is "hold_zone" or "interact" or "carry" or "score_race" ? welcome.Accepted : welcome.Rejected).Add("objective:" + objective);
+            (objective is "hold_zone" or "interact" or "carry" or "score_race" or "checkpoints" ? welcome.Accepted : welcome.Rejected).Add("objective:" + objective);
         foreach (string capability in manifest.Capabilities)
             (capability is "brain_seat_leave" or "staggered_joins" ? welcome.Accepted : welcome.Rejected).Add("capability:" + capability);
 

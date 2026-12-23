@@ -51,12 +51,16 @@ public sealed partial class World
     private int _flowRebuildsThisTick;
     private double _flowRecordNextAt;
 
-    private static ulong FlowKey(int cx, int cy) => ((ulong)(uint)cx << 32) | (uint)cy;
+    /// <summary>The most floors over each other a cell keeps apart (World.Height.cs).</summary>
+    private const int FlowFloors = 8;
+
+    /// <summary>A cell's key: 30 bits across, 30 along, the floor in the last 4.</summary>
+    private static ulong FlowKey(int cx, int cy, int floor = 0) => ((ulong)(cx & 0x3FFFFFFF) << 34) | ((ulong)(cy & 0x3FFFFFFF) << 4) | (uint)floor;
 
     private static void UnpackFlowKey(ulong key, out int cx, out int cy)
     {
-        cx = unchecked((int)(key >> 32));
-        cy = unchecked((int)(uint)key);
+        cx = (int)((long)key >> 34);
+        cy = (int)((long)(key << 30) >> 34);
     }
 
     private (int Cx, int Cy) FlowCellOf(Vector2 p)
@@ -108,7 +112,8 @@ public sealed partial class World
         if (grid.PriorsDirty)
             RebuildFlowPriors(team, grid);
         (int cx, int cy) = FlowCellOf(pos);
-        ulong key = FlowKey(cx, cy);
+        float repZ = z ?? (_map.HasGround ? _map.GroundAt(pos) : 0f);
+        ulong key = FlowKeyFor(grid, cx, cy, repZ);
         grid.Cells.TryGetValue(key, out FlowCell cell);
         FlowTuning ft = FlowT;
         float prevRecent = DecayValue(cell.Recent, cell.RecentAt, _now, ft.RecentHalfLifeS);
@@ -120,7 +125,6 @@ public sealed partial class World
             cell.Habit = MathF.Min(12f, prevHabit + 0.6f * weight);
             cell.HabitAt = _now;
         }
-        float repZ = z ?? (_map.HasGround ? _map.GroundAt(pos) : 0f);
         if (cell.ZCount == 0)
             cell.Z = repZ;
         else
@@ -164,7 +168,7 @@ public sealed partial class World
             Vector2 delta = center - sitePos;
             float d2 = delta.LengthSquared();
             bool nearSite = d2 <= r2;
-            bool behindFlip = friendlyDir != Vector2.Zero && Vector2.Dot(delta, friendlyDir) > 0f && d2 <= 120f * 120f;
+            bool behindFlip = friendlyDir != Vector2.Zero && Vector2.Dot(delta, friendlyDir) > 0f && d2 <= Scaled(120f) * Scaled(120f);
             if (!nearSite && !behindFlip)
                 continue;
             FlowCell c = grid.Cells[key];
@@ -202,7 +206,7 @@ public sealed partial class World
         void SeedPoint(Vector2 p, float z)
         {
             (int cx, int cy) = FlowCellOf(p);
-            ulong k = FlowKey(cx, cy);
+            ulong k = FlowKeyFor(grid, cx, cy, z);
             grid.Cells.TryGetValue(k, out FlowCell c);
             c.Prior = MathF.Max(c.Prior, priorW);
             if (c.ZCount == 0)
@@ -263,22 +267,22 @@ public sealed partial class World
         }
     }
 
-    internal float FlowHeat(byte team, Vector2 point)
+    internal float FlowHeat(byte team, Vector2 point, float z = float.NaN)
     {
         if (!_flowTeams.TryGetValue(team, out TeamFlowGrid? grid))
             return 0f;
         if (grid.PriorsDirty)
             RebuildFlowPriors(team, grid);
         (int cx, int cy) = FlowCellOf(point);
-        return grid.Cells.TryGetValue(FlowKey(cx, cy), out FlowCell c) ? CellHeat(in c, out _, out _, out _) : 0f;
+        return grid.Cells.TryGetValue(FlowKeyFor(grid, cx, cy, z), out FlowCell c) ? CellHeat(in c, out _, out _, out _) : 0f;
     }
 
-    internal float FlowHabitHeat(byte team, Vector2 point)
+    internal float FlowHabitHeat(byte team, Vector2 point, float z = float.NaN)
     {
         if (!_flowTeams.TryGetValue(team, out TeamFlowGrid? grid))
             return 0f;
         (int cx, int cy) = FlowCellOf(point);
-        if (!grid.Cells.TryGetValue(FlowKey(cx, cy), out FlowCell c))
+        if (!grid.Cells.TryGetValue(FlowKeyFor(grid, cx, cy, z), out FlowCell c))
             return 0f;
         return DecayValue(c.Habit, c.HabitAt, _now, FlowT.HabitHalfLifeS);
     }
@@ -360,7 +364,7 @@ public sealed partial class World
             if (heat <= 0.005f)
                 continue;
             float dist = MathF.Sqrt(d2);
-            float w = heat / (1f + dist / 60f);
+            float w = heat / (1f + dist / Scaled(60f));
             float yaw = MathF.Atan2(d.Y, d.X);
             int s = SectorOfYaw(yaw);
             sectors24[s] += w;
@@ -380,7 +384,7 @@ public sealed partial class World
                     continue;
                 Vector3 target = new(sumWX[k] / w, sumWY[k] / w, sumWZ[k] / w + EyeHeight * 0.65f);
                 Interlocked.Increment(ref Stats.FlowRays);
-                if (!_map.LineOfSight(eye, target))
+                if (!MapLineOfSight(eye, target))
                     sectors24[k] = 0f;
             }
         }
@@ -494,7 +498,7 @@ public sealed partial class World
     internal bool WallClearAt(Vector3 eye, float yaw, float clearanceM)
     {
         Vector3 tip = eye + new Vector3(MathF.Cos(yaw), MathF.Sin(yaw), 0f) * clearanceM;
-        return _map.LineOfSight(eye, tip);
+        return MapLineOfSight(eye, tip);
     }
 
     internal float FlowFloat(Agent a) =>
@@ -535,7 +539,7 @@ public sealed partial class World
                 {
                     float laneYaw = k * MathF.Tau / WatchDirections;
                     Vector3 far = eye + new Vector3(MathF.Cos(laneYaw), MathF.Sin(laneYaw), 0f) * LaneReach;
-                    if (_map.LineOfSight(eye, far))
+                    if (MapLineOfSight(eye, far))
                         a.OpenLanes |= 1 << k;
                 }
             }
@@ -602,7 +606,7 @@ public sealed partial class World
             Contact? bestContact = null;
             foreach (Contact c in _contacts)
             {
-                if (c.Team != a.Team || _now - c.At > 25 || Vector2.DistanceSquared(c.Position, position) > 60f * 60f
+                if (c.Team != a.Team || _now - c.At > 25 || Vector2.DistanceSquared(c.Position, position) > Scaled(60f) * Scaled(60f)
                     || Vector2.DistanceSquared(c.Position, position) < 4f)
                     continue;
                 if (bestContact is null || c.At > bestContact.Value.At)

@@ -20,7 +20,8 @@ public readonly record struct BarrierDefinition(
     Vector3 HalfExtents,
     float Yaw,
     bool InitiallyBlocked,
-    int? ObjectiveId);
+    int? ObjectiveId,
+    bool BlocksSight = true);
 
 /// <summary>Game-agnostic transient dynamic obstacle cylinder (e.g. a parked or wrecked vehicle hull).</summary>
 public readonly record struct ObstacleDefinition(
@@ -39,13 +40,15 @@ public readonly record struct BlockedVolume(
     float SinYaw,
     float RadiusM,
     float HeightM,
-    int? ObjectiveId)
+    int? ObjectiveId,
+    int BarrierId = -1,
+    bool BlocksSight = true)
 {
-    public static BlockedVolume Box(Vector3 center, Vector3 halfExtents, float yaw, int? objectiveId) =>
-        new(false, center, halfExtents, yaw, MathF.Cos(yaw), MathF.Sin(yaw), 0f, 0f, objectiveId);
+    public static BlockedVolume Box(Vector3 center, Vector3 halfExtents, float yaw, int? objectiveId, int barrierId = -1, bool blocksSight = true) =>
+        new(false, center, halfExtents, yaw, MathF.Cos(yaw), MathF.Sin(yaw), 0f, 0f, objectiveId, barrierId, blocksSight);
 
     public static BlockedVolume Cylinder(Vector3 center, float radiusM, float heightM) =>
-        new(true, center, default, 0f, 1f, 0f, radiusM, heightM, null);
+        new(true, center, default, 0f, 1f, 0f, radiusM, heightM, null, -1, false);
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool ContainsPoint(Vector3 p, float padRadius = 0f)
@@ -127,6 +130,26 @@ public readonly record struct BlockedVolume(
         if (maxZ < Center.Z - HalfExtents.Z - 0.5f || minZ > Center.Z + HalfExtents.Z + 0.5f)
             return false;
         return PolygonIntersectsObb2D(pts[..count], new Vector2(Center.X, Center.Y), HalfExtents.X + padRadius, HalfExtents.Y + padRadius, CosYaw, SinYaw);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public float Raycast(Vector3 origin, Vector3 direction, float maxDistance)
+    {
+        if (IsCylinder || !BlocksSight)
+            return maxDistance;
+        float tMin = 0f, tMax = maxDistance;
+        if (!ClipSlab(origin.Z, direction.Z, Center.Z - HalfExtents.Z, Center.Z + HalfExtents.Z, ref tMin, ref tMax))
+            return maxDistance;
+        float ox = origin.X - Center.X, oy = origin.Y - Center.Y;
+        float lox = ox * CosYaw + oy * SinYaw;
+        float loy = -ox * SinYaw + oy * CosYaw;
+        float ldx = direction.X * CosYaw + direction.Y * SinYaw;
+        float ldy = -direction.X * SinYaw + direction.Y * CosYaw;
+        if (!ClipSlab(lox, ldx, -HalfExtents.X, HalfExtents.X, ref tMin, ref tMax))
+            return maxDistance;
+        if (!ClipSlab(loy, ldy, -HalfExtents.Y, HalfExtents.Y, ref tMin, ref tMax))
+            return maxDistance;
+        return tMin >= 0f && tMin < maxDistance ? tMin : maxDistance;
     }
 
     private static bool ClipSlab(float p0, float d, float min, float max, ref float tMin, ref float tMax)
@@ -244,7 +267,42 @@ public sealed class NavOverlaySnapshot
     public IReadOnlyDictionary<long, int> BreachablePolyObjectives { get; }
     public IReadOnlyList<BlockedVolume> ActiveVolumes { get; }
 
-    public bool IsEmpty => PolyAreas.Count == 0 && CellAreas.Count == 0 && ActiveVolumes.Count == 0;
+    public bool IsEmpty => PolyAreas.Count == 0 && CellAreas.Count == 0 && ActiveVolumes.Count == 0 && Out is null;
+
+    /// <summary>What lies outside the play area of the side this snapshot is for; null for everyone's (<see cref="NavOverlay.SnapshotFor"/>).</summary>
+    public PlayAreaMarks? Out { get; }
+
+    /// <summary>The marks of every polygon in a route search's own order, worked out by the first search that asks (NavMap.Search.cs).</summary>
+    internal sealed record Marked(object Graph, byte[] Marks);
+    private volatile Marked? _routeMarks;
+    internal Marked? RouteMarks => _routeMarks;
+    internal void KeepMarks(object graph, byte[] marks) => _routeMarks = new Marked(graph, marks);
+
+    /// <summary>
+    /// A route held to the side's play area: corners outside it (a floor the border runs across is still walked) moved
+    /// just inside, and stretches that clip a corner of the border taken round it.
+    /// </summary>
+    public void KeepInside(Vector3 from, List<Vector3> corners)
+    {
+        if (Out is not { Area: { } area })
+            return;
+        for (int i = 0; i < corners.Count; i++)
+        {
+            Vector2 at = area.PullInside(new Vector2(corners[i].X, corners[i].Y));
+            corners[i] = new Vector3(at, corners[i].Z);
+        }
+        for (int i = 0; i < corners.Count; i++)
+        {
+            Vector3 before = i > 0 ? corners[i - 1] : from;
+            Vector2 a = new(before.X, before.Y), b = new(corners[i].X, corners[i].Y);
+            if (!area.Leaves(a, b))
+                continue;
+            List<Vector2> by = area.Round(a, b);
+            float length = MathF.Max(0.1f, Vector2.Distance(a, b));
+            corners.InsertRange(i, by.Select(p => new Vector3(p, float.Lerp(before.Z, corners[i].Z, Math.Clamp(Vector2.Distance(a, p) / length, 0f, 1f)))));
+            i += by.Count;
+        }
+    }
 
     /// <summary>This world's area costs and gates for routes over the navigation mesh.</summary>
     public NavTraversal Traversal { get; }
@@ -258,8 +316,10 @@ public sealed class NavOverlaySnapshot
         Dictionary<int, byte> cellAreas,
         Dictionary<long, int> breachablePolyObjectives,
         List<BlockedVolume> activeVolumes,
-        NavTraversal traversal)
+        NavTraversal traversal,
+        PlayAreaMarks? outside = null)
     {
+        Out = outside;
         Version = version;
         Traversal = traversal;
         PolyAreas = polyAreas;
@@ -269,12 +329,19 @@ public sealed class NavOverlaySnapshot
         NeedsFilter = !IsEmpty || !traversal.IsDefault;
     }
 
+    private NavOverlaySnapshot? _withoutAreas;
+
+    /// <summary>The same costs and gates with no polygon marked: for moving a body, which is stopped by <see cref="ActiveVolumes"/> instead.</summary>
+    internal NavOverlaySnapshot WithoutAreas => _withoutAreas ??= new NavOverlaySnapshot(Version, [], [], [], [], Traversal);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte PolyArea(long polyRef) => PolyAreas.TryGetValue(polyRef, out byte area) ? area : NavArea.Walkable;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsPolyBlocked(long polyRef, bool allowBreachable = false)
     {
+        if (Out is not null && Out.Polygons.Contains(polyRef))
+            return true;
         if (!PolyAreas.TryGetValue(polyRef, out byte area))
             return false;
         return area == NavArea.Blocked || (area == NavArea.Breachable && !allowBreachable);
@@ -283,6 +350,8 @@ public sealed class NavOverlaySnapshot
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsCellBlocked(int cellIndex, bool allowBreachable = false)
     {
+        if (Out is not null && Out.CellOut(cellIndex))
+            return true;
         if (!CellAreas.TryGetValue(cellIndex, out byte area))
             return false;
         return area == NavArea.Blocked || (area == NavArea.Breachable && !allowBreachable);
@@ -290,6 +359,8 @@ public sealed class NavOverlaySnapshot
 
     public bool PointBlocked(Vector3 p, float padRadius = 0f)
     {
+        if (Out is not null && !Out.Area.Inside(new Vector2(p.X, p.Y)))
+            return true;
         for (int i = 0; i < ActiveVolumes.Count; i++)
             if (ActiveVolumes[i].ContainsPoint(p, padRadius))
                 return true;
@@ -298,6 +369,8 @@ public sealed class NavOverlaySnapshot
 
     public bool SegmentIntersectsBlocked(Vector3 a, Vector3 b, float padRadius = 0f)
     {
+        if (Out is not null && Out.Area.Leaves(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y)))
+            return true;
         for (int i = 0; i < ActiveVolumes.Count; i++)
             if (ActiveVolumes[i].IntersectsSegment(a, b, padRadius))
                 return true;
@@ -331,7 +404,7 @@ public sealed class NavOverlay
     private sealed class BarrierEntry(BarrierDefinition def, long[] polys, int[] cells)
     {
         public readonly BarrierDefinition Def = def;
-        public readonly BlockedVolume Volume = BlockedVolume.Box(def.Center, def.HalfExtents, def.Yaw, def.ObjectiveId);
+        public readonly BlockedVolume Volume = BlockedVolume.Box(def.Center, def.HalfExtents, def.Yaw, def.ObjectiveId, def.Id, def.BlocksSight);
         public readonly long[] Polygons = polys;
         public readonly int[] Cells = cells;
         public bool Blocked = def.InitiallyBlocked;
@@ -354,6 +427,8 @@ public sealed class NavOverlay
     public NavOverlay(GridMap map) => _map = map;
 
     public NavOverlaySnapshot Snapshot => _snapshot;
+
+    public bool HasBarrierObjective(int objectiveId) => _barriers.Values.Any(b => b.Def.ObjectiveId == objectiveId);
 
     public void RegisterBarriers(IEnumerable<BarrierDefinition> barriers)
     {
@@ -481,7 +556,40 @@ public sealed class NavOverlay
         }
 
         _snapshot = new NavOverlaySnapshot(++_version, polyAreas, cellAreas, breachablePolyObjectives, activeVolumes, _traversal);
+        if (_out.Count > 0)
+        {
+            Dictionary<int, NavOverlaySnapshot> sides = [];
+            foreach ((int team, PlayAreaMarks marks) in _out)
+                sides[team] = new NavOverlaySnapshot(_version, polyAreas, cellAreas, breachablePolyObjectives, activeVolumes, _traversal, marks);
+            _sides = sides;
+        }
     }
+
+    private readonly Dictionary<int, PlayAreaMarks> _out = [];
+    private volatile Dictionary<int, NavOverlaySnapshot> _sides = [];
+
+    /// <summary>
+    /// Holds each side's routes, fields and places to its own play area (2026-12-23). A side whose area holds the
+    /// whole map, and one not given, keep the shared <see cref="Snapshot"/>.
+    /// </summary>
+    public void SetPlayAreas(IReadOnlyDictionary<int, PlayArea> areas)
+    {
+        _out.Clear();
+        PlayAreaMarks[] marks = new PlayAreaMarks[areas.Count];
+        (int Team, PlayArea Area)[] list = [.. areas.Select(a => (a.Key, a.Value))];
+        Parallel.For(0, list.Length, i => marks[i] = new PlayAreaMarks(_map, list[i].Area));
+        for (int i = 0; i < list.Length; i++)
+            if (marks[i].Any)
+                _out[list[i].Team] = marks[i];
+        _sides = [];
+        RebuildSnapshot();
+    }
+
+    /// <summary>The sides that have ground of their own to keep to.</summary>
+    public IEnumerable<int> Sides => _out.Keys;
+
+    /// <summary>What a side's routes go by: the shared snapshot, with everything outside its play area shut.</summary>
+    public NavOverlaySnapshot SnapshotFor(int team) => _sides.TryGetValue(team, out NavOverlaySnapshot? own) ? own : _snapshot;
 
     private NavTraversal _traversal = NavTraversal.Default;
 

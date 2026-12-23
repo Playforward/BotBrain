@@ -117,20 +117,22 @@ public sealed partial class World
     /// <summary>How recent a teammate's damage to the victim counts as an assist, seconds [guess].</summary>
     private const float AssistWindow = 5f;
     /// <summary>How near a fighting teammate must stand to a kill to have fought it side by side, metres [guess].</summary>
-    private const float SideBySideReach = 25f;
+    private float SideBySideReach => Scaled(25f);
     /// <summary>Relationship triggers: savior bonus, vehicle repair/crew bonds, human gesture bond, vehicle steal friction [guess].</summary>
     private const double SaviorWindow = 2.5, RepairBondCooldown = 15.0, CrewBondMinSeatS = 10.0, CrewBondCooldown = 20.0;
     private const float SaviorFriend = 0.25f, SaviorLowHpFriend = 0.30f, SaviorRespect = 0.15f;
     private const float RepairBondFriend = 0.20f, CrewBondFriend = 0.15f, GestureBondFriend = 0.15f;
     private const float VehicleStealFriend = 0.15f, VehicleStealAnger = 0.12f;
-    private const float NemesisLongRangeM = 55f;
+    private float NemesisLongRangeM => ByGun(55f);
     private const float StrongRespect = 0.35f;
 
     // ---- Decay: an edge fades with time apart; strong ones fade slower. ----
     /// <summary>The decay never runs while the pair is this near — time APART fades an edge, metres [guess].</summary>
-    private const float TogetherReach = 40f;
+    private float TogetherReach => Scaled(40f);
     /// <summary>The time scale of each kind's fade, seconds: value loses (1.35 − value)/scale a second — a full edge (rate 0.35/scale) lasts about three times longer than a near-empty one [guess].</summary>
-    private const float FadeFriend = 300f, FadeAnger = 300f, FadeRespect = 900f;
+    private float FadeFriend => ByMatch(300f);
+    private float FadeAnger => ByMatch(300f);
+    private float FadeRespect => ByMatch(900f);
     /// <summary>A fresh edge gets this much grace before its fade starts, seconds [guess].</summary>
     private const float FadeGrace = 15f;
 
@@ -140,14 +142,15 @@ public sealed partial class World
     /// <summary>A strong non-party friend's avenge weight: chance = friendship × this, from this much friendship up [guess].</summary>
     private const float AvengeFriendFloor = 0.35f, AvengeFriendWeight = 0.6f;
     /// <summary>How hard a timid bot avoids the nemesis's last-known: points within the reach weigh ×(1 − this × anger × freshness) [guess].</summary>
-    private const float NemesisAvoid = 0.75f, NemesisReach = 20f;
+    private const float NemesisAvoid = 0.75f;
+    private float NemesisReach => Scaled(20f);
     /// <summary>How long the nemesis's last-known stays worth avoiding, seconds [guess].</summary>
-    private const float NemesisFresh = 90f;
+    private float NemesisFresh => ByLife(90f);
     /// <summary>The respected enemy's caution: the closing push shrinks by this share of the respect [guess].</summary>
     private const float RespectCaution = 0.25f;
 
     // ---- Recording block kind 11. ----
-    private const float RecordWindow = 60f;
+    private float RecordWindow => ByLife(60f);
 
     /// <summary>Which of the agent's edges is about the entity, or −1.</summary>
     private static int EdgeIndex(Agent a, uint entity)

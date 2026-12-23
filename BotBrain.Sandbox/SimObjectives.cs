@@ -62,7 +62,10 @@ internal sealed partial class Simulation
     {
         frame.Tick = Tick;
         frame.TimeMs = (uint)Math.Round(Tick * 1000.0 / TickHz);
-        int entities = Players.Count + (Gear is null ? 0 : Gear.Thrown.Count + Gear.Areas.Count) + (Vehicles?.All.Count ?? 0);
+        if (SupplyOn)
+            EnsureSupplies(); // its points are entities too, filled before the players (SimSupply.cs)
+        int entities = Players.Count + (Gear is null ? 0 : Gear.Thrown.Count + Gear.Areas.Count) + (Vehicles?.All.Count ?? 0)
+            + (SupplyOn ? _supplies.Count : 0) + (Mode == SmallMode.Carry ? 1 : 0);
         if (frame.Entities.Length < entities)
             frame.Entities = new EntityRecord[entities];
         if (frame.Agents.Length < _bots.Count)
@@ -72,6 +75,7 @@ internal sealed partial class Simulation
         Vehicles?.FillEntities(frame);
         if (SupplyOn)
             FillSupplies(frame); // SimSupply.cs
+        FillCarried(frame); // SimModes.cs
         foreach (SimPlayer p in Players)
         {
             if (p.LeftSeat)
@@ -91,7 +95,7 @@ internal sealed partial class Simulation
                 flags |= EntityFlags.Crouched;
             if (p.Prone)
                 flags |= EntityFlags.Prone;
-            if (p.AirborneTimer > 0 || p.Parachuting)
+            if (p.AirborneTimer > 0 || p.Parachuting || p.Flight is not null)
                 flags |= EntityFlags.Airborne;
             if (p.Parachuting)
                 flags |= EntityFlags.Parachuting;
@@ -114,10 +118,11 @@ internal sealed partial class Simulation
                 Z = p.Z,
                 Vx = p.Velocity.X,
                 Vy = p.Velocity.Y,
-                Vz = p.Parachuting ? -ParachuteSpeed : p.Step.OnLadder ? p.LadderVz : 0,
+                Vz = p.Parachuting ? -ParachuteSpeed : p.Step.OnLadder ? p.LadderVz : p.Flight?.Velocity.Z ?? 0,
                 Yaw = p.Yaw,
                 Pitch = p.Pitch,
-                HeldItem = p.UsingSidearm ? (ushort)SidearmItemId : Profile is null ? (ushort)1 : (ushort)Profile.File.Guns[p.Gun].Item.Id,
+                HeldItem = p.UsingSidearm ? (ushort)SidearmItemId : Profile is null ? (ushort)1
+                    : p.Gun < 0 ? (ushort)0 : (ushort)Profile.File.Guns[p.Gun].Item.Id, // nothing in hand before the first spawn wave
                 Health = Profile is null ? (byte)Math.Clamp(p.Health * 2.54f, 0, 254) : (byte)Math.Clamp(p.Health / p.MaxHealth * 254f, 0, 254),
                 Parent = p.Vehicle?.Id ?? 0,
                 Seat = (byte)(p.Vehicle is null ? 255 : p.Seat),

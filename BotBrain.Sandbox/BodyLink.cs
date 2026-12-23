@@ -93,7 +93,7 @@ internal sealed class BodyLink(string host, int port, Func<int, WorldParties?>? 
         SendChoices(client, sim);
         if (result.Welcome.MapLoaded && offered > 0)
         {
-            if (!client.WaitForChoiceReplies(offered, lockstep ? 10_000 : 1000))
+            if (!client.WaitForChoiceReplies(offered, 10_000)) // real time too: 255 first loadouts take the brain over 1 s (2026-12-21)
                 throw new InvalidOperationException("expected CHOICE_REPLY");
         }
         lock (_gate)

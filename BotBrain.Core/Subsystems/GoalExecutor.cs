@@ -92,6 +92,9 @@ internal sealed class GoalExecutor
             case Goal.Resupply:
                 world.SupplySkill(a, ref me, position);
                 break;
+            case Goal.Carry:
+                world.CarrySkill(a, ref me, position);
+                break;
             default:
                 world.LookAround(a, ref me, position);
                 break;
@@ -110,7 +113,7 @@ internal sealed class GoalExecutor
             GazeSource baseSource = a.Goal == Goal.Engage ? GazeSource.CombatAim
                 : a.Goal == Goal.None ? GazeSource.IdleWatch
                 : GazeSource.TaskLook;
-            gaze.Submit(baseGaze, baseSource, a.Intent.LookPoint, a.Intent.LookYawRate);
+            gaze.Submit(baseGaze, baseSource, a.Intent.LookPoint, a.Intent.LookYawRate, pitchRate: a.Intent.LookPitchRate);
         }
         if (a.Intent.Move != default || a.Intent.Speed > 0f)
         {
@@ -127,7 +130,7 @@ internal sealed class GoalExecutor
             float forwardYaw = a.Intent.Move.LengthSquared() > 0.01f
                 ? MathF.Atan2(a.Intent.Move.Y, a.Intent.Move.X) : me.Yaw;
             float rearYaw = World.WrapAngle(forwardYaw + MathF.PI + world.FlowGaussian(a) * 0.25f);
-            Vector3 eye = new(position, me.Z + World.EyeHeight);
+            Vector3 eye = new(position, me.Z + world.EyeHeight);
             if (world.IsRearOpen(a, position, forwardYaw) && world.WallClearAt(eye, rearYaw, ft.WallClearanceM))
             {
                 float swing = MathF.PI / MathF.Max(a.P.Sensitivity * world.MaxTurnRate, 0.5f);
@@ -138,7 +141,7 @@ internal sealed class GoalExecutor
         if (a.P.Has("checks_behind") && now < a.QuirkLookBackUntil
             && a.Goal is not (Goal.Engage or Goal.Cover) && !a.Interacting)
         {
-            gaze.Submit(GazePriority.QuirkGlance, GazeSource.QuirkLookBack, World.LookAlong(position, me.Z, a.LookBackYaw, a.P.EyeLine), suppressSprint: true);
+            gaze.Submit(GazePriority.QuirkGlance, GazeSource.QuirkLookBack, world.LookAlong(position, me.Z, a.LookBackYaw, a.P.EyeLine), suppressSprint: true);
         }
 
         if (now < a.SpawnBeatUntil && a.Goal is not (Goal.Engage or Goal.Cover))
@@ -229,6 +232,7 @@ internal sealed class GoalExecutor
 
         world.RunGear(a, ref me, position);
         world.ApplyBodySpace(a, ref me, position);
+        world.FeelTheWall(a, position, me.Z); // held up by something: along it (World.Walls.cs)
         world.KeepOffPockets(a, position); // never a step off into a drop with no way back
         world.TraversalPostPass(a, ref me, position); // ladder queue and mount, vault press, swimmer's limits (World.Traversal.cs)
     }

@@ -336,6 +336,39 @@ public sealed class HabitsTests
     };
 
     [Fact]
+    public void News_about_another_objective_no_more_urgent_moves_nobody_off_their_own()
+    {
+        // Team 0 holds 0 and 1 (its defenders' business, equally urgent); team 1 holds 2 and 3. Objective 3 is
+        // locked and unlocked again and again: news, but no more urgent business for team 0's defenders. Before
+        // 2026-12-21 every such event had every bot draw its objective again (8,000-8,900 switches in 600 s on
+        // the Domination levels); now a defender keeps its own.
+        Crowd crowd = new(12, (i, team) => team == 0 ? new Vector2(30 + 3 * i, 64) : new Vector2(100, 10 + 4 * i));
+        crowd.World.SetObjectives(new ObjectivesMessage
+        {
+            Objectives =
+            [
+                new ObjectiveInfo { Id = 0, Primitive = "interact", X = 40, Y = 40, Z = 0, Radius = 3, OwnerTeam = 0, Progress = 1 },
+                new ObjectiveInfo { Id = 1, Primitive = "interact", X = 40, Y = 90, Z = 0, Radius = 3, OwnerTeam = 0, Progress = 1 },
+                new ObjectiveInfo { Id = 2, Primitive = "interact", X = 100, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
+                new ObjectiveInfo { Id = 3, Primitive = "interact", X = 100, Y = 90, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
+            ],
+        });
+        crowd.Run(90);
+        Agent[] defenders = [.. crowd.World.Agents.Where(a => a.Team == 0 && a.Role == Role.Defender && a.Site is 0 or 1)];
+        Assert.NotEmpty(defenders);
+        int[] before = [.. defenders.Select(a => a.Site)];
+        for (int n = 0; n < 6; n++)
+        {
+            EventBatch news = new();
+            news.Add(new EventRecord { Kind = EventKind.Objective, A = 3, B = 1, C = n % 2 == 0 ? (uint)ObjectiveFlags.Locked : 0, Value = 1f });
+            crowd.World.OnEvents(news);
+            crowd.Run(90);
+        }
+        Assert.Equal(before, defenders.Select(a => a.Site).ToArray());
+        Assert.True(crowd.World.Stats.SiteStays > 0, "the reviews should have run and kept the objective");
+    }
+
+    [Fact]
     public void An_objective_of_its_side_under_attack_draws_a_few_teammates_not_everyone()
     {
         // Team 0 holds both; team 1 stands far off. Team 0 spread round the middle.

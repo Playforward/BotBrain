@@ -117,8 +117,8 @@ input[type=range] { width: 110px; vertical-align: middle; }
     </div>
     <div id="hint"></div>
     <div id="drop">
-      <h2>Drop a recording and its map here</h2>
-      <div>A <code>.bbrec</code> recording, and the level's <code>.bbmap</code> package if it is not found by itself.</div>
+      <h2>Drop a recording or map here</h2>
+      <div>A <code>.bbrec</code> recording, a <code>.bbmap</code> map package, or both.</div>
       <div id="status"></div>
     </div>
   </div>
@@ -158,6 +158,7 @@ input[type=range] { width: 110px; vertical-align: middle; }
     <button id="tNav" title="The navigation mesh: walkable floors (teal), floors switched off as unreachable (dim red), drop links (orange)">Nav mesh</button>
     <button id="tPaths" class="on" title="Each bot's route to where it is going, worked out again by this page on the nav mesh from the recorded destination (the recording keeps only the next corner and the destination, not the whole route). Dot: the next corner the bot steered to.">Paths: selected</button>
     <button id="tObj" class="on" title="Objectives, coloured by owner at this moment">Objectives</button>
+    <button id="tConceal" class="on" title="Soft concealment &amp; foliage volumes (block 22 / .bbmap v5): translucent green volumes tinted by kind (lime = tall grass, green = brush, dark green = canopy)" hidden>Foliage</button>
     <button id="tPoints" title="Spawns (squares), roam points (diamonds), camp spots (triangles)">Map points</button>
     <button id="tGear" class="on" title="Gear in use: throws (arc, item flying along it), rockets, blasts, flashes, smoke and gas clouds, heals and revives">Gear</button>
     <button id="tShots" class="on" title="Shot lines, shooter's eye to target, for a moment after each shot; red where the line crosses collision">Shots</button>
@@ -184,7 +185,7 @@ const EYE = 1.6, CHEST = 1.2, HEAD = 1.55, BODY_H = 1.8, BODY_R = 0.4;
 let R = null;            // the open recording
 let M = null;            // the open map package
 let cur = 0, playing = false, lastStamp = 0, sel = null;
-let opts = { level: true, xray: false, nav: false, paths: 'selected', obj: true, points: false, gear: true, shots: true, redOnly: false, trail: true, names: false, solo: false };
+let opts = { level: true, xray: false, nav: false, paths: 'selected', obj: true, conceal: true, points: false, gear: true, shots: true, redOnly: false, trail: true, names: false, solo: false };
 
 // ======================================================================
 // Recording reader: the same as index.html's parse(), kept in step with it.
@@ -208,7 +209,7 @@ function parse(bytes, cut, name) {
   if (u32(4) !== 1) throw new Error('This recording is version ' + u32(4) + '; this viewer reads version 1.');
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   let o = 12 + hl + m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, events = [], hunts = [], camps = [], roles = [], gears = []; let objectives = [];
+  const frameAt = [], ticks = [], times = [], agents = {}, events = [], hunts = [], camps = [], roles = [], gears = []; let objectives = [], conceal = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -218,6 +219,7 @@ function parse(bytes, cut, name) {
     else if (kind === 7) camps.push(JSON.parse(text(p, len)));
     else if (kind === 8) roles.push(JSON.parse(text(p, len)));
     else if (kind === 12) gears.push(JSON.parse(text(p, len)));
+    else if (kind === 22) { const c = JSON.parse(text(p, len)); if (c.volumes) conceal = c.volumes; }
     else if (kind === 3) { frameAt.push(p); ticks.push(u32(p)); times.push(u32(p + 4) / 1000); }
     else if (kind === 4) {
       const tick = u32(p), n = u16(p + 4);
@@ -263,7 +265,7 @@ function parse(bytes, cut, name) {
   for (const ob of objectives) ob.track = [{ t: 0, owner: ob.owner_team, progress: ob.progress }];
   for (const e of events) if (e.kind === 5) { const ob = objectives.find(q => q.id === e.a); if (ob) ob.track.push({ t: t[frameOfTick(e.tick)], owner: e.b, progress: e.value }); }
   events.sort((a, b) => a.t - b.t);
-  return { name, header, map: m, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, events, hunts, camps, roles, gears,
+  return { name, header, map: m, bytes, dv, frameAt, agentsAt, ticks, t, F, step, duration: t[F - 1], agents, objectives, conceal, events, hunts, camps, roles, gears,
     uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH) };
 }
@@ -316,7 +318,7 @@ function parseMap(buffer) {
   const str = () => { let n = 0, sh = 0, b; do { b = bytes[o++]; n |= (b & 0x7f) << sh; sh += 7; } while (b & 0x80); const s = new TextDecoder().decode(bytes.subarray(o, o + n)); o += n; return s; };
   if (u32() !== 0x4D474242) throw new Error('This is not a BotBrain map package.');
   const version = i32();
-  if (version < 2 || version > 4) throw new Error('Map package version ' + version + '; this page reads 2 to 4.');
+  if (version < 2 || version > 5) throw new Error('Map package version ' + version + '; this page reads 2 to 5.');
   const id = str(), width = i32(), height = i32(), cell = f32(), ox = f32(), oy = f32();
   o += width * height;                                   // blocked cells
   if (u8()) o += 4 * width * height;                     // ground heights
@@ -330,7 +332,7 @@ function parseMap(buffer) {
     soup = { verts, tris, nv, nt };
   }
   let nav = null;
-  if (version >= 3) {
+  if (version >= 5 ? u8() : version >= 3) {
     const body = { radius: f32(), height: f32(), climb: f32(), maxDrop: f32(), cell: f32() };
     const length = i64(), end = o + length;
     nav = parseNavMesh(dv, bytes, o, end); nav.body = body;
@@ -342,7 +344,16 @@ function parseMap(buffer) {
     const kind = KIND[u8()] || 'Point', team = u8(), pid = i32(), x = f32(), y = f32(), radius = f32(), z = version >= 4 ? f32() : NaN;
     points.push({ kind, team, id: pid, x, y, radius, z });
   }
-  return { id, version, width, height, cell, ox, oy, soup, nav, points, size: buffer.byteLength };
+  const conceal = [];
+  if (version >= 5 && o + 12 <= bytes.length) {
+    if (u32() !== 0x43434242 || i32() !== 1) throw new Error('The package\'s concealment map is not version 1.');
+    const nVol = i32();
+    for (let i = 0; i < nVol; i++) {
+      const s = u8(), k = u8(), x = f32(), y = f32(), z = f32(), hx = f32(), hy = f32(), hz = f32(), yaw = f32(), d = f32();
+      conceal.push({ s, k, x, y, z, hx, hy, hz, yaw, d });
+    }
+  }
+  return { id, version, width, height, cell, ox, oy, soup, nav, points, conceal, size: buffer.byteLength };
 }
 
 /** DotRecast nav mesh set. Recast's axes are (x, up, z); the brain's are (x, y = Recast z, z = up). */
@@ -719,7 +730,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(0.45, 0.
 const cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e6);
 const clip = [cutPlane];
 
-const groups = { level: new THREE.Group(), nav: new THREE.Group(), points: new THREE.Group(), obj: new THREE.Group(), players: new THREE.Group(), fx: new THREE.Group(), paths: new THREE.Group(), shots: new THREE.Group() };
+const groups = { level: new THREE.Group(), nav: new THREE.Group(), conceal: new THREE.Group(), points: new THREE.Group(), obj: new THREE.Group(), players: new THREE.Group(), fx: new THREE.Group(), paths: new THREE.Group(), shots: new THREE.Group() };
 for (const g of Object.values(groups)) scene.add(g);
 let levelMat = null, levelMesh = null;
 
@@ -774,6 +785,40 @@ function buildNavGeometry() {
   const dp = []; for (const c of NAV.nav.offMesh) dp.push(...c.a, ...c.b);
   const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.Float32BufferAttribute(dp, 3));
   groups.nav.add(new THREE.LineSegments(dg, new THREE.LineBasicMaterial({ color: 0xfb923c, clippingPlanes: clip })));
+}
+
+function buildConcealment() {
+  clearGroup(groups.conceal);
+  const vols = (R && R.conceal && R.conceal.length) ? R.conceal : (M && M.conceal ? M.conceal : []);
+  if (!vols.length) return;
+  const KIND_COL = ['#4ade80', '#a3e635', '#22c55e', '#15803d', '#34d399'].map(c => new THREE.Color(c));
+  const byShape = [[], [], []];
+  for (const v of vols) byShape[v.s === 1 ? 1 : v.s === 2 ? 2 : 0].push(v);
+  const makeGeo = s => {
+    if (s === 0) return new THREE.BoxGeometry(2, 2, 2);
+    if (s === 1) { const g = new THREE.CylinderGeometry(1, 1, 2, 14); g.rotateX(Math.PI / 2); return g; }
+    return new THREE.SphereGeometry(1, 14, 10);
+  };
+  const dummy = new THREE.Object3D();
+  for (let s = 0; s < 3; s++) {
+    const list = byShape[s];
+    if (!list.length) continue;
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clip });
+    const mesh = new THREE.InstancedMesh(makeGeo(s), mat, list.length);
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      dummy.position.set(v.x, v.y, v.z);
+      dummy.rotation.set(0, 0, s === 0 ? (v.yaw || 0) : 0);
+      dummy.scale.set(Math.max(0.05, v.hx), s === 0 ? Math.max(0.05, v.hy) : Math.max(0.05, v.hx), Math.max(0.05, s === 2 ? v.hx : v.hz));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, KIND_COL[v.k] || KIND_COL[0]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.frustumCulled = false;
+    groups.conceal.add(mesh);
+  }
 }
 
 function buildPoints() {
@@ -1079,9 +1124,9 @@ function setCam(mode) {
   hint();
 }
 function hint() {
-  $('hint').textContent = !R ? '' : camMode === 'fly' ? 'drag to look · W A S D move · Q E down/up · shift faster · wheel speed · click a player'
+  $('hint').textContent = !(R || M) ? '' : camMode === 'fly' ? 'drag to look · W A S D move · Q E down/up · shift faster · wheel speed' + (R ? ' · click a player' : '')
     : camMode === 'eyes' ? 'through the selected player\'s eyes · N/P next player · 1 orbit'
-    : 'drag to turn · right-drag to pan · wheel to zoom · double-click to aim the camera · click a player · space plays · ← → step · o one bot';
+    : 'drag to turn · right-drag to pan · wheel to zoom · double-click to aim the camera' + (R ? ' · click a player · space plays · ← → step · o one bot' : '');
 }
 function updateCamera(dt, f, a) {
   if (camMode === 'chase' && sel) {
@@ -1273,6 +1318,12 @@ function frame(stamp) {
     renderer.render(scene, camera);
     drawLabels(f, a); drawFeed(); drawTimeline(); drawPanel(f);
     $('clock').textContent = fmt(cur) + ' / ' + fmt(R.duration);
+  } else if (M) {
+    const mode = $('cutMode').value;
+    cutPlane.constant = mode === 'fixed' ? +$('cutAt').value : 1e6;
+    $('cutText').textContent = mode === 'fixed' ? 'above ' + cutPlane.constant.toFixed(1) + ' m' : '';
+    updateCamera(dt, 0, 0);
+    renderer.render(scene, camera);
   } else { if (controls.enabled) controls.update(); renderer.render(scene, camera); }
   requestAnimationFrame(frame);
 }
@@ -1281,12 +1332,15 @@ function seek(time) { if (!R) return; cur = Math.max(0, Math.min(R.duration, tim
 function stepFrames(n) { if (!R) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
-  for (const [id, key] of [['tLevel', 'level'], ['tXray', 'xray'], ['tNav', 'nav'], ['tObj', 'obj'], ['tPoints', 'points'], ['tGear', 'gear'], ['tShots', 'shots'], ['tRedOnly', 'redOnly'], ['tTrail', 'trail'], ['tNames', 'names']]) $(id).classList.toggle('on', !!opts[key]);
+  for (const [id, key] of [['tLevel', 'level'], ['tXray', 'xray'], ['tNav', 'nav'], ['tObj', 'obj'], ['tConceal', 'conceal'], ['tPoints', 'points'], ['tGear', 'gear'], ['tShots', 'shots'], ['tRedOnly', 'redOnly'], ['tTrail', 'trail'], ['tNames', 'names']]) $(id).classList.toggle('on', !!opts[key]);
+  const vols = (R && R.conceal && R.conceal.length) ? R.conceal : (M && M.conceal ? M.conceal : []);
+  $('tConceal').hidden = !vols.length;
+  $('tConceal').textContent = vols.length ? `Foliage (${vols.length.toLocaleString()})` : 'Foliage';
   $('tPaths').textContent = 'Paths: ' + { off: 'off', selected: 'selected', all: 'all bots' }[opts.paths]; $('tPaths').classList.toggle('on', opts.paths !== 'off');
   applyLook();
 }
 function applyLook() {
-  groups.level.visible = opts.level; groups.nav.visible = opts.nav; groups.points.visible = opts.points; groups.obj.visible = opts.obj;
+  groups.level.visible = opts.level; groups.nav.visible = opts.nav; groups.conceal.visible = opts.conceal; groups.points.visible = opts.points; groups.obj.visible = opts.obj;
   if (levelMat) { levelMat.transparent = opts.xray; levelMat.opacity = opts.xray ? 0.22 : 1; levelMat.depthWrite = !opts.xray; levelMat.needsUpdate = true; }
 }
 function toggle(key) { opts[key] = !opts[key]; syncButtons(); }
@@ -1309,6 +1363,8 @@ async function openRecording(blob, name) {
   document.title = name + ' · BotBrain 3D';
   if (recUrl) $('to2d').href = 'index.html?file=' + encodeURIComponent(recUrl);
   buildObjectives();
+  buildConcealment();
+  syncButtons();
   if (!M || M.id !== R.map.id || !(M.name || '').includes(R.map.hash.slice(0, 12))) {
     $('status').textContent = 'Looking for the map ' + R.map.id + '…';
     const want = params.get('map') ? [params.get('map')] : MAP_DIRS.map(d => d + R.map.id + '-' + R.map.hash + '.bbmap');
@@ -1324,21 +1380,37 @@ async function openRecording(blob, name) {
 async function openMap(buffer, name) {
   $('status').textContent = 'Reading the map ' + name + '…';
   await new Promise(r => setTimeout(r, 0));
-  M = parseMap(buffer); M.name = name;
+  try { M = parseMap(buffer); M.name = name; }
+  catch (e) { $('status').textContent = e.message || String(e); return; }
   RG = M.soup ? buildRayGrid(M.soup) : null; NAV = null;
   if (M.nav) buildNav(M.nav);
   buildLevel();
+  $('drop').hidden = true;
   $('mapBox').hidden = false;
   const hashNote = R && R.map.id !== M.id ? ` <span style="color:var(--warn)">This is not the recording's level (${esc(R.map.id)}).</span>` : R && !name.includes(R.map.hash.slice(0, 12)) ? ` <span style="color:var(--warn)">The file name does not carry the recording's map hash; it may be another build of the level.</span>` : '';
-  $('mapInfo').innerHTML = `${esc(name)} · package version ${M.version} · ${M.soup ? M.soup.nt.toLocaleString() + ' collision triangles' : 'no collision mesh'} · ${M.nav ? M.nav.polys.filter(p => p.type === 0).length.toLocaleString() + ' nav polygons in ' + M.nav.tiles + ' tiles, ' + M.nav.offMesh.length + ' drop links' : 'no nav mesh (version 2)'} · ${M.points.length} map points.${hashNote}`;
+  $('mapInfo').innerHTML = `${esc(name)} · package version ${M.version} · ${M.soup ? M.soup.nt.toLocaleString() + ' collision triangles' : 'no collision mesh'} · ${M.nav ? M.nav.polys.filter(p => p.type === 0).length.toLocaleString() + ' nav polygons in ' + M.nav.tiles + ' tiles, ' + M.nav.offMesh.length + ' drop links' : 'no nav mesh (version 2)'} · ${M.points.length} map points${M.conceal && M.conceal.length ? ' · ' + M.conceal.length.toLocaleString() + ' foliage volumes' : ''}.${hashNote}`;
+  buildConcealment();
+  syncButtons();
   if (R) afterLoad();
+  else {
+    $('meta').textContent = `${M.id} · map only` + (M.conceal && M.conceal.length ? ` · ${M.conceal.length.toLocaleString()} foliage volumes` : '');
+    document.title = name + ' · BotBrain 3D';
+    $('clock').textContent = 'map only';
+    if (!recUrl && params.get('map')) $('to2d').href = 'index.html?map=' + encodeURIComponent(params.get('map'));
+    frameWhole();
+    const at = (params.get('at') || '').split(',').map(Number);
+    if (at.length === 3 && at.every(Number.isFinite)) window.BB3D.look(at[0], at[1], at[2], 25);
+    hint();
+  }
 }
 
 function afterLoad() {
   analyseShots(); measureOffMesh();
   clearGroup(groups.points); buildPoints();
+  buildConcealment();
+  syncButtons();
   buildBoard(); buildShotPanel(); buildSoloPick(); showSelected();
-  $('drop').hidden = !!(R && M);
+  $('drop').hidden = !!(R || M);
   if (R && M) frameWhole();
   // ?t=seconds from the recording's start, ?at=x,y,z to look at (links from the match reports)
   if (R && params.get('t')) seek(+params.get('t'));
@@ -1348,12 +1420,17 @@ function afterLoad() {
 }
 
 function frameWhole() {
-  if (!RG) return;
-  const cx = (RG.minX + RG.maxX) / 2, cy = (RG.minY + RG.maxY) / 2, span = Math.max(RG.maxX - RG.minX, RG.maxY - RG.minY);
+  if (!RG && !M) return;
+  let tx, ty, span, z;
+  if (RG) {
+    tx = (RG.minX + RG.maxX) / 2; ty = (RG.minY + RG.maxY) / 2; span = Math.max(RG.maxX - RG.minX, RG.maxY - RG.minY);
+  } else {
+    tx = M.ox + M.width * M.cell / 2; ty = M.oy + M.height * M.cell / 2; span = Math.max(M.width, M.height) * M.cell;
+  }
   const players = R ? R.players.filter(e => e.seen[0]) : [];
-  let tx = cx, ty = cy, r = span * 0.6;
+  let r = span * 0.6;
   if (players.length) { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const f of [0, Math.floor(R.F / 2)]) for (const e of R.players) if (e.seen[f]) { x0 = Math.min(x0, e.x[f]); x1 = Math.max(x1, e.x[f]); y0 = Math.min(y0, e.y[f]); y1 = Math.max(y1, e.y[f]); } if (x1 > x0) { tx = (x0 + x1) / 2; ty = (y0 + y1) / 2; r = Math.max(60, Math.max(x1 - x0, y1 - y0) * 0.8); } }
-  const z = groundZ(tx, ty, R ? R.map.ground_low : 0);
+  z = RG ? groundZ(tx, ty, R ? R.map.ground_low : RG.minZ) : 0;
   controls.target.set(tx, ty, z); camera.position.set(tx, ty - r, z + r * 0.9); camera.far = span * 4 + 500; camera.updateProjectionMatrix();
   setCam('orbit');
 }
@@ -1366,7 +1443,7 @@ $('file').onchange = e => { const f = e.target.files[0]; if (f) { recUrl = null;
 $('mapFile').onchange = async e => { const f = e.target.files[0]; if (f) await openMap(await f.arrayBuffer(), f.name); e.target.value = ''; };
 $('play').onclick = () => { if (!R) return; if (cur >= R.duration) cur = 0; playing = !playing; syncButtons(); };
 $('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
-for (const [id, key] of [['tLevel', 'level'], ['tXray', 'xray'], ['tNav', 'nav'], ['tObj', 'obj'], ['tPoints', 'points'], ['tGear', 'gear'], ['tShots', 'shots'], ['tRedOnly', 'redOnly'], ['tTrail', 'trail'], ['tNames', 'names']]) $(id).onclick = () => toggle(key);
+for (const [id, key] of [['tLevel', 'level'], ['tXray', 'xray'], ['tNav', 'nav'], ['tObj', 'obj'], ['tConceal', 'conceal'], ['tPoints', 'points'], ['tGear', 'gear'], ['tShots', 'shots'], ['tRedOnly', 'redOnly'], ['tTrail', 'trail'], ['tNames', 'names']]) $(id).onclick = () => toggle(key);
 $('tPaths').onclick = () => { opts.paths = { off: 'selected', selected: 'all', all: 'off' }[opts.paths]; pathCache.clear(); syncButtons(); };
 $('camMode').onchange = e => setCam(e.target.value);
 $('soloPick').onchange = e => setSolo(e.target.value);
@@ -1375,13 +1452,13 @@ $('sfWho').onchange = fillShotRows; $('sfKind').onchange = fillShotRows;
 
 const stage = $('stage'), drop = $('drop');
 addEventListener('dragover', e => { e.preventDefault(); drop.hidden = false; drop.classList.add('over'); });
-addEventListener('dragleave', () => { drop.classList.remove('over'); if (R && M) drop.hidden = true; });
+addEventListener('dragleave', () => { drop.classList.remove('over'); if (R || M) drop.hidden = true; });
 addEventListener('drop', async e => {
   e.preventDefault(); drop.classList.remove('over');
   const files = [...e.dataTransfer.files], map = files.find(f => f.name.endsWith('.bbmap')), rec = files.find(f => !f.name.endsWith('.bbmap'));
   if (map) await openMap(await map.arrayBuffer(), map.name);
   if (rec) { recUrl = null; await openRecording(rec, rec.name); }
-  if (R && M) drop.hidden = true;
+  if (R || M) drop.hidden = true;
 });
 
 let down = null;
@@ -1406,11 +1483,13 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (camMode === 'fly' && 'wasdqe'.includes(k) && k.length === 1) { fly.keys.add(k); e.preventDefault(); return; }
   if (e.key === 'Shift') fly.keys.add('shift');
+  if (k === '1' && (R || M)) { setCam('orbit'); return; }
+  if (k === '2' && (R || M)) { setCam('fly'); return; }
   if (!R) return;
   if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? seek(cur - 1) : stepFrames(-1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); e.shiftKey ? seek(cur + 1) : stepFrames(1); }
-  else if (k === '1') setCam('orbit'); else if (k === '2') setCam('fly'); else if (k === '3') setCam('chase'); else if (k === '4') setCam('eyes');
+  else if (k === '3') setCam('chase'); else if (k === '4') setCam('eyes');
   else if (k === 'o') { if (sel) setSolo(opts.solo ? '' : String(sel.id)); }
   else if (k === 'n' || k === 'p') { const list = [...$('rows').children].map(tr => R.byId.get(+tr.dataset.id)), i = list.indexOf(sel); select(list[(i + (k === 'n' ? 1 : list.length - 1)) % list.length] || list[0]); if (camMode === 'chase') setCam('chase'); }
   else if (e.key === ']' || e.key === '[') { if (!shotRowList.length) return; shotRowAt = Math.max(0, Math.min(shotRowList.length - 1, shotRowAt + (e.key === ']' ? 1 : -1))); jumpTo(shotRowList[shotRowAt]); markRow(); }
@@ -1426,11 +1505,15 @@ timeline.addEventListener('pointerup', () => { scrub = false; });
 new ResizeObserver(resizeAll).observe(stage);
 resizeAll(); syncButtons(); requestAnimationFrame(frame);
 
-// Served over http: ?file=recording opens it (and its map, found by id and hash, or ?map=).
+// Served over http: ?file=recording opens it (and its map, found by id and hash, or ?map=),
+// or ?map=map.bbmap opens the map package by itself.
 const askedFor = params.get('file');
+const askedMap = params.get('map');
 if (askedFor) {
   recUrl = askedFor;
   fetch(askedFor).then(r => { if (!r.ok) throw new Error(askedFor + ': ' + r.status); return r.blob(); }).then(b => openRecording(b, askedFor.split('/').pop())).catch(e => { $('status').textContent = e.message; });
+} else if (askedMap) {
+  fetch(askedMap).then(r => { if (!r.ok) throw new Error(askedMap + ': ' + r.status); return r.arrayBuffer(); }).then(b => openMap(b, askedMap.split('/').pop())).catch(e => { $('status').textContent = e.message; });
 }
 // for checking from the console
 window.BB3D = { camera, controls, look: (x, y, z, dist = 30, from = -Math.PI / 2) => { setCam('orbit'); controls.target.set(x, y, z); camera.position.set(x + Math.cos(from) * dist, y + Math.sin(from) * dist, z + dist * 0.8); }, get R() { return R; }, get M() { return M; }, get SHOTS() { return SHOTS; }, get SPOTS() { return SPOTS; }, findPath, findPoly, blockedAt, raycast: (...a) => raycast(RG, ...a), seek, select, setCam, jumpTo };

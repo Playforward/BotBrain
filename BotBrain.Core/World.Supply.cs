@@ -26,7 +26,7 @@ public sealed partial class World
     /// <summary>A resupply item that states no area refills within this, metres [guess].</summary>
     private const float DefaultSupplyAreaM = 4f;
     /// <summary>Furthest a resupply point is worth walking to, metres [guess].</summary>
-    private const float SupplyWalkM = 180f;
+    private float SupplyWalkM => Scaled(180f);
     /// <summary>Longest it stands at a point waiting to fill up, seconds [guess: MAG refills 10% a second].</summary>
     private const float SupplyStandS = 12f;
     /// <summary>A dry bot this close to the enemy, in a game with a knife, goes in with the knife rather than turn its back, metres [guess].</summary>
@@ -235,7 +235,7 @@ public sealed partial class World
         {
             a.SupplyAtSince = double.NaN;
             Travel(a, ref me, position);
-            if (d < 10f)
+            if (d < LastStepsM)
                 a.Intent.Sprint = false;
             return;
         }

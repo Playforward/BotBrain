@@ -51,6 +51,13 @@ internal sealed class SimPlayer
     public bool Swimming;
     public float LadderVz;
     public int LadderClimbs, Vaults, SwimTicks;
+    /// <summary>Special moves (SimMoves.cs): the flight it is in, what it carries for them, when each is ready, the buttons last tick, and a burst under way.</summary>
+    public SimFlight? Flight;
+    public int MoveItem;
+    public bool MoveItemTold;
+    public float[] MoveReadyAt = [];
+    public uint HeldLast;
+    public float SpawnedAt, BurstUntil, BurstSpeed = 1f;
     /// <summary>Spawn choice (SimSupply.cs): the option the brain picked for the next spawn (-1 none), and the one offered as current.</summary>
     public int SpawnPick = -1, SpawnDefault;
     public float LandZ;
@@ -95,7 +102,7 @@ internal sealed class ZoneState
 {
     public int Id;
     public Vector2 Position;
-    public float Radius;
+    public float Height, Radius;
     /// <summary>-1 is fully team 1's, +1 fully team 0's.</summary>
     public float Progress;
     public int Owner = 255;
@@ -111,6 +118,12 @@ internal sealed partial class Simulation
     public const int TickHz = 30;
     public const float Dt = 1f / TickHz;
     public const float Eye = 1.6f, BodyHeight = 1.8f, HeadHeight = 1.5f;
+    /// <summary>Crouched and prone: how tall, where the head begins and where the gun is, metres [guess, as MAG's body].</summary>
+    private const float CrouchBody = 1.2f, CrouchHead = 0.95f, CrouchEye = 1.1f, ProneBody = 0.5f, ProneHead = 0.38f, ProneEye = 0.35f;
+
+    internal static float EyeOf(SimPlayer p) => p.Vehicle is not null ? Eye : p.Prone ? ProneEye : p.Crouched ? CrouchEye : Eye;
+    internal static float TallOf(SimPlayer p) => p.Vehicle is not null ? BodyHeight : p.Prone ? ProneBody : p.Crouched ? CrouchBody : BodyHeight;
+    private static float HeadOf(SimPlayer p) => p.Vehicle is not null ? HeadHeight : p.Prone ? ProneHead : p.Crouched ? CrouchHead : HeadHeight;
     public const int Magazine = 30, ReserveAmmo = 150, SidearmItemId = 99;
     public const uint BitFire = 1, BitSprint = 2, BitReload = 4, BitInteract = 8, BitUseItem = 16, BitGiveUp = 32;
     public const uint BitAim = 64, BitCrouch = 128, BitProne = 256, BitJump = 512, BitMelee = 1024, BitSwapWeapon = 2048;
@@ -150,7 +163,7 @@ internal sealed partial class Simulation
     public WaveSpec? Waves;
     private readonly float[] _nextWave = new float[8];
     private readonly bool[] _waveNow = new bool[8];
-    public bool Over => Interacts is { WonAt: >= 0 } won && Tick / (float)TickHz > won.WonAt + 5f;
+    public bool Over => ModeWon || Interacts is { WonAt: >= 0 } won && Tick / (float)TickHz > won.WonAt + 5f;
     public string Title { get; set; } = "sandbox";
 
     public bool HumansSit;
@@ -186,9 +199,62 @@ internal sealed partial class Simulation
     public readonly List<ChoiceMessage> PendingChoices = [];
     public readonly List<PhaseMessage> PendingPhases = [];
     public readonly List<BarrierSpec> Barriers = [];
+    /// <summary>Each side's play area: its players and vehicles are held to it, as MAG's are. Said in the manifest unless <see cref="PlayAreasUntold"/> (the brain before it knew of them).</summary>
+    public readonly Dictionary<int, PlayArea> PlayAreas = [];
+    public bool PlayAreasUntold;
+    /// <summary>Ticks players spent pushing at their border and getting less than half the step they asked for.</summary>
+    public long BorderTicks;
     public readonly Dictionary<int, bool> BarrierStates = [];
     public readonly List<DynamicObstacleSpec> DynamicObstacles = [];
     public NavBarriersMessage? PendingNavBarriers;
+    /// <summary>Barriers that follow a demolition structure: true for a bridge (in the way while down), false for a gate or roadblock (while whole).</summary>
+    private readonly Dictionary<int, bool> _structureBarriers = [];
+
+    /// <summary>MAG's gates, roadblocks and bridges from the map's barrier shapes, as the MAG body's BotBarriers; how many.</summary>
+    public int AddStructureBarriers()
+    {
+        if (Map.Barriers is not { } shapes || Interacts?.Demolition is not { } structures)
+            return 0;
+        foreach ((int id, string name) in structures.Named())
+        {
+            string kind = name.Split('_')[0];
+            if (kind is not ("Gate" or "Fortification" or "Bridge") || shapes.Find(id) is not { } b)
+                continue;
+            bool bridge = kind == "Bridge";
+            AddBarrier(new BarrierSpec
+            {
+                Id = id, ObjectiveId = id, X = b.Center.X, Y = b.Center.Y, Z = b.Center.Z, HalfX = b.HalfExtents.X, HalfY = b.HalfExtents.Y, HalfZ = b.HalfExtents.Z,
+                Yaw = b.Yaw, InitiallyBlocked = !bridge, BlocksSight = b.BlocksSight,
+            });
+            _structureBarriers[id] = bridge;
+        }
+        structures.Touches = TouchesBarrier;
+        return _structureBarriers.Count;
+    }
+
+    /// <summary>[guess] A repair tool's reach from a barrier's outside, m: the MAG body's.</summary>
+    private const float RepairReachM = 2f;
+
+    private bool TouchesBarrier(int id, Vector3 feet)
+    {
+        foreach (BarrierSpec b in Barriers)
+            if (b.Id == id)
+            {
+                BlockedVolume v = BlockedVolume.Box(new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, b.ObjectiveId);
+                return v.ContainsPoint(feet, RepairReachM) || v.ContainsPoint(feet + new Vector3(0, 0, 1f), RepairReachM);
+            }
+        return false;
+    }
+
+    private void FollowStructures()
+    {
+        foreach ((int id, bool bridge) in _structureBarriers)
+        {
+            bool blocked = Interacts!.Demolition!.WholenessOf(id) >= 1f != bridge;
+            if (blocked != BarrierStates.GetValueOrDefault(id))
+                SetBarrierBlocked(id, blocked);
+        }
+    }
     public bool SendPostMatchOnOver;
     public int GaveUp;
 
@@ -204,6 +270,7 @@ internal sealed partial class Simulation
         if (prev == blocked && BarrierStates.ContainsKey(id))
             return;
         BarrierStates[id] = blocked;
+        _bodyOverlay?.ApplyUpdate(new Dictionary<int, bool> { [id] = blocked }, null);
         PendingNavBarriers ??= new NavBarriersMessage();
         PendingNavBarriers.States ??= [];
         PendingNavBarriers.States[id] = blocked;
@@ -215,6 +282,22 @@ internal sealed partial class Simulation
         DynamicObstacles.AddRange(obstacles);
         PendingNavBarriers ??= new NavBarriersMessage();
         PendingNavBarriers.Obstacles = [.. obstacles];
+    }
+
+    private NavOverlay? _bodyOverlay;
+
+    /// <summary>The barriers as bodies walk among them: the overlay the MAG body gives its motor (2026-12-22; without it, walls only the live game had went unseen here).</summary>
+    private NavOverlaySnapshot? BodyOverlay()
+    {
+        if (Barriers.Count == 0)
+            return null;
+        if (_bodyOverlay is null)
+        {
+            _bodyOverlay = new NavOverlay(Map);
+            _bodyOverlay.RegisterBarriers(Barriers.Select(b => new BarrierDefinition(b.Id, new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ),
+                b.Yaw, BarrierStates.GetValueOrDefault(b.Id, b.InitiallyBlocked), b.ObjectiveId, b.BlocksSight)));
+        }
+        return _bodyOverlay.Snapshot;
     }
 
     internal bool PointBlockedByBarrier(Vector3 point, float radius)
@@ -283,11 +366,24 @@ internal sealed partial class Simulation
         return p;
     }
 
+    /// <summary>Reads each side's outline, [x, y] corners in the map's own space, from a file of one level or of several.</summary>
+    public void LoadPlayAreas(string file)
+    {
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+        System.Text.Json.JsonElement root = doc.RootElement;
+        if (root.TryGetProperty("levels", out System.Text.Json.JsonElement levels) && !levels.TryGetProperty(Map.Id, out root))
+            return;
+        foreach (System.Text.Json.JsonProperty side in root.EnumerateObject())
+            PlayAreas[int.Parse(side.Name)] = new PlayArea(side.Value.EnumerateArray().Select(p => new Vector2(p[0].GetSingle(), p[1].GetSingle())));
+    }
+
     public Manifest BuildManifest()
     {
         Manifest manifest = BaseManifest();
         if (Barriers.Count > 0)
             manifest.Barriers = [.. Barriers];
+        if (PlayAreas.Count > 0 && !PlayAreasUntold)
+            manifest.PlayAreas = [.. PlayAreas.Select(a => new PlayAreaSpec { Team = a.Key, Outline = [.. a.Value.Outline.Select(p => new[] { p.X, p.Y })] })];
         Vehicles?.AddTo(manifest);
         Leaders?.AddTo(manifest);
         return manifest;
@@ -323,12 +419,13 @@ internal sealed partial class Simulation
                 actions.Add(TraversalActions.Climb);
             }
         }
+        DeclareMoves(actions); // SimMoves.cs
         List<ItemSpec> items = Profile is not null
             ? [.. Profile.File.Guns.Select(g => g.Item)]
             : [
                 new ItemSpec
                 {
-                    Id = 1, Class = "rifle", Fire = "auto", Mag = Magazine, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60],
+                    Id = 1, Class = "rifle", Fire = "auto", Mag = Magazine, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 80], // as the MAG server declares its rifle: at the brain's own reference
                     RecoilPitchDeg = ExtendedVerbs ? RifleRecoilPitchDeg : 0f,
                     RecoilYawDeg = ExtendedVerbs ? RifleRecoilYawDeg : 0f,
                     RecoilRecoverS = ExtendedVerbs ? RifleRecoilRecoverS : 0f,
@@ -357,7 +454,8 @@ internal sealed partial class Simulation
             Teams = TeamCount == 2 ? new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] }
                 : new TeamsSpec { Ids = [.. Enumerable.Range(0, TeamCount)], Hostile = [.. Enumerable.Range(0, TeamCount).SelectMany(a => Enumerable.Range(a + 1, TeamCount - a - 1).Select(b => new[] { a, b }))] },
             Items = items,
-            Objectives = ["hold_zone", "interact", "score_race"],
+            Moves = Moves.Count > 0 ? Moves : null,
+            Objectives = ["hold_zone", "interact", "score_race", "checkpoints"],
             Map = new MapRef { Id = Map.Id, Hash = Map.Hash() },
             Callouts = Callouts,
         };
@@ -367,8 +465,8 @@ internal sealed partial class Simulation
 
     public ObjectivesMessage BuildObjectives() => new()
     {
-        Objectives = [.. Zones.Select(z => new ObjectiveInfo { Id = z.Id, Primitive = "hold_zone", X = z.Position.X, Y = z.Position.Y, Radius = z.Radius, OwnerTeam = z.Owner }),
-            .. Interacts?.Infos() ?? [], .. Gear?.StructureInfos() ?? []],
+        Objectives = [.. Zones.Select(z => new ObjectiveInfo { Id = z.Id, Primitive = "hold_zone", X = z.Position.X, Y = z.Position.Y, Z = z.Height, Radius = z.Radius, OwnerTeam = z.Owner }),
+            .. Interacts?.Infos() ?? [], .. Gear?.StructureInfos() ?? [], .. ModeObjectives(), .. CourseObjectives()],
     };
 
     public PlayersMessage BuildPlayers() => new()
@@ -469,6 +567,7 @@ internal sealed partial class Simulation
             }
         }
         RunSupplies(); // resupply points (SimSupply.cs)
+        FollowStructures();
         if (Vehicles is not null)
         {
             _objectivePoints ??= Interacts?.Infos().Where(o => o.Tool is null).Select(o => new Vector2(o.X, o.Y)).ToList() ?? [];
@@ -536,6 +635,8 @@ internal sealed partial class Simulation
                 p.StillTime += Dt;
         }
         UpdateZones();
+        StepMode(); // SimModes.cs
+        StepCourse(); // SimCourse.cs
         Interacts?.Step(Players, Events, Tick / (float)TickHz);
         Gear?.StepStructures(Players, Now, BitUseItem, Events);
         Vehicles?.StepRepairs(Players, Now, BitUseItem);
@@ -564,8 +665,14 @@ internal sealed partial class Simulation
         StringBuilder s = new();
         s.AppendLine($"match: {Tick} ticks ({Tick / (float)TickHz:F0} s), {_bots.Count} bots, {Players.Count - _bots.Count} others");
         s.AppendLine($"  score      team 0: {Score[0]}   team 1: {Score[1]}   zone captures: {Zones.Sum(z => z.Captures)}");
+        if (Mode != SmallMode.None)
+            s.AppendLine(ModeSummary());
+        if (Race is not null)
+            s.AppendLine(CourseSummary());
         s.AppendLine($"  combat     {kills} kills, {shots} shots, {hits} hits ({(shots > 0 ? 100f * hits / shots : 0):F1}% accuracy)");
         s.AppendLine($"  movement   {(alive > 0 ? distance / alive : 0):F2} m/s average while alive, standing still {(alive > 0 ? 100f * still / alive : 0):F0}% of the time");
+        if (PlayAreas.Count > 0)
+            s.AppendLine($"  border     {BorderTicks * Dt:F0} s spent pushing at the edge of a side's play area{(PlayAreasUntold ? " (the brain was not told of it)" : "")}");
         if (Interacts is not null)
             s.AppendLine(Interacts.Summary());
         if (Vehicles is not null)

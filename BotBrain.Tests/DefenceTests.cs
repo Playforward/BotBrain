@@ -531,6 +531,8 @@ public sealed class DefenceTests
                     injected.Add(Settled);
                 if (s.Tick >= 6 * Simulation.TickHz && s.Tick % 21 == 0)
                     injected.Add(Shot(enemy.Id, source));
+                foreach (Agent x in w.Agents)
+                    x.Agenda = MatchAgenda.PlayToWin; // a raider would stand further out: the on-objective hold is under test
                 Agent? a = w.Agents.FirstOrDefault(x => x.Team == 1 && x.Alive);
                 if (a is null || a.Goal != Goal.Objective)
                     return;

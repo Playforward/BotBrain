@@ -56,11 +56,13 @@ public sealed partial class World
     /// <summary>Below this initiative a leader never sets an order.</summary>
     private const float NoInitiative = 0.1f;
     /// <summary>How near an objective counts as at it, for a leader's count of enemies and friends there, metres.</summary>
-    private const float SiteWatch = 40f;
+    private float SiteWatch => Scaled(40f);
     /// <summary>A contact older than this does not count as an enemy at an objective, seconds.</summary>
     private const float SiteContactAge = 25f;
     /// <summary>Squadmates lean back toward their leader beyond this, up to LeaderDriftFar (MAG's leadership buffs reach 30 m, a game fact the body may know; the brain's lean is its own).</summary>
-    private const float LeaderDriftNear = 30f, LeaderDriftFar = 110f, LeaderDriftLean = 0.3f;
+    private const float LeaderDriftLean = 0.3f;
+    private float LeaderDriftNear => Scaled(30f);
+    private float LeaderDriftFar => Scaled(110f);
 
     private struct UnitInfo
     {
@@ -401,7 +403,7 @@ public sealed partial class World
             SetSquadZone(s, order.Zone);
         if (_zones.Length == 0 && _sites.Length == 0 && order.Active && EnsureRoamFields())
         {
-            int near = NearestRoamPoint(order.Point, new Vector3(order.Point, order.Z), -1);
+            int near = NearestRoamPoint(order.Point, new Vector3(order.Point, order.Z), -1, s.Team);
             if (near >= 0)
             {
                 s.RoamTarget = near;
@@ -495,7 +497,7 @@ public sealed partial class World
         float d = to.Length();
         if (d <= LeaderDriftNear || d >= LeaderDriftFar)
             return default;
-        return to / d * (LeaderDriftLean * MathF.Min(1f, (d - LeaderDriftNear) / 30f));
+        return to / d * (LeaderDriftLean * MathF.Min(1f, (d - LeaderDriftNear) / Scaled(30f)));
     }
 
     // ---- What leaders do ----
@@ -630,8 +632,8 @@ public sealed partial class World
                 float smart = value
                     * (stance == Stance.Take ? 1f / (1f + 0.35f * enemies) / (1f + friends / 10f)
                         : stance is Stance.Stop or Stance.Hold or Stance.Guard ? 1f + 0.25f * enemies : 1f)
-                    / (1f + Vector2.Distance(from, at) / 400f);
-                float naive = value / (1f + Vector2.Distance(Flat(Feet(a)), at) / 60f);
+                    / (1f + Vector2.Distance(from, at) / Scaled(400f));
+                float naive = value / (1f + Vector2.Distance(Flat(Feet(a)), at) / Scaled(60f));
                 float score = MathF.Exp((1f - reads) * MathF.Log(MathF.Max(naive, 1e-4f)) + reads * MathF.Log(MathF.Max(smart, 1e-4f))
                     + 0.6f * (1f - reads) * a.SimRng.Gaussian());
                 foreach (int taken in avoid)
@@ -664,7 +666,7 @@ public sealed partial class World
                 float value = _zones[z].Owner == a.Team ? 1f : 2f;
                 int enemies = ContactsNear(a.Team, _zones[z].Position, SiteWatch, SiteContactAge);
                 float smart = value * (_zones[z].Owner == a.Team ? 1f + 0.25f * enemies : 1f / (1f + 0.35f * enemies));
-                float naive = value / (1f + Vector2.Distance(from, _zones[z].Position) / 60f);
+                float naive = value / (1f + Vector2.Distance(from, _zones[z].Position) / Scaled(60f));
                 float score = (1f - reads) * naive + reads * smart + 0.3f * (1f - reads) * a.SimRng.NextFloat();
                 foreach (int taken in avoid)
                     if (taken == z)
@@ -921,7 +923,7 @@ public sealed partial class World
                     || !_hostile[a.Team * 256 + v.Team] || _entitySeenTick[i] != _tick)
                     continue;
                 Vector3 p = new(v.X, v.Y, v.Z + 1.5f);
-                if (Vector3.DistanceSquared(eye, p) < 120f * 120f && _map.LineOfSight(eye, p))
+                if (Vector3.DistanceSquared(eye, p) < Scaled(120f) * Scaled(120f) && MapLineOfSight(eye, p))
                 {
                     target = v.Id;
                     at = new Vector2(v.X, v.Y);
@@ -942,7 +944,7 @@ public sealed partial class World
         if (!_entityIndex.TryGetValue(target, out int ti))
             return;
         Vector2 at = PositionOf(ti);
-        AddContact(team, at);
+        AddContact(team, at, height: _entities[ti].Z);
         int squad = -1;
         foreach (Agent a in _agents)
             if (a.EntityId == issuer)
@@ -951,7 +953,7 @@ public sealed partial class World
         {
             if (!m.Alive || m.EntityIndex < 0 || m.Team != team || (squad >= 0 && m.Squad != squad))
                 continue;
-            if (Vector2.DistanceSquared(PositionOf(m.EntityIndex), at) > 120f * 120f)
+            if (Vector2.DistanceSquared(PositionOf(m.EntityIndex), at) > Scaled(120f) * Scaled(120f))
                 continue;
             Alert(m, target, at);
         }
@@ -998,7 +1000,7 @@ public sealed partial class World
                 continue;
             float score = 1f;
             foreach ((Vector2 o, double oSeen, _) in known.Values)
-                if (_now - oSeen <= 12 && Vector2.DistanceSquared(o, c) < 40f * 40f)
+                if (_now - oSeen <= 12 && Vector2.DistanceSquared(o, c) < Scaled(40f) * Scaled(40f))
                     score += 0.5f;
             if (score > bestScore)
             {
@@ -1059,6 +1061,7 @@ public sealed partial class World
     /// </summary>
     private void StrikeThink(Agent a)
     {
+        NoteStrikeRefused(a);
         a.StrikeThinkAt = _now + a.SimRng.Range(3f, 6f);
         if (_teamStrikeReadyAt.TryGetValue(a.Team, out double shared) && _now < shared)
             return;
@@ -1091,12 +1094,14 @@ public sealed partial class World
             // Enemies on an objective the team needs count extra.
             for (int i = 0; i < _sites.Length; i++)
                 if (StanceOf(i, a.Team) is Stance.Take or Stance.Stop
-                    && Vector2.DistanceSquared(_sites[i].Stand, c) < 30f * 30f)
+                    && Vector2.DistanceSquared(_sites[i].Stand, c) < BySite(_sites[i], 30f) * BySite(_sites[i], 30f))
                     cluster += 0.5f + sense;
             // Its own men there: only a careless striker calls it anyway, and not always.
             int friends = FriendsNear(a.Team, c, radius + 8f);
             if (friends > 0 && (sense >= CarelessStriker || a.SimRng.NextFloat() < 0.5f))
                 continue;
+            if (_now < a.StrikeShutUntil && Vector2.DistanceSquared(c, a.StrikeShutPoint) < StrikeShutM * StrikeShutM)
+                continue; // the game would not have one there a moment ago
             float score = cluster + 0.3f * (1f - sense) * a.SimRng.NextFloat();
             if (score > best)
             {
@@ -1124,16 +1129,44 @@ public sealed partial class World
             _teamStrikeReadyAt[a.Team] = _now + _strikeShared;
         QueueAbility(a, ability, 0, new Vector3(aim, z), float.NaN);
         _pendingStrikes.Add(new PendingStrike { LandAt = _now + spec.DelayS, Point = aim, Z = z, Radius = radius, Team = a.Team, Sense = sense });
+        (a.StrikeAsked, a.StrikeAskedAt, a.StrikeAskedPoint) = (ability, _now, aim);
         Stats.Strikes++;
         RecordStrike(a, spec, aim, z, radius);
         // Its own side knows where it is coming down.
         WarnOfStrike(a.Team, aim, radius, _now + spec.DelayS + spec.DurationS, own: true);
     }
 
+    /// <summary>[guess] How far round a place a refused strike shuts to its caller, and for how long, s.</summary>
+    private const float StrikeShutS = 60f;
+    private float StrikeShutM => Scaled(90f);
+    private bool _strikeEventsCome;
+
+    /// <summary>
+    /// A strike asked for that no event followed, in a game that tells of the ones it takes: refused (an
+    /// anti-air battery over that ground, its own battery down). Nothing was fired, so nothing is
+    /// reloading: the leader may try elsewhere, as a person who gets the "unavailable" buzz does.
+    /// </summary>
+    private void NoteStrikeRefused(Agent a)
+    {
+        if (a.StrikeAskedAt <= 0 || _now - a.StrikeAskedAt < 1.5)
+            return;
+        if (_strikeEventsCome && (uint)a.StrikeAsked < (uint)a.AbilityReadyAt.Length)
+        {
+            a.AbilityReadyAt[a.StrikeAsked] = _now + 8;
+            a.StrikeShutPoint = a.StrikeAskedPoint;
+            a.StrikeShutUntil = _now + StrikeShutS;
+        }
+        a.StrikeAskedAt = 0;
+    }
+
     /// <summary>A strike event from the body: the caller's side knows, and an enemy who can see it coming may run.</summary>
     private void OnStrikeEvent(ref EventRecord e)
     {
         byte team = TeamOfEntity(e.A);
+        _strikeEventsCome = true;
+        foreach (Agent caller in _agents)
+            if (caller.EntityId == e.A)
+                caller.StrikeAskedAt = 0; // taken
         float radius = MathF.Max(5f, e.Value);
         AbilitySpec? spec = null;
         foreach (AbilitySpec s in _abilities)

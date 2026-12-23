@@ -159,7 +159,7 @@ public sealed partial class World
         return -1;
     }
 
-    private static bool SameCalloutAudience(byte scope, byte team, int callerSquad, Agent candidate, float distanceSq, float maxRange)
+    private bool SameCalloutAudience(byte scope, byte team, int callerSquad, Agent candidate, float distanceSq, float maxRange)
     {
         if (candidate.Team != team)
             return false;
@@ -167,7 +167,7 @@ public sealed partial class World
             return false;
         if (scope == 1 && callerSquad >= 0 && candidate.Squad != callerSquad)
             return false;
-        if (scope == 2 && distanceSq > 35f * 35f)
+        if (scope == 2 && distanceSq > Scaled(35f) * Scaled(35f))
             return false;
         return true;
     }
@@ -401,10 +401,10 @@ public sealed partial class World
             float d2 = Vector2.DistanceSquared(PositionOf(mate.EntityIndex), spot2);
             if (!SameCalloutAudience(scope, team, callerSquad, mate, d2, CalloutT.SpotGlanceRangeM))
                 continue;
-            if (d2 > glanceR2 || !_map.LineOfSight(new Vector3(PositionOf(mate.EntityIndex), _entities[mate.EntityIndex].Z + EyeHeight), lookTarget))
+            if (d2 > glanceR2 || !MapLineOfSight(new Vector3(PositionOf(mate.EntityIndex), _entities[mate.EntityIndex].Z + EyeHeight), lookTarget))
                 continue;
             // Lone wolves sometimes ignore distant spots unless very close or from a friend.
-            if (mate.LoneWolf && d2 > 22f * 22f && EdgeOf(mate, callerEntity, RelationKind.Friend) < 0.25f)
+            if (mate.LoneWolf && d2 > Scaled(22f) * Scaled(22f) && EdgeOf(mate, callerEntity, RelationKind.Friend) < 0.25f)
                 continue;
             float delay = CalloutRange(mate, CalloutT.ReactionDelayMinS, CalloutT.ReactionDelayMaxS) * (callerHuman ? 0.8f : 1f);
             mate.CalloutGlanceAt = _now + delay;
@@ -465,7 +465,7 @@ public sealed partial class World
                 repairSite = VehicleSiteBase + pv;
                 return _vehicleList[pv].Id;
             }
-            float bestD2 = 25f * 25f;
+            float bestD2 = Scaled(25f) * Scaled(25f);
             Vector2 p2 = Flat(point);
             for (int k = 0; k < _vehicleList.Count; k++)
             {
@@ -611,7 +611,7 @@ public sealed partial class World
                 if (entry.Kind == CalloutKind.NeedHeal && (fx & GearEffect.Heal) == 0)
                     return false;
                 // A tilter/lone-wolf far away may ignore non-emergency heals; emergency revives pull more reliably.
-                if (a.LoneWolf && entry.Kind == CalloutKind.NeedHeal && dist > 20f && CalloutFloat(a) > 0.35f)
+                if (a.LoneWolf && entry.Kind == CalloutKind.NeedHeal && dist > Scaled(20f) && CalloutFloat(a) > 0.35f)
                     return false;
                 float prox = 1f - dist / (CalloutT.HealReviveRangeM + 5f);
                 score = MathF.Max(0.05f, prox) * (0.6f + 0.8f * g.Habits.Medic) * humanWeight * squadWeight * relationWeight;
@@ -623,7 +623,7 @@ public sealed partial class World
                     return false;
                 if (entry.TargetSite < 0)
                     return false;
-                if (a.LoneWolf && dist > 18f && CalloutFloat(a) > 0.35f)
+                if (a.LoneWolf && dist > Scaled(18f) && CalloutFloat(a) > 0.35f)
                     return false;
                 float prox = 1f - dist / (CalloutT.RepairRangeM + 5f);
                 score = MathF.Max(0.05f, prox) * (0.6f + 0.8f * g.Habits.Engineer) * humanWeight * squadWeight * relationWeight;
@@ -655,7 +655,7 @@ public sealed partial class World
                 // Only same squad or buddies, unless the caller has no assigned squad (e.g. a body without Unit events) or is nearby.
                 bool sameSquad = entry.Squad >= 0 && a.Squad == entry.Squad;
                 bool buddy = EdgeOf(a, entry.CallerEntity, RelationKind.Friend) >= 0.30f;
-                if (entry.Squad >= 0 ? (!sameSquad && !buddy && dist > 25f) : (!buddy && !entry.CallerHuman && dist > 25f))
+                if (entry.Squad >= 0 ? (!sameSquad && !buddy && dist > Scaled(25f)) : (!buddy && !entry.CallerHuman && dist > Scaled(25f)))
                     return false;
                 if (HasActiveLeadOrder(a))
                     return false; // subordinate to formal commander/SL orders

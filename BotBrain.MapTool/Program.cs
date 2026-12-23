@@ -32,7 +32,9 @@ string soup = args[1], pointsPath = args[2], outDir = args[3];
 MeshMapOptions options = new();
 string? id = null, objectivesPath = null;
 bool navmesh = true, vault = false;
-string? traversalPath = null, concealmentPath = null;
+NavMap.Body shape = BotBrain.MapTool.NavMeshBuild.Default;
+string? movesPath = null;
+string? traversalPath = null, concealmentPath = null, barriersPath = null;
 for (int i = 4; i < args.Length; i++)
 {
     if (args[i] == "--no-navmesh")
@@ -59,10 +61,22 @@ for (int i = 4; i < args.Length; i++)
     }
     else if (args[i] == "--vault")
         vault = true;
+    else if (args[i] == "--moves")
+        movesPath = args[++i]; // the game's special moves, as its manifest lists them (MovesFile.cs)
+    else if (args[i] == "--body")
+    {
+        // The game's body: radius, height, the step it takes without jumping, metres; optionally the steepest floor, degrees.
+        float[] b = [.. args[++i].Split(',').Select(float.Parse)];
+        shape = shape with { Radius = b[0], Height = b[1], Climb = b[2] };
+        if (b.Length > 3)
+            BotBrain.MapTool.NavMeshBuild.MaxSlopeDeg = b[3];
+    }
     else if (args[i] == "--traversal")
         traversalPath = args[++i];
     else if (args[i] == "--concealment")
         concealmentPath = args[++i];
+    else if (args[i] == "--barriers")
+        barriersPath = args[++i];
     else if (args[i] == "--max-drop")
         options.MaxDrop = float.Parse(args[++i]); // the game's own: MAG's fall damage starts at 5.5 m
     else if (args[i] == "--id")
@@ -121,7 +135,7 @@ Console.WriteLine("  height differences refused (m: count): " + string.Join("  "
 if (navmesh)
 {
     // The mesh drops as far as the grid does (--max-drop), so a spawn platform the grid lets bodies off is left on the mesh too.
-    NavMap.Body navBody = BotBrain.MapTool.NavMeshBuild.Default with { MaxDrop = options.MaxDrop };
+    NavMap.Body navBody = shape with { MaxDrop = options.MaxDrop };
     NavMap nav = given.Count > 0
         ? BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, given, out double navSeconds)
         : BotBrain.MapTool.NavMeshBuild.Build(mesh, navBody, out navSeconds);
@@ -162,6 +176,7 @@ if (navmesh)
         }
     }
     // Only floors someone can get to from a spawn or a landing count; roofs and sealed rooms are switched off.
+    Console.WriteLine($"  {BotBrain.MapTool.NavMeshBuild.CrossTileLinks} links cross from one tile of the mesh to the next");
     int kept = nav.KeepReachable(ground.Concat(landings));
     if (options.PlayAreas is { Count: > 0 } playAreas)
     {
@@ -196,6 +211,15 @@ if (navmesh)
         int reached = roam.Count(p => float.IsFinite(nav.WalkLength(from.Position, map.PointAt(p))));
         Console.WriteLine($"  team {from.Team}'s spawn reaches {reached} of the {roam.Count} roam points");
     }
+    if (movesPath is not null)
+    {
+        System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        List<MoveShape> moves = BotBrain.MapTool.MovesFile.Read(File.ReadAllText(movesPath), BotBrain.MapTool.NavMeshBuild.Jump?.Gravity ?? 9.81f);
+        MoveLinkMap links = new BotBrain.MapTool.MoveLinkBuild(mesh, nav, navBody).Build(moves, ground);
+        map = map.WithMoves(links);
+        Console.WriteLine($"  special moves (package version 7), found in {clock.Elapsed.TotalSeconds:F0} s: "
+            + string.Join(", ", moves.Select((m, k) => $"{m.Id} {links.Links.Count(l => l.Move == k)}")));
+    }
     if (objectivesPath is not null)
     {
         using JsonDocument objectives = JsonDocument.Parse(File.ReadAllText(objectivesPath));
@@ -219,6 +243,13 @@ if (concealmentPath is not null)
     ConcealmentMap concealment = BotBrain.MapTool.ConcealmentFile.Read(File.ReadAllText(concealmentPath));
     map = map.WithConcealment(concealment);
     Console.WriteLine($"concealment: {concealment.Count} volumes (package version 5)");
+}
+
+if (barriersPath is not null)
+{
+    BarrierGeometryMap barriers = BarrierGeometryMap.FromJson(File.ReadAllText(barriersPath));
+    map = map.WithBarriers(barriers);
+    Console.WriteLine($"barriers: {barriers.All.Count} barrier volume(s), {barriers.TotalTriangles} triangles (package version 6)");
 }
 
 DirectoryMapStore store = new(outDir);

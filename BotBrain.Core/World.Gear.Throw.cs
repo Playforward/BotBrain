@@ -143,7 +143,7 @@ public sealed partial class World
         if (_gear.Count == 0 || !_gear.TryGetValue((int)e.C, out GearItem? item) || (item.Effects & GearEffect.Blind) == 0)
             return;
         Vector3 at = new(e.X, e.Y, e.Z);
-        float radius = MathF.Max(1f, item.Spec.BlastM);
+        float radius = MathF.Max(1f, item.Spec.BlastM > 0 ? item.Spec.BlastM : item.Spec.AreaM);
         foreach (Agent a in _agents)
         {
             if (!a.Alive || a.EntityIndex < 0 || a.Gear is not { } g)
@@ -151,7 +151,7 @@ public sealed partial class World
             ref EntityRecord me = ref _entities[a.EntityIndex];
             Vector3 eye = new(me.X, me.Y, me.Z + EyeHeight);
             float d = Vector3.Distance(eye, at);
-            if (d > radius || !_map.LineOfSight(eye, at + new Vector3(0, 0, 0.3f)))
+            if (d > radius || !MapLineOfSight(eye, at + new Vector3(0, 0, 0.3f)))
                 continue;
             Vector2 to = Vector2.Normalize(new Vector2(at.X - me.X, at.Y - me.Y) + new Vector2(1e-4f, 0));
             float facing = Vector2.Dot(to, new Vector2(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw)));
@@ -209,8 +209,9 @@ public sealed partial class World
                     continue;
                 if (d >= danger || d >= nearestD)
                     continue;
+                // Within 8 m it is heard to land, in sight or not: the same in any game.
                 if (e.Kind == EntityKind.Projectile && d > 8f
-                    && !_map.LineOfSight(new Vector3(position, me.Z + EyeHeight), new Vector3(at, e.Z + 0.2f)))
+                    && !MapLineOfSight(new Vector3(position, me.Z + EyeHeight), new Vector3(at, e.Z + 0.2f)))
                     continue;
                 nearest = index;
                 nearestD = d;
@@ -271,9 +272,9 @@ public sealed partial class World
         Stats.DodgeTicks++;
     }
 
-    /// <summary>An enemy mine is known when close and in sight [guess: 5 m], or when the bot carries something that reveals.</summary>
+    /// <summary>An enemy mine is known when close and in sight [guess: 5 m], or when the bot carries something that reveals [guess: 15 m, the device's own reach, not the map's].</summary>
     private bool KnowsMine(Agent a, ref EntityRecord mine, float d) =>
-        d < 5f && _map.LineOfSight(Feet(a) + new Vector3(0, 0, EyeHeight), new Vector3(mine.X, mine.Y, mine.Z + 0.2f))
+        d < 5f && MapLineOfSight(Feet(a) + new Vector3(0, 0, EyeHeight), new Vector3(mine.X, mine.Y, mine.Z + 0.2f))
         || a.Gear is { } g && g.Carried.Any(c => (c.Item.Effects & GearEffect.Reveal) != 0) && d < 15f;
 
     // ---- Using them: throws and mines ----
@@ -372,8 +373,12 @@ public sealed partial class World
                 continue;
             // The hand is not exact: further and more rattled throws scatter more [guess at the sizes].
             float d = Vector2.Distance(position, Flat(point));
-            float sigma = d * (0.07f + 0.04f * MathF.Max(0, -a.P.Skill) + 0.02f * MathF.Min(a.Suppression, 5f)) * IndivThrowScatter(a);
-            Vector2 miss = new Vector2(g.Rng.Gaussian(), g.Rng.Gaussian()) * sigma;
+            // Looser since 2026-12-22 (live Subpen: "a few felt like they exploded right at my feet"; five landed
+            // 1.7-5.6 m from one player, from 21-42 m), and more along the throw than across it: people misjudge how far.
+            GearTuning gt = _tuning.Gear;
+            float sigma = d * MathF.Max(0.04f, gt.ThrowScatter - gt.ThrowSkill * a.P.Skill + 0.02f * MathF.Min(a.Suppression, 5f)) * IndivThrowScatter(a);
+            Vector2 lane = d > 0.5f ? (Flat(point) - position) / d : Vector2.UnitX;
+            Vector2 miss = (lane * g.Rng.Gaussian() * 1.4f + new Vector2(-lane.Y, lane.X) * g.Rng.Gaussian() * 0.8f) * sigma;
             Vector3 throwAt = point + new Vector3(miss, 0);
             // A frag whose lane is blocked inside its own blast would drop at
             // the thrower's feet (the sandbox's wall stop): do not throw into
@@ -480,7 +485,7 @@ public sealed partial class World
                 // the area, not the seen enemy, is the target.
                 if (site.Owner == NoTeam || StanceOf(s, a.Team) != Stance.Take)
                     continue;
-                bool onItsWay = a.Site == s && d < 40f;
+                bool onItsWay = a.Site == s && d < Scaled(40f);
                 if (near == 0 && !onItsWay)
                     continue;
                 kind = BlastAim.PushObjective;
@@ -544,7 +549,7 @@ public sealed partial class World
         for (float m = 2f; m < reach; m += 1.5f)
         {
             Vector3 q = new(Flat(feet) + dir * m, feet.Z + (at.Z - feet.Z) * (m / d) + 0.5f);
-            if (!_map.LineOfSight(hand, q))
+            if (!MapLineOfSight(hand, q))
                 return false;
         }
         return true;
@@ -595,6 +600,9 @@ public sealed partial class World
         return false;
     }
 
+    /// <summary>Nobody of its own side, the thrower included, may be this near where gas goes down, metres: the cloud's size, the same on any map [guess].</summary>
+    private const float GasClearM = 8f;
+
     /// <summary>Gas onto an objective of this side's that an enemy is working or near [wiki: "preventing the deactivation of pending objectives"].</summary>
     private Vector3? GasTarget(Agent a, Vector3 feet, float reach)
     {
@@ -603,7 +611,7 @@ public sealed partial class World
             ref Site site = ref _sites[s];
             bool enemyAtIt = site.Worker >= 0 && site.WorkerTeam != a.Team && _now - site.WorkerAt < 2;
             float d = Vector2.Distance(Flat(feet), site.Position);
-            if (enemyAtIt && d > 8f && d < reach * 0.95f && !TeammateNear(a, site.Position, 8f))
+            if (enemyAtIt && d > GasClearM && d < reach * 0.95f && !TeammateNear(a, site.Position, GasClearM))
                 return new Vector3(site.Stand, site.StandZ);
         }
         return null;
@@ -662,9 +670,9 @@ public sealed partial class World
             if (track.State is not (TrackState.Visible or TrackState.Lost) || _now - track.SeenAt > SmokeThreatS)
                 continue;
             float d = Vector2.Distance(me, track.Position);
-            if (d < 10f || d > 90f || d >= best)
+            if (d < ByGun(10f) || d > ByGun(90f) || d >= best)
                 continue; // closer than that it is a fight, not a crossing
-            if (!_map.LineOfSight(new Vector3(track.Position, track.Height + EyeHeight), chest))
+            if (!MapLineOfSight(new Vector3(track.Position, track.Height + EyeHeight), chest))
                 continue; // it is not in their view: nothing to hide
             best = d;
             threat = track.Position;
@@ -703,7 +711,8 @@ public sealed partial class World
     /// <summary>Where each side has seen enemy vehicles driving lately: a point every so many metres along their tracks, and when.</summary>
     private readonly Dictionary<byte, List<(Vector3 At, double When)>> _vehicleTrails = [];
     /// <summary>Trail points closer than this are one; older than this are forgotten; at most this many per side [guess, all].</summary>
-    private const float TrailStepM = 12f, TrailLifeS = 240f;
+    private float TrailStepM => Scaled(12f);
+    private const float TrailLifeS = 240f;
     private const int TrailCap = 64;
     /// <summary>A mine goes down when the bot is this close to a trail point, metres [guess].</summary>
     private const float TrailMineNearM = 5f;
@@ -791,7 +800,7 @@ public sealed partial class World
             if (c.Item.Use != GearUse.Place || c.Left == 0 || _now < c.ReadyAt || (c.Item.Effects & GearEffect.Blast) == 0
                 || c.Item.Spec.Targets is { } targets && !targets.Contains("person"))
                 continue;
-            g.NextMineAt = _now + 60;
+            g.NextMineAt = _now + ByLife(60f);
             if (g.Rng.NextFloat() > 0.3f + 0.4f * g.Habits.Thrower)
                 return false;
             float watch = a.AtCamp ? a.CampWatch : a.PostLook;
@@ -864,7 +873,8 @@ public sealed partial class World
     /// again at a target on the move (faster than <see cref="RocketMovingMs"/>),
     /// and each shot's miss: a spread of this many metres per metre of range,
     /// plus more with the bot's own aim noise [guess, all]. Rockets at
-    /// vehicles are unchanged.
+    /// vehicles and guns miss the same way since 2026-12-22: with no miss at all
+    /// every one hit, and a live match's turrets were all down in two minutes.
     /// </summary>
     private const float RocketAtPeopleMult = 0.5f, RocketMovingMult = 0.5f, RocketMovingMs = 2f,
         RocketMissPerM = 0.025f, RocketMissNoisePerM = 0.08f;
@@ -902,6 +912,7 @@ public sealed partial class World
             && g.Rng.NextFloat() < VehicleRocketChance(a, g))
         {
             RaiseLauncher(a, g, k, vehicle, vehicleAt);
+            g.RocketMiss = RocketMissFor(a, g, position, vehicleAt);
             Stats.RocketsAtVehicles++;
             return true;
         }
@@ -918,7 +929,7 @@ public sealed partial class World
             if (!visible && !hidden)
                 continue;
             float d = Vector2.Distance(position, track.Position);
-            if (d < minRange || d > 90f)
+            if (d < minRange || d > ByGun(a, 90f))
                 continue;
             int with = 0;
             for (int u = 0; u < MaxTracks; u++)
@@ -949,10 +960,14 @@ public sealed partial class World
             return false;
         RaiseLauncher(a, g, k, best, at);
         // The miss this shot will have, as a person's: wider further out and with shakier hands.
-        float range = Vector2.Distance(position, new Vector2(at.X, at.Y));
-        float sigma = range * (RocketMissPerM + RocketMissNoisePerM * a.P.AimNoise);
-        g.RocketMiss = new Vector3(g.Rng.Gaussian() * sigma, g.Rng.Gaussian() * sigma, g.Rng.Gaussian() * sigma * 0.3f);
+        g.RocketMiss = RocketMissFor(a, g, position, at);
         return true;
+    }
+
+    private static Vector3 RocketMissFor(Agent a, GearState g, Vector2 position, Vector3 at)
+    {
+        float sigma = Vector2.Distance(position, new Vector2(at.X, at.Y)) * (RocketMissPerM + RocketMissNoisePerM * a.P.AimNoise);
+        return new Vector3(g.Rng.Gaussian() * sigma, g.Rng.Gaussian() * sigma, g.Rng.Gaussian() * sigma * 0.3f);
     }
 
     /// <summary>Brings a launcher up at a target: the command names the item with no target and no point.</summary>
@@ -961,7 +976,7 @@ public sealed partial class World
         g.RocketItem = k;
         g.RocketEntity = best;
         g.RocketAt = at;
-        g.RocketMiss = default; // a person target sets its own (PlanRocket)
+        g.RocketMiss = default; // PlanRocket sets each shot's own
         g.RocketRaisedAt = _now;
         g.RocketUntil = _now + 4;
         g.RocketFireUntil = 0;

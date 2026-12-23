@@ -34,6 +34,16 @@ public sealed partial class World
         }
     }
 
+    /// <summary>What a kit with only a gun good to <paramref name="reach"/> metres would make of this player.</summary>
+    internal KitRole KitRoleForTest(Agent a, float reach)
+    {
+        const int id = ushort.MaxValue;
+        _items[id] = new ItemSpec { Id = id, Class = "lmg", RangeM = [5, reach] };
+        KitRole role = KitOf(a, new ChoiceOption { Items = [id] }).Role;
+        _items.Remove(id);
+        return role;
+    }
+
     /// <summary>
     /// The kit profile: a long primary
     /// is a marksman's far range and vantage, off the objective; a close one is
@@ -61,8 +71,8 @@ public sealed partial class World
             return support ? new KitProfile(KitRole.Supporter, 0f, 0.95f, 1.1f, 0.65f, 1.7f, true) : KitProfile.Neutral;
 
         float minR = primary.RangeM[0], maxR = primary.RangeM[1];
-        bool longRange = maxR >= 120f;
-        bool closeRange = maxR <= 40f;
+        bool longRange = maxR >= ByGun(120f);
+        bool closeRange = maxR <= ByGun(40f);
         // A shooter who likes the spot (patient, a camper) sits; the other
         // repositions. Both are the research's snipers [guess].
         bool sitting = a.P.Camper >= 0.5f || a.P.Patience >= 0.6f;
@@ -80,7 +90,7 @@ public sealed partial class World
         if (longRange)
         {
             role = KitRole.Marksman;
-            range = Math.Clamp(maxR * 0.6f, 45f, 95f);
+            range = Math.Clamp(maxR * 0.6f, ByGun(45f), 95f);
             camp = 1.4f + (sitting ? 0.45f : 0f);
             objective = 0.45f;
             hunt = 0.8f;
@@ -223,7 +233,7 @@ public sealed partial class World
             else if ((effects & GearEffect.Smoke) != 0)
                 w *= 0.7f + 0.6f * h.Smoker;
             else if (item.Use == GearUse.Self && (effects & GearEffect.Heal) != 0)
-                w *= 1.15f;
+                w *= _tuning.Gear.HealKitPull;
         }
         // Veterans want a way to patch themselves up in the kit (a kit for others
         // heals its carrier too, SelfHeal); rookies don't think about it [guess:
@@ -261,10 +271,18 @@ public sealed partial class World
     /// gains half its pull every <see cref="StructureDownS"/>, up to
     /// <see cref="StructureUrgencyMax"/> times (150 s after it broke) [guess].
     /// </summary>
-    private const float StructureRepairRange = 320f, StructureDownS = 30f, StructureUrgencyMax = 3f;
+    private const float StructureDownS = 30f, StructureUrgencyMax = 3f;
+    private float StructureRepairRange => Scaled(320f);
 
     /// <summary>Whether this match has anything a repair tool works.</summary>
-    private bool HasRepairWork() => _repairs.Length > 0 || _vehicleClasses.Values.Any(c => c.Spec.Moves);
+    private bool HasRepairWork()
+    {
+        // Posts that guard nothing are no work (World.Guns.cs).
+        foreach (ref readonly RepairSiteState r in _repairs.AsSpan())
+            if (!IdlePost(r))
+                return true;
+        return _vehicleClasses.Values.Any(c => c.Spec.Moves);
+    }
 
     private static GearEffect Without(ChoiceOption option) => GearItem.ParseEffects(option.Without);
 
@@ -375,15 +393,16 @@ public sealed partial class World
         int k = Ready(g, GearEffect.Heal, GearUse.Self);
         if (k < 0)
             k = Ready(g, GearEffect.Heal, GearUse.Ally);
-        if (k < 0 || health >= g.Habits.HealAt)
+        float healAt = MathF.Min(0.92f, g.Habits.HealAt + _tuning.Gear.HealSooner);
+        if (k < 0 || health >= healAt)
         {
             g.HealWantSince = double.NaN;
-            if (health >= g.Habits.HealAt)
+            if (health >= healAt)
                 g.OpenRolled = false;
             return;
         }
         bool fighting = a.Goal == Goal.Engage || SeesAnyone(a);
-        bool lull = !fighting && _now - a.LastAttackedAt >= g.Habits.SafeAfter;
+        bool lull = !fighting && _now - a.LastAttackedAt >= g.Habits.SafeAfter * _tuning.Gear.HealWait;
         bool tucked = !lull && TuckedToHeal(a);
         lull |= tucked;
         bool open = false;
@@ -421,7 +440,7 @@ public sealed partial class World
     /// </summary>
     private bool TuckedToHeal(Agent a)
     {
-        if (_k3Off || a.P.Savvy < VeteranSavvy || !a.HasCover || a.CoverPeeking || _now - a.LastAttackedAt < TuckedQuietS)
+        if (_k3Off || a.P.Savvy < _tuning.Gear.TuckedSavvy || !a.HasCover || a.CoverPeeking || _now - a.LastAttackedAt < TuckedQuietS)
             return false;
         return Vector2.DistanceSquared(PositionOf(a.EntityIndex), new Vector2(a.CoverPoint.X, a.CoverPoint.Y)) < 0.8f * 0.8f;
     }
@@ -476,19 +495,19 @@ public sealed partial class World
     /// <summary>How long an assist or repair job is remembered through an interruption (a fight on the way), seconds [guess].</summary>
     private const double JobMemoryS = 12;
 
-    /// <summary>How far a medic knows of a downed teammate (MAG shows them "at certain ranges", squadmates at any distance [wiki]; the numbers are [guess]).</summary>
-    private const float DownedKnownM = 40f, SquadDownedKnownM = 70f;
     /// <summary>How close a hurt, standing teammate must be, in sight, for a medic to notice [guess].</summary>
-    private const float HurtNoticedM = 25f;
+    private float HurtNoticedM => Scaled(25f);
     /// <summary>A standing teammate below this share of health is worth a heal [guess].</summary>
     private const float HurtShare = 0.6f;
     /// <summary>
     /// With K3 on (2026-11-29): a medic tends a hurt teammate sooner and
     /// from further, at every skill (support stays open to all) [guess].
     /// </summary>
-    private const float TendShare = 0.72f, TendNoticedM = 35f;
+    private const float TendShare = 0.72f;
+    private float TendNoticedM => Scaled(35f);
     /// <summary>Gunfire within this of the patient in the last few seconds makes going there dangerous.</summary>
-    private const float DangerM = 25f, DangerS = 3f;
+    private const float DangerS = 3f;
+    private float DangerM => ByGun(25f);
 
     /// <summary>
     /// Whether to go and help a teammate, and whom: a downed one (revive,
@@ -536,7 +555,7 @@ public sealed partial class World
                 float healthCap = calloutBypass ? MathF.Max(_k3Off ? HurtShare : TendShare, calloutMaxHp) : (_k3Off ? HurtShare : TendShare);
                 if (e.Health >= healthCap * 254)
                     continue;
-                if (!calloutBypass && (d > (_k3Off ? HurtNoticedM : TendNoticedM) || !_map.LineOfSight(eye, new Vector3(e.X, e.Y, e.Z + ChestHeight))))
+                if (!calloutBypass && (d > (_k3Off ? HurtNoticedM : TendNoticedM) || !MapLineOfSight(eye, new Vector3(e.X, e.Y, e.Z + ChestHeight))))
                     continue;
                 if (calloutBypass && d > CalloutT.HealReviveRangeM)
                     continue;
@@ -548,7 +567,7 @@ public sealed partial class World
             float friend = EdgeOf(a, e.Id, RelationKind.Friend);
             if (_agentOfEntity[i] >= 0 && a.Party >= 0 && _agents[_agentOfEntity[i]].Party == a.Party)
                 friend = MathF.Max(friend, a.ClanStack && IndividualityOn ? _tuning.Individuality.Tells.ClanStackFriend : PartySeedFriend);
-            float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * MathF.Max(0.1f, 1f - MathF.Pow(d / 90f, 1.5f))
+            float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * MathF.Max(0.1f, 1f - MathF.Pow(d / Scaled(90f), 1.5f))
                 * g.Kit.Support * (a.P.Archetype == PlayArchetype.Medic ? 1.65f : 1f) * (1f + 1.8f * friend) * GrindAssistMult(a) * calloutFactor;
             if (Dangerous(a, new Vector2(e.X, e.Y)))
                 score *= friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
@@ -597,6 +616,8 @@ public sealed partial class World
 
     /// <summary>An enemy this close to a downed body is "standing over it", metres; several this close put the body deep in their ground [guess, both].</summary>
     private const float OverBodyM = 10f, DeepM = 25f;
+    /// <summary>This close to what it came to work on (a patient, a structure, a supply point) a player stops running and has eyes on it: the last few steps, the same on any map.</summary>
+    private const float LastStepsM = 10f;
 
     /// <summary>
     /// How many enemies this agent believes are within <paramref name="reach"/>
@@ -703,13 +724,13 @@ public sealed partial class World
         Vector3 body = new(at, patient.Z + (downed ? 0.3f : ChestHeight));
         float reach = MathF.Max(1f, g.Carried[k].Item.Spec.ReachM);
         float d = Vector2.Distance(position, at);
-        bool sees = _map.LineOfSight(new Vector3(position, me.Z + EyeHeight), body);
+        bool sees = MapLineOfSight(new Vector3(position, me.Z + EyeHeight), body);
         if (d > reach * 0.8f || !sees)
         {
             a.AssistAtSince = double.NaN;
             Travel(a, ref me, position);
             a.Intent.HasLook = true;
-            if (d < 10f)
+            if (d < LastStepsM)
             {
                 a.Intent.LookPoint = body; // eyes on the patient for the last few steps
                 a.Intent.Sprint = false;
@@ -779,6 +800,7 @@ public sealed partial class World
         a.LastReviverEntity = 0;
         a.RevivePending = false;
         Stats.RevivesReceived++;
+        Feel(a, "picked up again", anger: -0.3f * a.Anger, fear: -0.4f * a.Fear, pride: 0.12f); // World.Feelings.cs
         a.SpawnBeatUntil = _now + Math.Clamp(0.7 + 0.15 * a.P.Patience, 0.3, 1.5);
         a.SpawnReadyUntil = a.SpawnBeatUntil;
         a.SpawnLastZ = _entities[a.EntityIndex].Z;
@@ -796,6 +818,9 @@ public sealed partial class World
 
     // ---- Item 3: repair  ----
 
+    /// <summary>For tests: where the bot in a slot goes to work the structure with this objective id.</summary>
+    internal Vector3 WorkPlaceById(int slot, int id) => WorkPlace(_agents.First(a => a.Slot == slot), _repairs[RepairSiteByObjectiveId(id)]);
+
     /// <summary>A structure its owners can repair: where, where to stand, whose, how whole (1 whole), and when it last broke.</summary>
     private struct RepairSiteState
     {
@@ -811,9 +836,51 @@ public sealed partial class World
         public float Value;
         /// <summary>The squads whose area it is (ObjectiveInfo.Squads, World.Lanes.cs); null for everyone's.</summary>
         public int[]? Squads;
+        /// <summary>Places round it to work from when the floor under it is shut in (<see cref="PlacesRound"/>), most sheltered from its side's enemy first; null when <see cref="Stand"/> can be walked to.</summary>
+        public Vector3[]? Round;
     }
 
     private RepairSiteState[] _repairs = [];
+
+    /// <summary>
+    /// Where to work a structure from when the floor nearest it does not join the map (2026-12-22): a
+    /// bunker's own floor lies inside its solid walls, so every walk to mend one failed and none was ever
+    /// rebuilt, live or simulated. Places on the open ground round it within the game's reach. Null when
+    /// the nearest floor joins, or nothing round it does.
+    /// </summary>
+    private Vector3[]? PlacesRound(Vector2 at, float height, float radius, Vector3 stand, int home)
+    {
+        if (_map.Nav is null || _sites.Length == 0 || Connected(stand))
+            return null;
+        List<Vector3> found = [];
+        for (int k = 0; k < 16; k++)
+        {
+            (float sin, float cos) = MathF.SinCos(k * MathF.PI / 8f);
+            foreach (float share in (ReadOnlySpan<float>)[0.65f, 0.75f, 0.85f])
+            {
+                Vector2 want = at + new Vector2(cos, sin) * radius * share;
+                if (MapSnapToFloor(new Vector3(want, height), out Vector3 floor) && Vector2.DistanceSquared(Flat(floor), want) < 0.25f
+                    && MathF.Abs(floor.Z - height) <= 3f && MapStandable(floor) && Connected(floor))
+                {
+                    found.Add(floor);
+                    break;
+                }
+            }
+        }
+        if (found.Count == 0)
+            return null;
+        Vector2 enemy = NearestEnemySpawn((byte)home, at);
+        return [.. found.OrderByDescending(p => Vector2.DistanceSquared(Flat(p), enemy))];
+    }
+
+    /// <summary>Where this bot goes to work a structure: its own of the places round it, on the sheltered side to mend or make safe its side's, on the near side to blow up the other's.</summary>
+    private Vector3 WorkPlace(Agent a, in RepairSiteState r)
+    {
+        if (r.Round is not { Length: > 0 } round)
+            return new Vector3(r.Stand, r.StandZ);
+        float u = PersonaHash.Unit(a.P.Seed, "work_place", r.Id) * 0.5f + (r.Home == a.Team ? 0f : 0.5f);
+        return round[Math.Min((int)(u * round.Length), round.Length - 1)];
+    }
 
     private void SetRepairs(ObjectivesMessage message)
     {
@@ -831,9 +898,11 @@ public sealed partial class World
                 Owner = o.OwnerTeam, Home = o.OwnerTeam, Integrity = o.Progress, BrokeAt = o.Progress < 1 ? _now : double.NaN,
                 Value = o.Value ?? 0.5f,
                 Squads = o.Squads is { } squads ? [.. squads] : null,
+                Round = PlacesRound(at, o.Z, radius, new Vector3(stand, standZ), o.OwnerTeam),
             });
         }
         _repairs = [.. list];
+        _firstLine.Clear();
     }
 
     private void OnRepairEvent(int id, int owner, float integrity)
@@ -872,23 +941,29 @@ public sealed partial class World
         float best = 0;
         // A scout goes further for its side's downed structures, and into the fight (World.Structures.cs).
         bool scout = IsScout(a);
-        float reach = StructureRepairRange * (scout ? ScoutReach : 1f);
+        float reach = StructureRepairRange * (scout ? ScoutReach : 1f) * PlanRepairReach(a);
         int marked = MarkedStructureFor(a);
         for (int i = 0; i < _repairs.Length; i++)
         {
             ref RepairSiteState r = ref _repairs[i];
+            bool current = a.Goal == Goal.Repair && a.RepairSite == i;
             float calloutFactor = GetRepairCalloutFactor(a, i, out bool calloutBypass);
-            if (r.Owner != a.Team || r.Integrity >= 1 || !r.Reachable || (!calloutBypass && _now - r.BrokeAt < (i == marked ? 0 : notice))
-                || i == a.NoRouteSite && _now < a.NoRouteUntil)
+            if (r.Owner != a.Team || r.Integrity >= 1 || !r.Reachable || (!calloutBypass && !current && _now - r.BrokeAt < (i == marked ? 0 : notice))
+                || i == a.NoRouteSite && _now < a.NoRouteUntil || RepairNoRoute(a, i))
                 continue;
             float d = Vector2.Distance(position, r.Stand);
-            if (d > reach && i != marked && !calloutBypass)
+            if (d > reach && i != marked && !calloutBypass && !current)
                 continue;
             // Anyone carrying a kit fixes their side's thing nearby; going far for it is an engineer's habit.
             float score = (0.55f + 0.8f * g.Habits.Engineer) * (1.1f - 0.4f * r.Integrity) * MathF.Max(0.15f, 1f - MathF.Pow(d / (reach * 1.1f), 1.5f))
                 * g.Kit.Support * (a.P.Archetype == PlayArchetype.Gearhead ? 1.65f : 1f) * calloutFactor;
             // What it is worth, and whether it is where the fight is (2026-12-03).
-            score *= ValueWeight(r.Value) * FrontWeight(a.Team, i);
+            float front = FrontWeight(a.Team, i);
+            score *= ValueWeight(r.Value) * front;
+            if (IsBarrierObjective(r.Id) && front > 1f)
+                score *= 1.4f;
+            if (IdlePost(r)) // mending what guards nothing (World.Guns.cs)
+                score *= IdlePostWork(a, PlanKind.Fix);
             // Its own squad's area first (World.Lanes.cs).
             score *= LaneWeight(a, r.Squads);
             if (i == marked)
@@ -903,7 +978,7 @@ public sealed partial class World
                 score *= 1f + Math.Clamp((float)(_now - r.BrokeAt - StructureDownS) / StructureDownS / 2f, 0f, StructureUrgencyMax - 1f);
             if (a.RepairSite == i && _now - a.JobAt < _tuning.Gear.JobMemoryS)
                 score *= 1.8f;
-            score *= GrindRepairMult(a); // a repair grinder (World.Agendas.cs)
+            score *= GrindRepairMult(a) * PlanRepairMult(a); // a repair grinder (World.Agendas.cs), or its plan (World.Plans.cs)
             // At it already: a repair begun is finished (only a fight, above Decide's choices, breaks it off).
             if (a.Goal == Goal.Repair && a.RepairSite == i && _now - a.RepairWorkAt < 1)
                 score *= 3f;
@@ -938,11 +1013,49 @@ public sealed partial class World
         if (a.RepairSite < 0 || a.RepairSite >= _repairs.Length)
             return false;
         ref RepairSiteState r = ref _repairs[a.RepairSite];
-        if (RouteTo(a, position, r.Stand, r.StandZ))
+        Vector3 place = WorkPlace(a, r);
+        if (RouteTo(a, position, Flat(place), place.Z, allowBreachable: true))
             return true;
-        a.NoRouteSite = a.RepairSite; // no way there: leave it a while
-        a.NoRouteUntil = _now + 10;
+        NoteRepairNoRoute(a, a.RepairSite); // no way there: leave it a while
         return false;
+    }
+
+    /// <summary>[guess] The first wait after finding no way to a repair site, and the factor it grows by each time running, to at most the cap.</summary>
+    private const float RepairNoRouteFirstS = 10f, RepairNoRouteGrowth = 3f, RepairNoRouteMaxS = 90f;
+
+    /// <summary>Whether a repair site (a structure's index, or <see cref="VehicleSiteBase"/> + a vehicle's) is left alone for now: no way to it lately.</summary>
+    private bool RepairNoRoute(Agent a, int site)
+    {
+        for (int i = 0; i < a.RepairNoRouteSite.Length; i++)
+            if (a.RepairNoRouteSite[i] == site)
+                return _now < a.RepairNoRouteUntil[i];
+        return false;
+    }
+
+    /// <summary>No way to a repair site: it is left alone 10 s, then 30, then 90 if it keeps happening; the memory holds four sites, the stalest given up first.</summary>
+    private void NoteRepairNoRoute(Agent a, int site)
+    {
+        int slot = -1, oldest = 0;
+        for (int i = 0; i < a.RepairNoRouteSite.Length; i++)
+        {
+            if (a.RepairNoRouteSite[i] == site)
+            {
+                slot = i;
+                break;
+            }
+            if (a.RepairNoRouteUntil[i] < a.RepairNoRouteUntil[oldest])
+                oldest = i;
+        }
+        if (slot < 0)
+        {
+            slot = oldest;
+            a.RepairNoRouteSite[slot] = site;
+            a.RepairNoRouteStrikes[slot] = 0;
+        }
+        int strikes = Math.Min(a.RepairNoRouteStrikes[slot] + 1, 8);
+        a.RepairNoRouteStrikes[slot] = (byte)strikes;
+        a.RepairNoRouteUntil[slot] = _now + MathF.Min(RepairNoRouteMaxS, RepairNoRouteFirstS * MathF.Pow(RepairNoRouteGrowth, strikes - 1));
+        Stats.RepairNoRoutes++;
     }
 
     /// <summary>
@@ -973,10 +1086,10 @@ public sealed partial class World
             return;
         }
         float d = Vector2.Distance(position, r.Position);
-        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f)
+        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f && !TouchesBarrier(r.Id, Feet(a)))
         {
             Travel(a, ref me, position);
-            if (d < 10f)
+            if (d < LastStepsM)
             {
                 a.Intent.HasLook = true;
                 a.Intent.LookPoint = new Vector3(r.Position, r.Height + 1f);
@@ -1038,7 +1151,8 @@ public sealed partial class World
     // ---- Giving up while downed (2026-11-22) ----
 
     /// <summary>How close the next wave must be to give up for it, s [guess]; how near a teammate who can revive must be to wait for them [guess].</summary>
-    private const float WaveCloseS = 5f, MedicNearM = 40f;
+    private const float WaveCloseS = 5f;
+    private float MedicNearM => Scaled(40f);
 
     /// <summary>Downed phase handler (World.Lifecycle.cs routes "downed" here).</summary>
     private void OnDownedPhase(PhaseMessage phase)
@@ -1090,7 +1204,12 @@ public sealed partial class World
     /// <summary>
     /// A teammate near who could get it up: a bot carrying a kit that
     /// revives (and not having forgotten it), or one already on its way to
-    /// it. A person's kit cannot be known, so people do not count [guess].
+    /// it, or a living person on its team. A person's kit isn't known here,
+    /// so any person near counts, as a downed player waits for a teammate
+    /// who might be a medic; it still gives up when the wave is close.
+    /// Until 2026-12-17 people did not count, and a bot downed among people
+    /// gave up within 1–3 s, before anyone could revive it (owner: "I can't
+    /// revive bots").
     /// </summary>
     private bool ReviverNear(Agent a)
     {
@@ -1103,6 +1222,20 @@ public sealed partial class World
             if (o.Goal == Goal.Assist && o.AssistEntity == a.EntityId)
                 return true;
             if (AllyKit(g, ready: false) is int k and >= 0 && (g.Carried[k].Item.Effects & ~g.Without & GearEffect.Revive) != 0)
+                return true;
+        }
+        return PersonNear(a.Team, at, MedicNearM);
+    }
+
+    /// <summary>Whether a living person (not a bot) of <paramref name="team"/> is within <paramref name="range"/> of <paramref name="at"/>.</summary>
+    private bool PersonNear(int team, Vector2 at, float range)
+    {
+        foreach ((uint id, PlayerIdentity _) in _players)
+        {
+            if (!_entityIndex.TryGetValue(id, out int hi) || _agentOfEntity[hi] >= 0)
+                continue;
+            ref EntityRecord h = ref _entities[hi];
+            if (h.Team == team && (h.Flags & EntityFlags.Alive) != 0 && Vector2.Distance(PositionOf(hi), at) <= range)
                 return true;
         }
         return false;

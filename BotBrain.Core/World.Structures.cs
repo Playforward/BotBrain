@@ -30,7 +30,8 @@ public sealed partial class World
     internal static float ValueWeight(float value) => 0.4f + 1.2f * Math.Clamp(value, 0f, 1f);
 
     /// <summary>Contacts of the team this near a structure, this recent, make it part of the front (m, s).</summary>
-    private const float FrontReach = 80f, FrontAge = 30f;
+    private const float FrontAge = 30f;
+    private float FrontReach => Scaled(80f);
     /// <summary>How much more a structure at the front counts, at three contacts or more.</summary>
     private const float FrontBoost = 0.4f;
     /// <summary>How often the front is worked out again (s).</summary>
@@ -77,7 +78,7 @@ public sealed partial class World
     /// <summary>How much a structure must need doing before a squad leader marks it instead of the objective.</summary>
     private const float MarkNeed = 0.65f;
     /// <summary>Distance over which a structure's pull on a leader halves (m).</summary>
-    private const float MarkReach = 250f;
+    private float MarkReach => Scaled(250f);
 
     /// <summary>
     /// The structure a squad leader marks for its squad, or null: a charge
@@ -110,12 +111,20 @@ public sealed partial class World
             else if (r.Home != NoTeam && HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f)
             {
                 need = r.Value >= 0.85f ? 1.25f : 1f;
-                if (FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockRadius))
+                if (FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockReach(r)))
                     need *= 1.8f;
+                // Rebuilt by the other side after it was down: taken care of again (owner, 2026-12-21).
+                if (!double.IsNaN(r.BrokeAt))
+                    need *= RebuiltChargeBoost;
             }
             else
                 continue;
             need *= 1f + reads * (ValueWeight(r.Value) * FrontWeight(a.Team, i) - 1f);
+            if (IsBarrierObjective(r.Id))
+                need *= 1.25f;
+            // A post that guards nothing: only a leader who does not see that sends the squad (World.Guns.cs).
+            if (!Armed(r) && IdlePost(r))
+                need *= GunT.IdleWork + (1f - GunT.IdleWork) * 0.6f * (1f - reads);
             need /= 1f + Vector2.Distance(from, r.Stand) / MarkReach;
             if (own.Order.Structure == i)
                 need *= KeepOrder;
@@ -147,7 +156,7 @@ public sealed partial class World
         float down = 0;
         foreach (RepairSiteState r in _repairs)
             if (r.Home == a.Team && r.Integrity < 1f)
-                down += r.Value;
+                down += r.Value * (IdlePost(r) ? GunT.IdleWork : 1f);
         if (down <= 0)
             return 1f;
         return 1f + Math.Min(down, 2f) * (IsScout(a) ? 1.5f : 1f);

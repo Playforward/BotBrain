@@ -19,7 +19,7 @@ public sealed partial class World
     private const float HighGroundWeight = 2.5f;
     /// <summary>prefire_corners: how near a blind corner's far leg a team contact counts (metres), and how long ago (seconds) it still does.</summary>
     private const float PrefireContactReach = 12f;
-    private const double PrefireContactWindow = 90;
+    private double PrefireContactWindow => ByLife(90);
     /// <summary>favourite_spot: how hard the fixed point pulls over the other roam points, this bot only; its weight also ignores the bot's front-line habit (the fight heat still applies). ×6 [guess: enough to beat the lane habits' lognormal spread without making the bot a turret].</summary>
     private const float FavouriteWeight = 6f;
 
@@ -42,13 +42,13 @@ public sealed partial class World
         ReadOnlySpan<float> weight = [3f, 2f, 1f];
         for (int k = 0; k < reach.Length; k++)
         {
-            if (!MapStandable(new Vector3(position + right * reach[k], z)))
+            if (!MapStandable(new Vector3(position + right * reach[k], z), team: a.Team))
             {
                 rightScore += weight[k];
                 if (k == 1) blocked4 = true;
                 if (k == 2) blocked8++;
             }
-            if (!MapStandable(new Vector3(position - right * reach[k], z)))
+            if (!MapStandable(new Vector3(position - right * reach[k], z), team: a.Team))
             {
                 leftScore += weight[k];
                 if (k == 1) blocked4 = true;
@@ -166,13 +166,13 @@ public sealed partial class World
     /// player's "someone was there a minute ago" feeling (prefire_corners
     /// reads it at blind corners).
     /// </summary>
-    private bool RecentContactNear(byte team, Vector2 position, float reach, double window)
+    private bool RecentContactNear(byte team, Vector2 position, float reach, double window, float z = float.NaN)
     {
         foreach (Contact c in _contacts)
         {
             if (c.Team != team || _now - c.At > window)
                 continue;
-            if (Vector2.DistanceSquared(c.Position, position) < reach * reach)
+            if (ApartSquared(c.Position, c.Z, position, z) < reach * reach)
                 return true;
         }
         return false;

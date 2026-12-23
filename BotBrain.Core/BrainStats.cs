@@ -10,9 +10,23 @@ public sealed class BrainStats
     private string _worst = "";
 
     public double IngestMs, PerceptionMs, DecisionMs, MotorMs, CodecMs, EventsMs, FlowFieldMs, RecordMs;
-    public long Rays, PathRequests, PathFailures, NoRouteSteps, PocketVetoes, Alerts, Noticed, StuckEvents, FullAgentTicks, ReducedAgentTicks;
+    public long Rays, PathRequests, PathFailures, NoRouteSteps, PocketVetoes, Alerts, Noticed, StuckEvents, WallsFelt, Plants, SteadyWaits, FullAgentTicks, ReducedAgentTicks;
+    /// <summary>
+    /// World.Roaming.cs RouteTo's searches (2026-12-21), by the asking bot's goal and team, asked
+    /// and failed; searches it wanted with the tick's budget spent; searches held back after a
+    /// failure (the backoff); objective searches skipped because the objective's field has no
+    /// walk from where the bot stands.
+    /// </summary>
+    public readonly long[] RouteAsks = new long[GoalCount], RouteFails = new long[GoalCount];
+    public const int RouteTeams = 4;
+    public readonly long[] RouteAsksTeam = new long[RouteTeams], RouteFailsTeam = new long[RouteTeams];
+    public long RouteStarved, RouteHeldBack, RouteNoWalk;
+    /// <summary>Repair trips given up for no way to the site (World.Gear.cs NoteRepairNoRoute, 2026-12-21).</summary>
+    public long RepairNoRoutes;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
-    public readonly long[] Hunts = new long[7];
+    public readonly long[] Hunts = new long[9];
+    /// <summary>Stops of a party's lead for a friend behind it (World.Company.cs).</summary>
+    public long CompanyWaits;
     public long Flanks, Camps, AgentsLeft;
     /// <summary>Agent updates that threw: the agent is reset and the world carries on (see World.Tick).</summary>
     public long Faults;
@@ -26,6 +40,8 @@ public sealed class BrainStats
     /// <summary>Roles given (index = Role: none, seeker, defender, attacker), objective changes heard, objectives switched (and of those, because the one played was lost or won), hands put to work, and refusals given up on.</summary>
     public readonly long[] Roles = new long[4];
     public long SiteChanges, SiteSwitches, SiteLosses, Interacts, Refusals;
+    /// <summary>Reviews after news about another objective where the bot kept its own (no more urgent one came up; 2026-12-21).</summary>
+    public long SiteStays;
     /// <summary>2026-11-24: defending posts drawn per band (1 on, 2 off, 3 forward) and quiet drifts, for the bench log.</summary>
     public readonly long[] BandDraws = new long[4];
     public long DriftDraws;
@@ -54,7 +70,7 @@ public sealed class BrainStats
     public long RepairsStalled;
     /// <summary>Front-line holding (World.Front.cs): structures picked to hold, and updates spent holding one.</summary>
     public long HoldPicks, GuardTicks;
-    public long VehicleRepairsStarted, VehicleRepairTicks, RocketsAtVehicles, ChargesStarted, DefusesStarted, ChargeTicks, StructureStrikes;
+    public long VehicleRepairsStarted, VehicleRepairTicks, RocketsAtVehicles, ChargesStarted, ChargesUnreached, DefusesStarted, ChargeTicks, StructureStrikes;
     public double GunVehicleSeconds, GunVehicleFireSeconds;
     /// <summary>Items 4–8: agents blinded by a flash; times a bot decided to get clear of a grenade, gas or a mine, and the updates spent running that step.</summary>
     public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, WaitedForMedic;
@@ -75,6 +91,8 @@ public sealed class BrainStats
     public long BarrierUpdates, BarrierRepaths, BarrierDriveReroutes, PhaseTransitions, VoteChoices, ReadyChoices, RematchChoices, RematchDeclines;
     /// <summary>World.Flow.cs: team flow cache stats, rest awareness, wall-glance rejections, mount stalls, and objective fallbacks.</summary>
     public long FlowViewHits, FlowViewMisses, FlowRays, RestSamples, RestFacingEnemy, RestLookingBehind, GlanceWallBlocked, RubberneckWallBlocked, MountStalls, ObjectiveNoRouteFallbacks;
+    /// <summary>Seats an attacking side moved between defence and attack as its stake changed (World.Objectives.cs RebalanceStakes).</summary>
+    public long StakeRoleSwitches;
     /// <summary>Soft concealment &amp; foliage occlusion: sight rays blocked by opaque foliage, muzzle-flash breakthroughs, and loose suppressive bursts into bushes.</summary>
     public long ConcealmentBlockedLooks, ConcealmentMuzzleBreaks, ConcealmentSuppressBursts;
     /// <summary>Non-verbal tactical callouts: outbound callouts sent by <see cref="BotBrain.Protocol.CalloutKind"/>, inbound received, answered, and APC pickup pauses.</summary>
@@ -83,9 +101,19 @@ public sealed class BrainStats
     /// <summary>World.Gear.Throw.cs: anti-vehicle mines laid on a route enemy vehicles use.</summary>
     public long TrailMines;
     /// <summary>The individuality layers: tonight's conditions, agendas and hands as seated, and the tells.</summary>
-    public readonly long[] Sessions = new long[6], Agendas = new long[8], Hands = new long[4], CollapseResponses = new long[4];
+    /// <summary>Plans taken up by kind, seen through and given up; walks round an objective; fights by style (World.Plans.cs, World.FightStyles.cs).</summary>
+    public readonly long[] Plans = new long[World.PlanKinds], FightStyles = new long[World.FightStyles];
+    /// <summary>World.Race.cs: times a side went level, ahead, behind. World.HandCarry.cs: times a player set about a carried thing.</summary>
+    public readonly long[] RacePostures = new long[3];
+    public long CarryStarts;
+    public long PlansDone, PlansGivenUp, PatrolLegs, LetBe;
+    public readonly long[] Sessions = new long[6], Agendas = new long[World.AgendaKinds], Hands = new long[4], CollapseResponses = new long[4];
     /// <summary>Friendly fire (World.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
     public long MateInLine, FiredThrough, MateHoldTicks, FriendlyHits, StartleShots;
+    /// <summary>Feelings (World.Feelings.cs): times a strong one moved a bot a step forward or back, and stops to look about on the walk to an objective.</summary>
+    public long FeltForward, FeltBack, OwnWalkStops, OwnWalkTicks, OwnErrands;
+    /// <summary>World.Routes.cs: own ways searched, dropped for the enemy on them, lost; stays at the line before an objective, how long, and those who had enough of it.</summary>
+    public long OwnWays, OwnWayFails, OwnWayNews, OwnWayLost, FirstLineStays, FirstLineTicks, FirstLineFedUp, CarriedStays, CarriedTicks;
     public long DistractedPauses, ScoreboardChecks, VoluntaryLeaves, Startles, StartleTicks, Rubbernecks, Fidgets, PanicSprays,
         OrientBeats, CrowdLeanTicks, FriendTagAlongs, Grudges, GrudgesSettled, Collapses, AgendaBreakOffs, ClanStacks;
 
@@ -109,8 +137,16 @@ public sealed class BrainStats
     /// while held, and getting off by reason (index = GunLeave).
     /// </summary>
     public long MountsStarted, SeatAsks, GunnerSeats, RideSeats, GunKills, GunOverheats;
+    /// <summary>Guns not walked to: the only floor within reach of one was too far above or below it (World.Guns.cs, 2026-12-21).</summary>
+    public long MountsOtherFloor;
+    /// <summary>Guns not walked to because their vehicle has doors and none joins the map (2026-12-21).</summary>
+    public long MountsNoDoor;
+    /// <summary>Exits by a door the bot picked (2026-12-21).</summary>
+    public long DoorExits;
     /// <summary>Driving (World.Driving.cs): asks for the wheel (from a seat, from on foot), seats at the wheel, drives planned, parked where meant, stuck backing-offs, drives given up, got out after parking or moved to the gun.</summary>
     public long WheelAsksRiding, WheelAsksOnFoot, DriverSeats, DrivesPlanned, DrivesParked, DriveStucks, DriveStalls, DrivesGivenUp, DriversOut, DriversToGun;
+    /// <summary>Solid things on a planned vehicle route that the route was searched round (GridMap.VehicleRoute, 2026-12-21).</summary>
+    public long DriveSolidReroutes;
     public double DriveSeconds, DriveMeters, ParkDistanceSum;
     /// <summary>Time spent planning drives and at the wheel, all and the longest one call, ms.</summary>
     public double DrivePlanMs, DrivePlanMsMax, DriveSkillMs, DriveSkillMsMax;
@@ -131,10 +167,14 @@ public sealed class BrainStats
 
     /// <summary>The process's GC pauses during ticks, ms; ticks of 100 ms or more, and how many of them paused for GC or waited on the disk.</summary>
     public double GcPauseMs;
+    /// <summary>Time the runtime spent compiling code during ticks, ms (any thread; 2026-12-21), and slow ticks that were mostly that.</summary>
+    public double JitMs;
+    public long SlowTicksJit;
     public long SlowTicks, SlowTicksGc, SlowTicksPaging, MajorFaults;
 
-    internal void AddTick(double ingest, double perception, double decision, double motor, double gcMs = 0, long majorFaults = -1)
+    internal void AddTick(double ingest, double perception, double decision, double motor, double gcMs = 0, long majorFaults = -1, double jitMs = 0)
     {
+        JitMs += jitMs;
         GcPauseMs += gcMs;
         if (majorFaults > 0)
             MajorFaults += majorFaults;
@@ -150,12 +190,14 @@ public sealed class BrainStats
                 SlowTicksGc++;
             if (majorFaults > 0)
                 SlowTicksPaging++;
+            if (jitMs >= 0.3 * total)
+                SlowTicksJit++;
         }
         if (total > _worstTotal)
         {
             _worstTotal = total;
             string faults = majorFaults < 0 ? "" : $", page faults from disk {majorFaults}";
-            _worst = $"ingest {ingest:F2}, perception {perception:F2}, decision {decision:F2}, skills+motor {motor:F2}; GC pause {gcMs:F1}{faults}";
+            _worst = $"ingest {ingest:F2}, perception {perception:F2}, decision {decision:F2}, skills+motor {motor:F2}; GC pause {gcMs:F1}, compiling code {jitMs:F1}{faults}";
         }
         _tickMs.Add((float)total);
     }
@@ -191,7 +233,7 @@ public sealed class BrainStats
         }
         s.AppendLine($"  per tick   mean {MeanMs:F3} ms   p50 {Percentile(0.5):F3}   p99 {Percentile(0.99):F3}   max {Percentile(1.0):F3} (tick {worst + 1}; {over} ticks over 5 ms)");
         s.AppendLine($"  worst tick {_worst}");
-        s.AppendLine($"  stalls     {SlowTicks} ticks of 100 ms+ ({SlowTicksGc} mostly a GC pause, {SlowTicksPaging} waited on paged-out memory); GC paused {GcPauseMs:F0} ms in ticks; {MajorFaults} page faults from disk");
+        s.AppendLine($"  stalls     {SlowTicks} ticks of 100 ms+ ({SlowTicksGc} mostly a GC pause, {SlowTicksPaging} waited on paged-out memory, {SlowTicksJit} mostly compiling code); GC paused {GcPauseMs:F0} ms in ticks, compiling {JitMs:F0} ms; {MajorFaults} page faults from disk");
         s.AppendLine($"  one core   {CoreShare(tickHz) * 100:F1}% at {tickHz} Hz (tick budget {1000.0 / tickHz:F1} ms)");
         s.AppendLine($"  phases     ingest {IngestMs / n:F3}  perception {PerceptionMs / n:F3}  decision {DecisionMs / n:F3}  skills+motor {MotorMs / n:F3}  codec {CodecMs / n:F3}  events {EventsMs / n:F3}  (ms per tick)");
         if (RecordMs > 0)
@@ -199,18 +241,22 @@ public sealed class BrainStats
         s.AppendLine($"  fidelity   full {FullAgentTicks / n:F1}  reduced {ReducedAgentTicks / n:F1}  (agent updates per tick)");
         s.AppendLine($"  rays       {Rays / seconds:F0} per second");
         s.AppendLine($"  paths      {PathRequests} requested, {PathFailures} failed, {NoRouteSteps} steps off a spot with no route; {PocketVetoes} steps kept out of one-way pockets; flow fields built in {FlowFieldMs:F0} ms");
-        s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {StuckEvents} stuck recoveries ("
+        if (RouteAsks.Sum() + RouteHeldBack + RouteNoWalk > 0)
+            s.AppendLine("  routes     failed/asked by goal: " + string.Join(" ", RouteAsks.Select((c, i) => c == 0 ? null : $"{(Goal)i} {RouteFails[i]}/{c}").Where(x => x is not null))
+                + "; by team: " + string.Join(" ", RouteAsksTeam.Select((c, i) => c == 0 ? null : $"{i} {RouteFailsTeam[i]}/{c}").Where(x => x is not null))
+                + $"; {RouteStarved} waits for the tick's budget, {RouteHeldBack} held back after failing, {RouteNoWalk} objective searches skipped (no walk on its field)");
+        s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {WallsFelt} walls felt and slid along, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
-        s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn; {Flanks} of them round the side; {Camps} camps");
+        s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn, {Hunts[8]} catching up with a friend ({CompanyWaits} waits for one); {Flanks} of them round the side; {Camps} camps");
         if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)
             s.AppendLine($"  armour     {RocketsAtVehicles} rockets at vehicles; guns on vehicles {GunVehicleSeconds:F0} s ({GunVehicleFireSeconds:F0} s firing); "
-                + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for, {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
+                + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress, {RepairNoRoutes} repair trips with no way there); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for ({ChargesUnreached} left standing short of it), {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
         s.AppendLine($"  K3         {BreakOffs} veteran break-offs, {PreAims} pre-aim looks, {Mistakes} rookie mistakes");
         s.AppendLine($"  under fire {NearMisses} near misses, {Misses} misses; pinned down {CoverTaken + CoverNone} times, {CoverTaken} took cover, {CoverNone} had none in reach, {CoverAnswered} shot back instead; {CoverExposed} cover spots left as exposed");
         if (CloseChecks > 0)
             s.AppendLine($"  close up   enemy within 15 m in {CloseChecks} perception ticks: seeing someone {100.0 * CloseSeeing / CloseChecks:F1}%, no one with that enemy behind a wall {100.0 * CloseWalled / CloseChecks:F1}%, in the open but still being noticed {100.0 * CloseNoticing / CloseChecks:F1}%, in the open but smoke cuts it off {100.0 * CloseSmoked / CloseChecks:F1}%, out of the field of view {100.0 * CloseOutOfView / CloseChecks:F1}%, other {100.0 * (CloseChecks - CloseSeeing - CloseWalled - CloseNoticing - CloseSmoked - CloseOutOfView) / CloseChecks:F1}%");
         if (Roles.Sum() > 0)
-            s.AppendLine($"  objectives {Roles[1]} seekers, {Roles[2]} defenders, {Roles[3]} attackers; {SiteChanges} changes, {SiteSwitches} switches ({SiteLosses} after a loss or win), {Interacts} times at work, {Refusals} refused"
+            s.AppendLine($"  objectives {Roles[1]} seekers, {Roles[2]} defenders, {Roles[3]} attackers; {SiteChanges} changes, {SiteSwitches} switches ({SiteLosses} after a loss or win; {SiteStays} kept their own over news or a recheck), {Interacts} times at work, {Refusals} refused, {StakeRoleSwitches} seats moved with the stake"
                 + (BandDraws.Sum() > 0 ? $"; posts drawn on {BandDraws[1]}, just off {BandDraws[2]}, forward {BandDraws[3]}, drifts {DriftDraws}" : "")
                 + (WaysIn > 0 ? $"; ways in {WaysIn}, switched {WayInSwitches} (kept {WayInKeeps}), hang-back holds {BackHolds}, funnel stands {FunnelStands}" : "")
                 + (MannerDeaths.Any(c => c > 0) ? "; deaths taking an objective by manner (rush/middle/hang-back, <10/<25/<60m/out): "
@@ -225,13 +271,13 @@ public sealed class BrainStats
                     ? $"; frag aims {FragsAtClump} clump ({FragsAtClumpNearObjective} in an objective's area), {FragsAtOurObjective} our objective, {FragsAtPushObjective} push objective" : "")
                 + (GaveUp + WaitedForMedic > 0 ? $"; downed: {GaveUp} gave up, {WaitedForMedic} waited for a medic" : ""));
         if (GunnerSeats + RideSeats + MountsStarted > 0)
-            s.AppendLine($"  guns       {MountsStarted} walks to a gun, {SeatAsks} seat asks, {GunnerSeats} gunner and {RideSeats} passenger seats taken; "
+            s.AppendLine($"  guns       {MountsStarted} walks to a gun ({MountsOtherFloor} left for floor too far up or down, {MountsNoDoor} for no door to walk to), {DoorExits} exits by a chosen door, {SeatAsks} seat asks, {GunnerSeats} gunner and {RideSeats} passenger seats taken; "
                 + $"{GunSeconds:F0} s at guns ({GunFightSeconds:F0} s fighting, {GunFireSeconds:F0} s wanting to fire), {RideSeconds:F0} s riding (agent-seconds); {GunKills} kills from guns, {GunOverheats} overheats; left: "
                 + string.Join(", ", GunLeaves.Select((c, i) => c == 0 ? null : $"{c} {(GunLeave)i}".ToLowerInvariant()).Where(x => x is not null)));
         if (DriverSeats + WheelAsksRiding + WheelAsksOnFoot > 0)
             s.AppendLine($"  driving    {WheelAsksRiding} asks for the wheel from a seat and {WheelAsksOnFoot} from on foot, {DriverSeats} at the wheel; {DrivesPlanned} drives planned ({CarryDrives} to bring a vehicle in), "
                 + $"{DrivesParked} parked where meant (on average {(DrivesParked > 0 ? ParkDistanceSum / DrivesParked : 0):F0} m short of the objective), {DrivesGivenUp} given up; "
-                + $"{DriveSeconds:F0} s at the wheel, {DriveMeters / 1000:F1} km driven, {DriveStucks} backing-offs, {DriveStalls} stalls; after parking {DriversOut} got out, {DriversToGun} took the gun; "
+                + $"{DriveSeconds:F0} s at the wheel, {DriveMeters / 1000:F1} km driven, {DriveStucks} backing-offs, {DriveStalls} stalls, {DriveSolidReroutes} solid things routed round; after parking {DriversOut} got out, {DriversToGun} took the gun; "
                 + $"planning {DrivePlanMs:F0} ms (longest {DrivePlanMsMax:F1}), at the wheel {DriveSkillMs:F0} ms (longest {DriveSkillMsMax:F1}); speed set by "
                 + string.Join(", ", new[] { "cruise", "following", "going round", "turning about", "the wheel", "a bend", "the stop", "a teammate" }
                     .Select((n, i) => $"{n} {100.0 * DriveLimits[i] / Math.Max(1, DriveLimits.Sum()):F0}%")));
@@ -254,6 +300,19 @@ public sealed class BrainStats
             s.AppendLine($"  tells      {DistractedPauses} distracted pauses, {ScoreboardChecks} scoreboard looks, {Startles} startle double-takes ({StartleTicks} ticks), {Rubbernecks} rubbernecks, {Fidgets} fidgets, "
                 + $"{PanicSprays} panic sprays, {OrientBeats} orienting beats, {CrowdLeanTicks} crowd-lean ticks, {FriendTagAlongs} friend tag-alongs; {Grudges} grudges ({GrudgesSettled} settled), {AgendaBreakOffs} ratio break-offs; "
                 + $"{Collapses} collapses ({CollapseResponses[1]} desperate, {CollapseResponses[2]} pull back, {CollapseResponses[3]} chaos); {ClanStacks} clan stacks; {VoluntaryLeaves} left of their own accord");
+        if (FeltForward + FeltBack + OwnWalkTicks > 0)
+            s.AppendLine($"  feelings   {FeltForward} pushed on, {FeltBack} shrank back; {OwnWalkTicks / 30} s of walking to work their own way, {OwnWalkStops} stops to look about; {OwnErrands} went off on their own business");
+        if (OwnWays + FirstLineStays > 0)
+            s.AppendLine($"  own ways   {OwnWays} chosen, {OwnWayFails} not found, {OwnWayNews} changed for the enemy on them, {OwnWayLost} lost; {FirstLineStays} stays at the line before an objective ({FirstLineTicks / 30} s), {FirstLineFedUp} had enough of it; {CarriedStays} went with a vehicle to bring in ({CarriedTicks / 30} s)");
+        if (Plans.Sum() + PatrolLegs > 0)
+        {
+            s.AppendLine($"  plans      {string.Join(", ", Plans.Select((c, i) => c == 0 ? null : $"{c} {(PlanKind)i}").Where(x => x is not null))}; {PlansDone} came off, {PlansGivenUp} given up after dying at it; {PatrolLegs} walks round an objective");
+            if (Plants + SteadyWaits > 0)
+            s.AppendLine($"  steady     {Plants} times the feet were planted for a long shot, {SteadyWaits} updates waiting for the sight or the feet");
+        s.AppendLine($"  fights     {string.Join(", ", FightStyles.Select((c, i) => c == 0 ? null : $"{c} {(FightStyle)i}").Where(x => x is not null))}; {LetBe} far enemies let be");
+        }
+        if (RacePostures.Sum() + CarryStarts > 0)
+            s.AppendLine($"  race       sides went ahead {RacePostures[1]} times, behind {RacePostures[2]}, level again {RacePostures[0]}; {CarryStarts} times set about a carried thing");
         if (BarrierUpdates + BarrierRepaths + BarrierDriveReroutes + PhaseTransitions + VoteChoices + ReadyChoices + RematchChoices > 0)
             s.AppendLine($"  lifecycle  {BarrierUpdates} barrier updates ({BarrierRepaths} foot repaths, {BarrierDriveReroutes} drive reroutes); "
                 + $"{PhaseTransitions} phase transitions; choices: {VoteChoices} votes, {ReadyChoices} ready, {RematchChoices} rematch ({RematchDeclines} declined)");
@@ -273,12 +332,32 @@ public sealed class BrainStats
                 : $"{totalSent} sent (" + string.Join(", ", CalloutsSent.Select((c, i) => c == 0 ? null : $"{c} {BotBrain.Protocol.CalloutNames.ToName((BotBrain.Protocol.CalloutKind)i)}").Where(x => x is not null)) + ")";
             s.AppendLine($"  callouts   {sentKinds}; {CalloutsReceived} received, {CalloutsAnswered} answered, {PickupPauses} pickup pauses");
         }
+        if (MovesTried + MoveBursts > 0)
+            s.AppendLine($"  moves      {MovesTried} special moves set out for, {MovesLanded} landed where they lead, {MovesMissed} gone wrong; {MoveBursts} dashes");
+        if (ErrandDrives + WheelGunS > 0)
+            s.AppendLine($"  wheels     {ErrandDrives} drives with no objective ({ErrandHunts} after an enemy); drivers' and pilots' guns fired {WheelGunS:F0} s");
+        if (RacePasses > 0)
+            s.AppendLine($"  racing     {RacePasses} checkpoints passed, {RaceFinishes} finished; {RaceOvertakes} went to pass, {RaceMistakes} braked late, {RaceBacks} went back for a missed one");
+        if (FlySeconds > 0)
+            s.AppendLine($"  flying     {FlySeconds:F0} s, {TakeOffs} took off, {FlightPlans} ways planned, {AttackRuns} attack runs ({RunsBrokenOff} broken off), {FlyLandings} landed to get out");
         if (Faults > 0)
             s.AppendLine($"  FAULTS    {Faults} agent updates threw and were reset (a bug: read the link log)");
-        string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge", "guard", "resupply"];
+        string[] goals = ["none", "engage", "investigate", "go to zone", "hold", "roam", "hunt", "camp", "objective", "cover", "assist", "repair", "mount", "gun", "ride", "drive", "charge", "guard", "resupply", "carry"];
         long all = Math.Max(1, GoalTicks.Sum());
         s.Append("  goals      " + string.Join("  ", goals.Select((g, i) => GoalTicks[i] == 0 ? null
             : $"{g} {100.0 * GoalTicks[i] / all:F0}% (still {100.0 * GoalStill[i] / GoalTicks[i]:F0}%)").Where(x => x is not null)));
         return s.ToString();
     }
+
+    /// <summary>World.DriveReasons.cs, World.WheelGun.cs.</summary>
+    public long ErrandDrives, ErrandHunts;
+    public double WheelGunS;
+    /// <summary>World.Racing.cs.</summary>
+    public long RacePasses, RaceFinishes, RaceOvertakes, RaceMistakes, RaceBacks;
+    /// <summary>World.Flying.cs.</summary>
+    public double FlySeconds;
+    public long TakeOffs, FlightPlans, AttackRuns, RunsBrokenOff, FlyLandings;
+
+    /// <summary>World.Moves.cs: special moves set out for, landed where they lead, gone wrong; dashes.</summary>
+    public long MovesTried, MovesLanded, MovesMissed, MoveBursts;
 }

@@ -29,7 +29,7 @@ public sealed partial class World
     /// <summary>On the way in to the objective it is sent to take, still well out from it.</summary>
     private bool OnTheWayIn(Agent a, Vector2 position) =>
         a.Goal == Goal.Objective && PlaysSite(a) && StanceOf(a.Site, a.Team) == Stance.Take && !a.Interacting
-        && Vector2.DistanceSquared(position, _sites[a.Site].Stand) > 25f * 25f;
+        && Vector2.DistanceSquared(position, _sites[a.Site].Stand) > BySite(_sites[a.Site], 25f) * BySite(_sites[a.Site], 25f);
 
     /// <summary>
     /// Works out the give-way push from everyone within <see cref="BodySpace"/>
@@ -97,7 +97,19 @@ public sealed partial class World
     internal void ApplyBodySpace(Agent a, ref EntityRecord me, Vector2 position)
     {
         // Behind a teammate going the same way: jog, and the gap opens.
-        if (a.Tailgating && a.Goal != Goal.Engage && a.Intent.Speed > 0)
+        if (a.Tailgating && a.Goal != Goal.Engage && a.Intent.Speed > 0 && PaceT.Overtakes)
+        {
+            // A quick game: round them on its own side instead (PaceTuning.Overtakes).
+            if (a.Intent.Move.LengthSquared() > 0.01f)
+            {
+                Vector2 on = Vector2.Normalize(a.Intent.Move);
+                float past = a.P.PassingSide != 0 ? a.P.PassingSide : (a.Slot & 1) == 0 ? 1f : -1f;
+                Vector2 round = Vector2.Normalize(on + new Vector2(-on.Y, on.X) * (0.45f * past));
+                if (MapOnFloor(new Vector3(position + round * 2f, me.Z)))
+                    a.Intent.Move = round;
+            }
+        }
+        else if (a.Tailgating && a.Goal != Goal.Engage && a.Intent.Speed > 0)
         {
             a.Intent.Sprint = false;
             a.Intent.Speed = MathF.Min(a.Intent.Speed, Math.Clamp(0.85f + a.PaceDrift, 0.5f, 1f));
@@ -119,6 +131,17 @@ public sealed partial class World
         if (push < 0.05f || a.Intent.Interact || a.Interacting)
             return;
         bool moving = a.Intent.Speed > 0 && a.Intent.Move.LengthSquared() > 0.01f;
+        // Nearly there, and others stand where it is going: here will do. Pressing on, it jostled to and fro with them.
+        if (moving && push >= 0.45f && a.Goal == Goal.Objective && a.HasSteer && Vector2.DistanceSquared(position, a.Steer) < 2f * 2f
+            && Vector2.Dot(Vector2.Normalize(a.Intent.Move), a.Space / push) < -0.3f)
+        {
+            a.Intent.Move = default;
+            a.Intent.Speed = 0;
+            a.Intent.Sprint = false;
+            a.StuckReference = position;
+            a.StuckCheckAt = _now + 1;
+            return;
+        }
         Vector2 direction;
         if (moving)
         {

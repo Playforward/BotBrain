@@ -33,7 +33,7 @@ using PosixSignalRegistration onQuit = PosixSignalRegistration.Create(PosixSigna
 
 BrainServer server = new(new DirectoryMapStore(host.MapDirectory), host.Brain);
 server.Log += Console.WriteLine;
-server.WorldClosed += world => Console.WriteLine(world.Stats.Report(world.AgentCount, 30));
+server.WorldClosed += world => Console.WriteLine($"{world.Stats.Report(world.AgentCount, 30)}{Environment.NewLine}{world.RulerReport}");
 int bound = server.Start(host.Bind, host.Port);
 Console.WriteLine($"brain listening on {host.Bind}:{bound}, maps from {Path.GetFullPath(host.MapDirectory)}");
 if (!HostOptions.IsLoopback(host.Bind))
