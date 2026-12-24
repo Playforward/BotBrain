@@ -31,12 +31,12 @@ public sealed class GearTests
     }
 
     /// <summary>The brain and the sandbox in one loop, with the loadout choices passed by hand.</summary>
-    private static World Run(Simulation sim, int ticks, Action<Simulation, World>? eachTick = null, ObjectivesMessage? objectives = null, ulong seed = 1)
+    private static World Run(Simulation sim, int ticks, Action<Simulation, World>? eachTick = null, GoalsMessage? objectives = null, ulong seed = 1)
     {
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(objectives ?? sim.BuildObjectives());
+        world.SetGoals(objectives ?? sim.BuildObjectives());
         sim.OfferFirstLoadouts();
         Answer(sim, world);
         sim.EquipStanding();
@@ -314,9 +314,9 @@ public sealed class GearTests
         List<Vector2> spots = [new(18, 36), new(18, 40), new(18, 44), new(16, 38), new(16, 42), new(20, 40)];
         List<SimPlayer> bots = [.. spots.Select(p => sim.AddPlayer(PlayerKind.Bot, 0, p, yaw: 0))];
         SimPlayer a = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(48, 39)), b = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(49, 41));
-        ObjectivesMessage objectives = new()
+        GoalsMessage objectives = new()
         {
-            Objectives = [new ObjectiveInfo { Id = 7, Primitive = "interact", X = 48, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }],
+            Goals = [new InteractTargetGoal { Id = 7, X = 48, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }],
         };
         List<Vector3> landed = [];
         World world = Run(sim, 25 * Simulation.TickHz, (_, _) =>
@@ -377,9 +377,9 @@ public sealed class GearTests
             Simulation sim = new(MapGenerator.Generate(3, 64, buildings: false), 3) { Gear = gear };
             List<SimPlayer> bots = [.. spots.Select(p => sim.AddPlayer(PlayerKind.Bot, 0, p, yaw: 0))];
             SimPlayer a = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(35, 30)), b = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(36, 30));
-            ObjectivesMessage objectives = new()
+            GoalsMessage objectives = new()
             {
-                Objectives = [new ObjectiveInfo { Id = 8, Primitive = "interact", X = 35.5f, Y = 30, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }],
+                Goals = [new InteractTargetGoal { Id = 8, X = 35.5f, Y = 30, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }],
             };
             World world = Run(sim, ticks, (_, _) =>
             {

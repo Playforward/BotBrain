@@ -381,9 +381,9 @@ internal sealed partial class Simulation
     {
         Manifest manifest = BaseManifest();
         if (Barriers.Count > 0)
-            manifest.Barriers = [.. Barriers];
+            manifest.Space.Barriers = [.. Barriers];
         if (PlayAreas.Count > 0 && !PlayAreasUntold)
-            manifest.PlayAreas = [.. PlayAreas.Select(a => new PlayAreaSpec { Team = a.Key, Outline = [.. a.Value.Outline.Select(p => new[] { p.X, p.Y })] })];
+            manifest.Space.PlayAreas = [.. PlayAreas.Select(a => new PlayAreaSpec { Team = a.Key, Outline = [.. a.Value.Outline.Select(p => new[] { p.X, p.Y })] })];
         Vehicles?.AddTo(manifest);
         Leaders?.AddTo(manifest);
         return manifest;
@@ -420,10 +420,10 @@ internal sealed partial class Simulation
             }
         }
         DeclareMoves(actions); // SimMoves.cs
-        List<ItemSpec> items = Profile is not null
+        List<ItemSheet> items = Profile is not null
             ? [.. Profile.File.Guns.Select(g => g.Item)]
             : [
-                new ItemSpec
+                new ItemSheet
                 {
                     Id = 1, Class = "rifle", Fire = "auto", Mag = Magazine, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 80], // as the MAG server declares its rifle: at the brain's own reference
                     RecoilPitchDeg = ExtendedVerbs ? RifleRecoilPitchDeg : 0f,
@@ -436,7 +436,7 @@ internal sealed partial class Simulation
             items.Add(SupplyItem()); // SimSupply.cs
         if (ExtendedVerbs && Profile is null && items.All(i => i.Id != SidearmItemId))
         {
-            items.Add(new ItemSpec
+            items.Add(new ItemSheet
             {
                 Id = SidearmItemId, Class = "pistol", Fire = "semi", Mag = 12, ReloadS = 1.6f, RoundsPerS = 5, RangeM = [2, 25],
                 RecoilPitchDeg = 0.25f, RecoilYawDeg = 0.10f, RecoilRecoverS = 0.20f,
@@ -450,22 +450,21 @@ internal sealed partial class Simulation
             TickHz = TickHz,
             Truth = "full",
             LookOutput = "stick",
-            ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = actions, Look = FootLook, Move = FootMove } },
+            Space = new SpaceSpec { Kinds = [SpaceKinds.NavMesh3D], Map = new MapRef { Id = Map.Id, Hash = Map.Hash() }, GravityMS2 = GravityMS2 },
+            Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = actions, Look = FootLook, Move = FootMove, Moves = Moves.Count > 0 ? Moves : null }],
             Teams = TeamCount == 2 ? new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] }
                 : new TeamsSpec { Ids = [.. Enumerable.Range(0, TeamCount)], Hostile = [.. Enumerable.Range(0, TeamCount).SelectMany(a => Enumerable.Range(a + 1, TeamCount - a - 1).Select(b => new[] { a, b }))] },
-            Items = items,
-            Moves = Moves.Count > 0 ? Moves : null,
-            Objectives = ["hold_zone", "interact", "score_race", "checkpoints"],
-            Map = new MapRef { Id = Map.Id, Hash = Map.Hash() },
+            KitCatalog = [.. items.Select(i => i.ToKit())],
+            GoalKinds = [GoalKinds.CaptureZone, GoalKinds.InteractTarget, GoalKinds.CarryItem, GoalKinds.ScoreRace, GoalKinds.CourseRace],
             Callouts = Callouts,
         };
     }
 
     public SeatsMessage BuildSeats() => new() { Slots = [.. _bots.Select(b => new SeatInfo { Slot = b.Slot, Team = b.Team })] };
 
-    public ObjectivesMessage BuildObjectives() => new()
+    public GoalsMessage BuildObjectives() => new()
     {
-        Objectives = [.. Zones.Select(z => new ObjectiveInfo { Id = z.Id, Primitive = "hold_zone", X = z.Position.X, Y = z.Position.Y, Z = z.Height, Radius = z.Radius, OwnerTeam = z.Owner }),
+        Goals = [.. Zones.Select(z => new CaptureZoneGoal { Id = z.Id, X = z.Position.X, Y = z.Position.Y, Z = z.Height, Radius = z.Radius, OwnerTeam = z.Owner }),
             .. Interacts?.Infos() ?? [], .. Gear?.StructureInfos() ?? [], .. ModeObjectives(), .. CourseObjectives()],
     };
 
@@ -570,7 +569,7 @@ internal sealed partial class Simulation
         FollowStructures();
         if (Vehicles is not null)
         {
-            _objectivePoints ??= Interacts?.Infos().Where(o => o.Tool is null).Select(o => new Vector2(o.X, o.Y)).ToList() ?? [];
+            _objectivePoints ??= Interacts?.Infos().Where(o => o is not InteractTargetGoal { Tool: not null }).Select(o => new Vector2(o.X, o.Y)).ToList() ?? [];
             Vehicles.StepVehicles(Players, Now, Dt, Map, _objectivePoints, Damage, PointBlockedByBarrier);
         }
         foreach (SimPlayer p in Players)

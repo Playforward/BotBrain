@@ -16,19 +16,19 @@ public sealed partial class World
     /// <summary>The buttons of a mode with something to steer; 0 for one the game has not got.</summary>
     private readonly record struct WheelBits(uint Fire, uint Boost, uint Handbrake)
     {
-        public static WheelBits Of(Manifest manifest, string mode) => manifest.ControlModes.TryGetValue(mode, out ControlModeSpec? m)
+        public static WheelBits Of(ControlContract? mode) => mode is { } m
             ? new(BitOf(m, "fire"), BitOf(m, "boost"), BitOf(m, "handbrake")) : default;
     }
 
     private WheelBits _wheelBits, _flyBits;
     private bool _flyMode, _footMode;
 
-    private void ReadWheels(Manifest manifest)
+    private void ReadWheels()
     {
-        _wheelBits = WheelBits.Of(manifest, "drive");
-        _flyBits = WheelBits.Of(manifest, "fly");
-        _flyMode = manifest.ControlModes.ContainsKey("fly") && FlyT.Enabled;
-        _footMode = manifest.ControlModes.ContainsKey("foot_shooter");
+        _wheelBits = WheelBits.Of(_controls.Contract(ControlMode.Drive));
+        _flyBits = WheelBits.Of(_controls.Contract(ControlMode.Fly));
+        _flyMode = _controls.Contract(ControlMode.Fly) is not null && FlyT.Enabled;
+        _footMode = _controls.Contract(ControlMode.FootShooter) is not null;
         if (_flyMode)
             StartAirMap(); // World.Flying.cs
     }

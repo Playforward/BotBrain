@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Maps;
 using BotBrain.Protocol;
@@ -37,7 +38,7 @@ internal sealed partial class Simulation
     /// <summary>Supply refills given (seconds a player stood in one and took rounds), and spawn choices offered and answered.</summary>
     public int SupplyRefills, SpawnChoicesOffered, SpawnChoicesAnswered, SpawnChoicesMoved;
 
-    public static ItemSpec SupplyItem() => new() { Id = SupplyItemId, Class = "", Effects = ["resupply"], AreaM = SupplyAreaM };
+    public static ItemSheet SupplyItem() => new() { Id = SupplyItemId, Class = "", Effects = ["resupply"], AreaM = SupplyAreaM };
 
     private void EnsureSupplies()
     {

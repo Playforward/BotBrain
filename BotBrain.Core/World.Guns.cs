@@ -67,22 +67,23 @@ public sealed partial class World
     private const float MovingSpeed = 1f;
 
     /// <summary>The manifest's turret mode and vehicle classes; nothing when the game has none.</summary>
-    private void ReadVehicles(Manifest manifest, ControlModeSpec? foot)
+    private void ReadVehicles(Manifest manifest, ControlContract? foot)
     {
         _footLook = LookTuning.Of(foot?.Look ?? new LookSpec()) with { AimTime = PaceT.AimTime };
         _gunLook = _footLook;
-        if (manifest.ControlModes.TryGetValue("turret", out ControlModeSpec? turret))
+        ControlContract? turret = _controls.Contract(ControlMode.Turret);
+        if (turret is not null)
         {
             _gunLook = LookTuning.Of(turret.Look);
             _gunBitFire = BitOf(turret, "fire");
         }
-        _driveMode = manifest.ControlModes.ContainsKey("drive");
+        _driveMode = _controls.Contract(ControlMode.Drive) is not null;
         foreach (VehicleSpec spec in manifest.Vehicles)
         {
             VehicleClass c = new(spec);
             foreach (SeatSpec seat in spec.Seats)
             {
-                ControlMode mode = seat.Mode switch { "turret" => ControlMode.Turret, "drive" => ControlMode.Drive, "fly" => ControlMode.Fly, _ => ControlMode.Ride };
+                ControlMode mode = _controls.KindOf(seat.Mode);
                 // A gun seat is only one the brain takes when the gun has numbers and the game has the mode.
                 int gun = seat.Gun is { } g && g >= 0 && g < spec.Guns.Count && (turret is not null || mode is ControlMode.Drive or ControlMode.Fly) ? g : -1;
                 for (int i = 0; i < Math.Max(1, seat.Count); i++)
@@ -95,9 +96,9 @@ public sealed partial class World
             }
             _vehicleClasses[spec.Id] = c;
         }
-        foreach (ItemSpec item in manifest.Items)
+        foreach (ItemSpec item in _manifestItems)
             _gunItems[item.Id] = item;
-        ReadWheels(manifest); // World.Handling.cs
+        ReadWheels(); // World.Handling.cs
     }
 
     /// <summary>The look curve the agent's hands go through now: the gun's at a gun, else on foot's.</summary>
@@ -149,13 +150,13 @@ public sealed partial class World
     }
 
     /// <summary>The agent's mode, seat and gun heat from its record; a change of mode starts or ends a seat.</summary>
-    private void UpdateSeat(Agent a, ref AgentRecord record, bool alive)
+    private void UpdateSeat(Agent a, ref AgentRecord record, ControlMode mode, bool alive)
     {
         ref EntityRecord me = ref _entities[a.EntityIndex];
         bool seated = (me.Flags & EntityFlags.InSeat) != 0 && me.Parent != 0;
         a.VehicleIndex = seated && _vehicleOf.TryGetValue(me.Parent, out int k) ? k : -1;
         a.SeatIndex = seated ? me.Seat : -1;
-        if (record.ControlMode == ControlMode.Turret || (record.ControlMode is ControlMode.Drive or ControlMode.Fly && GunOf(a) is not null))
+        if (mode == ControlMode.Turret || (mode is ControlMode.Drive or ControlMode.Fly && GunOf(a) is not null))
         {
             byte heat = (byte)(record.Cooldowns & 0xFF);
             bool locked = heat == TurretHeat.Locked;
@@ -164,8 +165,8 @@ public sealed partial class World
             a.GunLocked = locked;
             a.GunHeat = locked ? 1f : heat / 254f;
         }
-        if (record.ControlMode != a.Mode)
-            OnModeChanged(a, record.ControlMode, seated ? me.Parent : 0, alive);
+        if (mode != a.Mode)
+            OnModeChanged(a, mode, seated ? me.Parent : 0, alive);
     }
 
     private void OnModeChanged(Agent a, ControlMode to, uint vehicle, bool alive)

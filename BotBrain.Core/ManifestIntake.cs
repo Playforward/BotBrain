@@ -1,0 +1,205 @@
+using BotBrain.Protocol;
+
+namespace BotBrain.Core;
+
+// Where the protocol ends and the brain begins (V2-A). A manifest and its goals are read here once, into the flat rows the
+// brain's own code goes by: that code asks for a number a thousand times a second and should not care how the wire groups them.
+// Nothing here decides anything, and nothing else in the brain reads KitEntrySpec, ControlContract or a GoalSpec's fields.
+
+/// <summary>A kit entry as the brain keeps it: a gun (<see cref="Use"/> null), a piece of gear, or what lies about to be stood at.</summary>
+internal sealed class ItemSpec
+{
+    public int Id;
+    public string Class = "";
+    /// <summary>"throw", "aim_fire", "self", "ally", "place", "structure" or "passive"; null for a gun.</summary>
+    public string? Use;
+    /// <summary>What gear does, with "blast" for damage: what is thrown, fired or laid is taken to go off, whether or not the game says how wide. Null for a gun.</summary>
+    public List<string>? Effects;
+    public List<string>? Targets;
+    public int Mag, Count, MaxPlaced;
+    public float ReloadS, RoundsPerS, CooldownS, UseS, EffectS, HealShare;
+    public float[] RangeM = [];
+    public float ProjectileMS, BlastM, BlastHalfM, AreaM, ReachM, FuseS, ThrowMS, LoftDeg;
+    public float RecoilPitchDeg, RecoilYawDeg, RecoilRecoverS;
+
+    public static ItemSpec Of(KitEntrySpec k)
+    {
+        DeliverySpec d = k.Delivery;
+        ResourceCostSpec r = k.Resource;
+        bool gun = k.SlotKind == SlotKinds.Weapon;
+        return new ItemSpec
+        {
+            Id = k.Id, Class = k.Class, Use = gun ? null : UseOf(d.Kind),
+            Effects = gun || k.Effects.Count == 0 ? null : [.. k.Effects.Select(e => e.Kind == EffectKinds.Damage ? "blast" : e.Kind)],
+            Targets = k.Effects.Find(e => e.Targets is not null)?.Targets,
+            Mag = r.Mag, Count = r.Count, MaxPlaced = r.MaxPlaced, ReloadS = r.ReloadS, RoundsPerS = r.RoundsPerS, CooldownS = r.CooldownS,
+            UseS = d.CastS, EffectS = k.Effects.Count > 0 ? k.Effects.Max(e => e.DurationS) : 0, HealShare = k.Effect(EffectKinds.Heal)?.Share ?? 0,
+            RangeM = d.RangeM, ProjectileMS = d.ProjectileMS, BlastM = d.BlastM, BlastHalfM = d.BlastHalfM, AreaM = d.AreaM, ReachM = d.ReachM,
+            FuseS = d.FuseS, ThrowMS = d.ThrowMS, LoftDeg = d.LoftDeg,
+            RecoilPitchDeg = r.RecoilPitchDeg, RecoilYawDeg = r.RecoilYawDeg, RecoilRecoverS = r.RecoilRecoverS,
+        };
+    }
+
+    /// <summary>The ways of using gear this brain has hands for; null for one it has not.</summary>
+    private static string? UseOf(string delivery) => delivery switch
+    {
+        DeliveryKinds.ArcThrow => "throw",
+        DeliveryKinds.Hitscan or DeliveryKinds.Projectile => "aim_fire",
+        DeliveryKinds.Self => "self",
+        DeliveryKinds.Ally => "ally",
+        DeliveryKinds.Place => "place",
+        DeliveryKinds.Structure => "structure",
+        DeliveryKinds.Passive => "passive",
+        _ => null,
+    };
+}
+
+/// <summary>A leader's ability as the brain keeps it.</summary>
+internal sealed class AbilitySpec
+{
+    public int Id, Rank;
+    /// <summary>"order", "reveal" or "strike", or a word of the game's that this brain has no use for; and what it names, "objective", "entity" or "point".</summary>
+    public string Effect = "", Target = "";
+    public List<string>? Targets;
+    public List<int>? Teams;
+    public float CooldownS, DelayS, DurationS, RadiusM, Damage;
+    public string? Label;
+
+    public static AbilitySpec Of(KitEntrySpec k)
+    {
+        LeaderSpec l = k.Leader!; // Manifest.Problems saw to it
+        EffectSpec? effect = k.Effect(EffectKinds.Order) ?? k.Effect(EffectKinds.Reveal) ?? k.Effect(EffectKinds.Damage) ?? k.Effects.FirstOrDefault();
+        return new AbilitySpec
+        {
+            Id = k.Id, Rank = l.Rank, Effect = effect?.Kind == EffectKinds.Damage ? "strike" : effect?.Kind ?? "", Target = l.Target,
+            Targets = effect?.Targets, Teams = l.Teams, CooldownS = k.Resource.CooldownS, DelayS = l.DelayS, DurationS = effect?.DurationS ?? 0,
+            RadiusM = l.RadiusM, Damage = l.Damage, Label = k.Label,
+        };
+    }
+}
+
+/// <summary>What the kit catalog comes to: what is held or carried, in its order, and what leaders have.</summary>
+internal readonly record struct KitIntake(List<ItemSpec> Items, List<AbilitySpec> Abilities)
+{
+    public static KitIntake Of(Manifest manifest) => new(
+        [.. manifest.KitCatalog.Where(k => k.SlotKind != SlotKinds.LeaderAbility).Select(ItemSpec.Of)],
+        [.. manifest.KitCatalog.Where(k => k.SlotKind == SlotKinds.LeaderAbility).Select(AbilitySpec.Of)]);
+}
+
+/// <summary>
+/// The game's control modes by the number it gave each, as the kinds this brain can play. One contract of a kind is played; a
+/// second of the same kind only where its buttons are the same (a car and a boat), since a bot has one set of hands for each.
+/// </summary>
+internal sealed class ControlIntake
+{
+    /// <summary>What a mode the brain cannot play is to it: it sends nothing but a look.</summary>
+    public const ControlMode Unplayable = (ControlMode)ControlContract.NoMode;
+
+    private readonly ControlMode[] _kindOf = new ControlMode[256];
+    private readonly Dictionary<string, ControlMode> _byName = [];
+    private readonly Dictionary<ControlMode, ControlContract> _contracts = [];
+    /// <summary>The names of the modes it plays and of those it does not, for WELCOME.</summary>
+    public readonly List<string> Played = [], NotPlayed = [];
+    /// <summary>Modes played though their way of seeing is not one this brain has (it sees as through the player's own eyes), for WELCOME.</summary>
+    public readonly List<string> OtherEyes = [];
+
+    public ControlIntake(Manifest manifest)
+    {
+        Array.Fill(_kindOf, Unplayable);
+        foreach (ControlContract c in manifest.Controls)
+        {
+            ControlMode kind = KindOf(c);
+            if (kind == Unplayable || (_contracts.TryGetValue(kind, out ControlContract? first) && !first.Actions.SequenceEqual(c.Actions)))
+            {
+                NotPlayed.Add(c.Name);
+                continue;
+            }
+            _contracts.TryAdd(kind, c);
+            _kindOf[c.ModeId] = kind;
+            _byName[c.Name] = kind;
+            Played.Add(c.Name);
+            if (c.PerceptionMode != PerceptionModes.Fov3DLos)
+                OtherEyes.Add($"{c.Name}:{c.PerceptionMode}");
+        }
+    }
+
+    public bool Any => _contracts.Count > 0;
+
+    public ControlContract? Contract(ControlMode kind) => _contracts.GetValueOrDefault(kind);
+
+    /// <summary>The kind of a mode as an agent's record gives it.</summary>
+    public ControlMode KindOf(ControlMode wire) => _kindOf[(byte)wire];
+
+    /// <summary>The kind of a seat by the name of its mode; a seat whose mode is not played is one to sit in.</summary>
+    public ControlMode KindOf(string name) => _byName.GetValueOrDefault(name, ControlMode.Ride);
+
+    private static ControlMode KindOf(ControlContract c) => c.Locomotion switch
+    {
+        Locomotions.Foot when c.Aiming == AimingKinds.Aim3D => ControlMode.FootShooter,
+        Locomotions.Turret when c.Aiming == AimingKinds.Aim3D => ControlMode.Turret,
+        Locomotions.Wheeled or Locomotions.Tracked or Locomotions.Water => ControlMode.Drive,
+        Locomotions.Air => ControlMode.Fly,
+        Locomotions.Ride => ControlMode.Ride,
+        _ => Unplayable,
+    };
+}
+
+/// <summary>A goal as the brain keeps it: one row for all kinds.</summary>
+internal sealed class ObjectiveInfo
+{
+    public int Id;
+    /// <summary>"hold_zone", "interact", "carry", "score_race" or "checkpoints".</summary>
+    public string Primitive = "";
+    public float X, Y, Z, Radius, Progress;
+    public int OwnerTeam = 255;
+    public List<int> Requires = [];
+    public uint AttachedEntity;
+    public bool Locked, ByHand;
+    public string? Tool;
+    public float? Value, Target, TimeLeftS;
+    public List<int>? Squads;
+    public int? ForTeam, Laps;
+    public List<float[]>? Points;
+
+    /// <summary>Null for a kind this brain has no play for.</summary>
+    public static ObjectiveInfo? Of(GoalSpec goal)
+    {
+        ObjectiveInfo? o = goal switch
+        {
+            CaptureZoneGoal => new() { Primitive = "hold_zone" },
+            InteractTargetGoal g => new() { Primitive = "interact", Tool = g.Tool },
+            CarryItemGoal g => new() { Primitive = "carry", AttachedEntity = g.AttachedEntity, ByHand = g.ByHand, ForTeam = g.ForTeam },
+            ScoreRaceGoal g => new() { Primitive = "score_race", Target = g.Target, TimeLeftS = g.TimeLeftS },
+            CourseRaceGoal g => new() { Primitive = "checkpoints", Points = g.Points, Laps = g.Laps, TimeLeftS = g.TimeLeftS },
+            _ => null,
+        };
+        if (o is null)
+            return null;
+        (o.Id, o.Locked, o.Requires, o.Squads, o.Value) = (goal.Id, goal.Locked, goal.Requires, goal.Squads, goal.Value);
+        if (goal is PlaceGoal p)
+            (o.X, o.Y, o.Z, o.Radius, o.OwnerTeam, o.Progress) = (p.X, p.Y, p.Z, p.Radius, p.OwnerTeam, p.Progress);
+        return o;
+    }
+
+    /// <summary>The goal kinds this brain plays.</summary>
+    public static bool Plays(string kind) => kind is GoalKinds.CaptureZone or GoalKinds.InteractTarget or GoalKinds.CarryItem or GoalKinds.ScoreRace or GoalKinds.CourseRace;
+}
+
+/// <summary>All the goals of a message that the brain plays, in its order.</summary>
+internal sealed class ObjectivesMessage
+{
+    public readonly List<ObjectiveInfo> Objectives = [];
+    /// <summary>The kinds it left alone, each once.</summary>
+    public readonly List<string> Skipped = [];
+
+    public static ObjectivesMessage Of(GoalsMessage message)
+    {
+        ObjectivesMessage read = new();
+        foreach (GoalSpec goal in message.Goals)
+            if (ObjectiveInfo.Of(goal) is { } o)
+                read.Objectives.Add(o);
+            else if (!read.Skipped.Contains(goal.WireKind))
+                read.Skipped.Add(goal.WireKind);
+        return read;
+    }
+}

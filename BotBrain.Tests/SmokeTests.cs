@@ -35,7 +35,7 @@ public sealed class SmokeTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         sim.OfferFirstLoadouts();
         Answer(sim, world);
         sim.EquipStanding();

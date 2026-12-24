@@ -27,15 +27,17 @@ internal sealed class SandboxLeaders
     /// <summary>A stand-in person's leadership weight [guess: people put themselves forward more often than the average bot is picked].</summary>
     public float HumanLeadership = 0.6f;
 
-    public static readonly List<AbilitySpec> Abilities =
+    private const int Base = KitEntrySpec.FirstLeaderId;
+
+    public static readonly List<KitEntrySpec> Abilities =
     [
-        new() { Id = 200, Effect = "order", Target = "objective", Rank = Ranks.SquadLeader, CooldownS = 1, Label = "squad order" },
-        new() { Id = 201, Effect = "order", Target = "objective", Rank = Ranks.PlatoonLeader, CooldownS = 1, Label = "platoon order" },
-        new() { Id = 202, Effect = "reveal", Target = "entity", Targets = ["person", "vehicle"], Rank = Ranks.SquadLeader, CooldownS = 10, Label = "tag" },
+        KitEntrySpec.ForLeader(Base + 200, EffectKinds.Order, "objective", Ranks.SquadLeader, 1, label: "squad order"),
+        KitEntrySpec.ForLeader(Base + 201, EffectKinds.Order, "objective", Ranks.PlatoonLeader, 1, label: "platoon order"),
+        KitEntrySpec.ForLeader(Base + 202, EffectKinds.Reveal, "entity", Ranks.SquadLeader, 10, targets: ["person", "vehicle"], label: "tag"),
         // MAG's command abilities [data: mag-abilities.json]: radius, delay, length, cooldown, damage.
-        new() { Id = 210, Effect = "strike", Target = "point", Rank = Ranks.SquadLeader, CooldownS = 300, DelayS = 9, DurationS = 2.4f, RadiusM = 30, Damage = 150, Label = "cluster bombs" },
-        new() { Id = 211, Effect = "strike", Target = "point", Rank = Ranks.PlatoonLeader, CooldownS = 300, DelayS = 9.2f, DurationS = 1, RadiusM = 12, Damage = 200, Label = "precision strike" },
-        new() { Id = 212, Effect = "strike", Target = "point", Rank = Ranks.PlatoonLeader, CooldownS = 300, DelayS = 4.3f, DurationS = 2.2f, RadiusM = 15, Damage = 150, Label = "strafing run" },
+        KitEntrySpec.ForLeader(Base + 210, EffectKinds.Damage, "point", Ranks.SquadLeader, 300, delayS: 9, durationS: 2.4f, radiusM: 30, damage: 150, label: "cluster bombs"),
+        KitEntrySpec.ForLeader(Base + 211, EffectKinds.Damage, "point", Ranks.PlatoonLeader, 300, delayS: 9.2f, durationS: 1, radiusM: 12, damage: 200, label: "precision strike"),
+        KitEntrySpec.ForLeader(Base + 212, EffectKinds.Damage, "point", Ranks.PlatoonLeader, 300, delayS: 4.3f, durationS: 2.2f, radiusM: 15, damage: 150, label: "strafing run"),
     ];
 
     /// <summary>MAG's 20 s shared strike cooldown [data].</summary>
@@ -58,7 +60,7 @@ internal sealed class SandboxLeaders
     private struct Strike
     {
         public SimPlayer By;
-        public AbilitySpec Spec;
+        public LeaderSpec Spec;
         public Vector3 At;
         public float LandAt;
         public bool Landed;
@@ -81,7 +83,7 @@ internal sealed class SandboxLeaders
 
     public void AddTo(Manifest manifest)
     {
-        manifest.Abilities.AddRange(Abilities);
+        manifest.KitCatalog.AddRange(Abilities);
         manifest.StrikeSharedCooldownS = SharedCooldownS;
     }
 
@@ -177,14 +179,14 @@ internal sealed class SandboxLeaders
     public void Use(Simulation sim, SimPlayer p, in CommandRecord c, float now)
     {
         ushort id = c.Id;
-        AbilitySpec? spec = Abilities.FirstOrDefault(a => a.Id == id);
-        if (spec is null || !_places.TryGetValue(p.Id, out Place? place) || place.Rank < spec.Rank)
+        KitEntrySpec? entry = Abilities.FirstOrDefault(a => a.Id == id);
+        if (entry?.Leader is not { } spec || !_places.TryGetValue(p.Id, out Place? place) || place.Rank < spec.Rank)
             return;
-        if (_readyAt.TryGetValue((p.Id, spec.Id), out float ready) && now < ready)
+        if (_readyAt.TryGetValue((p.Id, id), out float ready) && now < ready)
             return;
-        switch (spec.Effect)
+        switch (entry.Effects[0].Kind)
         {
-            case "order":
+            case EffectKinds.Order:
             {
                 uint squad = float.IsFinite(c.X) ? (uint)c.X : (uint)place.Squad;
                 // A platoon order goes to a squad of the issuer's own platoon only.
@@ -199,11 +201,11 @@ internal sealed class SandboxLeaders
                     Orders++;
                 break;
             }
-            case "reveal":
+            case EffectKinds.Reveal:
                 sim.Queue(new EventRecord { Kind = EventKind.Order, A = p.Id, B = (uint)place.Squad, C = c.TargetEntity, X = float.NaN, Y = float.NaN, Z = float.NaN, Value = OrderKinds.Entity });
                 Tags++;
                 break;
-            case "strike":
+            case EffectKinds.Damage:
             {
                 int team = Math.Min((int)p.Team, _teamReadyAt.Length - 1);
                 if (now < _teamReadyAt[team] || !float.IsFinite(c.X) || sim.Interacts?.Demolition?.StrikesOff(p.Team) == true)
@@ -213,12 +215,12 @@ internal sealed class SandboxLeaders
                 }
                 _teamReadyAt[team] = now + SharedCooldownS;
                 _strikes.Add(new Strike { By = p, Spec = spec, At = new Vector3(c.X, c.Y, c.Z), LandAt = now + spec.DelayS });
-                sim.Queue(new EventRecord { Kind = EventKind.Strike, A = p.Id, C = (uint)spec.Id, X = c.X, Y = c.Y, Z = c.Z, Value = spec.RadiusM });
+                sim.Queue(new EventRecord { Kind = EventKind.Strike, A = p.Id, C = id, X = c.X, Y = c.Y, Z = c.Z, Value = spec.RadiusM });
                 StrikesCalled++;
                 break;
             }
         }
-        _readyAt[(p.Id, spec.Id)] = now + spec.CooldownS;
+        _readyAt[(p.Id, id)] = now + entry.Resource.CooldownS;
     }
 
     /// <summary>Strikes land: once each, at the end of their delay, on every living player of the other side within the radius (full damage inside half of it).</summary>

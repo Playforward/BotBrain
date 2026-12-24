@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Net;
 using System.Net.Sockets;
 using System.Numerics;
@@ -41,18 +42,19 @@ public sealed class PopulationDirectorTests
     {
         Title = "mag",
         Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec
+        Controls =
+        [
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                 Actions = ["fire", "sprint"],
                 Look = new LookSpec(),
             },
-        },
-        Objectives = ["interact"],
+        ],
+        GoalKinds = [GoalKinds.InteractTarget],
         Capabilities = [.. capabilities],
-        Items = [new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }],
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+        KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit()],
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
     };
 
     [Fact]
@@ -134,7 +136,7 @@ public sealed class PopulationDirectorTests
         Welcome welcome = Json.Decode<Welcome>(wPayload.Span);
         Assert.Contains("capability:staggered_joins", welcome.Accepted);
 
-        frames.WriteJson(MessageType.Objectives, new ObjectivesMessage());
+        frames.WriteJson(MessageType.Objectives, new GoalsMessage());
         List<SeatInfo> offered = [.. Enumerable.Range(0, 12).Select(i => new SeatInfo { Slot = i, Team = i % 2 })];
         frames.WriteJson(MessageType.Seats, new SeatsMessage { Slots = offered });
 
@@ -215,7 +217,7 @@ public sealed class PopulationDirectorTests
             else
                 Assert.Contains("capability:brain_seat_leave", new HashSet<string>(welcome.Rejected.Concat(["capability:brain_seat_leave"])));
 
-            frames.WriteJson(MessageType.Objectives, new ObjectivesMessage());
+            frames.WriteJson(MessageType.Objectives, new GoalsMessage());
             frames.WriteJson(MessageType.Seats, new SeatsMessage { Slots = [new SeatInfo { Slot = 0, Team = 0 }] });
             Assert.True(frames.Read(out type, out _));
             Assert.Equal(MessageType.SeatTake, type);

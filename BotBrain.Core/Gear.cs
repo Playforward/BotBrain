@@ -78,11 +78,11 @@ internal sealed class GearItem
         return all;
     }
 
-    /// <summary>The gear items a manifest declares, by id; guns (no use) are left out.</summary>
-    public static Dictionary<int, GearItem> FromManifest(Manifest manifest)
+    /// <summary>The gear among a game's items, by id; guns (no use) are left out.</summary>
+    public static Dictionary<int, GearItem> Of(IEnumerable<ItemSpec> declared)
     {
         Dictionary<int, GearItem> items = [];
-        foreach (ItemSpec spec in manifest.Items)
+        foreach (ItemSpec spec in declared)
         {
             GearUse use = ParseUse(spec.Use);
             if (use == GearUse.None)

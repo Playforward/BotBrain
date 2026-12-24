@@ -5,7 +5,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Each side's own ground (2026-12-23, <see cref="Manifest.PlayAreas"/>). A game may hold a side's players to a part of
+/// Each side's own ground (2026-12-23, <see cref="SpaceSpec.PlayAreas"/>). A game may hold a side's players to a part of
 /// the level: they cannot step out of it, whatever lies there. Before the brain was told, its routes led across the
 /// border and bots pushed at it, on one of MAG's levels for up to 18 minutes. Now a side with ground of its own has its
 /// own view of the floor (<see cref="NavOverlay.SnapshotFor"/>) and its own walking fields to every objective, zone and
@@ -26,9 +26,9 @@ public sealed partial class World
     /// <summary>By team; empty when no side has ground of its own.</summary>
     private readonly Dictionary<int, SideFields> _sideFields = [];
 
-    private void InitPlayAreas(Manifest manifest)
+    private void InitPlayAreas(List<PlayAreaSpec>? areas)
     {
-        foreach (PlayAreaSpec spec in manifest.PlayAreas ?? [])
+        foreach (PlayAreaSpec spec in areas ?? [])
             if (spec.Outline.Count >= 3 && spec.Outline.All(p => p is { Length: >= 2 } && float.IsFinite(p[0]) && float.IsFinite(p[1])))
                 _playAreas[spec.Team] = new PlayArea(spec.Outline.Select(p => new Vector2(p[0], p[1])));
         if (_playAreas.Count == 0)
@@ -37,7 +37,7 @@ public sealed partial class World
         _navOverlay.SetPlayAreas(_playAreas);
         foreach (int team in _navOverlay.Sides)
             _sideFields[team] = new SideFields();
-        RecordJson(BlockPlayAreas, new { areas = manifest.PlayAreas });
+        RecordJson(BlockPlayAreas, new { areas });
     }
 
     /// <summary>Whether a side's players may stand at a place.</summary>
@@ -64,7 +64,7 @@ public sealed partial class World
             return;
         (int Team, SideFields Fields, FlowField[] Built)[] sides = [.. _sideFields.Select(s => (s.Key, s.Value, new FlowField[count]))];
         NavOverlaySnapshot[] views = [.. sides.Select(s => _navOverlay!.SnapshotFor(s.Team))];
-        Parallel.For(0, sides.Length * count, k => sides[k / count].Built[k % count] = _map.BuildFlowField(OwnSideOf(sides[k / count].Team, target(k % count)), views[k / count]));
+        Parallel.For(0, sides.Length * count, k => sides[k / count].Built[k % count] = _map.BuildFlowField(OwnSideOf(sides[k / count].Team, target(k % count), views[k / count]), views[k / count]));
         foreach ((int _, SideFields fields, FlowField[] built) in sides)
             keep(fields, built);
     }
@@ -72,13 +72,14 @@ public sealed partial class World
     /// <summary>
     /// A place itself, or for one outside a side's ground (an enemy's delivery point it guards from its own side) the
     /// nearest floor its players can walk to: not merely the nearest inside the border, which may be a cliff's foot.
+    /// <paramref name="view"/>: the side's own view of the floor. Any thread.
     /// </summary>
-    private Vector3 OwnSideOf(int team, Vector3 at)
+    private Vector3 OwnSideOf(int team, Vector3 at, NavOverlaySnapshot view)
     {
         if (InPlayArea(team, Flat(at)))
             return at;
         Vector3 inside = new(_playAreas[team].PullInside(Flat(at), 2.5f), at.Z);
-        if (_map.Nav is not { } nav || WalkedBy(team) is not { } walked)
+        if (_map.Nav is not { } nav || WalkedBy(team, view) is not { } walked)
             return inside;
         Vector3 best = inside;
         float bestD = float.MaxValue;
@@ -87,14 +88,14 @@ public sealed partial class World
             Vector3 p = nav.PlaceCentre(i);
             float d = Vector2.DistanceSquared(Flat(p), Flat(at));
             if (d < bestD && InPlayArea(team, Flat(p)) && float.IsFinite(walked.DistanceFrom(p))
-                && _map.Standable(p, _navOverlay!.SnapshotFor(team)))
+                && _map.Standable(p, view))
                 (best, bestD) = (p, d);
         }
         return best;
     }
 
     /// <summary>A walking field home for a side, from which to tell the floors it can walk to: to the spawn of its own that most of its others join; null without spawns.</summary>
-    private FlowField? WalkedBy(int team)
+    private FlowField? WalkedBy(int team, NavOverlaySnapshot view)
     {
         SideFields side = _sideFields[team];
         lock (side)
@@ -104,7 +105,7 @@ public sealed partial class World
             int most = 0;
             foreach (Vector3 home in spawns.Where(p => !float.IsNaN(p.Z)).Take(6))
             {
-                FlowField field = _map.BuildFlowField(home, _navOverlay!.SnapshotFor(team));
+                FlowField field = _map.BuildFlowField(home, view);
                 int joined = spawns.Count(p => !float.IsNaN(p.Z) && float.IsFinite(field.DistanceFrom(p)));
                 if (joined > most)
                     (side.Home, most) = (field, joined);

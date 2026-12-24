@@ -97,7 +97,7 @@ public sealed class PlayAreaTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 5, WaitForDriveRoutes = true });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        world.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 180, Y = 15, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }] });
+        world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 180, Y = 15, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }] });
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -134,7 +134,7 @@ public sealed class PlayAreaTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 5, WaitForDriveRoutes = true });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        world.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 60, Y = 50, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }] });
+        world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 60, Y = 50, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }] });
         FlowField to = world.SiteFlow(0, 1);
         Assert.True(right.Inside(to.Target) && Vector2.Distance(to.Target, new(110, 50)) < 12f, $"{to.Target}");
         ObserveFrame observe = new();
@@ -163,8 +163,8 @@ public sealed class PlayAreaTests
     public void The_field_is_additive_and_survives_the_wire()
     {
         Assert.DoesNotContain("play_areas", System.Text.Encoding.UTF8.GetString(Json.Encode(new Manifest())));
-        Manifest read = Json.Decode<Manifest>(Json.Encode(new Manifest { PlayAreas = [new PlayAreaSpec { Team = 2, Outline = [[1.5f, 2], [3, 4], [5, 6.25f]] }] }))!;
-        Assert.Equal(2, Assert.Single(read.PlayAreas!).Team);
-        Assert.Equal([5, 6.25f], read.PlayAreas![0].Outline[2]);
+        Manifest read = Json.Decode<Manifest>(Json.Encode(new Manifest { Space = new SpaceSpec { PlayAreas = [new PlayAreaSpec { Team = 2, Outline = [[1.5f, 2], [3, 4], [5, 6.25f]] }] } }))!;
+        Assert.Equal(2, Assert.Single(read.Space.PlayAreas!).Team);
+        Assert.Equal([5, 6.25f], read.Space.PlayAreas![0].Outline[2]);
     }
 }

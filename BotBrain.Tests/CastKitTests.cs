@@ -24,24 +24,24 @@ public sealed class CastKitTests
         throw new Xunit.Sdk.XunitException("no persona seed matched");
     }
 
-    private static ObjectivesMessage Objectives(params (float X, float Y)[] at)
+    private static GoalsMessage Objectives(params (float X, float Y)[] at)
     {
-        ObjectivesMessage message = new();
+        GoalsMessage message = new();
         for (int i = 0; i < at.Length; i++)
-            message.Objectives.Add(new ObjectiveInfo
+            message.Goals.Add(new InteractTargetGoal
             {
-                Id = i, Primitive = "interact", X = at[i].X, Y = at[i].Y, Z = 0, Radius = 2.5f,
+                Id = i, X = at[i].X, Y = at[i].Y, Z = 0, Radius = 2.5f,
                 OwnerTeam = 1, Progress = 1, Requires = [], Locked = false,
             });
         return message;
     }
 
-    private static World WorldFor(Simulation sim, ulong seed, ObjectivesMessage? objectives = null)
+    private static World WorldFor(Simulation sim, ulong seed, GoalsMessage? objectives = null)
     {
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(objectives ?? sim.BuildObjectives());
+        world.SetGoals(objectives ?? sim.BuildObjectives());
         return world;
     }
 

@@ -20,7 +20,7 @@ public sealed class SmallModesTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         return (sim, world);
     }
 
@@ -106,7 +106,7 @@ public sealed class SmallModesTests
     public void A_body_that_only_names_the_race_in_its_manifest_is_played_as_before()
     {
         (Simulation sim, World world) = Match(SmallMode.None);
-        Assert.Contains("score_race", sim.BuildManifest().Objectives);
+        Assert.Contains(GoalKinds.ScoreRace, sim.BuildManifest().GoalKinds);
         Assert.False(world.KillRace);
         Play(sim, world, 20);
         Assert.Equal(0, world.Stats.RacePostures.Sum());
@@ -120,8 +120,8 @@ public sealed class SmallModesTests
             List<MapPoint> corners = [.. new Vector2[] { new(10, 10), new(10 + metres, 10), new(10, 12), new(12, 10) }
                 .Select((p, i) => new MapPoint(MapPointKind.Interest, 255, i, p, 2))];
             GridMap map = new("scale", 200, 200, 2f, new byte[200 * 200], corners);
-            Manifest manifest = new() { Title = "test", Build = "1", TickHz = 30, Map = new MapRef { Id = map.Id, Hash = map.Hash() }, Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] } };
-            manifest.ControlModes["foot_shooter"] = new ControlModeSpec { Actions = ["fire"], Look = new LookSpec(), Move = new MoveSpec() };
+            Manifest manifest = new() { Title = "test", Build = "1", TickHz = 30, Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } }, Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] } };
+            manifest.SetControl(new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire"], Look = new LookSpec(), Move = new MoveSpec() });
             return new World(1, manifest, map, new BrainOptions { Tuning = new TuningProfile { Pace = new PaceTuning { MapReferenceM = reference } } }).MapScale;
         }
         Assert.Equal(1f, ScaleOf(237)); // the smallest level the distances were set on

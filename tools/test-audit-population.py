@@ -21,7 +21,13 @@ handed a crowd with a known answer:
    is informational (n < 3) and does not change the bots' grades;
 6. --compare healthy vs collapsed -> REGRESSED rows; --ci-exit 1 on FAIL, 0 on PASS;
 7. a real recording (AUDIT_SMOKE_BBREC, or a small one in the checkout) ->
-   no crash, Markdown + JSON, timing printed.
+   no crash, Markdown + JSON, timing printed;
+8. blocks newer than the tool, and a file cut off mid-block;
+9. a person quiet 6 m from an enemy is a standoff only with a clear line
+   between the two; behind a wall it is counted apart and not graded;
+10. a crowd's choices in the same situation: habits by archetype, habits of
+   each bot's own, no habits and too few choices are told apart;
+11. life lengths of a five-minute recording are shown, never graded.
 
 Standard library only.
 """
@@ -38,6 +44,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "audit-population.py")
@@ -65,12 +72,12 @@ HOME_BACK_M = 25.0
 
 def bot(name, D, off, skill, archetype="Duelist", cast="Regular", manner="middle", lone_wolf=False,
         speed=3.6, sprint=0.4, crouch=0.15, prone=0.0, ads=0.7, acc=None, reaction=0.45, delay=1.0,
-        lookback=12.0, stop_every=7.0, support=0.0, strafe=0.6, burst=(1.0, 1.2), work=False):
+        lookback=12.0, stop_every=7.0, support=0.0, strafe=0.6, burst=(1.0, 1.2), work=False, hurt_goal=None):
     return dict(name=name, D=D, off=off, skill=skill, archetype=archetype, cast=cast, manner=manner,
                 lone_wolf=lone_wolf, speed=speed, sprint=sprint, crouch=crouch, prone=prone, ads=ads,
                 acc=(0.27 + 0.12 * skill) if acc is None else acc, reaction=reaction, delay=delay,
                 lookback=lookback, stop_every=stop_every, support=support, strafe=strafe, burst=burst,
-                work=work)
+                work=work, hurt_goal=hurt_goal)
 
 
 class SimBot:
@@ -117,7 +124,9 @@ def lanes_for(specs):
     return [(specs[i], specs[i + 1]) for i in range(0, len(specs), 2)]
 
 
-def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_size=6):
+def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_size=6, neighbour=None):
+    """neighbour: "seen" or "walled": a person of the other side stands 6 m from the first bot all match and never fires;
+    that bot sees them, or does not (a wall between)."""
     rng = random.Random(seed)
     lanes = lanes_for(specs)
     bots, pairs = [], []
@@ -135,6 +144,9 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
     if human:   # one person camping 80 m beside the first overwatch lane's team-0 bot
         ow = next((a for a, b in pairs if a.D > 45), pairs[0][0])
         hum = {"eid": 900, "x": ow.fight[0], "y": ow.fight[1] - 80.0, "yaw": math.pi / 2, "target": ow}
+    near = None
+    if neighbour:
+        near = {"eid": 901, "of": bots[0]}
     height_m = LANE_GAP * len(lanes) + 200
     cell = 8.0
     W, H = int(400 / cell), int(height_m / cell)
@@ -167,6 +179,8 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
     block(2, json.dumps({"objectives": objectives}).encode())
     if hum:
         block(14, json.dumps({"entity": hum["eid"], "name": "camper", "account_id": "h1", "team": 1}).encode())
+    if near:
+        block(14, json.dumps({"entity": near["eid"], "name": "neighbour", "account_id": "h2", "team": 1}).encode())
     # newer optional blocks (barriers, lifecycle, traversal, concealment) and an unknown kind: skipped by length
     block(17, json.dumps({"tick": 0, "barriers": [], "states": [], "obstacles": []}).encode())
     block(18, json.dumps({"tick": 0, "phase": "live"}).encode())
@@ -326,9 +340,13 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
             tgt = hum["target"]
             hy = math.atan2(tgt.fight[1] - hum["y"], tgt.fight[0] - hum["x"])
             ents.append(struct.pack("<IBBHfffffB", hum["eid"], 0, 1, hf, hum["x"], hum["y"], 0.0, hy, 0.0, 100))
+        if near:
+            ents.append(struct.pack("<IBBHfffffB", near["eid"], 0, 1, 3, near["of"].x, near["of"].y - 6.0, 0.0, math.pi / 2, 0.0, 100))
         agents = []
         for b_ in bots:
             q = partner[b_.slot]
+            if b_.s["hurt_goal"] and b_.alive and b_.health < 40:
+                b_.goal = G[b_.s["hurt_goal"]]
             target = q.eid if (b_.aware and q.alive) else 0
             held = INTERACT if b_.working else 0
             head = struct.pack("<HIBBI", b_.slot, b_.eid, b_.goal, 0, target)
@@ -336,6 +354,8 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
             tracks = b""
             if b_.alive and b_.aware and q.alive:
                 tracks = struct.pack("<IBfff", q.eid, VISIBLE, q.x, q.y, 0.0)
+            if near and neighbour == "seen" and b_ is near["of"] and b_.alive:
+                tracks += struct.pack("<IBfff", near["eid"], VISIBLE, b_.x, b_.y - 6.0, 0.0)
             agents.append(head + rest + struct.pack("<B", len(tracks) // 17) + tracks)
         payload = struct.pack("<II", tick, int(t * 1000)) + struct.pack("<H", len(ents)) + b"".join(ents) + \
             struct.pack("<H", len(agents)) + b"".join(agents)
@@ -435,6 +455,37 @@ def read_json(path):
 
 
 # ------------------------------------------------------------------- tests
+class BothLayouts(unittest.TestCase):
+    """Protocol 1 recordings and older ones come out as the same rows (bbrec_layout.py)."""
+
+    def test_kit(self):
+        header = {"kit_catalog": [
+            {"id": 1, "slot_kind": "weapon", "class": "rifle", "delivery": {"kind": "hitscan", "fire": "auto", "range_m": [5, 60]},
+             "resource": {"kind": "ammo", "mag": 30, "reload_s": 2.4}, "effects": [{"kind": "damage"}]},
+            {"id": 5, "slot_kind": "gear", "class": "thrown", "delivery": {"kind": "arc_throw", "blast_m": 8, "cast_s": 0.5},
+             "resource": {"kind": "charges", "count": 2}, "effects": [{"kind": "damage", "targets": ["person"]}]},
+            {"id": 6, "slot_kind": "gear", "class": "heal_tool", "delivery": {"kind": "ally", "reach_m": 2}, "resource": {"cooldown_s": 3},
+             "effects": [{"kind": "heal", "share": 0.5, "duration_s": 4}, {"kind": "revive"}]},
+            {"id": 7, "slot_kind": "gear", "class": "", "delivery": {"kind": "ground_aoe", "area_m": 7}, "effects": [{"kind": "resupply"}]},
+            {"id": 50200, "slot_kind": "leader_ability", "effects": [{"kind": "damage"}], "leader": {"rank": 2}}]}
+        gun, frag, medkit, crates = ap.bbrec_layout.flat_header(header)["items"]
+        self.assertEqual((gun["class"], gun["mag"], gun["range_m"], gun.get("use"), gun.get("effects")), ("rifle", 30, [5, 60], None, None))
+        self.assertEqual((frag["use"], frag["effects"], frag["targets"], frag["count"], frag["blast_m"], frag["use_s"]), ("throw", ["blast"], ["person"], 2, 8, 0.5))
+        self.assertEqual((medkit["use"], medkit["effects"], medkit["heal_share"], medkit["effect_s"], medkit["cooldown_s"]), ("ally", ["heal", "revive"], 0.5, 4, 3))
+        self.assertEqual((crates.get("use"), crates["effects"], crates["area_m"]), (None, ["resupply"], 7))
+        old = {"items": [{"id": 1, "class": "rifle"}]}
+        self.assertEqual(ap.bbrec_layout.flat_header(dict(old)), old)
+
+    def test_goals(self):
+        block = ap.bbrec_layout.flat_goals({"goals": [{"kind": "interact_target", "id": 3, "x": 1, "y": 2, "z": 0, "radius": 2, "owner_team": 1, "tool": "repair"},
+                                                      {"kind": "score_race", "id": 9, "target": 50}, {"kind": "a_new_one", "id": 10}]})
+        self.assertEqual([o["primitive"] for o in block["objectives"]], ["interact", "score_race", "a_new_one"])
+        self.assertEqual((block["objectives"][0]["tool"], block["objectives"][0]["owner_team"], block["objectives"][0]["locked"]), ("repair", 1, False))
+        self.assertEqual((block["objectives"][1]["x"], block["objectives"][1]["owner_team"], block["objectives"][1]["requires"]), (0, 255, []))
+        old = {"objectives": [{"id": 1, "primitive": "carry"}]}
+        self.assertEqual(ap.bbrec_layout.flat_goals(dict(old)), old)
+
+
 class AuditTests(unittest.TestCase):
     tmp = None
     cache = {}
@@ -578,6 +629,93 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(t["recordings"][0]["warnings"], "a cut file says so")
         self.assertGreater(t["recordings"][0]["duration_s"], 100)
         self.assertEqual(t["bots"], 24)
+
+    # 9
+    def test_9_a_wall_between_is_no_standoff(self):
+        seen = self.run_audit("neighbour-seen", healthy_specs()[:12], minutes=6.0, neighbour="seen")["standoffs"]["people"]
+        s = self.run_audit("neighbour-walled", healthy_specs()[:12], minutes=6.0, neighbour="walled")
+        walled = s["standoffs"]["people"]
+        self.assertGreater(seen["samples"], 200)
+        self.assertEqual(seen["clear_line"], seen["samples"])
+        self.assertGreater(seen["quiet_share_clear_line"], 0.3)
+        # the same two, the same distance, a wall between: nothing is held against the person, and it is still told
+        self.assertGreater(walled["samples"], 200)
+        self.assertEqual(walled["clear_line"], 0)
+        self.assertGreater(walled["quiet_share_by_distance_alone"], 0.3)
+        self.assertGreater(walled["quiet_share_no_proof_of_a_line"], 0.3)
+        self.assertIsNone(s["metrics"]["standoff_10m_share"].get("humans"))
+        self.assertIn("Within 10 m of an enemy, people", ap.markdown(s))
+
+    # 10
+    @staticmethod
+    def choosers(pick, bots=40, each=8, seed=5):
+        """Rows as bot_row() makes them, of bots who chose pick(rng, bot, archetype) each time they were hurt."""
+        rng = random.Random(seed)
+        rows = []
+        for i in range(bots):
+            arch = ("Rusher", "Camper", "Medic", "Duelist")[i % 4]
+            p = SimpleNamespace(key="b%d" % i, info={"archetype": arch, "manner": "middle", "skill_band": "mid"},
+                                decisions=[("hurt", pick(rng, i, arch), 10.0 * k) for k in range(each)])
+            rows.append({"player": p})
+        return rows
+
+    def test_10_who_chooses_what_in_the_same_situation(self):
+        goals = ["Cover", "Engage:Plain", "Engage:Charge", "Objective"]
+        lift = lambda pick, **kw: ap.decisions(self.choosers(pick, **kw))["hurt"]["lift"]
+        # the archetype decides
+        by_kind = lift(lambda r, i, a: {"Rusher": "Engage:Charge", "Camper": "Cover", "Medic": "Cover", "Duelist": "Engage:Plain"}[a])
+        self.assertGreater(by_kind["archetype"]["lift"], 0.6)
+        self.assertGreater(by_kind["archetype"]["lift"], 5 * by_kind["archetype"]["noise"])
+        # every bot has its own habit, whatever its label says
+        habit = random.Random(2)
+        own = [habit.choice(goals) for _ in range(40)]
+        by_bot = lift(lambda r, i, a: own[i] if r.random() < 0.9 else r.choice(goals))
+        self.assertGreater(by_bot["bot"]["lift"], 0.5)
+        self.assertLess(abs(by_bot["archetype"]["lift"]), 3 * by_bot["archetype"]["noise"])
+        # few bots who chose often, each with a habit nobody else has: a bot agreeing with itself is not its archetype's doing
+        few = lift(lambda r, i, a: "habit %d" % i, bots=16, each=20)
+        self.assertGreater(few["bot"]["lift"], 0.99)
+        self.assertLess(few["archetype"]["lift"], 0.01)
+        # nobody has any
+        dice = lift(lambda r, i, a: r.choice(goals))
+        for k in ("bot", "archetype"):
+            self.assertLess(abs(dice[k]["lift"]), 3 * dice[k]["noise"], k)
+        # too few to say
+        self.assertEqual(lift(lambda r, i, a: "Cover", bots=4, each=3), {})
+
+    def test_10b_the_situations_are_found_in_a_recording(self):
+        specs = healthy_specs()
+        for x in specs:
+            x["hurt_goal"] = "Cover" if x["archetype"] in ("Medic", "Camper", "Casual") else "Hunt"
+        s = self.run_audit("hurt-habits", specs)
+        hurt = s["decisions"]["hurt"]
+        self.assertGreater(hurt["choices"], 60)
+        for a, c in (("Medic", "Cover"), ("Camper", "Cover"), ("Duelist", "Hunt"), ("Flanker", "Hunt")):
+            self.assertGreater(hurt["by"]["archetype"][a]["share"].get(c, 0), 0.8, (a, hurt["by"]["archetype"][a]))
+        self.assertGreater(hurt["lift"]["archetype"]["lift"], 0.4)
+        self.assertGreater(s["decisions"]["contact"]["choices"], 30)
+        self.assertGreater(s["decisions"]["contact"]["share"]["Engage"], 0.5)
+        self.assertIn("Same situation, who does what", ap.markdown(s))
+        # told, never graded: neither it nor the whole-match fingerprint moves the verdict
+        self.assertNotIn("decisions", s["metrics"])
+        self.assertTrue(s["metrics"]["fingerprint_loo_accuracy"]["informational"])
+
+    # 11
+    def test_11_a_short_recording_tells_life_lengths_and_grades_none(self):
+        s = self.run_audit("short", healthy_specs(), minutes=5.0)
+        full = self.run_audit("healthy", healthy_specs())["metrics"]
+        for q in ("p10", "p50"):
+            m = s["metrics"]["life_length_%s_s" % q]
+            self.assertEqual(m["grade"], "N/A")
+            self.assertTrue(m["informational"])
+            self.assertIsNotNone(m["value"], q)
+            self.assertNotEqual(full["life_length_%s_s" % q]["grade"], "N/A")
+            self.assertFalse(full["life_length_%s_s" % q]["informational"])
+        # lives the end cut off count as "at least this long"
+        self.assertEqual(ap.survival_percentile([10, 20, 30], [], .5), 20)
+        self.assertEqual(ap.survival_percentile([10, 20, 30], [25, 40, 50], .5), 30)
+        self.assertEqual(ap.survival_percentile([10], [5, 20, 20], .1), 10)
+        self.assertIsNone(ap.survival_percentile([10], [5, 20, 20], .5))
 
     # 7
     def test_7_real_recording_smoke(self):

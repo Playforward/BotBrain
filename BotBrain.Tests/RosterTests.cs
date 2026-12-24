@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -88,16 +89,17 @@ public sealed class RosterTests
             {
                 Title = "MAG",
                 Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-                ControlModes =
-                {
-                    ["foot_shooter"] = new ControlModeSpec
+                Controls =
+                [
+                    new ControlContract
                     {
+                        ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                         Actions = ["fire", "sprint"],
                         Look = new LookSpec(),
                     },
-                },
-                Objectives = ["interact"],
-                Items = [new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }],
+                ],
+                GoalKinds = [GoalKinds.InteractTarget],
+                KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit()],
             };
 
             // Match 1: MAG — human-42 kills bot1 twice -> high Anger; bot2 heals/savior with human-42 -> high Friend.
@@ -105,7 +107,7 @@ public sealed class RosterTests
             World world1 = new(1, magManifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 10, SharedRoster = store });
             world1.AddAgent(0, 0, bot1Entry);
             world1.AddAgent(1, 0, bot2Entry);
-            world1.SetObjectives(new ObjectivesMessage());
+            world1.SetGoals(new GoalsMessage());
             world1.SetPlayers(new PlayersMessage
             {
                 Players =
@@ -137,14 +139,14 @@ public sealed class RosterTests
             {
                 Title = "GCI",
                 Teams = magManifest.Teams,
-                ControlModes = magManifest.ControlModes,
-                Objectives = magManifest.Objectives,
-                Items = magManifest.Items,
+                Controls = magManifest.Controls,
+                GoalKinds = magManifest.GoalKinds,
+                KitCatalog = magManifest.KitCatalog,
             };
             World world2 = new(2, gciManifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 20, SharedRoster = store });
             world2.AddAgent(0, 0, bot1Entry);
             world2.AddAgent(1, 0, bot2Entry);
-            world2.SetObjectives(new ObjectivesMessage());
+            world2.SetGoals(new GoalsMessage());
 
             ObserveFrame obs2 = new() { Tick = 1, TimeMs = 33, EntityCount = 4, AgentCount = 2 };
             obs2.Entities[0] = new EntityRecord { Id = 10, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = 20, Y = 32, Z = z, Health = 200 };
@@ -203,7 +205,7 @@ public sealed class RosterTests
 
             World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 55, SharedRoster = store });
             world.AddAgent(bot.Slot, bot.Team, reg);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             world.SetPlayers(new PlayersMessage
             {
                 Players = [new PlayerInfo { Entity = human.Id, Name = "EulerReal", AccountId = "human-real-1", Team = 1 }],

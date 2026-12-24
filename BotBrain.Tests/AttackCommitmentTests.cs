@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -31,29 +32,30 @@ public sealed class AttackCommitmentTests
         return new GridMap("commit-test", w, w, cellSize, blocked, points);
     }
 
-    private static Manifest CommitManifest(GridMap map, params ItemSpec[] items) => new()
+    private static Manifest CommitManifest(GridMap map, params ItemSheet[] items) => new()
     {
         Title = "commit-test",
         Build = "1",
         TickHz = 30,
         LookOutput = "stick",
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        Objectives = ["interact"],
-        Items =
+        GoalKinds = [GoalKinds.InteractTarget],
+        KitCatalog =
         [
-            new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] },
-            .. items,
+            new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit(),
+            .. items.Select(i => i.ToKit()),
         ],
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec
+        Controls =
+        [
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                 Actions = ["fire", "sprint", "reload", "crouch", "prone", "aim", "interact", "use_item"],
                 Look = new LookSpec(),
                 Move = new MoveSpec { WalkMS = 4.2f, SprintMS = 6.5f, CrouchMS = 2.0f },
             },
-        },
+        ],
     };
 
     private static ulong SeedFor(Func<Persona, bool> pick, int slot = 0)
@@ -64,9 +66,9 @@ public sealed class AttackCommitmentTests
         throw new InvalidOperationException("no matching persona seed found");
     }
 
-    private static ObjectivesMessage SingleSite(float x = 80, float y = 80, int owner = 1, float radius = 3f) => new()
+    private static GoalsMessage SingleSite(float x = 80, float y = 80, int owner = 1, float radius = 3f) => new()
     {
-        Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = x, Y = y, Z = 0, Radius = radius, OwnerTeam = owner, Progress = 1f }],
+        Goals = [new InteractTargetGoal { Id = 0, X = x, Y = y, Z = 0, Radius = radius, OwnerTeam = owner, Progress = 1f }],
     };
 
     private static void Step(World world, ObserveFrame obs, ActFrame act, int ticks, ref int tick)
@@ -85,7 +87,7 @@ public sealed class AttackCommitmentTests
         GridMap map = OpenMap();
         ulong seed = SeedFor(p => p.Cast != CastKind.StatPadder && p.Boldness > -0.3f);
         World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
-        world.SetObjectives(SingleSite(80, 80, owner: 1, radius: 3f));
+        world.SetGoals(SingleSite(80, 80, owner: 1, radius: 3f));
 
         world.AddAgent(0, 0);
         world.AddAgent(1, 0);
@@ -163,11 +165,11 @@ public sealed class AttackCommitmentTests
     [Fact]
     public void Smoke_flash_and_room_clear_kill_trigger_push_cues_and_clear_backhold()
     {
-        ItemSpec smoke = new() { Id = SmokeItem, Class = "", Use = "throw", Effects = ["smoke"], AreaM = 6f, ThrowMS = 18f, LoftDeg = 10f };
-        ItemSpec flash = new() { Id = FlashItem, Class = "", Use = "throw", Effects = ["blind"], BlastM = 8f, EffectS = 2f, ThrowMS = 18f, LoftDeg = 10f };
+        ItemSheet smoke = new() { Id = SmokeItem, Class = "", Use = "throw", Effects = ["smoke"], AreaM = 6f, ThrowMS = 18f, LoftDeg = 10f };
+        ItemSheet flash = new() { Id = FlashItem, Class = "", Use = "throw", Effects = ["blind"], BlastM = 8f, EffectS = 2f, ThrowMS = 18f, LoftDeg = 10f };
         GridMap map = OpenMap();
         World world = new(1, CommitManifest(map, smoke, flash), map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
-        world.SetObjectives(SingleSite(90, 80, owner: 1));
+        world.SetGoals(SingleSite(90, 80, owner: 1));
 
         for (int i = 0; i < 6; i++)
         {
@@ -236,7 +238,7 @@ public sealed class AttackCommitmentTests
     {
         GridMap map = OpenMap();
         World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 3 });
-        world.SetObjectives(SingleSite(90, 80, owner: 1));
+        world.SetGoals(SingleSite(90, 80, owner: 1));
 
         // 4 aggressive/rush-eligible attackers staged 25 m outside site (at x=65), nobody inside <10 m.
         for (int i = 0; i < 4; i++)
@@ -273,7 +275,7 @@ public sealed class AttackCommitmentTests
         // Pick a skilled Rusher (Savvy >= 0.45, previously excluded by RusherDriving's mute/no-drive cutoff).
         ulong seed = SeedFor(p => World.MannerOf(p) == AttackManner.Rush && p.Savvy >= 0.55f && p.Cast != CastKind.StatPadder);
         World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
-        world.SetObjectives(SingleSite(100, 80, owner: 1));
+        world.SetGoals(SingleSite(100, 80, owner: 1));
 
         world.AddAgent(0, 0);
         Agent rusher = world.Agents[0];
@@ -332,7 +334,7 @@ public sealed class AttackCommitmentTests
             }
         }
         World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
-        world.SetObjectives(SingleSite(80, 80, owner: 1, radius: 3f));
+        world.SetGoals(SingleSite(80, 80, owner: 1, radius: 3f));
 
         world.AddAgent(0, 0);
         world.AddAgent(1, 0);
@@ -399,7 +401,7 @@ public sealed class AttackCommitmentTests
         ulong statSeed = SeedFor(p => p.Cast == CastKind.StatPadder);
 
         World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = camperSeed });
-        world.SetObjectives(SingleSite(90, 80, owner: 1));
+        world.SetGoals(SingleSite(90, 80, owner: 1));
         world.AddAgent(0, 0);
         Agent camper = world.Agents[0];
         camper.Role = Role.Attacker;
@@ -421,7 +423,7 @@ public sealed class AttackCommitmentTests
 
         // StatPadder without covering mates bails from StickInteract when an enemy is spotted.
         World statWorld = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = statSeed });
-        statWorld.SetObjectives(SingleSite(80, 80, owner: 1));
+        statWorld.SetGoals(SingleSite(80, 80, owner: 1));
         statWorld.AddAgent(0, 0);
         Agent statPadder = statWorld.Agents[0];
         statPadder.Role = Role.Attacker;

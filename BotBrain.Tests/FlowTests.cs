@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Net;
@@ -13,29 +14,30 @@ namespace BotBrain.Tests;
 
 public sealed class FlowTests
 {
-    private static Manifest TestManifest(GridMap map, List<ItemSpec>? items = null) => new()
+    private static Manifest TestManifest(GridMap map, List<KitEntrySpec>? items = null) => new()
     {
         Title = "flow-test",
         Build = "0",
         TickHz = 30,
         LookOutput = "stick",
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec
+        Controls =
+        [
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                 Actions = ["fire", "sprint", "reload", "crouch", "prone", "aim", "interact"],
                 Move = new MoveSpec { WalkMS = 4.2f, SprintMS = 6.5f, CrouchMS = 2.0f },
             },
-            ["turret"] = new ControlModeSpec { Actions = ["fire"] },
-        },
-        Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        Objectives = ["interact"],
-        Items = items ??
-        [
-            new ItemSpec { Id = 1, Class = "rifle", RangeM = [0, 60] },
-            new ItemSpec { Id = 2, Class = "sniper", RangeM = [0, 150] },
+            new ControlContract { ModeId = (byte)ControlMode.Turret, Name = "turret", Locomotion = Locomotions.Turret, Actions = ["fire"] },
         ],
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+        Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
+        GoalKinds = [GoalKinds.InteractTarget],
+        KitCatalog = items ??
+        [
+            new ItemSheet { Id = 1, Class = "rifle", RangeM = [0, 60] }.ToKit(),
+            new ItemSheet { Id = 2, Class = "sniper", RangeM = [0, 150] }.ToKit(),
+        ],
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
     };
 
     private static GridMap BuildGrid(string id, int sizeM, Action<byte[], int, float>? carveWalls = null, List<MapPoint>? points = null)
@@ -114,11 +116,11 @@ public sealed class FlowTests
             new MapPoint(MapPointKind.Spawn, 1, 2, new Vector2(220, 125), 3f, MathF.PI),
         ]);
         World world = new(1, TestManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 2 });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives =
+            Goals =
             [
-                new ObjectiveInfo { Id = 1, Primitive = "interact", X = 125, Y = 125, Z = 0, Radius = 3f, OwnerTeam = 1, Progress = 1f },
+                new InteractTargetGoal { Id = 1, X = 125, Y = 125, Z = 0, Radius = 3f, OwnerTeam = 1, Progress = 1f },
             ],
         });
 
@@ -343,9 +345,9 @@ public sealed class FlowTests
         World world = new(1, manifest, split, new BrainOptions { ForceFullFidelity = true, Seed = 8 });
         world.AddAgent(0, 0);
         world.AddAgent(1, 0);
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "interact", X = 100, Y = 64, Z = 0, Radius = 3f, OwnerTeam = 1 }],
+            Goals = [new InteractTargetGoal { Id = 1, X = 100, Y = 64, Z = 0, Radius = 3f, OwnerTeam = 1 }],
         });
 
         ObserveFrame frame = new() { EntityCount = 3, AgentCount = 2 };

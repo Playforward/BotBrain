@@ -58,7 +58,7 @@ public sealed class ModesTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 1 });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -83,8 +83,7 @@ public sealed class ModesTests
     public void A_carry_objective_names_its_vehicle()
     {
         Simulation sim = Transport(0, out SandboxVehicles.SimVehicle transport);
-        ObjectiveInfo arrival = sim.BuildObjectives().Objectives.Single(o => o.Id == 1 && o.Primitive != "hold_zone");
-        Assert.Equal("carry", arrival.Primitive);
+        CarryItemGoal arrival = Assert.IsType<CarryItemGoal>(sim.BuildObjectives().Goals.OfType<PlaceGoal>().Single(o => o.Id == 1 && o is not CaptureZoneGoal));
         Assert.Equal(transport.Id, arrival.AttachedEntity);
         Assert.Equal([0], arrival.Requires);
     }
@@ -206,7 +205,7 @@ public sealed class ModesTests
     public void A_side_goes_with_its_transport_instead_of_waiting_where_it_arrives()
     {
         Simulation sim = Transport(0, out _);
-        Vector2 arrival = new(sim.BuildObjectives().Objectives.Single(o => o.Id == 1 && o.Primitive == "carry").X, sim.BuildObjectives().Objectives.Single(o => o.Id == 1 && o.Primitive == "carry").Y);
+        Vector2 arrival = new(sim.BuildObjectives().Goals.OfType<CarryItemGoal>().Single(o => o.Id == 1).X, sim.BuildObjectives().Goals.OfType<CarryItemGoal>().Single(o => o.Id == 1).Y);
         for (int i = 0; i < 8; i++)
             sim.AddPlayer(PlayerKind.Bot, 0, arrival + new Vector2(-4 * (i % 4), 6 * (i / 4)));
         World world = Run(sim, 30 * 15);
@@ -253,8 +252,8 @@ public sealed class ModesTests
         SimPlayer atA = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(60, 60));
         SimPlayer atB = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(60, 200));
         SimPlayer atD = sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(128, 128));
-        Assert.True(sim.BuildObjectives().Objectives.Single(o => o.Id == 3 && o.Primitive != "hold_zone").Locked, "D is shut at the start");
-        Assert.Empty(sim.BuildObjectives().Objectives.Single(o => o.Id == 3 && o.Primitive != "hold_zone").Requires);
+        Assert.True(sim.BuildObjectives().Goals.OfType<PlaceGoal>().Single(o => o.Id == 3 && o is not CaptureZoneGoal).Locked, "D is shut at the start");
+        Assert.Empty(sim.BuildObjectives().Goals.OfType<PlaceGoal>().Single(o => o.Id == 3 && o is not CaptureZoneGoal).Requires);
         void Hold(SimPlayer p, int seconds)
         {
             for (int t = 0; t < seconds * Simulation.TickHz; t++)
@@ -269,14 +268,14 @@ public sealed class ModesTests
         Assert.Equal((0, 1f), sim.Interacts.StateOf(0));
         Assert.Equal((0, 1f), sim.Interacts.StateOf(1));
         sim.Step();
-        ObjectiveInfo d = sim.BuildObjectives().Objectives.Single(o => o.Id == 3 && o.Primitive != "hold_zone");
+        PlaceGoal d = sim.BuildObjectives().Goals.OfType<PlaceGoal>().Single(o => o.Id == 3 && o is not CaptureZoneGoal);
         Assert.False(d.Locked);
         Assert.Equal(0, d.OwnerTeam);
-        Assert.All(sim.BuildObjectives().Objectives.Where(o => o.Id < 3 && o.Primitive != "hold_zone"), o => Assert.True(o.Locked));
+        Assert.All(sim.BuildObjectives().Goals.OfType<PlaceGoal>().Where(o => o.Id < 3 && o is not CaptureZoneGoal), o => Assert.True(o.Locked));
         Hold(atD, 25);
         sim.Step();
-        Assert.True(sim.BuildObjectives().Objectives.Single(o => o.Id == 3 && o.Primitive != "hold_zone").Locked, "D shut again");
-        Assert.All(sim.BuildObjectives().Objectives.Where(o => o.Id < 3 && o.Primitive != "hold_zone"), o => Assert.Equal(255, o.OwnerTeam));
+        Assert.True(sim.BuildObjectives().Goals.OfType<PlaceGoal>().Single(o => o.Id == 3 && o is not CaptureZoneGoal).Locked, "D shut again");
+        Assert.All(sim.BuildObjectives().Goals.OfType<PlaceGoal>().Where(o => o.Id < 3 && o is not CaptureZoneGoal), o => Assert.Equal(255, o.OwnerTeam));
         Assert.Contains("taken from its holder 1 times", sim.Interacts.Summary());
         Assert.Contains("points", sim.Interacts.Summary());
     }

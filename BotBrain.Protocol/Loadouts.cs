@@ -2,14 +2,14 @@ namespace BotBrain.Protocol;
 
 // Custom loadouts, unlocks, progression and profile identity (agreed
 // 2026-12-11, docs/ATTACH-PROTOCOL.md section 5.4). All optional: a body that
-// declares no Manifest.LoadoutRules never sees any of this, and an older
+// declares no Manifest.Progression never sees any of this, and an older
 // brain ignores the two message types it does not know.
 //
 // Who owns what: the body (the game server) owns every player's
 // record — level, currency, skill points, what is owned, stats, awards and
 // the saved loadouts — for bots exactly as for people, and it is the only
 // judge of what is legal. The brain is the player's mind: it is told what
-// exists (LoadoutRulesSpec) and what this soldier has (LoadoutStateMessage),
+// exists (ProgressionSpec) and what this soldier has (LoadoutStateMessage),
 // and answers with what it would buy, build and wear (LoadoutUpdateMessage).
 // The body applies what it accepts and silently skips the rest.
 
@@ -19,8 +19,10 @@ namespace BotBrain.Protocol;
 /// from, the point budget (if any) and the catalog of every item, skill and
 /// cosmetic, with how each is unlocked.
 /// </summary>
-public sealed class LoadoutRulesSpec
+public sealed class ProgressionSpec
 {
+    /// <summary>When players buy and build: one of <see cref="ProgressionModes"/>.</summary>
+    public string Mode { get; set; } = ProgressionModes.PreSpawn;
     /// <summary>How many custom loadouts a player owns (each a <see cref="CustomLoadoutSpec.Index"/> 0..SlotCount-1).</summary>
     public int SlotCount { get; set; } = 1;
     /// <summary>A point pool every loadout's <see cref="CatalogItemSpec.BudgetCost"/> must fit in; null for a game with no pool (slots only).</summary>
@@ -31,6 +33,14 @@ public sealed class LoadoutRulesSpec
     public string? CurrencyName { get; set; }
     public List<LoadoutCategorySpec> Categories { get; set; } = [];
     public List<CatalogItemSpec> Catalog { get; set; } = [];
+}
+
+public static class ProgressionModes
+{
+    /// <summary>Between lives or matches: what is owned lasts.</summary>
+    public const string PreSpawn = "pre_spawn";
+    /// <summary>At a shop during the match, with what was earned in it: all of it is gone at the end.</summary>
+    public const string InMatchShop = "in_match_shop";
 }
 
 /// <summary>
@@ -83,9 +93,9 @@ public sealed class CatalogItemSpec
     public List<string> Categories { get; set; } = [];
     /// <summary>The teams that may have it; null for every team.</summary>
     public List<int>? Teams { get; set; }
-    /// <summary>The <see cref="ItemSpec.Id"/> of the gun or gear it is in play, if the manifest describes it.</summary>
+    /// <summary>The <see cref="KitEntrySpec.Id"/> of the gun or gear it is in play, if the kit catalog describes it.</summary>
     public int? ManifestItemId { get; set; }
-    /// <summary>Its cost against <see cref="LoadoutRulesSpec.Budget"/>; 0 in a game with no pool.</summary>
+    /// <summary>Its cost against <see cref="ProgressionSpec.Budget"/>; 0 in a game with no pool.</summary>
     public int BudgetCost { get; set; }
     /// <summary>The level it can be had from; 0 for a starter.</summary>
     public int UnlockLevel { get; set; }
@@ -177,7 +187,7 @@ public sealed class CustomLoadoutSpec
 
 /// <summary>
 /// Body to brain (spec 5.4): one seat's soldier as the game server keeps it,
-/// sent when the seat is taken (and, with <see cref="LoadoutRulesSpec.AllowMidMatchEdit"/>,
+/// sent when the seat is taken (and, with <see cref="ProgressionSpec.AllowMidMatchEdit"/>,
 /// whenever something new unlocks). The brain answers with <see cref="LoadoutUpdateMessage"/>.
 /// </summary>
 public sealed class LoadoutStateMessage
@@ -186,7 +196,7 @@ public sealed class LoadoutStateMessage
     public int Level { get; set; }
     public int Currency { get; set; }
     public int SkillPoints { get; set; }
-    /// <summary>This soldier's own budget, when the level sets it; null for <see cref="LoadoutRulesSpec.Budget"/>.</summary>
+    /// <summary>This soldier's own budget, when the level sets it; null for <see cref="ProgressionSpec.Budget"/>.</summary>
     public int? BudgetOverride { get; set; }
     /// <summary>What the soldier owns: items, skills, cosmetics (free starters may be listed or left implied).</summary>
     public List<string> OwnedIds { get; set; } = [];

@@ -134,9 +134,9 @@ public sealed partial class World
         return _known.TryGetValue(team, out var known) ? known : [];
     }
 
-    private void ReadAbilities(Manifest manifest)
+    private void ReadAbilities(Manifest manifest, List<AbilitySpec> abilities)
     {
-        _abilities = [.. manifest.Abilities];
+        _abilities = [.. abilities];
         _strikeShared = manifest.StrikeSharedCooldownS;
         for (int i = 0; i < _abilities.Length; i++)
         {

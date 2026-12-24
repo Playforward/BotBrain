@@ -4,6 +4,10 @@ using System.Runtime.InteropServices;
 
 namespace BotBrain.Protocol;
 
+/// <summary>
+/// The usual numbers for the usual control modes. A body may use any others: what a number means in its game is what
+/// <see cref="ControlContract.ModeId"/> says, never this list.
+/// </summary>
 public enum ControlMode : byte
 {
     FootShooter = 0,
@@ -146,6 +150,27 @@ public enum EntityKind : byte
     Pickup = 6,
     Structure = 7,
     ObjectiveMarker = 8,
+    /// <summary>One of a wave that walks a lane by itself.</summary>
+    Minion = 9,
+    /// <summary>A place or thing that hurts whoever touches it, always or by turns (<see cref="StatusKind.HazardActive"/>).</summary>
+    Hazard = 10,
+    /// <summary>A plate, lever or button.</summary>
+    Switch = 11,
+    /// <summary>A thing to pick up for its own sake.</summary>
+    Collectable = 12,
+}
+
+/// <summary>What a <see cref="ResourceRecord"/> counts.</summary>
+public enum ResourceKind : byte { Mana = 1, Energy = 2, Shield = 3, Nitro = 4, Gold = 5, Level = 6, Xp = 7, Heat = 8 }
+
+/// <summary>What a <see cref="StatusRecord"/> says is on something.</summary>
+public enum StatusKind : byte
+{
+    Stunned = 1, Slowed = 2, Silenced = 3, Rooted = 4, Invulnerable = 5,
+    /// <summary>Held by somebody; Intensity is not used.</summary>
+    Grabbed = 6,
+    /// <summary>A hazard hurts now, for RemainingS more; or is about to, in RemainingS, and shows it.</summary>
+    HazardActive = 7, HazardTelegraph = 8,
 }
 
 [Flags]
@@ -178,7 +203,7 @@ public enum EventKind : byte
     Death = 2,
     /// <summary>A = shooter, XYZ = where it was fired from.</summary>
     Shot = 3,
-    /// <summary>XYZ = position, Value = radius; A = the thrower's entity (0 unknown), C = the manifest item id (0 unknown).</summary>
+    /// <summary>XYZ = position, Value = radius; A = the thrower's entity (0 unknown), C = the kit entry's id (0 unknown).</summary>
     Explosion = 4,
     /// <summary>A = objective id, B = owning team (255 none), C = flags (<see cref="ObjectiveFlags"/>), Value = progress.</summary>
     Objective = 5,
@@ -197,7 +222,7 @@ public enum EventKind : byte
     Revive = 9,
     /// <summary>Sent for every player (agreed 2026-11-29): A = the player, B = the vehicle (0: got out), C = the seat (255 none).</summary>
     SeatChange = 10,
-    /// <summary>Sent for agents (agreed 2026-11-29): A = the agent's entity, B = the new <see cref="Protocol.ControlMode"/>, C = the entity it now controls. The agent record's mode is the truth each tick; this is the edge.</summary>
+    /// <summary>Sent for agents (agreed 2026-11-29): A = the agent's entity, B = the new mode's <see cref="ControlContract.ModeId"/>, C = the entity it now controls. The agent record's mode is the truth each tick; this is the edge.</summary>
     ControlMode = 11,
     /// <summary>
     /// Where a player stands in the chain of command (agreed 2026-11-29), sent
@@ -207,8 +232,8 @@ public enum EventKind : byte
     /// </summary>
     Unit = 12,
     /// <summary>
-    /// A strike was called (agreed 2026-11-29): A = the caller, C = the ability
-    /// id, XYZ = its centre, Value = its radius. It lands after the ability's
+    /// A strike was called (agreed 2026-11-29): A = the caller, C = the kit
+    /// entry's id, XYZ = its centre, Value = its radius. It lands after the ability's
     /// delay as explosion and damage events.
     /// </summary>
     Strike = 13,
@@ -220,7 +245,7 @@ public enum EventKind : byte
     Callout = 14,
     /// <summary>
     /// An agent has something on it that its loadout choice did not say, or has it no longer (2026-12-23):
-    /// A = the agent's entity, C = the manifest item id, Value = 1 has it, 0 does not. For gear that decides what it
+    /// A = the agent's entity, C = the kit entry's id, Value = 1 has it, 0 does not. For gear that decides what it
     /// can do (<see cref="MoveVerb.Item"/>).
     /// </summary>
     Carries = 15,
@@ -259,13 +284,15 @@ public struct AgentRecord
 {
     public ushort Slot;
     public uint Entity;
+    /// <summary>The <see cref="ControlContract.ModeId"/> it is in; <see cref="ControlContract.NoMode"/> for none.</summary>
     public ControlMode ControlMode;
     public ushort AmmoInMag;
     public ushort AmmoReserve;
     /// <summary>
     /// Eight cooldowns, one byte each, in tenths of a second. Byte i is the
     /// i-th gear item (an item with a use) of the seat's loadout, in the
-    /// loadout's order; 255 means none of it left.
+    /// loadout's order; 255 means none of it left. One that waits longer than
+    /// 25.4 s, or a ninth, is told of by a <see cref="CooldownRecord"/>.
     /// </summary>
     public ulong Cooldowns;
     public uint LockTarget;
@@ -280,12 +307,44 @@ public struct ObserverRecord
     public uint Spectating;
 }
 
+/// <summary>How much an entity has of something besides health and ammunition. Sent for whoever the body cares to tell of; no record, no news.</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public struct ResourceRecord
+{
+    public uint EntityId;
+    public ResourceKind Kind;
+    /// <summary>Now, and at the most (0: there is no most, as with gold).</summary>
+    public float Current, Max;
+}
+
+/// <summary>Something that has been done to an entity and wears off. Sent for as long as it lasts: one that is not in a frame is over.</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public struct StatusRecord
+{
+    public uint EntityId;
+    public StatusKind Kind;
+    /// <summary>Seconds to its end; NaN when the game does not say.</summary>
+    public float RemainingS;
+    /// <summary>How strong, 0 to 1 (the share of speed a slow takes); 1 where there are no degrees.</summary>
+    public float Intensity;
+}
+
+/// <summary>How long until an agent can use a kit entry again, however long that is. Sent while it cannot: one that is not in a frame is ready.</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public struct CooldownRecord
+{
+    public uint EntityId;
+    /// <summary>The <see cref="KitEntrySpec.Id"/>.</summary>
+    public ushort CapabilityId;
+    public float RemainingS;
+}
+
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct ActRecord
 {
     public ushort Slot;
     public uint FromTick;
-    /// <summary>foot_shooter: move x (right), move y (forward), look x (right), look y (up). ±32767.</summary>
+    /// <summary>On foot: move x (right), move y (forward), look x (right), look y (up). ±32767. Others: <see cref="Locomotions"/> for the first two, <see cref="AimingKinds"/> for the last.</summary>
     public short Axis0, Axis1, Axis2, Axis3;
     public uint Held;
 }
@@ -294,7 +353,7 @@ public struct ActRecord
 /// Targeted command from brain to body: <see cref="Kind"/> distinguishes item uses
 /// (<see cref="CommandKind.UseItem"/>), leader abilities (<see cref="CommandKind.Ability"/>),
 /// vehicle seating (<see cref="CommandKind.Seat"/>), and callouts (<see cref="CommandKind.Callout"/>);
-/// <see cref="Id"/> is the manifest item, ability, or <see cref="CalloutKind"/> id (0 for seat);
+/// <see cref="Id"/> is the <see cref="KitEntrySpec.Id"/> or the <see cref="CalloutKind"/> (0 for seat);
 /// <see cref="TargetEntity"/> is the target entity (0 none; or flagged objective id);
 /// XYZ is the target point or seat parameters (NaN none).
 /// The body applies the game's own rules and silently refuses what they refuse.
@@ -327,6 +386,9 @@ internal static class Pack
         if (Unsafe.SizeOf<EntityRecord>() != 50
             || Unsafe.SizeOf<AgentRecord>() != 23
             || Unsafe.SizeOf<ObserverRecord>() != 32
+            || Unsafe.SizeOf<ResourceRecord>() != 13
+            || Unsafe.SizeOf<StatusRecord>() != 13
+            || Unsafe.SizeOf<CooldownRecord>() != 10
             || Unsafe.SizeOf<ActRecord>() != 18
             || Unsafe.SizeOf<CommandRecord>() != 21
             || Unsafe.SizeOf<EventRecord>() != 29)
@@ -361,7 +423,10 @@ internal static class Pack
     }
 }
 
-/// <summary>One tick of ground truth from a body (spec section 7.1). Reused between ticks.</summary>
+/// <summary>
+/// One tick of ground truth from a body (spec section 7.1). Reused between ticks. The last three lists are for games that have
+/// such things: with all three empty the frame ends after the observers and they cost nothing.
+/// </summary>
 public sealed class ObserveFrame
 {
     public uint Tick;
@@ -372,6 +437,29 @@ public sealed class ObserveFrame
     public int AgentCount;
     public ObserverRecord[] Observers = new ObserverRecord[8];
     public int ObserverCount;
+    public ResourceRecord[] Resources = [];
+    public int ResourceCount;
+    public StatusRecord[] Statuses = [];
+    public int StatusCount;
+    public CooldownRecord[] Cooldowns = [];
+    public int CooldownCount;
+
+    /// <summary>The three counts, u16 each, that stand before the last three lists.</summary>
+    private const int SparseHeader = 6;
+
+    public void Add(in ResourceRecord r) => Append(ref Resources, ref ResourceCount, r);
+    public void Add(in StatusRecord r) => Append(ref Statuses, ref StatusCount, r);
+    public void Add(in CooldownRecord r) => Append(ref Cooldowns, ref CooldownCount, r);
+
+    /// <summary>Empties the last three lists, for a body that fills them anew each tick.</summary>
+    public void ClearSparse() => ResourceCount = StatusCount = CooldownCount = 0;
+
+    private static void Append<T>(ref T[] list, ref int count, in T record)
+    {
+        if (count == list.Length)
+            Array.Resize(ref list, Math.Max(16, count * 2));
+        list[count++] = record;
+    }
 
     public int Encode(ref byte[] buffer)
     {
@@ -381,10 +469,19 @@ public sealed class ObserveFrame
             throw new ArgumentOutOfRangeException(nameof(AgentCount));
         if ((uint)ObserverCount > byte.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(ObserverCount));
+        if ((uint)ResourceCount > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(ResourceCount));
+        if ((uint)StatusCount > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(StatusCount));
+        if ((uint)CooldownCount > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(CooldownCount));
+        bool sparse = ResourceCount + StatusCount + CooldownCount > 0;
         int size = 13
             + EntityCount * Unsafe.SizeOf<EntityRecord>()
             + AgentCount * Unsafe.SizeOf<AgentRecord>()
-            + ObserverCount * Unsafe.SizeOf<ObserverRecord>();
+            + ObserverCount * Unsafe.SizeOf<ObserverRecord>()
+            + (sparse ? SparseHeader + ResourceCount * Unsafe.SizeOf<ResourceRecord>() + StatusCount * Unsafe.SizeOf<StatusRecord>()
+                + CooldownCount * Unsafe.SizeOf<CooldownRecord>() : 0);
         Pack.Reserve(ref buffer, size);
         Span<byte> s = buffer;
         BinaryPrimitives.WriteUInt32LittleEndian(s, Tick);
@@ -396,6 +493,15 @@ public sealed class ObserveFrame
         o += Pack.Put<EntityRecord>(Entities.AsSpan(0, EntityCount), s[o..]);
         o += Pack.Put<AgentRecord>(Agents.AsSpan(0, AgentCount), s[o..]);
         o += Pack.Put<ObserverRecord>(Observers.AsSpan(0, ObserverCount), s[o..]);
+        if (!sparse)
+            return o;
+        BinaryPrimitives.WriteUInt16LittleEndian(s[o..], (ushort)ResourceCount);
+        BinaryPrimitives.WriteUInt16LittleEndian(s[(o + 2)..], (ushort)StatusCount);
+        BinaryPrimitives.WriteUInt16LittleEndian(s[(o + 4)..], (ushort)CooldownCount);
+        o += SparseHeader;
+        o += Pack.Put<ResourceRecord>(Resources.AsSpan(0, ResourceCount), s[o..]);
+        o += Pack.Put<StatusRecord>(Statuses.AsSpan(0, StatusCount), s[o..]);
+        o += Pack.Put<CooldownRecord>(Cooldowns.AsSpan(0, CooldownCount), s[o..]);
         return o;
     }
 
@@ -412,6 +518,17 @@ public sealed class ObserveFrame
         o += Pack.Get(p[o..], EntityCount, ref Entities);
         o += Pack.Get(p[o..], AgentCount, ref Agents);
         o += Pack.Get(p[o..], ObserverCount, ref Observers);
+        ClearSparse();
+        if (p.Length - o >= SparseHeader)
+        {
+            ResourceCount = BinaryPrimitives.ReadUInt16LittleEndian(p[o..]);
+            StatusCount = BinaryPrimitives.ReadUInt16LittleEndian(p[(o + 2)..]);
+            CooldownCount = BinaryPrimitives.ReadUInt16LittleEndian(p[(o + 4)..]);
+            o += SparseHeader;
+            o += Pack.Get(p[o..], ResourceCount, ref Resources);
+            o += Pack.Get(p[o..], StatusCount, ref Statuses);
+            o += Pack.Get(p[o..], CooldownCount, ref Cooldowns);
+        }
         if (o != p.Length)
             throw new InvalidDataException($"OBSERVE trailing bytes: expected {o}, got {p.Length}");
     }

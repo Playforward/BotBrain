@@ -275,9 +275,9 @@ public sealed class TraversalTests
         });
         foreach (SimPlayer p in drop)
             Assert.True(rig.Sim.StartParachute(p, 60f));
-        rig.World.SetObjectives(new ObjectivesMessage
+        rig.World.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 72, Y = 95, Z = 0, Radius = 4, OwnerTeam = 1 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 72, Y = 95, Z = 0, Radius = 4, OwnerTeam = 1 }],
         });
         // What the team knows: the watchers, and their fire over the courtyard.
         void Know(Rig r)
@@ -333,9 +333,9 @@ public sealed class TraversalTests
                 climbers.Add(sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(50, 38 + i * 3), 0f));
             sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(120, 55), MathF.PI);
         });
-        rig.World.SetObjectives(new ObjectivesMessage
+        rig.World.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 63, Y = 43, Z = 5, Radius = 2.5f, OwnerTeam = 1 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 63, Y = 43, Z = 5, Radius = 2.5f, OwnerTeam = 1 }],
         });
         int maxOn = 0;
         float minGap = float.MaxValue;
@@ -370,9 +370,9 @@ public sealed class TraversalTests
             bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(57, 43), 0f);
             shooter = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(40, 30), 0f);
         }, verbs: true);
-        rig.World.SetObjectives(new ObjectivesMessage
+        rig.World.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 63, Y = 43, Z = 5, Radius = 2.5f, OwnerTeam = 1 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 63, Y = 43, Z = 5, Radius = 2.5f, OwnerTeam = 1 }],
         });
         rig.Run(30 * 20, r => bot!.Step.OnLadder && bot.Z > 1.0f);
         Assert.True(bot!.Step.OnLadder, "got on the ladder");
@@ -412,9 +412,9 @@ public sealed class TraversalTests
                 bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(22, 10), 0f);
                 sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(120, 55), MathF.PI);
             }, traversal: withVault);
-            rig.World.SetObjectives(new ObjectivesMessage
+            rig.World.SetGoals(new GoalsMessage
             {
-                Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 40, Y = 10, Z = 0, Radius = 3, OwnerTeam = 1 }],
+                Goals = [new CaptureZoneGoal { Id = 1, X = 40, Y = 10, Z = 0, Radius = 3, OwnerTeam = 1 }],
             });
             float maxY = 0;
             int ticks = 0;
@@ -453,7 +453,7 @@ public sealed class TraversalTests
             walker = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(74, 48), 0f);
             sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(125, 5), MathF.PI);
         });
-        rig.World.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 98, Y = 48, Z = 0, Radius = 3, OwnerTeam = 1 }] });
+        rig.World.SetGoals(new GoalsMessage { Goals = [new CaptureZoneGoal { Id = 1, X = 98, Y = 48, Z = 0, Radius = 3, OwnerTeam = 1 }] });
         rig.Run(30 * 40, r => walker!.Position.X > 95f);
         Assert.True(walker!.Position.X > 95f, "crossed");
         Assert.Equal(0, walker.SwimTicks);
@@ -465,7 +465,7 @@ public sealed class TraversalTests
             swimmer = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(74, 6), 0f);
             sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(125, 58), MathF.PI);
         }, verbs: true);
-        rig.World.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 98, Y = 6, Z = 0, Radius = 3, OwnerTeam = 1 }] });
+        rig.World.SetGoals(new GoalsMessage { Goals = [new CaptureZoneGoal { Id = 1, X = 98, Y = 6, Z = 0, Radius = 3, OwnerTeam = 1 }] });
         int badInWater = 0;
         rig.AfterTick = r =>
         {
@@ -485,7 +485,7 @@ public sealed class TraversalTests
             target = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(74, 20), 0f);
             shooter = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(110, 20), MathF.PI);
         });
-        rig.World.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 100, Y = 20, Z = 0, Radius = 3, OwnerTeam = 1 }] });
+        rig.World.SetGoals(new GoalsMessage { Goals = [new CaptureZoneGoal { Id = 1, X = 100, Y = 20, Z = 0, Radius = 3, OwnerTeam = 1 }] });
         rig.Run(30 * 30, r => target!.Swimming && target.Position.X > 84.5f);
         Assert.True(target!.Swimming, "in the water");
         float shotAtX = target.Position.X;

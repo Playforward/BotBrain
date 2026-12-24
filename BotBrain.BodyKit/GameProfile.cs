@@ -7,7 +7,7 @@ namespace BotBrain.BodyKit;
 /// <summary>One weapon entry inside a <see cref="GameProfile"/> JSON document.</summary>
 public sealed class ProfileGun
 {
-    public ItemSpec Item { get; set; } = new();
+    public ItemSheet Item { get; set; } = new();
     public string Label { get; set; } = "";
 }
 

@@ -3,7 +3,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core.Loadouts;
 
 /// <summary>
-/// Checks a custom loadout against the declared <see cref="LoadoutRulesSpec"/>
+/// Checks a custom loadout against the declared <see cref="ProgressionSpec"/>
 /// alone: categories, counts, uniqueness, exclusive groups, the budget,
 /// teams, ownership, parent compatibility and required children. The brain
 /// checks every build with it before sending; a body (or the sandbox's

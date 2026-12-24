@@ -27,7 +27,7 @@ public static class SandboxLoadouts
         new() { Id = id, Categories = [category], BudgetCost = cost, UnlockLevel = level, Price = price, PowerTier = tier, Tags = [.. tags], Label = id };
 
     /// <summary>A point-budget game: 5 slots, a 34-point pool, currency, skills, armour and outfits.</summary>
-    public static LoadoutRulesSpec Pool34()
+    public static ProgressionSpec Pool34()
     {
         string[] rifles = ["rifle_starter", "rifle_pro"], allGuns = ["rifle_starter", "rifle_pro", "smg_a", "shotgun_a", "sniper_starter", "lmg_starter"];
         List<CatalogItemSpec> c =
@@ -82,7 +82,7 @@ public static class SandboxLoadouts
             c.Add(Item($"head:{i}", "head", 0, 0, 0, 0f));
         for (int i = 0; i < 3; i++)
             c.Add(Item($"voice:{i}", "voice", 0, 0, 0, 0f));
-        return new LoadoutRulesSpec
+        return new ProgressionSpec
         {
             SlotCount = 5,
             Budget = 34,
@@ -106,7 +106,7 @@ public static class SandboxLoadouts
     /// perks, two gear; emblems, calling cards and a camo by award and use.
     /// With <paramref name="budget"/> it is a "pick" game: each item costs points.
     /// </summary>
-    public static LoadoutRulesSpec ClassSlots(int? budget = null)
+    public static ProgressionSpec ClassSlots(int? budget = null)
     {
         int Cost(int c) => budget is null ? 0 : c;
         string[] guns = ["carbine", "smg_b", "marksman"];
@@ -147,7 +147,7 @@ public static class SandboxLoadouts
             c.Add(Item($"head:{i}", "head", 0, 0, 0, 0f));
         for (int i = 0; i < 2; i++)
             c.Add(Item($"voice:{i}", "voice", 0, 0, 0, 0f));
-        return new LoadoutRulesSpec
+        return new ProgressionSpec
         {
             SlotCount = 3,
             Budget = budget,
@@ -192,7 +192,7 @@ public static class SandboxLoadouts
     /// applies a <see cref="LoadoutUpdateMessage"/> under the rules (refusing
     /// what is not allowed) and awards a match's results.
     /// </summary>
-    public sealed class StandInServer(LoadoutRulesSpec rules, int levelEvery = 400, float currencyPerXp = 1.5f)
+    public sealed class StandInServer(ProgressionSpec rules, int levelEvery = 400, float currencyPerXp = 1.5f)
     {
         private readonly LoadoutCatalog _catalog = new(rules);
 
@@ -322,7 +322,7 @@ public static class SandboxLoadouts
     /// </summary>
     public static int Demo(string which, int matches, ulong seed)
     {
-        LoadoutRulesSpec rules = which == "class" ? ClassSlots() : which == "pick10" ? ClassSlots(10) : Pool34();
+        ProgressionSpec rules = which == "class" ? ClassSlots() : which == "pick10" ? ClassSlots(10) : Pool34();
         StandInServer server = new(rules);
         Rng rng = new(seed);
         List<(int Slot, Persona P)> players = [];

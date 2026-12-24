@@ -15,14 +15,14 @@ public sealed class LifecycleTests
         Title = "test",
         Build = "0",
         TickHz = 30,
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "reload", "interact"] },
-        },
+        Controls =
+        [
+            new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "reload", "interact"] },
+        ],
         Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        Objectives = ["hold_zone", "interact"],
+        GoalKinds = [GoalKinds.CaptureZone, GoalKinds.InteractTarget],
         Capabilities = [.. capabilities],
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
     };
 
     private static (World World, GridMap Map) OpenWorld(ulong seed = 7, params string[] capabilities)

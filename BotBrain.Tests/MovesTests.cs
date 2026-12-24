@@ -98,7 +98,7 @@ public sealed class MovesTests
         World world = new(3, sim.BuildManifest(), map, new BrainOptions { ForceFullFidelity = true, Seed = 3, Tuning = new TuningProfile { Moves = new MovesTuning { Enabled = on } } });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -148,9 +148,9 @@ public sealed class MovesTests
         GridMap map = Yard(4).Map;
         Manifest With(string action, string kind) => new()
         {
-            Title = "t", ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "jump"] } },
-            Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] }, Map = new MapRef { Id = map.Id, Hash = map.Hash() },
-            Moves = [new MoveVerb { Id = "x", Action = action, Kind = kind, UpMS = 9 }],
+            Title = "t", Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "jump"],
+                Moves = [new MoveVerb { Id = "x", Action = action, Kind = kind, UpMS = 9 }] }],
+            Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] }, Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         };
         Assert.Equal(1, new World(1, With("jump", "leap"), map, new BrainOptions()).MoveCount);
         Assert.Equal(0, new World(1, With("warp", "leap"), map, new BrainOptions()).MoveCount);

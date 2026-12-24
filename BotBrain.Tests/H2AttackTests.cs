@@ -335,7 +335,7 @@ public sealed class H2AttackTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 7, RecordDirectory = dir });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();
@@ -387,7 +387,7 @@ public sealed class H2AttackTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();

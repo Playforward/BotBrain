@@ -53,10 +53,10 @@ public sealed class LateFrameTests
             {
                 Title = "late",
                 TickHz = 30,
-                ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint"] } },
+                Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint"] }],
                 Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-                Objectives = ["interact"],
-                Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+                GoalKinds = [GoalKinds.InteractTarget],
+                Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
             });
             Frames.WriteJson(MessageType.Seats, new SeatsMessage { Slots = [.. Enumerable.Range(0, Bots).Select(s => new SeatInfo { Slot = s, Team = 0 })] });
             Observe(0);
@@ -90,7 +90,7 @@ public sealed class LateFrameTests
         /// <summary>The server is at work on something from here until <see cref="Go"/>: what is written meanwhile waits for it.</summary>
         public void Hold()
         {
-            Frames.WriteJson(MessageType.Objectives, new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 7, Primitive = "interact", X = 48, Y = 48, Radius = 3, OwnerTeam = 1 }] });
+            Frames.WriteJson(MessageType.Objectives, new GoalsMessage { Goals = [new InteractTargetGoal { Id = 7, X = 48, Y = 48, Radius = 3, OwnerTeam = 1 }] });
             Assert.True(_held.Wait(10_000, _ct), "the server never took the objectives");
         }
 
@@ -272,7 +272,7 @@ public sealed class LateFrameTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = full, Seed = 4 });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame o = new();
         ActFrame act = new();
         EventBatch events = new();

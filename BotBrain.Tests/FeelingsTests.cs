@@ -15,10 +15,10 @@ public sealed class FeelingsTests
         Manifest manifest = new()
         {
             Title = "test", Build = "1", TickHz = 30,
-            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
         };
-        manifest.ControlModes["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint"], Look = new LookSpec(), Move = new MoveSpec() };
+        manifest.SetControl(new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint"], Look = new LookSpec(), Move = new MoveSpec() });
         World world = new(1, manifest, map, options);
         world.AddAgent(0, 0);
         return world;
@@ -134,9 +134,9 @@ public sealed class FeelingsTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 4 });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        ObjectivesMessage objectives = new();
-        objectives.Objectives.Add(new ObjectiveInfo { Id = 0, Primitive = "interact", X = 100, Y = 100, Radius = 2.5f, OwnerTeam = 0, Progress = 1, Requires = [] });
-        world.SetObjectives(objectives);
+        GoalsMessage objectives = new();
+        objectives.Goals.Add(new InteractTargetGoal { Id = 0, X = 100, Y = 100, Radius = 2.5f, OwnerTeam = 0, Progress = 1, Requires = [] });
+        world.SetGoals(objectives);
         ObserveFrame observe = new();
         ActFrame act = new();
         sim.Step();

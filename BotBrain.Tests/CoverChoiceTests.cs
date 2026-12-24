@@ -40,7 +40,7 @@ public sealed class CoverChoiceTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             SimPlayer bot = sim.Players[0], shooter = sim.Players[1];
             Agent agent = world.Agents.First();
             ObserveFrame observe = new();

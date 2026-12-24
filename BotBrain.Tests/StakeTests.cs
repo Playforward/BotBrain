@@ -29,12 +29,12 @@ public sealed class StakeTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 7, Tuning = Fixtures.WithoutIndividuality() });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives =
+            Goals =
             [
-                new ObjectiveInfo { Id = 0, Primitive = "interact", X = 80, Y = 45, Z = map.GroundAt(new Vector2(80, 45)), Radius = 4, OwnerTeam = 1, Progress = 1 },
-                new ObjectiveInfo { Id = 1, Primitive = "interact", X = 80, Y = 115, Z = map.GroundAt(new Vector2(80, 115)), Radius = 4, OwnerTeam = 1, Progress = 1 },
+                new InteractTargetGoal { Id = 0, X = 80, Y = 45, Z = map.GroundAt(new Vector2(80, 45)), Radius = 4, OwnerTeam = 1, Progress = 1 },
+                new InteractTargetGoal { Id = 1, X = 80, Y = 115, Z = map.GroundAt(new Vector2(80, 115)), Radius = 4, OwnerTeam = 1, Progress = 1 },
             ],
         });
         ObserveFrame observe = new();

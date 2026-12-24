@@ -35,8 +35,8 @@ public sealed class PaceTests
             for (int i = 0; i < 10; i++)
                 sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2), new Vector2(i % 2 == 0 ? 12 + 2 * i : 100 - 2 * i, i % 2 == 0 ? 15 : 105));
             Manifest hello = sim.BuildManifest();
-            foreach (ItemSpec item in hello.Items!.Where(x => x.Class == "rifle"))
-                item.Mag = magazine;
+            foreach (KitEntrySpec item in hello.KitCatalog.Where(x => x.Class == "rifle"))
+                item.Resource.Mag = magazine;
             World world = new(1, hello, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed * 77, Tuning = tuning });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);

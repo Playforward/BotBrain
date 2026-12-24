@@ -13,7 +13,7 @@ namespace BotBrain.Core.Loadouts;
 /// </summary>
 public static class LoadoutMind
 {
-    public static LoadoutUpdateMessage Plan(LoadoutRulesSpec rules, LoadoutStateMessage state, Persona persona, int team, LoadoutTuning? tuning = null,
+    public static LoadoutUpdateMessage Plan(ProgressionSpec rules, LoadoutStateMessage state, Persona persona, int team, LoadoutTuning? tuning = null,
         GrindFocus grind = GrindFocus.None, string? grindTag = null)
     {
         tuning ??= new LoadoutTuning();

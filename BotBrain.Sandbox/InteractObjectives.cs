@@ -21,7 +21,7 @@ internal sealed class InteractSpec
     [JsonPropertyName("owner")] public int Owner { get; set; }
     /// <summary>Objectives a team must hold, settled, before it can work this one.</summary>
     [JsonPropertyName("requires")] public List<int> Requires { get; set; } = [];
-    /// <summary>The squads whose area it is (ObjectiveInfo.Squads; with --leaders, team * 16 + the squad's number); absent: everyone's.</summary>
+    /// <summary>The squads whose area it is (GoalSpec.Squads; with --leaders, team * 16 + the squad's number); absent: everyone's.</summary>
     [JsonPropertyName("squads")] public List<int>? Squads { get; set; }
     /// <summary>Seconds of holding interact to start a claim, and to undo one that is running.</summary>
     [JsonPropertyName("work")] public float Work { get; set; } = 3f;
@@ -247,21 +247,23 @@ internal sealed class InteractObjectives
     /// <summary>The team holding an objective now, and its progress.</summary>
     public (int Owner, float Progress) StateOf(int id) => ById(id) is { } s ? (s.Owner, s.Progress) : (-1, 0);
 
-    public IEnumerable<ObjectiveInfo> Infos() => _states.Select(s => new ObjectiveInfo
+    public IEnumerable<PlaceGoal> Infos() => _states.Select(InfoOf).Concat(Demolition?.Infos() ?? []);
+
+    private PlaceGoal InfoOf(State s)
     {
-        Id = s.Spec.Id,
-        Primitive = s.Spec.Carry is null ? "interact" : "carry",
-        AttachedEntity = s.Spec.Carry is { } carry ? CarriedAt?.Invoke(carry.CarryPoint)?.Id ?? 0 : 0,
-        X = s.Spec.X,
-        Y = s.Spec.Y,
-        Z = s.Spec.Z,
-        Radius = s.Spec.Radius,
-        OwnerTeam = s.Owner,
-        Progress = s.Progress,
-        Requires = [.. s.Spec.Requires],
-        Squads = s.Spec.Squads,
-        Locked = Shut(s),
-    }).Concat(Demolition?.Infos() ?? []);
+        PlaceGoal goal = s.Spec.Carry is { } carry ? new CarryItemGoal { AttachedEntity = CarriedAt?.Invoke(carry.CarryPoint)?.Id ?? 0 } : new InteractTargetGoal();
+        goal.Id = s.Spec.Id;
+        goal.X = s.Spec.X;
+        goal.Y = s.Spec.Y;
+        goal.Z = s.Spec.Z;
+        goal.Radius = s.Spec.Radius;
+        goal.OwnerTeam = s.Owner;
+        goal.Progress = s.Progress;
+        goal.Requires = [.. s.Spec.Requires];
+        goal.Squads = s.Spec.Squads;
+        goal.Locked = Shut(s);
+        return goal;
+    }
 
     /// <summary>Whether <paramref name="team"/> holds objective <paramref name="id"/>, settled (a transport's hack: its vehicle opens).</summary>
     public bool Holds(int id, int team) => ById(id) is { } s && s.Owner == team && s.Progress >= 1f;

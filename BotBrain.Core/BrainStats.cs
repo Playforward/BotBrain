@@ -87,6 +87,14 @@ public sealed class BrainStats
     public long SupplyTrips, SupplyArrivals, SpawnChoices, SpawnMoves;
     /// <summary>World.Supply.cs: out of rounds with no sidearm left and an enemy in sight, broke off for a resupply point, or for cover when none was known.</summary>
     public long DryToSupply, DryToCover;
+    /// <summary>World.Barriers.cs: times every walking field was worked out again, the worker's time for it, and what that held up the match's own thread for.</summary>
+    public long WaysRebuilds;
+    public double WaysRebuildMs, WaysRebuildMsMax, WaysHeldMs, WaysHeldMsMax;
+    public void AddWaysHeld(double ms)
+    {
+        WaysHeldMs += ms;
+        WaysHeldMsMax = Math.Max(WaysHeldMsMax, ms);
+    }
     /// <summary>World.Barriers.cs &amp; World.Lifecycle.cs: dynamic nav barriers and match-lifecycle choices/phases.</summary>
     public long BarrierUpdates, BarrierRepaths, BarrierDriveReroutes, PhaseTransitions, VoteChoices, ReadyChoices, RematchChoices, RematchDeclines;
     /// <summary>World.Flow.cs: team flow cache stats, rest awareness, wall-glance rejections, mount stalls, and objective fallbacks.</summary>
@@ -324,6 +332,8 @@ public sealed class BrainStats
         }
         if (RacePostures.Sum() + CarryStarts > 0)
             s.AppendLine($"  race       sides went ahead {RacePostures[1]} times, behind {RacePostures[2]}, level again {RacePostures[0]}; {CarryStarts} times set about a carried thing");
+        if (WaysRebuilds > 0)
+            s.AppendLine($"  new ways   {WaysRebuilds} times after a structure fell or shut: {WaysRebuildMs / WaysRebuilds:F0} ms each on a worker, slowest {WaysRebuildMsMax:F0}; the match itself held up for {WaysHeldMs:F1} ms in all, {WaysHeldMsMax:F1} at most");
         if (BarrierUpdates + BarrierRepaths + BarrierDriveReroutes + PhaseTransitions + VoteChoices + ReadyChoices + RematchChoices > 0)
             s.AppendLine($"  lifecycle  {BarrierUpdates} barrier updates ({BarrierRepaths} foot repaths, {BarrierDriveReroutes} drive reroutes); "
                 + $"{PhaseTransitions} phase transitions; choices: {VoteChoices} votes, {ReadyChoices} ready, {RematchChoices} rematch ({RematchDeclines} declined)");

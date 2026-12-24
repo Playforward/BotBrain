@@ -32,9 +32,9 @@ internal sealed class DemolitionSpec
     [JsonPropertyName("strike_m")] public float StrikeM { get; set; }
     /// <summary>While it is down its side's leaders cannot call strikes (Interdiction's mortar batteries, tactical_asset_control_128_int.lua [data]).</summary>
     [JsonPropertyName("strikes_off_when_down")] public bool StrikesOffWhenDown { get; set; }
-    /// <summary>What it is worth to its side, 0-1 (ObjectiveInfo.Value); absent: none sent.</summary>
+    /// <summary>What it is worth to its side, 0-1 (GoalSpec.Value); absent: none sent.</summary>
     [JsonPropertyName("value")] public float? Value { get; set; }
-    /// <summary>The squads whose area it is (ObjectiveInfo.Squads); absent: everyone's.</summary>
+    /// <summary>The squads whose area it is (GoalSpec.Squads); absent: everyone's.</summary>
     [JsonPropertyName("squads")] public List<int>? Squads { get; set; }
 }
 
@@ -99,9 +99,9 @@ internal sealed class SandboxDemolition
 
     private static int OwnerOf(State s) => s.ArmedBy >= 0 ? s.ArmedBy : s.Spec.Team;
 
-    public IEnumerable<ObjectiveInfo> Infos() => _states.Select(s => new ObjectiveInfo
+    public IEnumerable<PlaceGoal> Infos() => _states.Select(s => new InteractTargetGoal
     {
-        Id = s.Spec.Id, Primitive = "interact", Tool = "repair", X = s.Spec.X, Y = s.Spec.Y, Z = s.Spec.Z, Radius = s.Spec.Radius,
+        Id = s.Spec.Id, Tool = "repair", X = s.Spec.X, Y = s.Spec.Y, Z = s.Spec.Z, Radius = s.Spec.Radius,
         OwnerTeam = OwnerOf(s), Progress = s.Integrity, Value = s.Spec.Value, Squads = s.Spec.Squads,
     });
 

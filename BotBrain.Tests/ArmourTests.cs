@@ -83,7 +83,7 @@ public sealed class ArmourTests
             if (leaders)
                 sim.SetLeadership(seat.Slot, persona.Leadership);
         }
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         if (sim.Gear is not null)
         {
             sim.OfferFirstLoadouts();

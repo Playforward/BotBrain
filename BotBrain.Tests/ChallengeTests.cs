@@ -15,7 +15,7 @@ public sealed class ChallengeTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 1 });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(new ObjectivesMessage());
+        world.SetGoals(new GoalsMessage());
         first?.Invoke(world);
         ObserveFrame observe = new();
         ActFrame act = new();

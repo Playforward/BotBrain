@@ -42,6 +42,8 @@ internal sealed class HumanMotor
 {
     /// <summary>Where a standing body looks from, metres above its feet.</summary>
     public float EyeHeight = BodyHeights.Usual.Eye;
+    /// <summary>The game only sprints forward (<see cref="MoveSpec.SprintForwardOnly"/>): the button is left alone while the stick points anywhere else.</summary>
+    public bool SprintForwardOnly;
     private const float FlickFloor = 0.25f;
 
     /// <summary>The hand styles' sizes (individuality, layer 1); null turns them off.</summary>
@@ -228,7 +230,7 @@ internal sealed class HumanMotor
                 || (intent.Crouch && bits.Crouch != 0)
                 || (intent.Prone && (bits.Prone != 0 || bits.Crouch != 0))
                 || (intent.Melee && bits.Melee != 0);
-            if (intent.Sprint && !sprintBlocked)
+            if (intent.Sprint && !sprintBlocked && (!SprintForwardOnly || a.MoveStick.Y >= MathF.Abs(a.MoveStick.X)))
                 held |= bits.Sprint;
             if (intent.Reload)
                 held |= bits.Reload;

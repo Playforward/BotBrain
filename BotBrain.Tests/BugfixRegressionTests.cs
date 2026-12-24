@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Compression;
@@ -21,27 +22,29 @@ public sealed class BugfixRegressionTests
             Title = "test",
             Build = "1",
             TickHz = 30,
-            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            Objectives = ["interact"],
+            GoalKinds = [GoalKinds.InteractTarget],
         };
         if (includeFoot)
         {
-            manifest.ControlModes["foot_shooter"] = new ControlModeSpec
+            manifest.SetControl(new ControlContract
             {
+                ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                 Actions = ["fire", "sprint", "reload", "interact"],
                 Look = new LookSpec(),
                 Move = new MoveSpec(),
-            };
+            });
         }
         if (includeDrive)
         {
-            manifest.ControlModes["drive"] = new ControlModeSpec
+            manifest.SetControl(new ControlContract
             {
+                ModeId = (byte)ControlMode.Drive, Name = "drive", Locomotion = Locomotions.Wheeled, Aiming = AimingKinds.None,
                 Actions = [],
                 Look = new LookSpec(),
                 Move = new MoveSpec(),
-            };
+            });
             manifest.Vehicles.Add(new VehicleSpec
             {
                 Id = 0,
@@ -397,9 +400,9 @@ public sealed class BugfixRegressionTests
     {
         GridMap map = MapGenerator.Generate(5, 256, buildings: false);
         World world = new(1, FootAndDriveManifest(map), map, new BrainOptions { ForceFullFidelity = true });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 236, Y = 128, Z = map.GroundAt(new Vector2(236, 128)), Radius = 2.5f, OwnerTeam = 255 }],
+            Goals = [new InteractTargetGoal { Id = 0, X = 236, Y = 128, Z = map.GroundAt(new Vector2(236, 128)), Radius = 2.5f, OwnerTeam = 255 }],
         });
         Agent bot = AddBot(world, 0, 0);
 
@@ -576,7 +579,7 @@ public sealed class BugfixRegressionTests
         world.Close();
     }
 
-    // ---- Part F: Protocol Hygiene (Keeping ProtocolVersion = 0) ----
+    // ---- Part F: Protocol Hygiene ----
 
     [Fact]
     public void SeatTake_carries_PartyId_and_LoneWolf_over_TCP()
@@ -741,11 +744,11 @@ public sealed class BugfixRegressionTests
     {
         GridMap map = MapGenerator.Generate(5, 128, buildings: false);
         Manifest manifest = FootAndDriveManifest(map);
-        manifest.ControlModes["foot_shooter"].Actions.Add("use_item");
-        manifest.Items.Add(new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] });
+        manifest.Control("foot_shooter").Actions.Add("use_item");
+        manifest.KitCatalog.Add(new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit());
         // Item id > 255 previously collided in a byte field; must survive cleanly via CommandKind.UseItem + ushort Id.
-        manifest.Items.Add(new ItemSpec { Id = 300, Class = "thrown", Fire = "single", Use = "throw", Effects = ["blast"], Count = 2, CooldownS = 2, UseS = 0.5f, FuseS = 3, ThrowMS = 18, BlastM = 8, BlastHalfM = 3 });
-        manifest.Abilities.Add(new AbilitySpec { Id = 300, Effect = "reveal", Target = "entity", Targets = ["person"], Rank = Ranks.SquadLeader, CooldownS = 10, RadiusM = 30 });
+        manifest.KitCatalog.Add(new ItemSheet { Id = 300, Class = "thrown", Fire = "single", Use = "throw", Effects = ["blast"], Count = 2, CooldownS = 2, UseS = 0.5f, FuseS = 3, ThrowMS = 18, BlastM = 8, BlastHalfM = 3 }.ToKit());
+        manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 50_300, effect: EffectKinds.Reveal, target: "entity", targets: ["person"], rank: Ranks.SquadLeader, cooldownS: 10, radiusM: 30));
         manifest.Vehicles.Add(new VehicleSpec
         {
             Id = 0,
@@ -788,7 +791,7 @@ public sealed class BugfixRegressionTests
                 if (cmd.Kind == CommandKind.Seat)
                     Assert.Equal((ushort)0, cmd.Id);
                 else if (cmd.Kind == CommandKind.Ability)
-                    Assert.Equal((ushort)300, cmd.Id);
+                    Assert.Equal((ushort)50_300, cmd.Id);
                 else if (cmd.Kind == CommandKind.UseItem)
                     Assert.Equal((ushort)300, cmd.Id);
                 else

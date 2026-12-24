@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -15,24 +16,25 @@ public sealed class HabitsTests
 {
     private const int SupplyItem = 90, Sensor = 21, Jammer = 24;
 
-    private static Manifest Foot(GridMap map, params ItemSpec[] items)
+    private static Manifest Foot(GridMap map, params ItemSheet[] items)
     {
         Manifest manifest = new()
         {
             Title = "test",
             Build = "1",
             TickHz = 30,
-            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            Objectives = ["interact"],
-            Items = [new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }, .. items],
+            GoalKinds = [GoalKinds.InteractTarget],
+            KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit(), .. items.Select(i => i.ToKit())],
         };
-        manifest.ControlModes["foot_shooter"] = new ControlModeSpec
+        manifest.SetControl(new ControlContract
         {
+            ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
             Actions = ["fire", "sprint", "reload", "interact", "use_item"],
             Look = new LookSpec(),
             Move = new MoveSpec(),
-        };
+        });
         return manifest;
     }
 
@@ -51,7 +53,7 @@ public sealed class HabitsTests
         return world.Agents.First(a => a.Slot == slot);
     }
 
-    private static (World World, Agent Bot, GridMap Map) Open(Func<Persona, bool> pick, params ItemSpec[] items)
+    private static (World World, Agent Bot, GridMap Map) Open(Func<Persona, bool> pick, params ItemSheet[] items)
     {
         GridMap map = MapGenerator.Generate(3, 128, buildings: false);
         ulong seed = SeedFor(pick);
@@ -142,7 +144,7 @@ public sealed class HabitsTests
 
     // ---- resupply ----
 
-    private static ItemSpec SupplySpec() => new() { Id = SupplyItem, Class = "", Effects = ["resupply"], AreaM = 6f };
+    private static ItemSheet SupplySpec() => new() { Id = SupplyItem, Class = "", Effects = ["resupply"], AreaM = 6f };
 
     private static EntityRecord Supply(GridMap map, Vector2 at) =>
         new() { Id = 50, Kind = EntityKind.Pickup, Team = 255, Flags = EntityFlags.Alive, X = at.X, Y = at.Y, Z = map.GroundAt(at), HeldItem = SupplyItem, Seat = 255 };
@@ -225,8 +227,8 @@ public sealed class HabitsTests
     [Fact]
     public void A_sensor_puts_a_moving_enemy_on_its_sides_picture_unless_a_jammer_covers_it()
     {
-        ItemSpec sensor = new() { Id = Sensor, Class = "", Use = "passive", Effects = ["reveal"], ReachM = 25f, Targets = ["person"] };
-        ItemSpec jammer = new() { Id = Jammer, Class = "", Use = "passive", Effects = ["jam"], ReachM = 15f };
+        ItemSheet sensor = new() { Id = Sensor, Class = "", Use = "passive", Effects = ["reveal"], ReachM = 25f, Targets = ["person"] };
+        ItemSheet jammer = new() { Id = Jammer, Class = "", Use = "passive", Effects = ["jam"], ReachM = 15f };
         GridMap map = MapGenerator.Generate(3, 128, buildings: false);
         World world = new(1, Foot(map, sensor, jammer), map, new BrainOptions { ForceFullFidelity = true, Seed = 7 });
         Agent bot = Bot(world, 0, 0);
@@ -326,12 +328,12 @@ public sealed class HabitsTests
         }
     }
 
-    private static ObjectivesMessage TwoSites(int owner) => new()
+    private static GoalsMessage TwoSites(int owner) => new()
     {
-        Objectives =
+        Goals =
         [
-            new ObjectiveInfo { Id = 0, Primitive = "interact", X = 64, Y = 40, Z = 0, Radius = 3, OwnerTeam = owner, Progress = 1 },
-            new ObjectiveInfo { Id = 1, Primitive = "interact", X = 64, Y = 90, Z = 0, Radius = 3, OwnerTeam = owner, Progress = 1 },
+            new InteractTargetGoal { Id = 0, X = 64, Y = 40, Z = 0, Radius = 3, OwnerTeam = owner, Progress = 1 },
+            new InteractTargetGoal { Id = 1, X = 64, Y = 90, Z = 0, Radius = 3, OwnerTeam = owner, Progress = 1 },
         ],
     };
 
@@ -343,14 +345,14 @@ public sealed class HabitsTests
         // 2026-12-21 every such event had every bot draw its objective again (8,000-8,900 switches in 600 s on
         // the Domination levels); now a defender keeps its own.
         Crowd crowd = new(12, (i, team) => team == 0 ? new Vector2(30 + 3 * i, 64) : new Vector2(100, 10 + 4 * i));
-        crowd.World.SetObjectives(new ObjectivesMessage
+        crowd.World.SetGoals(new GoalsMessage
         {
-            Objectives =
+            Goals =
             [
-                new ObjectiveInfo { Id = 0, Primitive = "interact", X = 40, Y = 40, Z = 0, Radius = 3, OwnerTeam = 0, Progress = 1 },
-                new ObjectiveInfo { Id = 1, Primitive = "interact", X = 40, Y = 90, Z = 0, Radius = 3, OwnerTeam = 0, Progress = 1 },
-                new ObjectiveInfo { Id = 2, Primitive = "interact", X = 100, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
-                new ObjectiveInfo { Id = 3, Primitive = "interact", X = 100, Y = 90, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
+                new InteractTargetGoal { Id = 0, X = 40, Y = 40, Z = 0, Radius = 3, OwnerTeam = 0, Progress = 1 },
+                new InteractTargetGoal { Id = 1, X = 40, Y = 90, Z = 0, Radius = 3, OwnerTeam = 0, Progress = 1 },
+                new InteractTargetGoal { Id = 2, X = 100, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
+                new InteractTargetGoal { Id = 3, X = 100, Y = 90, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
             ],
         });
         crowd.Run(90);
@@ -373,7 +375,7 @@ public sealed class HabitsTests
     {
         // Team 0 holds both; team 1 stands far off. Team 0 spread round the middle.
         Crowd crowd = new(24, (i, team) => team == 0 ? new Vector2(20 + 2 * i, 64) : new Vector2(124, 4 + i));
-        crowd.World.SetObjectives(TwoSites(0));
+        crowd.World.SetGoals(TwoSites(0));
         crowd.Run(90);
         EventBatch claim = new();
         claim.Add(new EventRecord { Kind = EventKind.Objective, A = 0, B = 1, C = 0, Value = 0.2f }); // team 1 is taking A
@@ -389,7 +391,7 @@ public sealed class HabitsTests
     {
         // Team 1 holds both objectives; team 0 attacks from 30-60 m off A.
         Crowd crowd = new(8, (i, team) => team == 0 ? new Vector2(40 + 3 * i, 20) : new Vector2(120, 100 + i));
-        crowd.World.SetObjectives(TwoSites(1));
+        crowd.World.SetGoals(TwoSites(1));
         crowd.Run(120);
         Agent[] attackers = [.. crowd.World.Agents.Where(a => a.Team == 0 && a.Site == 0)];
         Assert.NotEmpty(attackers);
@@ -437,7 +439,7 @@ public sealed class HabitsTests
     [Fact]
     public void A_bot_with_an_anti_vehicle_mine_lays_it_where_its_side_saw_enemy_vehicles_drive()
     {
-        ItemSpec atMine = new() { Id = 20, Class = "deployable", Use = "place", Effects = ["blast"], Count = 3, MaxPlaced = 3, BlastM = 7, UseS = 2.5f, ReachM = 1.5f, Targets = ["vehicle"] };
+        ItemSheet atMine = new() { Id = 20, Class = "deployable", Use = "place", Effects = ["blast"], Count = 3, MaxPlaced = 3, BlastM = 7, UseS = 2.5f, ReachM = 1.5f, Targets = ["vehicle"] };
         GridMap map = MapGenerator.Generate(3, 128, buildings: false);
         ulong seed = SeedFor(p => GearHabits.Of(p).Engineer > 0.5f || GearHabits.Of(p).Thrower > 0.5f);
         World world = new(1, Foot(map, atMine), map, new BrainOptions { ForceFullFidelity = true, Seed = seed });

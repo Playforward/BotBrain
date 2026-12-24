@@ -202,7 +202,7 @@ game's way. MAG's body is built this way (`Plugin.MagGameServer/Battle/`).
 ```
 connect to the brain (TCP)
 → HELLO       the manifest: what this game is (5.2)
-← WELCOME     map_loaded must be true, or the brain drives nothing
+← WELCOME     map_loaded must be true, or the brain drives nothing: `errors` says why
 → SEATS       one entry per bot you want: slot number, team
 ← SEAT_TAKE   one per seat: the bot's name. Create the player in the game now.
 → OBJECTIVES  the live objectives (an empty list if there are none)
@@ -233,14 +233,19 @@ This is how the brain learns the game without knowing it. Get these right:
 | Field | What to put |
 |---|---|
 | `tick_hz` | How often you send `OBSERVE`. 30 is what the brain was tuned at. |
-| `control_modes.foot_shooter.actions` | The actions you will carry out, in bit order: `["fire", "sprint", "reload"]`. Leave out what you cannot do; the brain will not try it. |
-| `control_modes.foot_shooter.look` | `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone`, `curve_exponent`: how the game turns look-stick deflection into turn rate. **Measure these.** The brain works out its stick movements by inverting this curve, so wrong values make every bot turn wrongly in the same way. |
-| `control_modes.foot_shooter.move` | Run and sprint speed in m/s. |
-| `control_modes.foot_shooter.body` | `eye_m` and `chest_m`, heights above the feet. Without them 1.6 and 1.2 m. |
-| `items` | Every gun with its `class` and `range_m`. The middle rifle's reach is the ruler for what a long or a close fight is, so give rifles the class `rifle`. |
+| `controls` | One entry for each way of being in control. For a shooter on foot: `mode_id` 0, a `name`, `locomotion` `foot`, `aiming` `aim_3d`, and what follows. |
+| `controls[].actions` | The actions you will carry out, in bit order: `["fire", "sprint", "reload"]`. Leave out what you cannot do; the brain will not try it. |
+| `controls[].look` | `max_turn_deg_s`, `max_pitch_deg_s`, `deadzone`, `curve_exponent`: how the game turns look-stick deflection into turn rate. **Measure these.** The brain works out its stick movements by inverting this curve, so wrong values make every bot turn wrongly in the same way. |
+| `controls[].move` | Run and sprint speed in m/s, and `sprint_forward_only` if the game does not sprint sideways. |
+| `controls[].body` | `eye_m` and `chest_m`, heights above the feet. Without them 1.6 and 1.2 m. |
+| `kit_catalog` | Every gun with its `class` and `delivery.range_m`. The middle rifle's reach is the ruler for what a long or a close fight is, so give rifles the class `rifle`. Every entry has its own `id`, leaders' abilities too. In C#, `ItemSheet` (BotBrain.BodyKit) makes one from a flat row. |
 | `teams` | The team ids, and each pair that are enemies. |
-| `objectives` | The primitives this mode uses. For a match won by kills, also send a `score_race` in OBJECTIVES with the target and time left, and `score` events as the score changes: naming it here alone changes nothing. `time_left_s` also sets what "late" and "long ago" mean. |
-| `map` | The package's id and hash (`GridMap.Id`, `GridMap.Hash()`), so both sides are certain they have the same level. |
+| `goal_kinds` | The kinds of goal this mode uses. For a match won by kills, also send a `score_race` in OBJECTIVES with the target and time left, and `score` events as the score changes: naming it here alone changes nothing. `time_left_s` also sets what "late" and "long ago" mean. |
+| `space.map` | The package's id and hash (`GridMap.Id`, `GridMap.Hash()`), so both sides are certain they have the same level. |
+
+Whole manifests for four kinds of game are in
+`BotBrain.Tests/FourGenreFixturesTests.cs`; every field is in
+ATTACH-PROTOCOL.md section 5.
 
 `WELCOME` lists what the brain accepted and what it does not support. Log
 the rejected list; it is the fastest way to see what bots will ignore.

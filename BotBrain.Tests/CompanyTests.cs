@@ -22,7 +22,7 @@ public class CompanyTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         Dictionary<int, int> party = world.Agents.Where(a => a.Party >= 0).ToDictionary(a => a.Slot, a => a.Party);
         List<float> all = [];
         Run(sim, world, 120, t =>
@@ -90,7 +90,7 @@ public class CompanyTests
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
             (a.Party, a.LoneWolf) = (a.Slot < 2 ? 0 : -1, false);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         List<float> late = [];
         Run(sim, world, 60, t =>
         {
@@ -118,7 +118,7 @@ public class CompanyTests
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
             (a.Party, a.LoneWolf) = (0, false);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         Run(sim, world, 2, _ => { });
         for (int lead = 0; lead < 3; lead++)
         {

@@ -41,10 +41,10 @@ internal sealed partial class Simulation
 
     private int ToPass => Race is null ? 0 : Math.Max(1, Race.Laps) * Race.Points.Count;
 
-    private IEnumerable<ObjectiveInfo> CourseObjectives()
+    private IEnumerable<GoalSpec> CourseObjectives()
     {
         if (Race is not null)
-            yield return new ObjectiveInfo { Id = CourseId, Primitive = "checkpoints", Points = Race.Points, Laps = Race.Laps, Locked = !_raceOn };
+            yield return new CourseRaceGoal { Id = CourseId, Points = Race.Points, Laps = Race.Laps, Locked = !_raceOn };
     }
 
     private void StepCourse()

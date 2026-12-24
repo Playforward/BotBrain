@@ -23,7 +23,7 @@ public sealed class LoadoutTests
     private static LoadoutStateMessage State(int level, int currency = 0, int skillPoints = 0, params string[] owned) =>
         new() { Slot = 0, Level = level, Currency = currency, SkillPoints = skillPoints, OwnedIds = [.. owned] };
 
-    private static void AssertAllLegal(LoadoutRulesSpec rules, LoadoutStateMessage state, LoadoutUpdateMessage update, int team = 0)
+    private static void AssertAllLegal(ProgressionSpec rules, LoadoutStateMessage state, LoadoutUpdateMessage update, int team = 0)
     {
         LoadoutCatalog catalog = new(rules);
         // What the soldier owns after the purchases asked for (the planner only asks for what it may buy).
@@ -46,18 +46,18 @@ public sealed class LoadoutTests
     [Fact]
     public void Loadout_messages_round_trip_and_an_old_manifest_has_no_rules()
     {
-        Manifest manifest = new() { Title = "t", LoadoutRules = SandboxLoadouts.Pool34() };
+        Manifest manifest = new() { Title = "t", Progression = SandboxLoadouts.Pool34() };
         byte[] bytes = Json.Encode(manifest);
         string text = System.Text.Encoding.UTF8.GetString(bytes);
-        Assert.Contains("\"loadout_rules\"", text);
+        Assert.Contains("\"progression\"", text);
         Assert.Contains("\"required_children\"", text);
         Manifest back = Json.Decode<Manifest>(bytes);
-        Assert.NotNull(back.LoadoutRules);
-        Assert.Equal(34, back.LoadoutRules!.Budget);
-        Assert.Equal(manifest.LoadoutRules.Catalog.Count, back.LoadoutRules.Catalog.Count);
+        Assert.NotNull(back.Progression);
+        Assert.Equal(34, back.Progression!.Budget);
+        Assert.Equal(manifest.Progression.Catalog.Count, back.Progression.Catalog.Count);
 
         Manifest old = Json.Decode<Manifest>(Json.Encode(new Manifest { Title = "old" }));
-        Assert.Null(old.LoadoutRules);
+        Assert.Null(old.Progression);
         Assert.DoesNotContain("loadout_rules", System.Text.Encoding.UTF8.GetString(Json.Encode(new Manifest())));
 
         LoadoutUpdateMessage update = new() { Slot = 3, BuyIds = ["a"], Loadouts = [new CustomLoadoutSpec { Index = 1, Slots = { ["primary"] = ["x"] } }], PreferredSlot = 1 };
@@ -87,12 +87,12 @@ public sealed class LoadoutTests
             client.LoadoutUpdateReceived += u => { got = u; answered.Set(); };
             Manifest manifest = new()
             {
-                Title = "test", Build = "1", Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+                Title = "test", Build = "1", Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
                 Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-                Items = [new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, RangeM = [5, 60] }],
-                LoadoutRules = withRules ? SandboxLoadouts.Pool34() : null,
+                KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, RangeM = [5, 60] }.ToKit()],
+                Progression = withRules ? SandboxLoadouts.Pool34() : null,
             };
-            manifest.ControlModes["foot_shooter"] = new ControlModeSpec { Actions = ["fire"] };
+            manifest.SetControl(new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire"] });
             Assert.True(client.Connect("127.0.0.1", port, manifest).MapLoaded);
             client.SendSeats(new SeatsMessage { Slots = [new SeatInfo { Slot = 0, Team = 0 }] });
             Assert.True(client.WaitForSeats(1));
@@ -114,7 +114,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_medic_under_a_34_point_budget_drops_something_heavy_to_carry_the_medkit()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        ProgressionSpec rules = SandboxLoadouts.Pool34();
         LoadoutCatalog catalog = new(rules);
         int carried = 0, total = 0;
         foreach (Persona medic in PersonasOf(PlayArchetype.Medic, 40))
@@ -142,7 +142,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_flanker_in_a_pick_ten_game_drops_the_secondary_for_a_quiet_sighted_gun()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.ClassSlots(budget: 10);
+        ProgressionSpec rules = SandboxLoadouts.ClassSlots(budget: 10);
         LoadoutCatalog catalog = new(rules);
         int dropped = 0, quietSighted = 0, smoke = 0, perks2 = 0, n = 0;
         foreach (Persona flanker in PersonasOf(PlayArchetype.Flanker, 40))
@@ -173,7 +173,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_slot_per_category_game_obeys_counts_uniqueness_exclusive_groups_and_parents_for_everyone()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.ClassSlots();
+        ProgressionSpec rules = SandboxLoadouts.ClassSlots();
         LoadoutCatalog catalog = new(rules);
         for (ulong seed = 1; seed <= 300; seed++)
         {
@@ -199,7 +199,7 @@ public sealed class LoadoutTests
     [Fact]
     public void The_validator_names_every_broken_rule()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        ProgressionSpec rules = SandboxLoadouts.Pool34();
         rules.Catalog.First(i => i.Id == "armor_heavy").Teams = [1];
         LoadoutCatalog catalog = new(rules);
         LoadoutHoldings holdings = new(catalog, State(level: 20, 0, 0, "suppressor"), team: 0);
@@ -231,9 +231,9 @@ public sealed class LoadoutTests
     [Fact]
     public void A_player_a_level_away_from_a_signature_gun_saves_instead_of_buying_filler()
     {
-        LoadoutRulesSpec Rules(bool withDream)
+        ProgressionSpec Rules(bool withDream)
         {
-            LoadoutRulesSpec rules = new()
+            ProgressionSpec rules = new()
             {
                 SlotCount = 1,
                 Categories = [new() { Id = "primary", Role = LoadoutRoles.Primary, Min = 1, Max = 1 }, new() { Id = "gear", Role = LoadoutRoles.Equipment, Min = 0, Max = 2 }],
@@ -265,7 +265,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_skill_s_prerequisite_is_bought_first_and_purchase_groups_come_whole()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        ProgressionSpec rules = SandboxLoadouts.Pool34();
         Persona p = OneOf(x => x.Archetype == PlayArchetype.Duelist);
         LoadoutStateMessage state = State(level: 8, currency: 1500, skillPoints: 5);
         LoadoutUpdateMessage update = LoadoutMind.Plan(rules, state, p, 0);
@@ -285,7 +285,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_challenge_grinder_opens_on_the_slot_that_serves_the_grind_and_no_slot_is_rebuilt_for_it()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        ProgressionSpec rules = SandboxLoadouts.Pool34();
         LoadoutCatalog catalog = new(rules);
         Persona p = OneOf(x => x.Archetype == PlayArchetype.Duelist);
         LoadoutTuning always = new() { GrindSlotChance = 1f };
@@ -317,7 +317,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_level_one_bot_starts_with_nothing_bought_and_grows_over_matches_on_the_server_s_record()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        ProgressionSpec rules = SandboxLoadouts.Pool34();
         Persona medic = OneOf(x => x.Archetype == PlayArchetype.Medic);
         SandboxLoadouts.StandInServer server = new(rules);
         server.Join(0, 0);
@@ -348,7 +348,7 @@ public sealed class LoadoutTests
     [Fact]
     public void Earned_unlocks_are_shown_off_by_show_offs_and_ignored_by_purists_while_faces_stay()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.ClassSlots();
+        ProgressionSpec rules = SandboxLoadouts.ClassSlots();
         Persona showOff = OneOf(x => x.Aesthetic == AestheticStyle.ShowOff && x.Archetype is PlayArchetype.Duelist or PlayArchetype.Flanker);
         Persona purist = OneOf(x => x.Aesthetic == AestheticStyle.DefaultPurist && x.Archetype is PlayArchetype.Duelist or PlayArchetype.Flanker);
         SandboxLoadouts.StandInServer server = new(rules);
@@ -381,7 +381,7 @@ public sealed class LoadoutTests
     [Fact]
     public void A_saved_build_that_still_works_is_kept_unless_clearly_beaten()
     {
-        LoadoutRulesSpec rules = SandboxLoadouts.Pool34();
+        ProgressionSpec rules = SandboxLoadouts.Pool34();
         Persona p = OneOf(x => x.Archetype == PlayArchetype.Duelist);
         LoadoutStateMessage state = State(level: 3);
         LoadoutUpdateMessage first = LoadoutMind.Plan(rules, state, p, 0);
@@ -395,7 +395,7 @@ public sealed class LoadoutTests
     [Fact]
     public void Every_tag_the_sandbox_games_use_is_in_the_vocabulary_and_every_build_is_legal_for_every_archetype()
     {
-        foreach (LoadoutRulesSpec rules in new[] { SandboxLoadouts.Pool34(), SandboxLoadouts.ClassSlots(), SandboxLoadouts.ClassSlots(10) })
+        foreach (ProgressionSpec rules in new[] { SandboxLoadouts.Pool34(), SandboxLoadouts.ClassSlots(), SandboxLoadouts.ClassSlots(10) })
         {
             Assert.All(rules.Catalog.SelectMany(i => i.Tags), t => Assert.True(LoadoutTags.IsKnown(t), t));
             foreach (PlayArchetype archetype in Enum.GetValues<PlayArchetype>())

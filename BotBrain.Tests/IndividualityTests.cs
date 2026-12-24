@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -20,17 +21,18 @@ public sealed class IndividualityTests
             Title = "test",
             Build = "1",
             TickHz = 30,
-            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            Objectives = ["interact"],
-            Items = [new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }],
+            GoalKinds = [GoalKinds.InteractTarget],
+            KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit()],
         };
-        manifest.ControlModes["foot_shooter"] = new ControlModeSpec
+        manifest.SetControl(new ControlContract
         {
+            ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
             Actions = ["fire", "sprint", "reload", "interact", "use_item"],
             Look = new LookSpec(),
             Move = new MoveSpec(),
-        };
+        });
         if (vehicles)
             manifest.Vehicles.Add(new VehicleSpec { Id = 0, Class = "wheeled", Seats = [new SeatSpec { Role = "passenger", Mode = "ride" }] });
         return manifest;

@@ -226,7 +226,9 @@ public sealed class BrainServer : IDisposable
                         world?.RemoveAgent(Json.Decode<SeatLeave>(payload.Span).Slot);
                         break;
                     case MessageType.Objectives:
-                        world?.SetObjectives(Json.Decode<ObjectivesMessage>(payload.Span));
+                        world?.SetGoals(Json.Decode<GoalsMessage>(payload.Span));
+                        if (world?.SkippedGoals is { Count: > 0 } skipped)
+                            Log?.Invoke($"world {world.Id}: goals of kinds not played here, left alone: {string.Join(", ", skipped)}");
                         if (world?.SiteReport is { } sites)
                             Log?.Invoke($"world {world.Id}: {sites}");
                         break;
@@ -400,38 +402,45 @@ public sealed class BrainServer : IDisposable
         return clean;
     }
 
-    internal static bool IsSupportedControlMode(string mode) =>
-        mode is "foot_shooter" or "turret" or "ride" or "drive" or "fly";
-
     private World? Open(FrameStream frames, Manifest manifest)
     {
         Welcome welcome = new() { WorldId = Interlocked.Increment(ref _nextWorld) };
-        foreach (string mode in manifest.ControlModes.Keys)
-            (IsSupportedControlMode(mode) ? welcome.Accepted : welcome.Rejected).Add("control_mode:" + mode);
-        foreach (string objective in manifest.Objectives)
-            (objective is "hold_zone" or "interact" or "carry" or "score_race" or "checkpoints" ? welcome.Accepted : welcome.Rejected).Add("objective:" + objective);
-        foreach (string capability in manifest.Capabilities)
-            (capability is "brain_seat_leave" or "staggered_joins" ? welcome.Accepted : welcome.Rejected).Add("capability:" + capability);
-
-        GridMap? map = _maps.Find(manifest.Map.Id, manifest.Map.Hash);
-        welcome.MapLoaded = map is not null;
+        List<string> wrong = manifest.Problems();
+        GridMap? map = null;
+        if (wrong.Count == 0)
+        {
+            ControlIntake controls = new(manifest);
+            welcome.Accepted.AddRange(controls.Played.Select(m => "control_mode:" + m));
+            welcome.Rejected.AddRange(controls.NotPlayed.Select(m => "control_mode:" + m));
+            welcome.Rejected.AddRange(controls.OtherEyes.Select(m => "perception:" + m));
+            foreach (string goal in manifest.GoalKinds)
+                (ObjectiveInfo.Plays(goal) ? welcome.Accepted : welcome.Rejected).Add("goal:" + goal);
+            foreach (string capability in manifest.Capabilities)
+                (capability is "brain_seat_leave" or "staggered_joins" ? welcome.Accepted : welcome.Rejected).Add("capability:" + capability);
+            if (manifest.Space.Map is not { } wanted)
+                wrong.Add("space has no map: this brain finds its way by a map package only");
+            else if ((map = _maps.Find(wanted.Id, wanted.Hash)) is null)
+                wrong.Add($"no map package for {wanted.Id} ({wanted.Hash})");
+            if (!controls.Any)
+                wrong.Add("no control mode this build can drive");
+        }
+        welcome.MapLoaded = map is not null && wrong.Count == 0; // what a body goes by: there is a match to play
         World? world = null;
-        if (manifest.Protocol != Manifest.ProtocolVersion)
-            Log?.Invoke($"{manifest.Title}: protocol {manifest.Protocol} is not supported");
-        else if (map is null)
-            Log?.Invoke($"{manifest.Title}: no map package for {manifest.Map.Id} ({manifest.Map.Hash})");
-        else if (!manifest.ControlModes.Keys.Any(IsSupportedControlMode))
-            Log?.Invoke($"{manifest.Title}: no control mode this build can drive");
+        if (wrong.Count > 0 || map is null)
+        {
+            welcome.Errors = wrong;
+            Log?.Invoke($"{manifest.Title}: not opened: {string.Join("; ", wrong)}");
+        }
         else
         {
             BrainOptions worldOptions = _options.CloneForServerWorld(_sharedRoster, _sessions);
-            worldOptions.Live = _inspector?.Open(welcome.WorldId, manifest.Title, manifest.Build, manifest.Map.Id);
+            worldOptions.Live = _inspector?.Open(welcome.WorldId, manifest.Title, manifest.Build, map.Id);
             world = new World(welcome.WorldId, manifest, map, worldOptions);
             _worlds[world.Id] = world; // served here from now until the link's finally takes it off
         }
         frames.WriteJson(MessageType.Welcome, welcome);
         if (world is not null)
-            Log?.Invoke($"world {world.Id}: {manifest.Title} {manifest.Build} on {manifest.Map.Id}"
+            Log?.Invoke($"world {world.Id}: {manifest.Title} {manifest.Build} on {map!.Id}"
                 + (world.RecordingPath is { } path ? $", recording to {path}" : world.RecordingError is { } error ? $", not recording: {error}" : ""));
         return world;
     }

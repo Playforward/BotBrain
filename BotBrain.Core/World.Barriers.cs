@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using BotBrain.Maps;
 using BotBrain.Protocol;
@@ -24,31 +25,32 @@ public sealed partial class World
         _barrierVolumes.TryGetValue(objectiveId, out BlockedVolume v)
         && (v.ContainsPoint(feet, RepairTouchM) || v.ContainsPoint(feet + new Vector3(0, 0, 1f), RepairTouchM));
 
-    private void InitBarriers(Manifest manifest)
+    private void InitBarriers(List<BarrierSpec>? barriers)
     {
-        if (manifest.Barriers is not { Count: > 0 })
+        if (barriers is not { Count: > 0 })
             return;
         _navOverlay ??= new NavOverlay(_map);
         _barrierObjectives.Clear();
         _barrierVolumes.Clear();
-        foreach (BarrierSpec b in manifest.Barriers)
+        foreach (BarrierSpec b in barriers)
             if (b.ObjectiveId is int oid)
             {
                 _barrierObjectives.Add(oid);
                 _barrierVolumes[oid] = BlockedVolume.Box(new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, oid);
             }
-        _navOverlay.RegisterBarriers(manifest.Barriers.Select(b =>
+        _navOverlay.RegisterBarriers(barriers.Select(b =>
             new BarrierDefinition(b.Id, new Vector3(b.X, b.Y, b.Z), new Vector3(b.HalfX, b.HalfY, b.HalfZ), b.Yaw, b.InitiallyBlocked, b.ObjectiveId, b.BlocksSight)));
         Dictionary<int, bool> initial = [];
-        foreach (BarrierSpec b in manifest.Barriers)
+        foreach (BarrierSpec b in barriers)
             initial[b.Id] = b.InitiallyBlocked;
-        RecordJson(BlockBarriers, new { tick = _tick, barriers = manifest.Barriers, states = initial });
+        RecordJson(BlockBarriers, new { tick = _tick, barriers, states = initial });
     }
 
     /// <summary>
     /// Applies runtime barrier state updates (body → brain) and transient dynamic obstacles
-    /// on this world's per-world <see cref="NavOverlay"/>, rebuilding flow fields and invalidating
-    /// any active foot paths or vehicle routes whose corridor crosses a changed volume.
+    /// on this world's per-world <see cref="NavOverlay"/>, invalidating any active foot paths or vehicle
+    /// routes whose corridor crosses a changed volume. Paths are searched round the change from the next tick;
+    /// the walking fields follow a moment later (<see cref="OrderNewWays"/>).
     /// </summary>
     public void SetNavBarriers(NavBarriersMessage message)
     {
@@ -70,42 +72,17 @@ public sealed partial class World
         NavOverlaySnapshot snap = _navOverlay.Snapshot;
         bool structuralChanged = change.NewlyBlocked.Any(v => !v.IsCylinder) || change.NewlyOpened.Any(v => !v.IsCylinder);
         if (structuralChanged)
-        {
-            if (_zoneFlow.Length > 0)
-                Parallel.For(0, _zoneFlow.Length, i => _zoneFlow[i] = _map.BuildFlowField(new Vector3(_zones[i].Position, _zones[i].Height), snap));
-            if (_sites.Length > 0)
-                Parallel.For(0, _sites.Length, i => _sites[i].Flow = _map.BuildFlowField(new Vector3(_sites[i].Stand, _sites[i].StandZ), snap));
-            if (_roamFlow is { Length: > 0 } roamFlow)
-                Parallel.For(0, roamFlow.Length, i => roamFlow[i] = _map.BuildFlowField(_map.PointAt(_roamPoints[i]), snap));
-            BuildSideZones();
-            BuildSideSites();
-            if (_roamFlow is not null)
-                BuildSideRoams();
-            MeasureLineWalks(); // another way to an objective may have another line before it (World.Routes.cs)
-        }
+            OrderNewWays();
 
         float replanRadius = _tuning.Navigation.BarrierReplanRadiusM;
         foreach (Agent a in _agents)
         {
-            if (a.Goal == Goal.Objective && a.Site >= 0 && a.Site < _sites.Length)
-                a.Flow = SiteFlow(a.Site, a.Team);
-            else if (a.Goal == Goal.GoZone && a.Zone >= 0 && a.Zone < _zoneFlow.Length)
-                a.Flow = ZoneFlow(a.Zone, a.Team);
-            else if (a.Goal == Goal.Roam && a.RoamTarget >= 0 && _roamFlow is { } rf && a.RoamTarget < rf.Length)
-                a.Flow = RoamFlow(a.Team)[a.RoamTarget];
-            if (a.Goal == Goal.Hunt)
-                a.HuntFlow = null;
-
+            SteerAgain(a);
             if (!a.Alive || a.EntityIndex < 0)
                 continue;
 
             if (a.Mode == ControlMode.FootShooter)
             {
-                if (a.Flow is not null || a.Path.Count > 0)
-                {
-                    a.HasSteer = false;
-                    a.SteerRefreshAt = 0;
-                }
                 if (a.Path.Count > 0)
                 {
                     Vector3 feet = Feet(a);
@@ -117,12 +94,16 @@ public sealed partial class World
                         a.PathIndex = 0;
                         a.PathGoal = new Vector2(1e9f);
                         a.NeedsDecision = true;
+                        if (structuralChanged)
+                            _decideByNewWays.Add(a.Slot);
                         Stats.BarrierRepaths++;
                     }
                 }
                 else if ((change.NewlyBlocked.Count > 0 || change.NewlyOpened.Count > 0) && a.Goal is Goal.Investigate or Goal.Hunt or Goal.Camp)
                 {
                     a.NeedsDecision = true;
+                    if (structuralChanged)
+                        _decideByNewWays.Add(a.Slot);
                 }
             }
             else if (a.Mode == ControlMode.Drive && (uint)a.VehicleIndex < (uint)_vehicleList.Count)
@@ -148,6 +129,170 @@ public sealed partial class World
                 }
             }
         }
+    }
+
+    /// <summary>Takes up the walking field its goal goes by as it is now, and picks its next steer point afresh.</summary>
+    private void SteerAgain(Agent a)
+    {
+        if (a.Goal == Goal.Objective && a.Site >= 0 && a.Site < _sites.Length)
+            a.Flow = SiteFlow(a.Site, a.Team);
+        else if (a.Goal == Goal.GoZone && a.Zone >= 0 && a.Zone < _zoneFlow.Length)
+            a.Flow = ZoneFlow(a.Zone, a.Team);
+        else if (a.Goal == Goal.Roam && a.RoamTarget >= 0 && _roamFlow is { } rf && a.RoamTarget < rf.Length)
+            a.Flow = RoamFlow(a.Team)[a.RoamTarget];
+        if (a.Goal == Goal.Hunt)
+            a.HuntFlow = null;
+        if (a.Alive && a.EntityIndex >= 0 && a.Mode == ControlMode.FootShooter && (a.Flow is not null || a.Path.Count > 0))
+        {
+            a.HasSteer = false;
+            a.SteerRefreshAt = 0;
+        }
+    }
+
+    // ---- New walking fields when a structure falls or shuts. ----
+
+    /// <summary>
+    /// Everything a worker needs to work out every walking field again: copies and unchanging snapshots, nothing the match
+    /// goes on changing. <paramref name="Layout"/>: which objectives message it is for.
+    /// </summary>
+    private sealed record WaysOrder(int Layout, NavOverlaySnapshot Everyone, Dictionary<int, NavOverlaySnapshot> Sides,
+        Vector3[] Zones, Vector3[] Sites, Vector3[]? Roams, RepairSiteState[] Structures, CancellationToken Stop);
+
+    /// <summary>One side's fields to every zone, objective and roam point; <see cref="Everyone"/> for those of sides without ground of their own.</summary>
+    private readonly record struct WaysFor(int Team, FlowField[] Zones, FlowField[] Sites, FlowField[]? Roams)
+    {
+        public const int Everyone = int.MinValue;
+    }
+
+    private sealed record Ways(List<WaysFor> By, Dictionary<(int Team, int Repair), (Vector3 Place, float[] FromSpawn)> LineWalks, double Ms);
+
+    /// <summary>[guess] Match seconds from a structure's fall to everyone going by the new ways: about as long as a person takes to see that a way is open. A big level's fields take the worker 0.3 to 1 s.</summary>
+    private const double NewWaysAfterS = 1;
+    private Task<Ways>? _newWays;
+    private WaysOrder? _newWaysOrder;
+    private double _newWaysAt;
+    private bool _waysChangedSince;
+    /// <summary>Counts the objectives messages: ways worked out for the last one's are no use.</summary>
+    private int _waysLayout;
+    /// <summary>Who had to think again when the structure changed; with the new ways, once more.</summary>
+    private readonly HashSet<int> _decideByNewWays = [];
+    internal bool NewWaysPending => _newWays is not null;
+    /// <summary>For tests: run by the worker before it starts.</summary>
+    internal Action? BeforeNewWays;
+
+    /// <summary>
+    /// Has every walking field worked out again on a worker (2026-12-24). That is a walk over the whole map for each
+    /// objective, zone, roam point and side, some hundreds on a big level: done on the match's own thread it held every
+    /// bot still for 0.6 to 1.5 s, ten times and more in a Domination match. Until <see cref="TakeNewWays"/> everyone goes
+    /// by the old fields. A change while one is being worked out starts the next when it is done.
+    /// </summary>
+    private void OrderNewWays()
+    {
+        if (_newWays is not null)
+        {
+            _waysChangedSince = true;
+            return;
+        }
+        if (_closed)
+            return;
+        long start = Stopwatch.GetTimestamp();
+        SpawnFloors(); // kept from the first call on, which must not be the worker's
+        WaysOrder order = new(_waysLayout, _navOverlay!.Snapshot, _sideFields.Keys.ToDictionary(t => t, t => _navOverlay!.SnapshotFor(t)),
+            [.. _zones.Select(z => new Vector3(z.Position, z.Height))], [.. _sites.Select(s => new Vector3(s.Stand, s.StandZ))],
+            _roamFlow is null ? null : [.. _roamPoints.Select(_map.PointAt)], FirstLineOn ? [.. _repairs] : [], _cts.Token);
+        _waysChangedSince = false;
+        _newWaysOrder = order;
+        _newWaysAt = _now + NewWaysAfterS;
+        _newWays = Task.Run(() => WorkOutWays(order), order.Stop);
+        Stats.WaysRebuilds++;
+        Stats.AddWaysHeld(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+    }
+
+    /// <summary>On the worker. Leaves half the cores to the match and whatever else is running.</summary>
+    private Ways WorkOutWays(WaysOrder order)
+    {
+        BeforeNewWays?.Invoke();
+        long start = Stopwatch.GetTimestamp();
+        ParallelOptions some = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2), CancellationToken = order.Stop };
+        List<WaysFor> by = [New(WaysFor.Everyone), .. order.Sides.Keys.Select(New)];
+        WaysFor New(int team) => new(team, new FlowField[order.Zones.Length], new FlowField[order.Sites.Length], order.Roams is null ? null : new FlowField[order.Roams.Length]);
+        int zones = order.Zones.Length, sites = zones + order.Sites.Length, each = sites + (order.Roams?.Length ?? 0);
+        Parallel.For(0, by.Count * each, some, k =>
+        {
+            WaysFor of = by[k / each];
+            int i = k % each;
+            Vector3 to = i < zones ? order.Zones[i] : i < sites ? order.Sites[i - zones] : order.Roams![i - sites];
+            NavOverlaySnapshot view = order.Everyone;
+            if (of.Team != WaysFor.Everyone)
+            {
+                view = order.Sides[of.Team];
+                to = OwnSideOf(of.Team, to, view);
+            }
+            FlowField field = _map.BuildFlowField(to, view);
+            if (i < zones)
+                of.Zones[i] = field;
+            else if (i < sites)
+                of.Sites[i - zones] = field;
+            else
+                of.Roams![i - sites] = field;
+        });
+        return new Ways(by, LineWalksOf(order.Structures, by[0].Sites, order.Everyone, order.Sides, some), Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+    }
+
+    /// <summary>
+    /// Once their time has come and the worker is done, everyone goes by the new ways, all in one tick. A match on the
+    /// clock never waits for the worker; one played faster does, so that it plays the same each time.
+    /// </summary>
+    private void TakeNewWays()
+    {
+        if (_newWays is not { } job || _now < _newWaysAt)
+            return;
+        if (!job.IsCompleted && _options.WaitForDriveRoutes)
+            Task.WaitAny([job], 30_000);
+        if (!job.IsCompleted)
+            return;
+        long start = Stopwatch.GetTimestamp();
+        WaysOrder order = _newWaysOrder!;
+        (_newWays, _newWaysOrder) = (null, null);
+        bool again = _waysChangedSince || order.Layout != _waysLayout;
+        if (job.IsFaulted)
+        {
+            // A bug, but the match goes on by the old ways.
+            Stats.Faults++;
+            LastFault = $"new ways: {job.Exception!.GetBaseException()}";
+        }
+        else if (!job.IsCanceled && order.Layout == _waysLayout)
+        {
+            Ways ways = job.Result;
+            foreach (WaysFor of in ways.By)
+            {
+                if (of.Team != WaysFor.Everyone)
+                {
+                    SideFields side = _sideFields[of.Team];
+                    (side.Zones, side.Sites, side.Roam) = (of.Zones, of.Sites, of.Roams ?? side.Roam);
+                    continue;
+                }
+                _zoneFlow = of.Zones;
+                for (int i = 0; i < _sites.Length; i++)
+                    _sites[i].Flow = of.Sites[i];
+                _roamFlow = of.Roams ?? _roamFlow;
+            }
+            // Another way to an objective may have another line before it (World.Routes.cs).
+            _firstLine.Clear();
+            _lineWalks = ways.LineWalks;
+            foreach (Agent a in _agents)
+            {
+                SteerAgain(a);
+                a.NeedsDecision |= _decideByNewWays.Contains(a.Slot);
+            }
+            Stats.WaysRebuildMs += ways.Ms;
+            Stats.WaysRebuildMsMax = Math.Max(Stats.WaysRebuildMsMax, ways.Ms);
+        }
+        if (!again)
+            _decideByNewWays.Clear();
+        Stats.AddWaysHeld(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        if (again)
+            OrderNewWays();
     }
 
     private static bool NearAnyVolume(Vector3 start, Vector3 end, IReadOnlyList<BlockedVolume> volumes, float radius)

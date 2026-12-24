@@ -32,7 +32,7 @@ internal sealed class MoveMind
 }
 
 /// <summary>
-/// The game's special moves (<see cref="Manifest.Moves"/>): up, over, across and down by a button. The way there is
+/// The game's special moves (<see cref="ControlContract.Moves"/>): up, over, across and down by a button. The way there is
 /// planned on foot as ever; along it a player who carries the thing notices where it would save them the stairs, and
 /// takes it: lines up, runs, presses, steers in the air and lands. The brain knows leaps, pulls, glides and bursts by
 /// their numbers only; what they are called and look like is the game's.
@@ -47,9 +47,9 @@ public sealed partial class World
     private int[] _moveMisses = [];
     private float _sprintMs = 6.5f;
 
-    private void InitMoves(Manifest manifest, ControlModeSpec? mode)
+    private void InitMoves(ControlContract? mode)
     {
-        if (!MovesT.Enabled || mode is null || manifest.Moves is not { Count: > 0 } listed)
+        if (!MovesT.Enabled || mode is null || mode.Moves is not { Count: > 0 } listed)
             return;
         _sprintMs = MathF.Max(1f, mode.Move.SprintMS);
         _moves = [.. listed.Select(m => Define(m, mode)).OfType<MoveDef>()];
@@ -60,14 +60,14 @@ public sealed partial class World
     }
 
     /// <summary>A listed move the body has a button for; null for one it has not, or of a kind this brain does not know.</summary>
-    private MoveDef? Define(MoveVerb m, ControlModeSpec mode)
+    private MoveDef? Define(MoveVerb m, ControlContract mode)
     {
         uint bit = BitOf(mode, m.Action.Length > 0 ? m.Action : m.Id);
         if (bit == 0 || !Enum.TryParse(m.Kind, ignoreCase: true, out MoveKind kind))
             return null;
         MoveShape shape = new(m.Id, kind)
         {
-            Up = m.UpMS, SecondUp = m.SecondUpMS, Gravity = m.GravityMS2 > 0 ? m.GravityMS2 : mode.Move.GravityMS2 > 0 ? mode.Move.GravityMS2 : EarthGravity,
+            Up = m.UpMS, SecondUp = m.SecondUpMS, Gravity = m.GravityMS2 > 0 ? m.GravityMS2 : Gravity,
             Run = m.RunMS, AirAccel = m.AirAccelMS2, AirMax = m.AirMaxMS, Reach = m.ReachM, Rise = m.RiseM, Speed = m.SpeedMS, Sink = m.SinkMS,
         };
         return new MoveDef(shape, bit, m.Item ?? 0, m.CooldownS, m.SpeedMult, m.DurationS);

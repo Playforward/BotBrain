@@ -42,7 +42,9 @@ of the brain gains a fixed one.
    `python3 tools/test-audit-population.py` runs its tests. Tune toward
    the **bands and the spread**, never toward one player's numbers: the
    people column is informational below 3 people, and bots are never
-   fitted to a single person.
+   fitted to a single person. "Same situation, who does what" in the
+   report tells whether bots differ in what they *choose*: compare its
+   lifts before and after a change that is meant to make them differ.
 
 The sandbox's bots only ever fight other bots. It tells you whether a
 change broke something and what it did to the numbers. Only a recording of
@@ -582,7 +584,7 @@ brain tests, so that half needs its own look later.
 - *Strafers read late.* The target's sideways sweep is read through a lag
   of 0.06–0.26 s by skill (`LagYawRate` in `Engage`), so a strafer who
   turns back is overshot and caught up with.
-- **Recoil compensation:** when the body supplies optional `ItemSpec` recoil fields (`RecoilPitchDeg`, `RecoilYawDeg`, `RecoilRecoverS`), per-shot kick accumulates on `World.Perception.cs` (`OnShot`) and `HumanMotor.RunMotor` pulls against it proportional to `Skill` once `RecoilShots >= 2`, resetting after `RecoilLastShotAt` settles.
+- **Recoil compensation:** when the body supplies optional recoil numbers in a kit entry's `resource` (`RecoilPitchDeg`, `RecoilYawDeg`, `RecoilRecoverS`), per-shot kick accumulates on `World.Perception.cs` (`OnShot`) and `HumanMotor.RunMotor` pulls against it proportional to `Skill` once `RecoilShots >= 2`, resetting after `RecoilLastShotAt` settles.
 - Fires on the believed target, not the overshoot point: crossing a
   target can pull the trigger, as people do.
 
@@ -1256,7 +1258,7 @@ On a range (`SteadyTests`, where only feet and sight differ), 25 m: aimed and st
 
 ## Each side's own ground (`World.PlayAreas.cs`)
 
-A game may hold a side's players to part of the level (`play_areas` in the manifest). The brain then keeps a view of the
+A game may hold a side's players to part of the level (`space.play_areas` in the manifest). The brain then keeps a view of the
 floor per side, with everything outside its area shut, and walking fields per side to every objective, zone and roam point.
 
 - Ask the map with the bot's team: `MapFindPath(..., team: a.Team)`, `MapClearPath`, `MapStandable`, `StepOpen`; and

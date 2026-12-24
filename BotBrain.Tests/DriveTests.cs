@@ -58,7 +58,7 @@ public sealed class DriveTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -113,7 +113,7 @@ public sealed class DriveTests
     }
 
     /// <summary>An open field with one post nobody holds at its east end.</summary>
-    private static Simulation FieldWithPost(out ObjectiveInfo post)
+    private static Simulation FieldWithPost(out PlaceGoal post)
     {
         Simulation sim = new(MapGenerator.Generate(5, 256, buildings: false), 7);
         string file = Path.Combine(Path.GetTempPath(), $"bb-drive-post-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
@@ -173,7 +173,7 @@ public sealed class DriveTests
     [Fact]
     public void A_rider_in_a_vehicle_far_from_the_post_takes_the_wheel_and_drives_it_forward()
     {
-        Simulation sim = FieldWithPost(out ObjectiveInfo post);
+        Simulation sim = FieldWithPost(out PlaceGoal post);
         sim.Vehicles = Vehicles(sim, """{ "class": 0, "team": 0, "x": 24, "y": 128, "yaw_deg": 0, "eye_m": 2.6 }""");
         SandboxVehicles.SimVehicle apc = sim.Vehicles.All[0];
         for (int i = 0; i < 4; i++)
@@ -233,7 +233,7 @@ public sealed class DriveTests
         Simulation sim = new(MapGenerator.Generate(5, 64, buildings: false), 3);
         sim.Vehicles = Vehicles(sim, """{ "class": 0, "team": 0, "x": 20, "y": 30, "yaw_deg": 0, "eye_m": 2.6 }""");
         Manifest manifest = Json.Decode<Manifest>(Json.Encode(sim.BuildManifest()));
-        Assert.True(manifest.ControlModes.ContainsKey("drive"));
+        Assert.True(manifest.HasControl("drive"));
         DriveSpec drive = manifest.Vehicles[0].Drive!;
         Assert.Equal(15f, drive.TopSpeedMs);
         Assert.Equal(8f, drive.TurnRadiusM);

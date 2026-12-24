@@ -28,17 +28,17 @@ public sealed class GunTests
 
     private static Simulation Field(ulong seed = 5) => new(MapGenerator.Generate(5, 64, buildings: false), seed);
 
-    private static ObjectivesMessage Defended(float x, float y) => new()
+    private static GoalsMessage Defended(float x, float y) => new()
     {
-        Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = x, Y = y, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] }],
+        Goals = [new InteractTargetGoal { Id = 0, X = x, Y = y, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] }],
     };
 
-    private static World Run(Simulation sim, int ticks, Action<Simulation, World>? eachTick = null, ObjectivesMessage? objectives = null, ulong seed = 1)
+    private static World Run(Simulation sim, int ticks, Action<Simulation, World>? eachTick = null, GoalsMessage? objectives = null, ulong seed = 1)
     {
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(objectives ?? new ObjectivesMessage());
+        world.SetGoals(objectives ?? new GoalsMessage());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -354,9 +354,9 @@ public sealed class GunTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(new ObjectivesMessage
+            world.SetGoals(new GoalsMessage
             {
-                Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 230, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = (byte)owner, Progress = 1, Requires = [] }],
+                Goals = [new InteractTargetGoal { Id = 0, X = 230, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = (byte)owner, Progress = 1, Requires = [] }],
             });
             ObserveFrame observe = new();
             ActFrame act = new();
@@ -396,12 +396,12 @@ public sealed class GunTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives =
+            Goals =
             [
-                new ObjectiveInfo { Id = 0, Primitive = "interact", X = siteX, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = (byte)owner, Progress = 1, Requires = [] },
-                new ObjectiveInfo { Id = 7, Primitive = "interact", Tool = "repair", X = 60, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Value = 0.9f },
+                new InteractTargetGoal { Id = 0, X = siteX, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = (byte)owner, Progress = 1, Requires = [] },
+                new InteractTargetGoal { Id = 7, Tool = "repair", X = 60, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Value = 0.9f },
             ],
         });
         ObserveFrame observe = new();
@@ -564,9 +564,9 @@ public sealed class GunTests
                 sim.Vehicles = Bunker(sim, 40, 32, team: 1);
                 for (int i = 0; i < 6; i++)
                     sim.AddPlayer(PlayerKind.Bot, 1, new Vector2(30 + 2 * i, 20), yaw: 0);
-                ObjectivesMessage site = Defended(36, 30);
-                site.Objectives[0].Id = 50; // the sandbox bunker reports itself as objective 0
-                site.Objectives[0].Locked = locked;
+                GoalsMessage site = Defended(36, 30);
+                site.Goals[0].Id = 50; // the sandbox bunker reports itself as objective 0
+                site.Goals[0].Locked = locked;
                 World world = Run(sim, 60 * Simulation.TickHz, objectives: site, seed: seed);
                 Assert.Equal(0, world.Stats.Faults);
                 total += (int)world.Stats.MountsStarted;
@@ -687,13 +687,13 @@ public sealed class GunTests
         Simulation sim = Field();
         sim.Vehicles = Bunker(sim, 40, 32, team: 1, yawArc: "[-40, 40]");
         Manifest manifest = Json.Decode<Manifest>(Json.Encode(sim.BuildManifest()));
-        Assert.Equal(["fire"], manifest.ControlModes["turret"].Actions);
-        Assert.True(manifest.ControlModes.ContainsKey("ride"));
+        Assert.Equal(["fire"], manifest.Control("turret").Actions);
+        Assert.True(manifest.HasControl("ride"));
         VehicleSpec bunker = Assert.Single(manifest.Vehicles);
         Assert.False(bunker.Moves);
         Assert.Equal(5, bunker.Seats.Sum(s => s.Count));
         Assert.Equal([-40f, 40f], bunker.Guns[0].YawDeg!);
         Assert.Equal(80, bunker.Guns[0].ShotsToOverheat);
-        Assert.Contains(manifest.Items, i => i.Id == 200);
+        Assert.Contains(manifest.KitCatalog, i => i.Id == 200);
     }
 }

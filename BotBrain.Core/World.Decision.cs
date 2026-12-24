@@ -39,11 +39,22 @@ public sealed partial class World
     private Rng _squadRng = new(77);
     private readonly List<Squad> _squads = [];
 
-    /// <summary>The match's objectives: hold_zone and interact are understood (World.Objectives.cs).</summary>
-    public void SetObjectives(ObjectivesMessage message)
+    /// <summary>The match's goals, all of them; a kind this brain has no play for is left alone and named in <see cref="SkippedGoals"/>.</summary>
+    public void SetGoals(GoalsMessage goals)
+    {
+        RecordJson(BlockObjectives, goals);
+        ObjectivesMessage message = ObjectivesMessage.Of(goals);
+        SkippedGoals = message.Skipped;
+        SetObjectives(message);
+    }
+
+    /// <summary>The kinds of goal the body last sent that this brain does not play.</summary>
+    public IReadOnlyList<string> SkippedGoals { get; private set; } = [];
+
+    private void SetObjectives(ObjectivesMessage message)
     {
         long start = Stopwatch.GetTimestamp();
-        RecordJson(BlockObjectives, message);
+        _waysLayout++; // fields being worked out are for the last ones (World.Barriers.cs)
         List<Zone> zones = [];
         foreach (ObjectiveInfo info in message.Objectives)
         {

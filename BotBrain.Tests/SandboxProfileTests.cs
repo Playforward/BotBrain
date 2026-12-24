@@ -49,8 +49,8 @@ public sealed class SandboxProfileTests
     {
         Simulation sim = new(MapGenerator.Generate(5, 64, buildings: false), 5) { Profile = Load() };
         Manifest manifest = sim.BuildManifest();
-        Assert.Equal([1, 2], manifest.Items.Select(i => i.Id));
-        Assert.Equal(3.0f, manifest.ControlModes["foot_shooter"].Move.WalkMS);
+        Assert.Equal([1, 2], manifest.KitCatalog.Select(i => i.Id));
+        Assert.Equal(3.0f, manifest.Control("foot_shooter").Move.WalkMS);
 
         // Bots (no brain here): their sticks stay where the test puts them, as a dummy's would not.
         List<SimPlayer> players = [.. Enumerable.Range(0, 20).Select(i => sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10 + 2 * i, 30), 0))];
@@ -117,7 +117,7 @@ public sealed class SandboxProfileTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         sim.OfferFirstLoadouts();
         Assert.Equal(6, sim.PendingChoices.Count);
         Assert.All(sim.PendingChoices, c => Assert.Equal([[1], [2]], c.Options.Select(o => o.Items)));

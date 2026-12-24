@@ -12,7 +12,7 @@ namespace BotBrain.Core;
 /// </summary>
 public sealed partial class World
 {
-    private readonly LoadoutRulesSpec? _loadoutRules;
+    private readonly ProgressionSpec? _loadoutRules;
 
     /// <summary>Whether the body declared custom loadouts.</summary>
     public bool HasLoadoutRules => _loadoutRules is not null;

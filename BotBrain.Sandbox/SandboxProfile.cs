@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using BotBrain.Protocol;
 
 namespace BotBrain.Sandbox;
@@ -15,7 +16,7 @@ namespace BotBrain.Sandbox;
 ///   "look": LookSpec, "move": MoveSpec,          // for the manifest; move is the reference body's
 ///   "respawn_s": 2, "regen": { "delay_s": 7, "per_s": 2 },   // regen null: none
 ///   "bodies": [ { "label": "tough", "health": 180, "speed": 1.0, "share": 1 }, ... ],
-///   "guns": [ { "item": ItemSpec, "label": "rifle", "damage": 35, "head": 1.5, "pellets": 1,
+///   "guns": [ { "item": ItemSheet, "label": "rifle", "damage": 35, "head": 1.5, "pellets": 1,
 ///               "full_damage_m": 25, "half_damage_m": 25, "max_m": 150, "cone_deg": [1, 6],
 ///               "burst": 0, "reserve_mags": 4, "share": 1 }, ... ] }
 /// </code>
@@ -58,7 +59,7 @@ internal sealed class SandboxProfile
     public sealed class GunSpec
     {
         /// <summary>The gun as the manifest declares it (id, class, fire, mag, reload, rate, range).</summary>
-        public ItemSpec Item { get; set; } = new();
+        public ItemSheet Item { get; set; } = new();
         public string Label { get; set; } = "";
         /// <summary>Damage of one pellet at full strength, and the head's multiplier.</summary>
         public float Damage { get; set; } = 25f;

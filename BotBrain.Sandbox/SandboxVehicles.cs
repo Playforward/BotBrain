@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -19,7 +20,7 @@ namespace BotBrain.Sandbox;
 /// runs people over by the file's <c>run_over</c> numbers.
 /// <code>
 /// { "vehicles": [ VehicleSpec, ... ],
-///   "items": [ ItemSpec, ... ],                 // the guns' weapons
+///   "items": [ ItemSheet, ... ],                 // the guns' weapons
 ///   "turret_look": LookSpec,                    // optional
 ///   "guns_sim": { "40": { "damage": 30, "refire_s": 0.065, "cone_min": 0.5, "cone_max": 1.0, "per_shot": 0.12, "recover": 4 } },
 ///   "placed": [ { "class": 0, "team": 1, "x": 0, "y": 0, "z": 0, "yaw_deg": 90, "eye_m": 2.4, "spawn_share": 0.3 } ] }
@@ -30,7 +31,7 @@ internal sealed partial class SandboxVehicles
     public sealed class VehiclesFile
     {
         public List<VehicleSpec> Vehicles { get; set; } = [];
-        public List<ItemSpec> Items { get; set; } = [];
+        public List<ItemSheet> Items { get; set; } = [];
         public LookSpec? TurretLook { get; set; }
         /// <summary>The buttons at a wheel or a stick: any of "fire", "boost", "handbrake". None unless named.</summary>
         public List<string> WheelActions { get; set; } = [];
@@ -214,7 +215,7 @@ internal sealed partial class SandboxVehicles
     }
     public float GunnerSeconds, RiderSeconds;
 
-    public SandboxVehicles(string path, GridMap map, IReadOnlyList<ObjectiveInfo>? objectives = null)
+    public SandboxVehicles(string path, GridMap map, IReadOnlyList<PlaceGoal>? objectives = null)
     {
         File = JsonSerializer.Deserialize<VehiclesFile>(System.IO.File.ReadAllBytes(path), Json.Options) ?? throw new InvalidDataException($"empty vehicles file {path}");
         uint n = 0;
@@ -261,7 +262,7 @@ internal sealed partial class SandboxVehicles
     }
 
     /// <summary>A point beside an objective toward the other side's nearest spawn, on the lowest floor there.</summary>
-    private static (float X, float Y, float Z) Beside(GridMap map, ObjectiveInfo o, byte team, float offset)
+    private static (float X, float Y, float Z) Beside(GridMap map, PlaceGoal o, byte team, float offset)
     {
         Vector2 at = new(o.X, o.Y);
         MapPoint[] enemy = [.. map.PointsOf(MapPointKind.Spawn).Where(s => s.Team != team)];
@@ -276,14 +277,14 @@ internal sealed partial class SandboxVehicles
 
     public void AddTo(Manifest manifest)
     {
-        manifest.ControlModes["turret"] = new ControlModeSpec { Actions = ["fire"], Look = TurretLook };
-        manifest.ControlModes["ride"] = new ControlModeSpec();
+        manifest.Controls.Add(new ControlContract { ModeId = (byte)ControlMode.Turret, Name = "turret", Locomotion = Locomotions.Turret, Actions = ["fire"], Look = TurretLook });
+        manifest.Controls.Add(new ControlContract { ModeId = (byte)ControlMode.Ride, Name = "ride", Locomotion = Locomotions.Ride, Aiming = AimingKinds.None });
         if (All.Any(v => v.Motion is not null))
-            manifest.ControlModes["drive"] = new ControlModeSpec { Actions = File.WheelActions };
+            manifest.Controls.Add(new ControlContract { ModeId = (byte)ControlMode.Drive, Name = "drive", Locomotion = Locomotions.Wheeled, Aiming = AimingKinds.None, Actions = File.WheelActions });
         if (All.Any(v => v.Air is not null))
-            manifest.ControlModes["fly"] = new ControlModeSpec { Actions = File.WheelActions };
+            manifest.Controls.Add(new ControlContract { ModeId = (byte)ControlMode.Fly, Name = "fly", Locomotion = Locomotions.Air, Aiming = AimingKinds.None, Actions = File.WheelActions });
         manifest.Vehicles = File.Vehicles;
-        manifest.Items.AddRange(File.Items.Where(i => manifest.Items.All(m => m.Id != i.Id)));
+        manifest.KitCatalog.AddRange(File.Items.Where(i => manifest.KitCatalog.All(m => m.Id != i.Id)).Select(i => i.ToKit()).ToList());
     }
 
     public ControlMode ModeOf(SimPlayer p) =>
@@ -883,7 +884,7 @@ internal sealed partial class SandboxVehicles
     }
 
     /// <summary>A gear blast on every vehicle near it, by the distance from the hull, through the armour (as the MAG server's Blast).</summary>
-    public void Blast(SimPlayer by, ItemSpec spec, Vector3 at, List<EventRecord> events, Action<SimPlayer, SimPlayer, float> damage)
+    public void Blast(SimPlayer by, ItemSheet spec, Vector3 at, List<EventRecord> events, Action<SimPlayer, SimPlayer, float> damage)
     {
         if (!File.BlastVehicleSim.TryGetValue(spec.Id.ToString(), out float centre) || spec.BlastM <= 0)
             return;

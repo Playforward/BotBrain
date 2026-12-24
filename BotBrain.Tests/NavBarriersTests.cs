@@ -75,14 +75,13 @@ public sealed class NavBarriersTests
         Title = "test",
         Build = "0",
         TickHz = 30,
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "reload", "interact"] },
-        },
+        Controls =
+        [
+            new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "reload", "interact"] },
+        ],
         Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        Objectives = ["hold_zone", "interact"],
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
-        Barriers = barriers,
+        GoalKinds = [GoalKinds.CaptureZone, GoalKinds.InteractTarget],
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() }, Barriers = barriers },
     };
 
     [Fact]
@@ -91,8 +90,8 @@ public sealed class NavBarriersTests
         GridMap map = BuildTwoCorridorNavMap(out _);
         Manifest manifest = FootManifest(map, [DirectGate(initiallyBlocked: true)]);
         Manifest decodedManifest = Json.Decode<Manifest>(Json.Encode(manifest));
-        Assert.NotNull(decodedManifest.Barriers);
-        BarrierSpec b = Assert.Single(decodedManifest.Barriers!);
+        Assert.NotNull(decodedManifest.Space.Barriers);
+        BarrierSpec b = Assert.Single(decodedManifest.Space.Barriers!);
         Assert.Equal(1, b.Id);
         Assert.Equal(77, b.ObjectiveId);
         Assert.True(b.InitiallyBlocked);
@@ -140,9 +139,9 @@ public sealed class NavBarriersTests
         World world = new(1, FootManifest(map, [DirectGate(initiallyBlocked: false, objectiveId: null)]), map,
             new BrainOptions { ForceFullFidelity = true, Seed = 11 });
         world.AddAgent(0, 0);
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 80, Y = 16, Z = 0, Radius = 4, OwnerTeam = 1 }],
+            Goals = [new CaptureZoneGoal { Id = 10, X = 80, Y = 16, Z = 0, Radius = 4, OwnerTeam = 1 }],
         });
 
         ObserveFrame observe = new() { EntityCount = 2, AgentCount = 1 };
@@ -213,7 +212,7 @@ public sealed class NavBarriersTests
 
         World world = new(1, sim.BuildManifest(), map, new BrainOptions { ForceFullFidelity = true, Seed = 5 });
         world.AddAgent(0, 0);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
 
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -406,6 +405,170 @@ public sealed class NavBarriersTests
         world.Close();
     }
 
+    // ---- New walking fields on a worker (2026-12-24, World.Barriers.cs). ----
+
+    /// <summary>Two corridors, a gate in each, an objective in the east hall, a structure before it in the bypass; the east side has ground of its own, without the bypass.</summary>
+    private static World TwoGates(GridMap map, bool directShut, bool wait)
+    {
+        Manifest manifest = FootManifest(map, [DirectGate(directShut), BypassGate(initiallyBlocked: false)]);
+        manifest.Space.PlayAreas = [new PlayAreaSpec { Team = 1, Outline = [[1, 1], [94, 1], [94, 79], [66, 79], [66, 40], [24, 40], [24, 79], [1, 79]] }];
+        World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 11, WaitForDriveRoutes = wait });
+        world.AddAgent(0, 0);
+        world.AddAgent(1, 1);
+        world.SetGoals(TwoGatesObjectives(80));
+        return world;
+    }
+
+    private static GoalsMessage TwoGatesObjectives(float x) => new()
+    {
+        Goals =
+        [
+            new InteractTargetGoal { Id = 10, X = x, Y = 16, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
+            new InteractTargetGoal { Id = 11, X = 80, Y = 60, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 },
+            new InteractTargetGoal { Id = 88, Tool = "repair", X = 45, Y = 60, Z = 0, Radius = 3.5f, OwnerTeam = 1, Progress = 1, Value = 0.9f },
+        ],
+    };
+
+    /// <summary>Plays from one time to another with nobody moving. Returns how many ticks ran while new ways were being worked out.</summary>
+    private static int Stand(World world, ref uint tick, double seconds)
+    {
+        ObserveFrame observe = new() { EntityCount = 2, AgentCount = 2 };
+        ActFrame act = new();
+        int pending = 0;
+        for (int n = (int)(seconds * 30); n > 0; n--, tick++)
+        {
+            observe.Tick = tick;
+            observe.TimeMs = tick * 100 / 3;
+            for (int i = 0; i < 2; i++)
+            {
+                observe.Entities[i] = new EntityRecord { Id = (uint)i + 1, Kind = EntityKind.Player, Team = (byte)i, Flags = EntityFlags.Alive, X = 15 + 65 * i, Y = 40, Z = 0, Health = 100 };
+                observe.Agents[i] = new AgentRecord { Slot = (ushort)i, Entity = (uint)i + 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+            }
+            world.Tick(observe, act);
+            pending += world.NewWaysPending ? 1 : 0;
+        }
+        return pending;
+    }
+
+    /// <summary>Every walk of both sides to both objectives, from all over the map, and what comes before each.</summary>
+    private static string WaysOf(World world)
+    {
+        System.Text.StringBuilder s = new();
+        for (int team = 0; team < 2; team++)
+            for (int site = 0; site < 2; site++)
+            {
+                FlowField to = world.SiteFlow(site, team);
+                for (float x = 7; x < 95; x += 4)
+                    for (float y = 7; y < 75; y += 4)
+                        s.Append(to.DistanceFrom(new Vector3(x, y, 0))).Append(' ').Append(to.SteerPoint(new Vector3(x, y, 0))).Append(' ');
+                s.Append(" line ").AppendJoin(',', world.FirstLineOf(site, team)).AppendLine();
+            }
+        return s.ToString();
+    }
+
+    private static NavBarriersMessage Gates(bool? direct = null, bool? bypass = null)
+    {
+        Dictionary<int, bool> states = [];
+        if (direct is { } d)
+            states[1] = d;
+        if (bypass is { } b)
+            states[2] = b;
+        return new NavBarriersMessage { States = states };
+    }
+
+    [Fact]
+    public void New_ways_come_a_moment_after_a_gate_shuts_and_are_those_of_a_match_that_began_with_it_shut()
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        World world = TwoGates(map, directShut: false, wait: true), shut = TwoGates(map, directShut: true, wait: true);
+        string open = WaysOf(world), wanted = WaysOf(shut);
+        Assert.NotEqual(open, wanted);
+        Assert.True(float.IsFinite(shut.SiteFlow(0, 0).DistanceFrom(new Vector3(15, 16, 0))));    // round by the bypass
+        Assert.False(float.IsFinite(shut.SiteFlow(0, 1).DistanceFrom(new Vector3(15, 16, 0))));   // which is not the other side's to use
+        Assert.NotEmpty(shut.FirstLineOf(0, 0));
+        uint tick = 0;
+        Stand(world, ref tick, 2);
+
+        world.SetNavBarriers(Gates(direct: true));
+        Assert.Equal(open, WaysOf(world)); // the old ways meanwhile
+        List<Vector3> path = [];
+        Assert.True(world.MapFindPath(new Vector3(15, 16, 0), new Vector3(80, 16, 0), path, 40000)); // a route search knows at once
+        Assert.Contains(path, c => c.Y > 45f);
+        int pending = Stand(world, ref tick, 2);
+
+        Assert.InRange(pending, 25, 32); // about a second, the same every time
+        Assert.Equal(wanted, WaysOf(world));
+        Assert.Equal(1, world.Stats.WaysRebuilds);
+        Assert.Equal(0, world.Stats.Faults);
+        world.Close();
+        shut.Close();
+    }
+
+    [Fact]
+    public void A_gate_that_changes_while_new_ways_are_worked_out_is_not_missed()
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        World world = TwoGates(map, directShut: true, wait: true);
+        string wanted = WaysOf(world);
+        uint tick = 0;
+        world.SetNavBarriers(Gates(direct: false));
+        Stand(world, ref tick, 0.5);
+        world.SetNavBarriers(Gates(direct: true, bypass: true));
+        world.SetNavBarriers(Gates(bypass: false));
+        Stand(world, ref tick, 3);
+        Assert.False(world.NewWaysPending);
+        Assert.Equal(2, world.Stats.WaysRebuilds); // the second has both later changes in it
+        Assert.Equal(wanted, WaysOf(world));
+        world.Close();
+    }
+
+    [Fact]
+    public void New_ways_for_the_last_objectives_are_not_taken_for_the_next()
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        World world = TwoGates(map, directShut: false, wait: true), other = TwoGates(map, directShut: true, wait: true);
+        uint tick = 0;
+        world.SetNavBarriers(Gates(direct: true));
+        Stand(world, ref tick, 0.2);
+        world.SetGoals(TwoGatesObjectives(70));
+        other.SetGoals(TwoGatesObjectives(70));
+        string wanted = WaysOf(other);
+        for (int i = 0; i < 30; i++)
+        {
+            Assert.Equal(wanted, WaysOf(world)); // not for a moment
+            Stand(world, ref tick, 0.1);
+        }
+        Assert.False(world.NewWaysPending);
+        Assert.Equal(0, world.Stats.Faults);
+        world.Close();
+        other.Close();
+    }
+
+    /// <summary>Live, the match never waits for the worker, however late it is; and a match may end in the middle of it.</summary>
+    [Fact]
+    public void A_live_match_goes_on_until_the_new_ways_are_ready()
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        World world = TwoGates(map, directShut: false, wait: false), shut = TwoGates(map, directShut: true, wait: false);
+        using ManualResetEventSlim hold = new(false);
+        world.BeforeNewWays = () => hold.Wait(TimeSpan.FromSeconds(20));
+        string open = WaysOf(world);
+        uint tick = 0;
+        world.SetNavBarriers(Gates(direct: true));
+        Assert.Equal(150, Stand(world, ref tick, 5)); // the worker is stuck: five seconds of match go by
+        Assert.Equal(open, WaysOf(world));
+        hold.Set();
+        for (int i = 0; i < 1000 && world.NewWaysPending; i++)
+        {
+            Thread.Sleep(5);
+            Stand(world, ref tick, 0.04);
+        }
+        Assert.Equal(WaysOf(shut), WaysOf(world));
+        world.SetNavBarriers(Gates(direct: false));
+        world.Close();
+        shut.Close();
+    }
+
     private static TriangleMesh FlatCorridorMesh(float minX, float maxX, float minY, float maxY, float z = 0f) => new(
         [new(minX, minY, z), new(maxX, minY, z), new(maxX, maxY, z), new(minX, maxY, z)],
         [0, 1, 2, 0, 2, 3]);
@@ -567,18 +730,18 @@ public sealed class NavBarriersTests
         GridMap map = MeshMapBuilder.Build("bridge-end-test", floor, [new MapSeed(new(10, 10, 0.5f), 0, 1)], new MeshMapOptions { CellSize = 1f }, out _)
             .WithNav(NavMeshBuild.Build(floor, NavMeshBuild.Default, out _));
         Manifest manifest = FootManifest(map, [new BarrierSpec { Id = 1, X = 70, Y = 10, Z = 0, HalfX = 6f, HalfY = 12f, HalfZ = 2f, InitiallyBlocked = true, ObjectiveId = 77, BlocksSight = false }]);
-        manifest.Items.Add(new ItemSpec { Id = 14, Class = "repair_tool", Use = "structure", Effects = ["repair"], CooldownS = 0.5f, ReachM = 2f });
+        manifest.KitCatalog.Add(new ItemSheet { Id = 14, Class = "repair_tool", Use = "structure", Effects = ["repair"], CooldownS = 0.5f, ReachM = 2f }.ToKit());
         World world = new(2, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 42 });
         try
         {
             world.AddAgent(0, 0);
             world.OnChoice(new ChoiceMessage { Slot = 0, Kind = "loadout", Options = [new ChoiceOption { Items = [1, 14] }], Current = 0 });
-            world.SetObjectives(new ObjectivesMessage
+            world.SetGoals(new GoalsMessage
             {
-                Objectives =
+                Goals =
                 [
-                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
-                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 70, Y = 10, Z = 0, Radius = 2.5f, OwnerTeam = 0, Progress = 0.2f },
+                    new CaptureZoneGoal { Id = 10, X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new InteractTargetGoal { Id = 77, Tool = "repair", X = 70, Y = 10, Z = 0, Radius = 2.5f, OwnerTeam = 0, Progress = 0.2f },
                 ],
             });
             ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
@@ -639,12 +802,12 @@ public sealed class NavBarriersTests
         try
         {
             world.AddAgent(0, 0);
-            world.SetObjectives(new ObjectivesMessage
+            world.SetGoals(new GoalsMessage
             {
-                Objectives =
+                Goals =
                 [
-                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
-                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 70, Y = 10, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1f },
+                    new CaptureZoneGoal { Id = 10, X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new InteractTargetGoal { Id = 77, Tool = "repair", X = 70, Y = 10, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1f },
                 ],
             });
             ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
@@ -687,12 +850,12 @@ public sealed class NavBarriersTests
         try
         {
             chargeWorld.AddAgent(0, 0);
-            chargeWorld.SetObjectives(new ObjectivesMessage
+            chargeWorld.SetGoals(new GoalsMessage
             {
-                Objectives =
+                Goals =
                 [
-                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
-                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 67, Y = 10, Z = 0, Radius = 3.5f, OwnerTeam = 1, Progress = 1f },
+                    new CaptureZoneGoal { Id = 10, X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new InteractTargetGoal { Id = 77, Tool = "repair", X = 67, Y = 10, Z = 0, Radius = 3.5f, OwnerTeam = 1, Progress = 1f },
                 ],
             });
             ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
@@ -717,21 +880,21 @@ public sealed class NavBarriersTests
 
         // Case 2: friendly destroyed barrier (e.g., blown bridge) blocks path + bot has repair kit -> Goal.Repair.
         Manifest repairManifest = FootManifest(map, [corridorBarrier]);
-        repairManifest.Items.Add(new ItemSpec
+        repairManifest.KitCatalog.Add(new ItemSheet
         {
             Id = 14, Class = "repair_tool", Use = "structure", Effects = ["repair"], CooldownS = 0.5f, ReachM = 2f,
-        });
+        }.ToKit());
         World repairWorld = new(2, repairManifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 42 });
         try
         {
             repairWorld.AddAgent(0, 0);
             repairWorld.OnChoice(new ChoiceMessage { Slot = 0, Kind = "loadout", Options = [new ChoiceOption { Items = [1, 14] }], Current = 0 });
-            repairWorld.SetObjectives(new ObjectivesMessage
+            repairWorld.SetGoals(new GoalsMessage
             {
-                Objectives =
+                Goals =
                 [
-                    new ObjectiveInfo { Id = 10, Primitive = "hold_zone", X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
-                    new ObjectiveInfo { Id = 77, Primitive = "interact", Tool = "repair", X = 67, Y = 10, Z = 0, Radius = 3.5f, OwnerTeam = 0, Progress = 0.2f },
+                    new CaptureZoneGoal { Id = 10, X = 90, Y = 10, Z = 0, Radius = 4, OwnerTeam = 1 },
+                    new InteractTargetGoal { Id = 77, Tool = "repair", X = 67, Y = 10, Z = 0, Radius = 3.5f, OwnerTeam = 0, Progress = 0.2f },
                 ],
             });
             ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };

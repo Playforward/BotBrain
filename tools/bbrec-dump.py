@@ -31,9 +31,13 @@ import argparse
 import gzip
 import json
 import math
+import os
 import struct
 import sys
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import bbrec_layout
 
 MAGIC = 0x43524242  # "BBRC"
 
@@ -72,7 +76,7 @@ class Rec:
         if magic != MAGIC:
             sys.exit(f"not a .bbrec (magic {magic:#x})")
         self.version = version
-        self.header = json.loads(self.data[12:12 + hlen])
+        self.header = bbrec_layout.flat_header(json.loads(self.data[12:12 + hlen]))
         m = self.header["map"]
         self.width, self.height = m["width"], m["height"]
         self.raster = self.data[12 + hlen:12 + hlen + self.width * self.height]
@@ -135,7 +139,7 @@ class Rec:
                     a = json.loads(p)
                     self.agents[a["slot"]] = a
                 elif kind == 2:
-                    self.objectives = json.loads(p)
+                    self.objectives = bbrec_layout.flat_goals(json.loads(p))
                 elif kind == 3:
                     self.parse_frame(p)
                 elif kind == 4:

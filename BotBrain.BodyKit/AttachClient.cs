@@ -189,7 +189,7 @@ public sealed class AttachClient : IDisposable
 
     public void SendSeats(SeatsMessage seats) => WriteJson(MessageType.Seats, seats);
     public void SendSeatLeave(SeatLeave leave) => WriteJson(MessageType.SeatLeave, leave);
-    public void SendObjectives(ObjectivesMessage objectives) => WriteJson(MessageType.Objectives, objectives);
+    public void SendObjectives(GoalsMessage goals) => WriteJson(MessageType.Objectives, goals);
     public void SendPlayers(PlayersMessage players) => WriteJson(MessageType.Players, players);
     public void SendChoice(ChoiceMessage choice) => WriteJson(MessageType.Choice, choice);
     public void SendPhase(PhaseMessage phase) => WriteJson(MessageType.Phase, phase);

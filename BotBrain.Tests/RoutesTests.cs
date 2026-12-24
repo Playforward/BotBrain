@@ -39,9 +39,9 @@ public sealed class RoutesTests
             new MeshMapOptions { CellSize = 2f }, out _).WithNav(NavMeshBuild.Build(mesh, NavMeshBuild.Default, out _));
     }
 
-    private static ObjectiveInfo Bunker(int id, float y, float integrity = 1f) => new()
+    private static InteractTargetGoal Bunker(int id, float y, float integrity = 1f) => new()
     {
-        Id = id, Primitive = "interact", Tool = "repair", X = 145, Y = y, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = integrity, Value = 0.9f,
+        Id = id, Tool = "repair", X = 145, Y = y, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = integrity, Value = 0.9f,
     };
 
     private static (World World, List<Vector2>[] Trails) Walk(bool on, float seconds, bool bunkers, int bots = 14, Action<World, int, ObserveFrame>? each = null)
@@ -54,10 +54,10 @@ public sealed class RoutesTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 11, Tuning = tuning, WaitForDriveRoutes = true });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        List<ObjectiveInfo> objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }];
+        List<GoalSpec> objectives = [new InteractTargetGoal { Id = 0, X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }];
         if (bunkers)
             objectives.AddRange([Bunker(1, 45), Bunker(2, 105)]);
-        world.SetObjectives(new ObjectivesMessage { Objectives = [.. objectives] });
+        world.SetGoals(new GoalsMessage { Goals = [.. objectives] });
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -79,10 +79,10 @@ public sealed class RoutesTests
     }
 
     /// <summary>The ids of the structures side 0 fights at before an objective of side 1 at (145, 15).</summary>
-    private static int[] LineBefore(GridMap map, params ObjectiveInfo[] structures)
+    private static int[] LineBefore(GridMap map, params InteractTargetGoal[] structures)
     {
         World world = new(1, new Simulation(map, 1).BuildManifest(), map, new BrainOptions { Seed = 1 });
-        world.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 145, Y = 15, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, .. structures] });
+        world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 145, Y = 15, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, .. structures] });
         int[] line = [.. world.FirstLineOf(0, 0).Select(i => structures[i].Id)];
         world.Close();
         return line;
@@ -95,14 +95,14 @@ public sealed class RoutesTests
     [Fact]
     public void The_line_before_an_objective_is_what_lies_on_the_attackers_way_to_it()
     {
-        static ObjectiveInfo At(int id, float x, float y)
+        static InteractTargetGoal At(int id, float x, float y)
         {
-            ObjectiveInfo o = Bunker(id, y);
+            InteractTargetGoal o = Bunker(id, y);
             o.X = x;
             return o;
         }
         // Side 0 spawns at (20, 80). All three stand 50 m or more from the objective; the third is 90 m off the straight way.
-        ObjectiveInfo forward = At(1, 105, 45), rear = At(2, 195, 20), aside = At(3, 115, 132);
+        InteractTargetGoal forward = At(1, 105, 45), rear = At(2, 195, 20), aside = At(3, 115, 132);
         Assert.Equal([1], LineBefore(Field, forward, rear, aside));
         Assert.Equal([1], LineBefore(Field, forward, rear));
         Assert.Empty(LineBefore(Field, rear));
@@ -128,9 +128,9 @@ public sealed class RoutesTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { Seed = 3 });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        ObjectiveInfo shut = Bunker(1, 20, 0f), open = Bunker(2, 105, 0f);
+        InteractTargetGoal shut = Bunker(1, 20, 0f), open = Bunker(2, 105, 0f);
         (shut.X, shut.Radius, open.Radius) = (95, 9, 9);
-        world.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, shut, open] });
+        world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, shut, open] });
         FlowField from = sim.Map.BuildFlowField(new Vector3(200, 85, 0));
         for (int slot = 0; slot < 6; slot++)
         {
@@ -177,9 +177,9 @@ public sealed class RoutesTests
                 return;
             heed = w.Agents.Count(a => w.HeedsFirstLine(a));
             past = w.Agents.Count(a => w.HeedsFirstLine(a) && seen.Entities[a.EntityIndex].X > 215);
-            w.SetObjectives(new ObjectivesMessage
+            w.SetGoals(new GoalsMessage
             {
-                Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, Bunker(1, 45, 0), Bunker(2, 105, 0)],
+                Goals = [new InteractTargetGoal { Id = 0, X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, Bunker(1, 45, 0), Bunker(2, 105, 0)],
             });
         });
         Assert.True(heed >= 8);

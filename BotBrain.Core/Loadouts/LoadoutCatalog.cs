@@ -2,16 +2,16 @@ using BotBrain.Protocol;
 
 namespace BotBrain.Core.Loadouts;
 
-/// <summary>A <see cref="LoadoutRulesSpec"/> indexed for quick look-ups.</summary>
+/// <summary>A <see cref="ProgressionSpec"/> indexed for quick look-ups.</summary>
 public sealed class LoadoutCatalog
 {
-    public LoadoutRulesSpec Rules { get; }
+    public ProgressionSpec Rules { get; }
     public IReadOnlyDictionary<string, CatalogItemSpec> Items { get; }
     public IReadOnlyDictionary<string, LoadoutCategorySpec> Categories { get; }
     private readonly Dictionary<string, List<CatalogItemSpec>> _byCategory = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<CatalogItemSpec>> _byGroup = new(StringComparer.Ordinal);
 
-    public LoadoutCatalog(LoadoutRulesSpec rules)
+    public LoadoutCatalog(ProgressionSpec rules)
     {
         Rules = rules;
         Dictionary<string, CatalogItemSpec> items = new(StringComparer.Ordinal);

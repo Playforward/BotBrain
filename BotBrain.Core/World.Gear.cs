@@ -22,11 +22,11 @@ public sealed partial class World
     /// <summary>Every manifest item by id, for the kit profile's range/class/effects.</summary>
     private readonly Dictionary<int, ItemSpec> _items = [];
 
-    private void ReadGear(Manifest manifest)
+    private void ReadGear()
     {
-        _gear = GearItem.FromManifest(manifest);
+        _gear = GearItem.Of(_manifestItems);
         _items.Clear();
-        foreach (ItemSpec spec in manifest.Items)
+        foreach (ItemSpec spec in _manifestItems)
         {
             _items[spec.Id] = spec;
             if (!_gear.ContainsKey(spec.Id))

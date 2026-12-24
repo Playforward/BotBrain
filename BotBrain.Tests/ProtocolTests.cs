@@ -14,7 +14,7 @@ public class ProtocolTests
         Assert.Equal(18, Unsafe.SizeOf<ActRecord>());
         Assert.Equal(21, Unsafe.SizeOf<CommandRecord>());
         Assert.Equal(29, Unsafe.SizeOf<EventRecord>());
-        Assert.Equal(0, Manifest.ProtocolVersion);
+        Assert.Equal(1, Manifest.ProtocolVersion);
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public class ProtocolTests
         MemoryStream stream = new();
         FrameStream writer = new(stream);
         Manifest manifest = new() { Title = "t", Teams = new TeamsSpec { Ids = [0, 1, 2], Hostile = [[0, 1], [1, 2]] } };
-        manifest.ControlModes["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "reload"] };
+        manifest.SetControl(new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "reload"] });
         writer.WriteJson(MessageType.Hello, manifest);
         writer.Write(MessageType.Bye, []);
 
@@ -127,7 +127,7 @@ public class ProtocolTests
         Assert.Equal(MessageType.Hello, type);
         Manifest got = Json.Decode<Manifest>(payload.Span);
         Assert.Equal("t", got.Title);
-        Assert.Equal(["fire", "reload"], got.ControlModes["foot_shooter"].Actions);
+        Assert.Equal(["fire", "reload"], got.Control("foot_shooter").Actions);
         Assert.Equal(2, got.Teams.Hostile.Count);
         Assert.True(reader.Read(out type, out payload));
         Assert.Equal(MessageType.Bye, type);

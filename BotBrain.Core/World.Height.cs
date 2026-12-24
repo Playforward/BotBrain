@@ -9,9 +9,10 @@ public sealed partial class World
     private HeightTuning HeightT => _tuning.Height;
     private bool HeightOn => _tuning.Height.Enabled;
 
-    /// <summary>What falls, falls at this where the game does not say (<see cref="MoveSpec.GravityMS2"/>), m/s².</summary>
+    /// <summary>What falls, falls at this where the game does not say (<see cref="SpaceSpec.GravityMS2"/>), m/s².</summary>
     private const float EarthGravity = 9.81f;
-    private float Gravity => _moveSpec.GravityMS2 > 0 ? _moveSpec.GravityMS2 : EarthGravity;
+    private readonly float _gravity;
+    private float Gravity => _gravity > 0 ? _gravity : EarthGravity;
 
     /// <summary>
     /// How far apart two places are, squared, with the height between them counted as the way round it is: ground that

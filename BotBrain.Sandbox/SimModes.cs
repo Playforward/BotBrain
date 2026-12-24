@@ -65,17 +65,17 @@ internal sealed partial class Simulation
 
     private bool ModeWon => Mode != SmallMode.None && (Score.Max() >= ScoreTarget || Now >= _timeLimit);
 
-    private IEnumerable<ObjectiveInfo> ModeObjectives()
+    private IEnumerable<GoalSpec> ModeObjectives()
     {
         if (Mode == SmallMode.None)
             yield break;
-        yield return new ObjectiveInfo { Id = RaceId, Primitive = "score_race", Target = ScoreTarget, TimeLeftS = _timeLimit - Now };
+        yield return new ScoreRaceGoal { Id = RaceId, Target = ScoreTarget, TimeLeftS = _timeLimit - Now };
         for (int team = 0; Mode == SmallMode.Carry && team < 2; team++)
         {
             Vector3 to = _bringTo[team];
-            yield return new ObjectiveInfo
+            yield return new CarryItemGoal
             {
-                Id = CarryId + team, Primitive = "carry", ByHand = true, ForTeam = team, AttachedEntity = CarriedEntity,
+                Id = CarryId + team, ByHand = true, ForTeam = team, AttachedEntity = CarriedEntity,
                 X = to.X, Y = to.Y, Z = to.Z, Radius = BringM,
             };
         }

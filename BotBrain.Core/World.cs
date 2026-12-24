@@ -10,7 +10,7 @@ public sealed class BrainOptions
     /// <summary>Run every agent at full fidelity whether or not a human can see it (the worst case).</summary>
     public bool ForceFullFidelity { get; set; }
     public ulong Seed { get; set; } = 1;
-    /// <summary>A due vehicle route is waited for (a simulation running faster than real time, where a search would seem to take far longer than it does). Never in a live match.</summary>
+    /// <summary>A due vehicle route is waited for, and so are the new ways after a structure falls (a simulation running faster than real time, where a search would seem to take far longer than it does). Never in a live match.</summary>
     public bool WaitForDriveRoutes { get; set; }
 
     /// <summary>
@@ -240,15 +240,22 @@ public sealed partial class World
         }
     }
 
+    private readonly ControlIntake _controls;
+
     public World(int id, Manifest manifest, GridMap map, BrainOptions options)
     {
-        if (!manifest.ControlModes.Keys.Any(BrainServer.IsSupportedControlMode))
+        if (manifest.Problems() is { Count: > 0 } wrong)
+            throw new ArgumentException(string.Join("; ", wrong));
+        _controls = new ControlIntake(manifest);
+        if (!_controls.Any)
             throw new ArgumentException("this build of the brain does not support any control mode in the manifest");
-        manifest.ControlModes.TryGetValue("foot_shooter", out ControlModeSpec? mode);
+        ControlContract? mode = _controls.Contract(ControlMode.FootShooter);
+        KitIntake kit = KitIntake.Of(manifest);
         Id = id;
         _title = string.IsNullOrWhiteSpace(manifest.Title) ? "unknown" : manifest.Title;
-        _manifestItems = manifest.Items;
-        _loadoutRules = manifest.LoadoutRules;
+        _manifestItems = kit.Items;
+        _gravity = manifest.Space.GravityMS2;
+        _loadoutRules = manifest.Progression;
         _map = map;
         _ = map.OneWayPocketCells; // worked out once per map, here rather than mid-tick
         _options = options;
@@ -291,9 +298,10 @@ public sealed partial class World
         _bitClimb = mode is not null ? BitOf(mode, TraversalActions.Climb) : 0;
         foreach (int team in manifest.Teams.Ids)
             _teamIds.Add((byte)team);
-        ControlModeSpec? lookMode = mode ?? (manifest.ControlModes.TryGetValue("turret", out ControlModeSpec? turretMode) ? turretMode : null);
+        ControlContract? lookMode = mode ?? _controls.Contract(ControlMode.Turret);
         LookSpec look = lookMode?.Look ?? new LookSpec();
         MoveSpec move = mode?.Move ?? new MoveSpec();
+        _motor.SprintForwardOnly = move.SprintForwardOnly;
         _maxTurn = look.MaxTurnDegS * MathF.PI / 180f;
         // Faster than halfway between the game's walk and sprint is a sprint,
         // heard as footsteps: for bodies that flag only some sprinters.
@@ -313,18 +321,18 @@ public sealed partial class World
         // the _roleRng pattern (World.Objectives.cs) — a seed seats the
         // same parties however the match plays out.
         _partyRng = new Rng(_options.Seed * 0x9E3779B97F4A7C15UL + 0x0AA7E5UL);
-        ReadGear(manifest);
+        ReadGear();
         ReadVehicles(manifest, mode); // guns and seats (World.Guns.cs)
-        ReadAbilities(manifest); // leaders' orders, tags and strikes (World.Leaders.cs)
+        ReadAbilities(manifest, kit.Abilities); // leaders' orders, tags and strikes (World.Leaders.cs)
         InitCallouts(manifest);
         StartRecording(manifest);
-        InitBarriers(manifest);
-        InitPlayAreas(manifest); // each side's own ground (World.PlayAreas.cs)
+        InitBarriers(manifest.Space.Barriers);
+        InitPlayAreas(manifest.Space.PlayAreas); // each side's own ground (World.PlayAreas.cs)
         InitTraversal(mode?.Move ?? new MoveSpec()); // ladders, vaults, swimming, the canopy (World.Traversal.cs)
-        InitMoves(manifest, mode); // the game's own jumps, hooks and dashes (World.Moves.cs)
+        InitMoves(mode); // the game's own jumps, hooks and dashes (World.Moves.cs)
     }
 
-    private static uint BitOf(ControlModeSpec mode, string action)
+    private static uint BitOf(ControlContract mode, string action)
     {
         int index = mode.Actions.IndexOf(action);
         return index is >= 0 and < 32 ? 1u << index : 0;
@@ -555,6 +563,7 @@ public sealed partial class World
                 ProcessStalls.JitMs - jit0);
             return;
         }
+        TakeNewWays(); // after a structure fell or shut (World.Barriers.cs)
         if (Due((uint)_tickHz))
         {
             if (LeadershipActive)
@@ -686,6 +695,7 @@ public sealed partial class World
             }
             agent.Ammo = record.AmmoInMag;
             agent.Reserve = record.AmmoReserve;
+            ControlMode mode = _controls.KindOf(record.ControlMode); // the game's number for it, as the brain knows it
             bool alive = (_entities[index].Flags & EntityFlags.Alive) != 0;
             byte newHealth = _entities[index].Health;
             if (!alive && agent.Alive)
@@ -714,14 +724,14 @@ public sealed partial class World
             }
             agent.LastObservedHealth = alive ? newHealth : (byte)255;
             // In the turret mode the cooldown bytes are the gun's heat (World.Guns.cs), not the gear's.
-            if (agent.Gear is { } gear && record.ControlMode == ControlMode.FootShooter)
+            if (agent.Gear is { } gear && mode == ControlMode.FootShooter)
                 ReadCooldowns(gear, record.Cooldowns, _now);
-            UpdateSeat(agent, ref record, alive);
+            UpdateSeat(agent, ref record, mode, alive);
             agent.Alive = alive;
             if (alive)
             {
                 NoteFullReserve(agent); // what a full reserve is, for resupply (World.Supply.cs)
-                NoteDry(agent, record.ControlMode); // no rounds at all, for the dry break-off (World.Supply.cs)
+                NoteDry(agent, mode); // no rounds at all, for the dry break-off (World.Supply.cs)
             }
         }
 

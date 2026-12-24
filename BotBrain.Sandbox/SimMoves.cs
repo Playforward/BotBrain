@@ -25,6 +25,8 @@ internal sealed class SimFlight
 internal sealed partial class Simulation
 {
     public List<MoveVerb> Moves { get; set; } = [];
+    /// <summary>How hard things fall in this game, m/s²; 0: as on the earth.</summary>
+    public float GravityMS2;
     private uint[] _moveBits = [];
     private MoveShape[] _moveShapes = [];
     /// <summary>Seconds in the air by a special move, and how high it carried people in all: for the report.</summary>
@@ -34,7 +36,7 @@ internal sealed partial class Simulation
     /// <summary>Adds the moves' buttons to the actions, after everything older, and the list to the manifest.</summary>
     private void DeclareMoves(List<string> actions)
     {
-        float gravity = FootMove.GravityMS2 > 0 ? FootMove.GravityMS2 : 9.81f;
+        float gravity = GravityMS2 > 0 ? GravityMS2 : 9.81f;
         _moveBits = new uint[Moves.Count];
         _moveShapes = new MoveShape[Moves.Count];
         for (int i = 0; i < Moves.Count; i++)

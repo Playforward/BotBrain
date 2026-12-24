@@ -549,7 +549,7 @@ public sealed partial class World
     /// <summary>Per objective and attacking side, the structures that come before it; worked out again with every objectives message and every gate that opens or shuts.</summary>
     private readonly Dictionary<(int Site, int Team), int[]> _firstLine = [];
     /// <summary>Per side and structure (its index), a place by it and how far the walk there is from each of the side's spawns, in the order of <see cref="SpawnFloors"/>.</summary>
-    private readonly Dictionary<(int Team, int Repair), (Vector3 Place, float[] FromSpawn)> _lineWalks = [];
+    private Dictionary<(int Team, int Repair), (Vector3 Place, float[] FromSpawn)> _lineWalks = [];
     /// <summary>[guess] Going by a structure may make the walk from spawn to objective this many times longer before it no longer lies on the way.</summary>
     private const float LineDetour = 1.35f;
 
@@ -560,48 +560,60 @@ public sealed partial class World
     private void MeasureLineWalks()
     {
         _firstLine.Clear();
-        _lineWalks.Clear();
-        if (!FirstLineOn || _sites.Length == 0)
-            return;
+        _lineWalks = FirstLineOn
+            ? LineWalksOf(_repairs, [.. _sites.Select(s => s.Flow)], NavOverlay, _sideFields.Keys.ToDictionary(t => t, t => _navOverlay!.SnapshotFor(t)), new ParallelOptions())
+            : [];
+    }
+
+    /// <summary>The walks themselves, from what is given and nothing the match changes: any thread, once <see cref="SpawnFloors"/> is known.</summary>
+    private Dictionary<(int Team, int Repair), (Vector3 Place, float[] FromSpawn)> LineWalksOf(RepairSiteState[] structures, FlowField[] toSites,
+        NavOverlaySnapshot? everyone, Dictionary<int, NavOverlaySnapshot> sides, ParallelOptions cores)
+    {
+        Dictionary<(int Team, int Repair), (Vector3 Place, float[] FromSpawn)> found = [];
+        if (toSites.Length == 0)
+            return found;
         List<(int Team, int Repair, Vector3 Place)> walks = [];
         foreach (int team in SpawnFloors().Keys)
-            for (int i = 0; i < _repairs.Length; i++)
+            for (int i = 0; i < structures.Length; i++)
             {
-                ref RepairSiteState r = ref _repairs[i];
-                if (r.Value >= RouteT.LineValue && FloorBy(r) is { } place)
+                ref RepairSiteState r = ref structures[i];
+                if (r.Value >= RouteT.LineValue && FloorBy(r, toSites, everyone) is { } place)
                     walks.Add((team, i, place));
             }
         (Vector3 Place, float[] FromSpawn)[] measured = new (Vector3, float[])[walks.Count];
-        Parallel.For(0, walks.Count, k =>
+        Parallel.For(0, walks.Count, cores, k =>
         {
             (int team, _, Vector3 place) = walks[k];
-            bool own = _sideFields.ContainsKey(team);
-            if (own)
-                place = OwnSideOf(team, place);
-            FlowField to = _map.BuildFlowField(place, own ? _navOverlay!.SnapshotFor(team) : NavOverlay);
+            if (sides.TryGetValue(team, out NavOverlaySnapshot? view))
+                place = OwnSideOf(team, place, view);
+            FlowField to = _map.BuildFlowField(place, view ?? everyone);
             measured[k] = (place, [.. SpawnFloors()[team].Select(p => float.IsNaN(p.Z) ? float.PositiveInfinity : to.DistanceFrom(p))]);
         });
         for (int k = 0; k < walks.Count; k++)
-            _lineWalks[(walks[k].Team, walks[k].Repair)] = measured[k];
+            found[(walks[k].Team, walks[k].Repair)] = measured[k];
+        return found;
     }
 
     /// <summary>Floor by a structure that joins the map: where it is worked from, or further out for one that cannot be (it is fought round all the same); null when there is none near.</summary>
-    private Vector3? FloorBy(in RepairSiteState r)
+    private Vector3? FloorBy(in RepairSiteState r, FlowField[] toSites, NavOverlaySnapshot? overlay)
     {
         if (r.Round is { Length: > 0 } round)
             return round[0];
         Vector3 stand = new(r.Stand, r.StandZ);
-        if (Connected(stand))
+        if (Joins(toSites, stand))
             return stand;
         for (int k = 0; k < 24; k++)
         {
             (float sin, float cos) = MathF.SinCos(k % 8 * MathF.PI / 4);
             Vector3 want = new(r.Position + new Vector2(cos, sin) * (r.Radius + 4f * (k / 8)), r.Height);
-            if (MapSnapToFloor(want, out Vector3 floor) && Vector2.DistanceSquared(Flat(floor), Flat(want)) < 4f * 4f && Connected(floor))
+            if (_map.SnapToFloor(want, out Vector3 floor, overlay) && Vector2.DistanceSquared(Flat(floor), Flat(want)) < 4f * 4f && Joins(toSites, floor))
                 return floor;
         }
         return null;
     }
+
+    /// <summary>Whether some objective can be walked to from a place.</summary>
+    private static bool Joins(FlowField[] toSites, Vector3 p) => toSites.Any(f => float.IsFinite(f.DistanceFrom(p)));
 
     /// <summary>
     /// Whether a structure lies on a side's way to an objective: from one of its spawns at least, it is nearer than the

@@ -19,7 +19,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, options ?? new BrainOptions { ForceFullFidelity = true });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -367,7 +367,7 @@ public class BrainTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 8 /* 2026-11-29 (K3): the subject is world seed 8's bot, Savvy 0.86; seed 5's (Savvy 0.38) answered at 117 ticks against the 105 bound, 83 before K3 */ });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();
@@ -437,7 +437,7 @@ public class BrainTests
                 World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
                 foreach (SeatInfo seat in sim.BuildSeats().Slots)
                     world.AddAgent(seat.Slot, seat.Team);
-                world.SetObjectives(sim.BuildObjectives());
+                world.SetGoals(sim.BuildObjectives());
                 ObserveFrame observe = new();
                 ActFrame act = new();
                 EventBatch events = new();
@@ -570,7 +570,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -751,7 +751,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -969,7 +969,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         return (sim, world);
     }
 
@@ -1564,7 +1564,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = with, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -1660,7 +1660,7 @@ public class BrainTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = personaSeed });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();
@@ -1720,7 +1720,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, RecordDirectory = record, Tuning = Fixtures.WithoutIndividuality() });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         return world;
     }
 
@@ -2317,7 +2317,7 @@ public class BrainTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = personaSeed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -2515,7 +2515,7 @@ public class BrainTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = PersonaSeedOf(seed) });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();
@@ -2749,7 +2749,7 @@ public class BrainTests
                 a.Party = -1;   // the paired control: the same match, the parties dissolved
                 a.LoneWolf = false;
             }
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         Dictionary<int, List<float>> samples = [];
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -2873,7 +2873,7 @@ public class BrainTests
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
             a.Party = party && a.Slot < 2 ? 7 : -1;
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         bool revengePending = false;
         bool avenged = false;
         ObserveFrame observe = new();
@@ -2924,7 +2924,7 @@ public class BrainTests
             if (controlAgent is null)
                 continue;
             wolfAgent.LoneWolf = true; // forced: the draw is the persona's, this is the fixture's
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();
@@ -2978,7 +2978,7 @@ public class BrainTests
                 world.AddAgent(seat.Slot, seat.Team);
             foreach (Agent a in world.Agents)
                 a.LoneWolf = a.Slot < 3;
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();
@@ -3062,7 +3062,7 @@ public class BrainTests
             if (wolf && a.Slot == 0)
                 a.LoneWolf = true;
         }
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         List<CompanySample> samples = [];
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -3240,7 +3240,7 @@ public class BrainTests
             else
                 a.Party = -1;
         }
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         List<float> series = [];
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -4352,7 +4352,7 @@ public class BrainTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();

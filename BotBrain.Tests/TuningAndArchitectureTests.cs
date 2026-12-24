@@ -17,18 +17,19 @@ public sealed class TuningAndArchitectureTests
         Title = "test-title",
         Build = "1",
         TickHz = 30,
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec
+        Controls =
+        [
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                 Actions = ["fire", "sprint", "reload", "interact"],
                 Look = new LookSpec(),
                 Move = new MoveSpec(),
             },
-        },
-        Objectives = ["interact"],
+        ],
+        GoalKinds = [GoalKinds.InteractTarget],
     };
 
     [Fact]
@@ -213,16 +214,16 @@ public sealed class TuningAndArchitectureTests
         Assert.True(heat50 > heat20 + 0.15f, $"expected MinimapRangeM=50 heat ({heat50:F3}) > MinimapRangeM=20 ({heat20:F3}) + 0.15");
 
         // Setting repair objective enables FrontLineActive.
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "interact", Tool = "repair", X = 40, Y = 64, Z = map.GroundAt(new Vector2(40, 64)), OwnerTeam = 0, Progress = 1f }],
+            Goals = [new InteractTargetGoal { Id = 1, Tool = "repair", X = 40, Y = 64, Z = map.GroundAt(new Vector2(40, 64)), OwnerTeam = 0, Progress = 1f }],
         });
         Assert.True(world.FrontLineActive);
         world.Close();
 
         // Abilities & Vehicles flags activate their modules.
         Manifest full = BaseManifest(map);
-        full.Abilities.Add(new AbilitySpec { Id = 1, Effect = "reveal", Target = "entity", Targets = ["person"], Rank = Ranks.SquadLeader });
+        full.KitCatalog.Add(KitEntrySpec.ForLeader(id: 1, effect: EffectKinds.Reveal, target: "entity", targets: ["person"], rank: Ranks.SquadLeader));
         full.Vehicles.Add(new VehicleSpec { Id = 0, Class = "wheeled", Seats = [new SeatSpec { Role = "passenger", Mode = "ride" }] });
         World fullWorld = new(2, full, map, new BrainOptions { ForceFullFidelity = true });
         Assert.True(fullWorld.LeadershipActive);
@@ -343,7 +344,7 @@ public sealed class TuningAndArchitectureTests
         World world = new(1, BaseManifest(map), map, new BrainOptions { ForceFullFidelity = true });
         world.AddAgent(0, 0);
         Agent a = world.Agents[0];
-        world.SetObjectives(new ObjectivesMessage());
+        world.SetGoals(new GoalsMessage());
 
         // Leaving Objective clears Interacting; leaving Guard clears HasPost.
         world.SetGoal(a, Goal.Objective);

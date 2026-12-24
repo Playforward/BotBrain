@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -37,7 +38,7 @@ public sealed class ArchetypeSignatureTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -89,7 +90,7 @@ public sealed class ArchetypeSignatureTests
         {
             Title = "custom-arch",
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "reload", "interact"] } },
+            Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "reload", "interact"] }],
         }, OpenArena(), new BrainOptions { Seed = 9, Tuning = custom });
 
         for (int s = 0; s < 64; s++)
@@ -210,11 +211,11 @@ public sealed class ArchetypeSignatureTests
             Manifest m = sim.BuildManifest();
             World highWorld = new(1, m, map, new BrainOptions { ForceFullFidelity = true, Seed = highWorldSeed });
             highWorld.AddAgent(highBot.Slot, 0);
-            highWorld.SetObjectives(sim.BuildObjectives());
+            highWorld.SetGoals(sim.BuildObjectives());
 
             World lowWorld = new(2, m, map, new BrainOptions { ForceFullFidelity = true, Seed = lowWorldSeed });
             lowWorld.AddAgent(lowBot.Slot, 1);
-            lowWorld.SetObjectives(sim.BuildObjectives());
+            lowWorld.SetGoals(sim.BuildObjectives());
 
             ObserveFrame observe = new();
             ActFrame highAct = new(), lowAct = new();
@@ -289,11 +290,11 @@ public sealed class ArchetypeSignatureTests
         {
             Title = "mood-test",
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "reload", "interact"] } },
-            Items =
+            Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "reload", "interact"] }],
+            KitCatalog =
             [
-                new ItemSpec { Id = 1, Class = "shotgun", Fire = "semi", Mag = 8, ReloadS = 2.4f, RoundsPerS = 2, RangeM = [2, 18] },
-                new ItemSpec { Id = 2, Class = "sniper", Fire = "semi", Mag = 5, ReloadS = 3.0f, RoundsPerS = 1, RangeM = [20, 120] },
+                new ItemSheet { Id = 1, Class = "shotgun", Fire = "semi", Mag = 8, ReloadS = 2.4f, RoundsPerS = 2, RangeM = [2, 18] }.ToKit(),
+                new ItemSheet { Id = 2, Class = "sniper", Fire = "semi", Mag = 5, ReloadS = 3.0f, RoundsPerS = 1, RangeM = [20, 120] }.ToKit(),
             ],
         };
 

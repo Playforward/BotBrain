@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -45,7 +46,7 @@ public sealed class RelationshipTests
 
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         world.AddAgent(bot.Slot, bot.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
 
         Agent agent = world.Agents[0];
         agent.EdgeCount = 1;
@@ -91,19 +92,20 @@ public sealed class RelationshipTests
         {
             Title = "wave4-medic",
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            ControlModes =
-            {
-                ["foot_shooter"] = new ControlModeSpec
+            Controls =
+            [
+                new ControlContract
                 {
+                    ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                     Actions = ["fire", "sprint", "use_item"],
                     Look = new LookSpec(),
                 },
-            },
-            Objectives = ["interact"],
-            Items =
+            ],
+            GoalKinds = [GoalKinds.InteractTarget],
+            KitCatalog =
             [
-                new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] },
-                new ItemSpec { Id = 2, Class = "gear", Use = "ally", Effects = ["revive"], ReachM = 3f, CooldownS = 5f, UseS = 0.5f },
+                new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit(),
+                new ItemSheet { Id = 2, Class = "gear", Use = "ally", Effects = ["revive"], ReachM = 3f, CooldownS = 5f, UseS = 0.5f }.ToKit(),
             ],
         };
         World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
@@ -115,7 +117,7 @@ public sealed class RelationshipTests
             Kind = "loadout",
             Options = [new ChoiceOption { Items = [1, 2] }],
         });
-        world.SetObjectives(new ObjectivesMessage());
+        world.SetGoals(new GoalsMessage());
 
         uint strangerId = 201, friendId = 202;
         medic.EdgeCount = 1;
@@ -156,7 +158,7 @@ public sealed class RelationshipTests
 
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         world.AddAgent(bot.Slot, bot.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
 
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -214,7 +216,7 @@ public sealed class RelationshipTests
 
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         world.AddAgent(bot.Slot, bot.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
 
         Agent a = world.Agents[0];
         a.Mood = Mood.Sulky;
@@ -252,22 +254,23 @@ public sealed class RelationshipTests
         {
             Title = "wave4-counter",
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            ControlModes =
-            {
-                ["foot_shooter"] = new ControlModeSpec
+            Controls =
+            [
+                new ControlContract
                 {
+                    ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                     Actions = ["fire", "sprint", "use_item"],
                     Look = new LookSpec(),
                 },
-                ["drive"] = new ControlModeSpec(),
-            },
-            Objectives = ["interact"],
-            Items =
+                new ControlContract { ModeId = (byte)ControlMode.Drive, Name = "drive", Locomotion = Locomotions.Wheeled, Aiming = AimingKinds.None },
+            ],
+            GoalKinds = [GoalKinds.InteractTarget],
+            KitCatalog =
             [
-                new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 55] },
-                new ItemSpec { Id = 2, Class = "sniper", Fire = "single", Mag = 8, ReloadS = 2.6f, RoundsPerS = 1.5f, RangeM = [15, 110] },
-                new ItemSpec { Id = 3, Class = "gear", Use = "throw", Effects = ["smoke"], ThrowMS = 16, FuseS = 1.5f, AreaM = 5f, Count = 2, CooldownS = 5f },
-                new ItemSpec { Id = 4, Class = "launcher", Fire = "single", Use = "aim_fire", Effects = ["blast"], Mag = 2, ReloadS = 3f, RoundsPerS = 0.5f, RangeM = [5, 90] },
+                new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 55] }.ToKit(),
+                new ItemSheet { Id = 2, Class = "sniper", Fire = "single", Mag = 8, ReloadS = 2.6f, RoundsPerS = 1.5f, RangeM = [15, 110] }.ToKit(),
+                new ItemSheet { Id = 3, Class = "gear", Use = "throw", Effects = ["smoke"], ThrowMS = 16, FuseS = 1.5f, AreaM = 5f, Count = 2, CooldownS = 5f }.ToKit(),
+                new ItemSheet { Id = 4, Class = "launcher", Fire = "single", Use = "aim_fire", Effects = ["blast"], Mag = 2, ReloadS = 3f, RoundsPerS = 0.5f, RangeM = [5, 90] }.ToKit(),
             ],
             Vehicles =
             [
@@ -285,7 +288,7 @@ public sealed class RelationshipTests
         World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         world.AddAgent(0, 0);
         Agent bot = world.Agents[0];
-        world.SetObjectives(new ObjectivesMessage());
+        world.SetGoals(new GoalsMessage());
 
         float z = map.GroundAt(new Vector2(20, 64));
         ObserveFrame observe = new() { Tick = 1, TimeMs = 33, EntityCount = 4, AgentCount = 1 };
@@ -404,12 +407,12 @@ public sealed class RelationshipTests
                 }
 
                 // Multi-objective interact layout to test same-site bias.
-                world.SetObjectives(new ObjectivesMessage
+                world.SetGoals(new GoalsMessage
                 {
-                    Objectives =
+                    Goals =
                     [
-                        new ObjectiveInfo { Id = 0, Primitive = "interact", X = 80, Y = 45, Z = map.GroundAt(new Vector2(80, 45)), Radius = 4, OwnerTeam = 1 },
-                        new ObjectiveInfo { Id = 1, Primitive = "interact", X = 80, Y = 115, Z = map.GroundAt(new Vector2(80, 115)), Radius = 4, OwnerTeam = 1 },
+                        new InteractTargetGoal { Id = 0, X = 80, Y = 45, Z = map.GroundAt(new Vector2(80, 45)), Radius = 4, OwnerTeam = 1 },
+                        new InteractTargetGoal { Id = 1, X = 80, Y = 115, Z = map.GroundAt(new Vector2(80, 115)), Radius = 4, OwnerTeam = 1 },
                     ],
                 });
 
@@ -461,22 +464,24 @@ public sealed class RelationshipTests
         {
             Title = "wave4-drive",
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            ControlModes =
-            {
-                ["foot_shooter"] = new ControlModeSpec
+            Controls =
+            [
+                new ControlContract
                 {
+                    ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                     Actions = ["fire", "sprint"],
                     Look = new LookSpec(),
                 },
-                ["turret"] = new ControlModeSpec
+                new ControlContract
                 {
+                    ModeId = (byte)ControlMode.Turret, Name = "turret", Locomotion = Locomotions.Turret,
                     Actions = ["fire"],
                     Look = new LookSpec { MaxTurnDegS = 160f, MaxPitchDegS = 120f },
                 },
-                ["drive"] = new ControlModeSpec(),
-            },
-            Objectives = ["interact"],
-            Items = [new ItemSpec { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }],
+                new ControlContract { ModeId = (byte)ControlMode.Drive, Name = "drive", Locomotion = Locomotions.Wheeled, Aiming = AimingKinds.None },
+            ],
+            GoalKinds = [GoalKinds.InteractTarget],
+            KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit()],
             Vehicles =
             [
                 new VehicleSpec
@@ -502,9 +507,9 @@ public sealed class RelationshipTests
         Agent buddy = world.Agents[1];
         driver.Party = 5;
         buddy.Party = 5;
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 145, Y = 80, Z = map.GroundAt(new Vector2(145, 80)), Radius = 4, OwnerTeam = 1 }],
+            Goals = [new InteractTargetGoal { Id = 0, X = 145, Y = 80, Z = map.GroundAt(new Vector2(145, 80)), Radius = 4, OwnerTeam = 1 }],
         });
 
         float z = map.GroundAt(new Vector2(20, 80));

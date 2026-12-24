@@ -201,6 +201,26 @@ async function inflate(blob) {
   return { bytes: out, cut };
 }
 
+// A recording's kit and goals, whichever protocol its match was played over: protocol 1 holds the manifest's kit_catalog and
+// {"goals":[{"kind"}]}, older ones flat items and {"objectives":[{"primitive"}]}. Both come out as the older, flat rows the
+// page asks its questions of. tools/bbrec_layout.py does the same for the Python tools: change them together.
+const USES = { arc_throw: 'throw', hitscan: 'aim_fire', projectile: 'aim_fire', self: 'self', ally: 'ally', place: 'place', structure: 'structure', passive: 'passive' };
+const PRIMITIVES = { interact_target: 'interact', capture_zone: 'hold_zone', carry_item: 'carry', course_race: 'checkpoints' };
+const EMPTY = { x: 0, y: 0, z: 0, radius: 0, owner_team: 255, progress: 0, attached_entity: 0, by_hand: false, locked: false }; // a goal that is nowhere, or nobody's
+function flatItems(header) {
+  if (header.items || !header.kit_catalog) return header.items || [];
+  return header.kit_catalog.filter(k => k.slot_kind !== 'leader_ability').map(k => {
+    const d = k.delivery || {}, r = k.resource || {}, fx = k.effects || [], gun = k.slot_kind === 'weapon', aimed = fx.find(e => e.targets), heal = fx.find(e => e.kind === 'heal');
+    const it = { ...d, ...r, id: k.id, class: k.class, label: k.label, use_s: d.cast_s, effect_s: Math.max(0, ...fx.map(e => e.duration_s || 0)), heal_share: heal ? heal.share : 0 };
+    delete it.kind;
+    if (!gun && USES[d.kind]) it.use = USES[d.kind];
+    if (!gun && fx.length) it.effects = fx.map(e => e.kind === 'damage' ? 'blast' : e.kind);
+    if (aimed) it.targets = aimed.targets;
+    return it;
+  });
+}
+const flatGoals = block => block.objectives || (block.goals || []).map(g => ({ ...EMPTY, requires: [], ...g, primitive: PRIMITIVES[g.kind] || g.kind }));
+
 function parse(bytes, cut, name) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u16 = o => dv.getUint16(o, true), u32 = o => dv.getUint32(o, true), i16 = o => dv.getInt16(o, true), f32 = o => dv.getFloat32(o, true);
@@ -208,13 +228,14 @@ function parse(bytes, cut, name) {
   if (bytes.length < 12 || u32(0) !== 0x43524242) throw new Error('This is not a BotBrain recording.');
   if (u32(4) !== 1) throw new Error('This recording is version ' + u32(4) + '; this viewer reads version 1.');
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
+  header.items = flatItems(header);
   let o = 12 + hl + m.width * m.height;
   const frameAt = [], ticks = [], times = [], agents = {}, events = [], hunts = [], camps = [], roles = [], gears = []; let objectives = [], conceal = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
     if (kind === 1) { const a = JSON.parse(text(p, len)); agents[a.slot] = a; }
-    else if (kind === 2) objectives = JSON.parse(text(p, len)).objectives || [];
+    else if (kind === 2) objectives = flatGoals(JSON.parse(text(p, len)));
     else if (kind === 6) hunts.push(JSON.parse(text(p, len)));
     else if (kind === 7) camps.push(JSON.parse(text(p, len)));
     else if (kind === 8) roles.push(JSON.parse(text(p, len)));

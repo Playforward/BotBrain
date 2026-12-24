@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Net;
 using System.Numerics;
 using BotBrain.Core;
@@ -38,7 +39,7 @@ public sealed class ExtendedVerbsTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -57,16 +58,14 @@ public sealed class ExtendedVerbsTests
     }
 
     [Fact]
-    public void Protocol_recoil_and_clan_tag_roundtrip_preserve_version_zero()
+    public void Protocol_recoil_and_clan_tag_roundtrip()
     {
-        Assert.Equal(0, Manifest.ProtocolVersion);
-
         Manifest m = new()
         {
             Title = "proto-check",
-            Items =
+            KitCatalog =
             [
-                new ItemSpec
+                new ItemSheet
                 {
                     Id = 1,
                     Class = "rifle",
@@ -78,7 +77,7 @@ public sealed class ExtendedVerbsTests
                     RecoilPitchDeg = 0.65f,
                     RecoilYawDeg = 0.25f,
                     RecoilRecoverS = 0.30f,
-                },
+                }.ToKit(),
             ],
         };
         byte[] manifestBytes = Json.Encode(m);
@@ -87,9 +86,9 @@ public sealed class ExtendedVerbsTests
         Assert.Contains("\"recoil_yaw_deg\"", manifestText);
         Assert.Contains("\"recoil_recover_s\"", manifestText);
         Manifest decodedManifest = Json.Decode<Manifest>(manifestBytes);
-        Assert.Equal(0.65f, decodedManifest.Items[0].RecoilPitchDeg, 3);
-        Assert.Equal(0.25f, decodedManifest.Items[0].RecoilYawDeg, 3);
-        Assert.Equal(0.30f, decodedManifest.Items[0].RecoilRecoverS, 3);
+        Assert.Equal(0.65f, decodedManifest.KitCatalog[0].Resource.RecoilPitchDeg, 3);
+        Assert.Equal(0.25f, decodedManifest.KitCatalog[0].Resource.RecoilYawDeg, 3);
+        Assert.Equal(0.30f, decodedManifest.KitCatalog[0].Resource.RecoilRecoverS, 3);
 
         SeatTake tagged = new() { Slot = 2, Name = "kazu91_jp", AccountId = "bot-1", PartyId = 0, ClanTag = "KDR" };
         byte[] taggedBytes = Json.Encode(tagged);
@@ -289,7 +288,7 @@ public sealed class ExtendedVerbsTests
         {
             Title = "names-256",
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "reload", "interact"] } },
+            Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "reload", "interact"] }],
         }, map, new BrainOptions { Seed = 77 });
         HashSet<string> matchNames = new(StringComparer.OrdinalIgnoreCase);
         for (int slot = 0; slot < 256; slot++)

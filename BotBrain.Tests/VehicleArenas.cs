@@ -186,7 +186,7 @@ internal static class VehicleArenas
         World world = new(1, sim.BuildManifest(), map, new BrainOptions { ForceFullFidelity = true, Seed = seed, WaitForDriveRoutes = true, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();

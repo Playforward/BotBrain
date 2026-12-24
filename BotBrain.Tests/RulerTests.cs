@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -17,10 +18,10 @@ public sealed class RulerTests
         Manifest m = new()
         {
             Title = "t",
-            ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint"], Body = body } },
+            Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint"], Body = body }],
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            Items = guns ? [new ItemSpec { Id = 1, Class = "rifle", RangeM = [5, rifle] }, new ItemSpec { Id = 2, Class = "shotgun", RangeM = [0, 20] }, new ItemSpec { Id = 3, Class = "sniper", RangeM = [5, 150] }] : [],
-            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            KitCatalog = guns ? [new ItemSheet { Id = 1, Class = "rifle", RangeM = [5, rifle] }.ToKit(), new ItemSheet { Id = 2, Class = "shotgun", RangeM = [0, 20] }.ToKit(), new ItemSheet { Id = 3, Class = "sniper", RangeM = [5, 150] }.ToKit()] : [],
+            Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         };
         return new World(1, m, map, new BrainOptions { Tuning = tuning });
     }
@@ -79,7 +80,7 @@ public sealed class RulerTests
     public void Quick_deaths_a_short_clock_and_small_sides_are_measured()
     {
         World world = Game();
-        world.SetObjectives(new ObjectivesMessage { Objectives = [new ObjectiveInfo { Primitive = "score_race", Target = 50, TimeLeftS = 600 }] });
+        world.SetGoals(new GoalsMessage { Goals = [new ScoreRaceGoal { Target = 50, TimeLeftS = 600 }] });
         Assert.Equal(0.5f, world.MatchScale);
         Play(world, perSide: 6, seconds: 40, deaths: 80);
         Assert.Equal(6f / 32f, world.SideScale);

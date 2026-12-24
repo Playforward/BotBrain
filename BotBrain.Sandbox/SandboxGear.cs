@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using System.Text;
 using BotBrain.Protocol;
@@ -11,7 +12,7 @@ namespace BotBrain.Sandbox;
 /// no gear and plays exactly as before.
 /// <code>
 /// { "regen": false,
-///   "items": [ ItemSpec, ... ],            // guns (no use) and gear, by the manifest's vocabulary
+///   "items": [ ItemSheet, ... ],            // guns (no use) and gear, by the manifest's vocabulary
 ///   "names": { "10": "first aid", ... },   // for the summary only; the brain never sees them
 ///   "loadouts": [ { "label": "rifleman", "items": [1, 12, 10] }, ... ] }
 /// </code>
@@ -22,7 +23,7 @@ internal sealed class SandboxGear
     public sealed class GearFile
     {
         public bool Regen { get; set; } = true;
-        public List<ItemSpec> Items { get; set; } = [];
+        public List<ItemSheet> Items { get; set; } = [];
         public Dictionary<string, string> Names { get; set; } = [];
         public List<ChoiceOption> Loadouts { get; set; } = [];
         /// <summary>Players go down before they die (MAG's incapacitation), or null for straight to dead.</summary>
@@ -50,7 +51,7 @@ internal sealed class SandboxGear
     public sealed class SimThrown
     {
         public uint Id;
-        public required ItemSpec Spec;
+        public required ItemSheet Spec;
         public required SimPlayer By;
         public Vector3 From, To;
         public float ThrownAt, LandAt, GoesOffAt;
@@ -60,7 +61,7 @@ internal sealed class SandboxGear
     public sealed class SimArea
     {
         public uint Id;
-        public required ItemSpec Spec;
+        public required ItemSheet Spec;
         public required SimPlayer By;
         public Vector3 At;
         public float Yaw, Until, ArmedAt;
@@ -121,7 +122,7 @@ internal sealed class SandboxGear
     public int Revives, AllyHeals, Downs, BledOut;
 
     public readonly GearFile File;
-    private readonly Dictionary<int, ItemSpec> _byId;
+    private readonly Dictionary<int, ItemSheet> _byId;
     /// <summary>Uses carried out, refused, and health given back, by item id.</summary>
     public readonly SortedDictionary<int, (int Used, int Refused, float Healed)> Tally = [];
     public int ChoicesSent, ChoicesAnswered;
@@ -138,9 +139,9 @@ internal sealed class SandboxGear
     }
 
     /// <summary>The structures as objectives the brain is told about (Tool "repair", progress = integrity).</summary>
-    public IEnumerable<ObjectiveInfo> StructureInfos() => Structures.Select(s => new ObjectiveInfo
+    public IEnumerable<PlaceGoal> StructureInfos() => Structures.Select(s => new InteractTargetGoal
     {
-        Id = s.Spec.Id, Primitive = "interact", Tool = "repair", X = s.Spec.X, Y = s.Spec.Y, Z = s.Spec.Z,
+        Id = s.Spec.Id, Tool = "repair", X = s.Spec.X, Y = s.Spec.Y, Z = s.Spec.Z,
         Radius = s.Spec.Radius, OwnerTeam = s.Spec.Team, Progress = s.Integrity,
     });
 
@@ -189,7 +190,7 @@ internal sealed class SandboxGear
         }
     }
 
-    public ItemSpec? Item(int id) => _byId.GetValueOrDefault(id);
+    public ItemSheet? Item(int id) => _byId.GetValueOrDefault(id);
 
     public ChoiceMessage Choice(SimPlayer p) => new() { Slot = p.Slot, Kind = "loadout", Options = File.Loadouts, Current = p.Loadout };
 
@@ -204,7 +205,7 @@ internal sealed class SandboxGear
         p.Worn = loadout;
         foreach (int id in File.Loadouts[loadout].Items)
         {
-            if (_byId.TryGetValue(id, out ItemSpec? spec) && spec.Use is not null)
+            if (_byId.TryGetValue(id, out ItemSheet? spec) && spec.Use is not null)
                 p.Gear.Add(new SimGear { Spec = spec, Left = spec.Count > 0 ? spec.Count : -1 });
         }
     }
@@ -237,7 +238,7 @@ internal sealed class SandboxGear
             return;
         }
         SimGear gear = p.Gear[k];
-        ItemSpec spec = gear.Spec;
+        ItemSheet spec = gear.Spec;
         bool done = false;
         if (spec.Use is "self" or "ally" && spec.Effects?.Contains("heal") == true && command.TargetEntity == p.Id)
         {
@@ -325,7 +326,7 @@ internal sealed class SandboxGear
     public HullRay? HullAlong;
     public delegate SandboxVehicles.SimVehicle? HullRay(Vector3 from, Vector3 dir, ref float reach, SandboxVehicles.SimVehicle? own);
     /// <summary>Called for every blast that goes off, after the people are hurt: vehicles take theirs (SandboxVehicles.Blast).</summary>
-    public Action<SimPlayer, ItemSpec, Vector3>? OnBlast;
+    public Action<SimPlayer, ItemSheet, Vector3>? OnBlast;
 
     /// <summary>
     /// A raised launcher (item 5): held up until fired or put away; the
@@ -391,7 +392,7 @@ internal sealed class SandboxGear
     }
 
     /// <summary>The farthest a throw goes on flat ground, within its fuse: the sandbox's physics (gravity 9.81).</summary>
-    public static float Reach(ItemSpec spec)
+    public static float Reach(ItemSheet spec)
     {
         float best = 0;
         for (int pitch = -10; pitch <= 60; pitch += 5)
@@ -410,7 +411,7 @@ internal sealed class SandboxGear
     /// the way stops it short (it drops back off the wall [guess]); it lands
     /// on the floor there and goes off when its fuse runs out.
     /// </summary>
-    private void Throw(SimPlayer p, ItemSpec spec, Vector3 target, float now, BotBrain.Maps.GridMap map)
+    private void Throw(SimPlayer p, ItemSheet spec, Vector3 target, float now, BotBrain.Maps.GridMap map)
     {
         Vector3 hand = new(p.Position, p.Z + 1.5f);
         Vector2 flat = new Vector2(target.X, target.Y) - p.Position;
@@ -459,7 +460,7 @@ internal sealed class SandboxGear
             if (now < t.GoesOffAt)
                 continue;
             Thrown.RemoveAt(i);
-            ItemSpec spec = t.Spec;
+            ItemSheet spec = t.Spec;
             List<string> fx = spec.Effects ?? [];
             if (fx.Contains("smoke") || fx.Contains("gas"))
                 Areas.Add(new SimArea { Id = _nextObjectId++, Spec = spec, By = t.By, At = t.To, Until = now + MathF.Max(spec.EffectS, 1f) });
@@ -506,7 +507,7 @@ internal sealed class SandboxGear
     }
 
     /// <summary>A blast: full damage at the middle, half at the half radius, none at the edge (MAG's falloff as the server models it [guess]); walls shelter; a mine's only forward.</summary>
-    private void Blast(SimPlayer by, ItemSpec spec, Vector3 at, IReadOnlyList<SimPlayer> players, BotBrain.Maps.GridMap map, Action<SimPlayer, SimPlayer, float> hurt, float? frontYaw)
+    private void Blast(SimPlayer by, ItemSheet spec, Vector3 at, IReadOnlyList<SimPlayer> players, BotBrain.Maps.GridMap map, Action<SimPlayer, SimPlayer, float> hurt, float? frontYaw)
     {
         if (!File.Damage.TryGetValue(spec.Id.ToString(), out float damage) || spec.BlastM <= 0)
             return;
@@ -543,7 +544,7 @@ internal sealed class SandboxGear
         }
     }
 
-    private static bool HasBlast(ItemSpec spec) => spec.Effects?.Contains("blast") == true;
+    private static bool HasBlast(ItemSheet spec) => spec.Effects?.Contains("blast") == true;
 
     /// <summary>What was thrown and laid, as entities the brain is told about: projectiles in flight, clouds and mines on the ground.</summary>
     public void FillEntities(ObserveFrame frame, float now)
@@ -612,7 +613,7 @@ internal sealed class SandboxGear
 /// <summary>One item a sandbox player carries this life.</summary>
 internal struct SimGear
 {
-    public ItemSpec Spec;
+    public ItemSheet Spec;
     public int Left;
     public float ReadyAt;
 }

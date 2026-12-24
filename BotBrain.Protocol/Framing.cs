@@ -18,6 +18,7 @@ public enum MessageType : byte
     Event = 11,
     Rate = 12,
     Bye = 13,
+    /// <summary>Body to brain: the match's goals (<see cref="GoalsMessage"/>).</summary>
     Objectives = 14,
     Players = 15,
     /// <summary>Body to brain (agreed 2026-12-11): one seat's progression, owned items and current custom loadouts (<see cref="LoadoutStateMessage"/>).</summary>

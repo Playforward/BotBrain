@@ -74,7 +74,7 @@ namespace BotBrain.Core;
 ///                 World.Agendas.cs, World.Tells.cs) — "seated" (value: the session; note: night, agenda,
 ///                 hands, map familiarity), "pause"/"pause_end", "startle" (value: the teammate's entity),
 ///                 "panic", "grudge"/"grudge_end", "collapse" (value: the response), "left" (value: the reason)
-///  17 barriers    JSON: tick, barriers (optional initial Manifest.Barriers), states, obstacles (World.Barriers.cs)
+///  17 barriers    JSON: tick, barriers (optional initial SpaceSpec.Barriers), states, obstacles (World.Barriers.cs)
 ///  18 lifecycle   JSON: tick, phase ("live", "lobby", "scoreboard", "post_match") (World.Lifecycle.cs)
 ///  19 flow        JSON: tick, cell_m, teams [{team, cells [[x, y, heat], ...]}] (World.Flow.cs, every 5 s)
 ///  20 traversal   JSON: tick, links {ladders, vaults} once; or rows (World.Traversal.cs)
@@ -99,9 +99,10 @@ public sealed partial class World
         if (string.IsNullOrEmpty(_options.RecordDirectory) && _options.Live is null)
             return;
         (byte[] raster, byte[]? lower, float low, float high) = MapFromAbove();
-        manifest.ControlModes.TryGetValue("foot_shooter", out ControlModeSpec? mode);
+        ControlContract? mode = _controls.Contract(ControlMode.FootShooter);
         byte[] header = JsonSerializer.SerializeToUtf8Bytes(new
         {
+            protocol = manifest.Protocol,
             title = manifest.Title,
             build = manifest.Build,
             body_kind = manifest.BodyKind,
@@ -111,7 +112,9 @@ public sealed partial class World
             seed = _options.Seed,
             tuning_hash = TuningHash,
             actions = mode?.Actions ?? [],
-            items = manifest.Items,
+            controls = manifest.Controls,
+            kit_catalog = manifest.KitCatalog,
+            goal_kinds = manifest.GoalKinds,
             look = mode?.Look,
             move = mode?.Move,
             goals = Enum.GetNames<Goal>(),

@@ -108,7 +108,7 @@ public sealed class BodyKitTests
         client.SeatTaken += t => { lock (takes) takes.Add(t); };
         client.SeatLeft += l => { lock (leaves) leaves.Add(l); };
 
-        Welcome welcome = client.Connect("127.0.0.1", server.Port, new Manifest { Title = "test", Map = new MapRef { Id = "arena", Hash = "h" } });
+        Welcome welcome = client.Connect("127.0.0.1", server.Port, new Manifest { Title = "test", Space = new SpaceSpec { Map = new MapRef { Id = "arena", Hash = "h" } } });
         Assert.True(welcome.MapLoaded);
         Assert.Equal(7, welcome.WorldId);
 

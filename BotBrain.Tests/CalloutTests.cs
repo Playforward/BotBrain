@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Numerics;
@@ -42,45 +43,48 @@ public sealed class CalloutTests
         GridMap map,
         List<string>? callouts = null,
         List<VehicleSpec>? vehicles = null,
-        params ItemSpec[] extraItems) => new()
+        params ItemSheet[] extraItems) => new()
     {
         Title = "callout-test",
         Build = "1",
         TickHz = 30,
         LookOutput = "stick",
-        Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+        Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-        Objectives = ["hold_zone", "interact"],
+        GoalKinds = [GoalKinds.CaptureZone, GoalKinds.InteractTarget],
         Callouts = callouts,
         Vehicles = vehicles ?? [],
-        Items =
+        KitCatalog =
         [
-            new ItemSpec { Id = RifleItem, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 70] },
-            new ItemSpec { Id = MedkitItem, Class = "gear", Use = "ally", Effects = ["heal", "revive"], Count = 5, CooldownS = 2f, UseS = 0.4f, ReachM = 3f, HealShare = 0.6f },
-            new ItemSpec { Id = RepairItem, Class = "gear", Use = "structure", Effects = ["repair"], Count = 0, CooldownS = 0.2f, UseS = 0.3f, ReachM = 3f },
-            .. extraItems,
+            new ItemSheet { Id = RifleItem, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 70] }.ToKit(),
+            new ItemSheet { Id = MedkitItem, Class = "gear", Use = "ally", Effects = ["heal", "revive"], Count = 5, CooldownS = 2f, UseS = 0.4f, ReachM = 3f, HealShare = 0.6f }.ToKit(),
+            new ItemSheet { Id = RepairItem, Class = "gear", Use = "structure", Effects = ["repair"], Count = 0, CooldownS = 0.2f, UseS = 0.3f, ReachM = 3f }.ToKit(),
+            .. extraItems.Select(i => i.ToKit()),
         ],
-        ControlModes =
-        {
-            ["foot_shooter"] = new ControlModeSpec
+        Controls =
+        [
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter",
                 Actions = ["fire", "sprint", "reload", "interact", "use_item", "give_up", "crouch", "jump"],
                 Look = new LookSpec { MaxTurnDegS = 360, MaxPitchDegS = 180 },
                 Move = new MoveSpec { WalkMS = 4.5f, SprintMS = 6.8f, CrouchMS = 2.0f },
             },
-            ["drive"] = new ControlModeSpec
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.Drive, Name = "drive", Locomotion = Locomotions.Wheeled, Aiming = AimingKinds.None,
                 Actions = ["fire"],
                 Look = new LookSpec { MaxTurnDegS = 240, MaxPitchDegS = 120 },
                 Move = new MoveSpec(),
             },
-            ["ride"] = new ControlModeSpec
+            new ControlContract
             {
+                ModeId = (byte)ControlMode.Ride, Name = "ride", Locomotion = Locomotions.Ride, Aiming = AimingKinds.None,
                 Actions = [],
                 Look = new LookSpec { MaxTurnDegS = 240, MaxPitchDegS = 120 },
                 Move = new MoveSpec(),
             },
-        },
+        ],
     };
 
     private static VehicleSpec ApcSpec() => new()
@@ -200,9 +204,9 @@ public sealed class CalloutTests
     {
         GridMap map = OpenMap();
         World world = new(1, TestManifest(map, [.. CalloutNames.All]), map, new BrainOptions { Seed = 11, ForceFullFidelity = true });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 100, Y = 100, Radius = 15, OwnerTeam = 255 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 100, Y = 100, Radius = 15, OwnerTeam = 255 }],
         });
 
         world.AddAgent(0, 0);
@@ -256,9 +260,9 @@ public sealed class CalloutTests
         GridMap map = OpenMap();
         ulong medicSeed = SeedFor(p => p.Archetype == PlayArchetype.Medic && p.Obedience >= 0.4f);
         World world = new(2, TestManifest(map, [.. CalloutNames.All]), map, new BrainOptions { Seed = medicSeed, ForceFullFidelity = true });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 120, Y = 100, Radius = 12, OwnerTeam = 255 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 120, Y = 100, Radius = 12, OwnerTeam = 255 }],
         });
 
         for (int s = 0; s < 6; s++)
@@ -328,9 +332,9 @@ public sealed class CalloutTests
         GridMap map = OpenMap();
         VehicleSpec apc = ApcSpec();
         World world = new(3, TestManifest(map, [.. CalloutNames.All], [apc]), map, new BrainOptions { Seed = 29, ForceFullFidelity = true });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "interact", X = 175, Y = 100, Radius = 4, OwnerTeam = 1, Progress = 1f }],
+            Goals = [new InteractTargetGoal { Id = 1, X = 175, Y = 100, Radius = 4, OwnerTeam = 1, Progress = 1f }],
         });
         world.AddAgent(0, 0);
         world.SetPlayers(new PlayersMessage { Players = [new PlayerInfo { Entity = 902, Name = "HikerHuman", AccountId = "h-pick", Team = 0 }] });
@@ -395,9 +399,9 @@ public sealed class CalloutTests
         VehicleSpec apc = ApcSpec();
         ulong engSeed = SeedFor(p => p.Archetype == PlayArchetype.Gearhead && p.Obedience >= 0.4f);
         World world = new(4, TestManifest(map, [.. CalloutNames.All], [apc]), map, new BrainOptions { Seed = engSeed, ForceFullFidelity = true });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 140, Y = 100, Radius = 15, OwnerTeam = 255 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 140, Y = 100, Radius = 15, OwnerTeam = 255 }],
         });
 
         world.AddAgent(0, 0);
@@ -433,9 +437,9 @@ public sealed class CalloutTests
         try
         {
             World world = new(5, m, map, new BrainOptions { Seed = 41, ForceFullFidelity = true, RecordDirectory = tempRecDir });
-            world.SetObjectives(new ObjectivesMessage
+            world.SetGoals(new GoalsMessage
             {
-                Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 100, Y = 100, Radius = 15, OwnerTeam = 255 }],
+                Goals = [new CaptureZoneGoal { Id = 1, X = 100, Y = 100, Radius = 15, OwnerTeam = 255 }],
             });
 
             for (int s = 0; s < 16; s++)
@@ -584,9 +588,9 @@ public sealed class CalloutTests
     private static int CountMarkHeeds(GridMap map, ulong seed, bool loneWolfMix)
     {
         World world = new(100 + (loneWolfMix ? 1 : 2), TestManifest(map, [.. CalloutNames.All]), map, new BrainOptions { Seed = seed, ForceFullFidelity = true });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 1, Primitive = "hold_zone", X = 120, Y = 100, Radius = 12, OwnerTeam = 255 }],
+            Goals = [new CaptureZoneGoal { Id = 1, X = 120, Y = 100, Radius = 12, OwnerTeam = 255 }],
         });
         for (int s = 0; s < 3; s++)
             world.AddAgent(s, 0);

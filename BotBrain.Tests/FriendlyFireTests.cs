@@ -17,7 +17,7 @@ public sealed class FriendlyFireTests
         World world = new(1, manifest, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(new ObjectivesMessage());
+        world.SetGoals(new GoalsMessage());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();

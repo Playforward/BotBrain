@@ -1,3 +1,4 @@
+using BotBrain.BodyKit;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -16,10 +17,10 @@ public sealed class HeightTests
         Manifest m = new()
         {
             Title = "t",
-            ControlModes = { ["foot_shooter"] = new ControlModeSpec { Actions = ["fire", "sprint", "aim"], Move = new MoveSpec { GravityMS2 = gravity } } },
+            Controls = [new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire", "sprint", "aim"] }],
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
-            Items = [new ItemSpec { Id = 1, Class = "rifle", RangeM = [5, 80], RoundsPerS = 10, Mag = 30 }],
-            Map = new MapRef { Id = map.Id, Hash = map.Hash() },
+            KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", RangeM = [5, 80], RoundsPerS = 10, Mag = 30 }.ToKit()],
+            Space = new SpaceSpec { GravityMS2 = gravity, Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         };
         return new World(1, m, map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = new TuningProfile { Height = new HeightTuning { Enabled = on } } });
     }

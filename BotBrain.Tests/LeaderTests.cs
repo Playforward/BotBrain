@@ -45,12 +45,12 @@ public sealed class LeaderTests
     private static Simulation Field(int size = 160) => new(MapGenerator.Generate(7, size, buildings: false), 3);
 
     /// <summary>Two objectives the enemy holds, far apart on an open field: A west of the middle, B east.</summary>
-    private static ObjectivesMessage TwoHeld(float ax, float bx, float y) => new()
+    private static GoalsMessage TwoHeld(float ax, float bx, float y) => new()
     {
-        Objectives =
+        Goals =
         [
-            new ObjectiveInfo { Id = 10, Primitive = "interact", X = ax, Y = y, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] },
-            new ObjectiveInfo { Id = 11, Primitive = "interact", X = bx, Y = y, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] },
+            new InteractTargetGoal { Id = 10, X = ax, Y = y, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] },
+            new InteractTargetGoal { Id = 11, X = bx, Y = y, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] },
         ],
     };
 
@@ -68,7 +68,7 @@ public sealed class LeaderTests
         return objectives;
     }
 
-    private static World Run(Simulation sim, int ticks, ObjectivesMessage objectives, Action<int, Simulation, World>? eachTick = null, ulong seed = 1,
+    private static World Run(Simulation sim, int ticks, GoalsMessage objectives, Action<int, Simulation, World>? eachTick = null, ulong seed = 1,
         Action<World>? seated = null, Action<Simulation>? afterStep = null)
     {
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = Fixtures.WithoutIndividuality() });
@@ -78,7 +78,7 @@ public sealed class LeaderTests
             sim.SetLeadership(seat.Slot, persona.Leadership);
         }
         seated?.Invoke(world);
-        world.SetObjectives(objectives);
+        world.SetGoals(objectives);
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -117,7 +117,7 @@ public sealed class LeaderTests
         List<SimPlayer> bots = [.. Enumerable.Range(0, 15).Select(_ => sim.AddPlayer(PlayerKind.Bot, 0))];
         sim.HumansSit = true;
         sim.Interacts = Posts(55, 125, 80);
-        ObjectivesMessage objectives = sim.BuildObjectives();
+        GoalsMessage objectives = sim.BuildObjectives();
         int ordered = -1;
         World world = Run(sim, 30 * 60, objectives, (t, s, w) =>
         {
@@ -196,7 +196,7 @@ public sealed class LeaderTests
             for (int i = 0; i < 32; i++)
                 sim.AddPlayer(PlayerKind.Bot, 0);
             sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(150, 150));
-            ObjectivesMessage objectives = TwoHeld(55, 125, 80);
+            GoalsMessage objectives = TwoHeld(55, 125, 80);
             Agent? chosen = null;
             World world = Run(sim, 30 * 90, objectives, (t, s, w) =>
             {
@@ -239,7 +239,7 @@ public sealed class LeaderTests
                 sim.AddPlayer(PlayerKind.Dummy, 0, new Vector2(36, 35), yaw: MathF.PI);
             Agent? me = null;
             int maxSeen = 0;
-            World world = Run(sim, 30 * 60, new ObjectivesMessage(), (t, s, w) =>
+            World world = Run(sim, 30 * 60, new GoalsMessage(), (t, s, w) =>
             {
                 if (t == 0)
                 {
@@ -289,7 +289,7 @@ public sealed class LeaderTests
         sim.Leaders = new SandboxLeaders(3);
         for (int i = 0; i < 64; i++)
             sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2));
-        World world = Run(sim, 30 * 300, new ObjectivesMessage(), (t, s, w) =>
+        World world = Run(sim, 30 * 300, new GoalsMessage(), (t, s, w) =>
         {
             if (t == 0)
                 s.Leaders!.Appoint(s, null);
@@ -325,12 +325,12 @@ public sealed class LeaderTests
 
         List<CommandRecord> commands = [];
         Manifest manifest = sim.BuildManifest();
-        manifest.Abilities.Clear();
-        manifest.Abilities.AddRange(SandboxLeaders.Abilities);
+        manifest.KitCatalog.RemoveAll(k => k.SlotKind == SlotKinds.LeaderAbility);
+        manifest.KitCatalog.AddRange(SandboxLeaders.Abilities);
         World world = new(1, manifest, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = lowInitSeed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
 
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -357,7 +357,7 @@ public sealed class LeaderTests
 
         Agent slAgent = world.Agents[0];
         Assert.True(slAgent.P.Initiative < 0.1f);
-        Assert.True(commands.Any(c => c.Slot == sl.Slot && c.Kind == CommandKind.Ability && c.Id == 200 && c.TargetEntity == (OrderKinds.ObjectiveFlag | 11u)),
+        Assert.True(commands.Any(c => c.Slot == sl.Slot && c.Kind == CommandKind.Ability && c.Id == KitEntrySpec.FirstLeaderId + 200 && c.TargetEntity == (OrderKinds.ObjectiveFlag | 11u)),
             $"commands: [{string.Join(", ", commands.Select(c => $"{c.Slot}:{c.Kind}:{c.Id}:{c.TargetEntity:X}"))}]");
         Assert.Equal(0, world.Stats.Faults);
     }
@@ -376,16 +376,16 @@ public sealed class LeaderTests
         sim.Interacts = Posts(55, 125, 80);
 
         Manifest manifest = sim.BuildManifest();
-        manifest.Abilities.Clear();
-        manifest.Abilities.Add(new AbilitySpec { Id = 240, Effect = "order", Target = "objective", Rank = Ranks.SquadLeader, CooldownS = 1, Label = "squad FRAGO" });
-        manifest.Abilities.Add(new AbilitySpec { Id = 242, Effect = "reveal", Target = "entity", Targets = ["vehicle"], Rank = Ranks.SquadLeader, CooldownS = 10, Label = "mark vehicle" });
-        manifest.Abilities.Add(new AbilitySpec { Id = 247, Effect = "reveal", Target = "point", Rank = Ranks.SquadLeader, CooldownS = 180, DelayS = 11, DurationS = 60, RadiusM = 50, Label = "recon UAV" });
+        manifest.KitCatalog.RemoveAll(k => k.SlotKind == SlotKinds.LeaderAbility);
+        manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 240, effect: EffectKinds.Order, target: "objective", rank: Ranks.SquadLeader, cooldownS: 1, label: "squad FRAGO"));
+        manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 242, effect: EffectKinds.Reveal, target: "entity", targets: ["vehicle"], rank: Ranks.SquadLeader, cooldownS: 10, label: "mark vehicle"));
+        manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 247, effect: EffectKinds.Reveal, target: "point", rank: Ranks.SquadLeader, cooldownS: 180, delayS: 11, durationS: 60, radiusM: 50, label: "recon UAV"));
 
         List<CommandRecord> commands = [];
         World world = new(1, manifest, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 2 });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
 
         ObserveFrame observe = new();
         ActFrame act = new();

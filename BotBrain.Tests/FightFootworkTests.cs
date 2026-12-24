@@ -51,7 +51,7 @@ public sealed class FightFootworkTests
             World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
-            world.SetObjectives(sim.BuildObjectives());
+            world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
             EventBatch events = new();

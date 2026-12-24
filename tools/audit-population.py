@@ -44,15 +44,28 @@ Definitions (every threshold not from a band file is marked [guess]):
 - Hit reaction: damage taken while facing more than 30 degrees away from
   the attacker; seconds until facing within 30 degrees, timed on every
   frame, or no turn within 3 s (left out).
-- Standoff: a living enemy within 10 m and neither side fired for 1.5 s;
-  a bot counts only while it has that enemy Visible (no walls are checked, so
-  its sight stands in), people (no sight recorded) by distance alone.
+- Standoff: a living enemy within 10 m, a clear line between the two, and
+  neither fired for 1.5 s. No walls are in a recording, so sight stands in: a
+  bot counts while it has that enemy Visible. A person's sight is not recorded,
+  but a line is clear both ways: they count while that enemy, a bot, has *them*
+  Visible. Samples with no such proof (a wall between, or nobody looking) are
+  counted apart and never graded: distance alone once gave one person 79%.
+- Decisions (a diagnostic, never graded): in the same situation - coming within
+  40 m of an objective it attacks with no enemy in view, an enemy coming into
+  view 15-35 m off after 5 s without one, health falling under 40% - what did
+  each bot go on to do (the goal it held most over the next seconds; in a fight,
+  its fight style)? Two choices by the same bot agree more often than two by
+  different bots if bots differ; the same for two bots of one archetype against
+  two of different ones. "lift" is that difference over what is left to gain:
+  0 = the label tells nothing, 1 = it tells everything; "noise" is its spread
+  when the labels are shuffled.
 - What a game cannot do is N/A, not FAIL: ADS, crouch, prone and sprint
   shares only from recordings whose manifest actions include `aim`,
   `crouch`, `prone`, `sprint`; the support-medic niche only where some item
-  has a heal/repair/revive effect or a Revive event happened. Life lengths
-  only from recordings 10+ minutes long (shorter ones cut the long lives
-  off); K/D spread from bots seated 5+ minutes, the low-kill share from
+  has a heal/repair/revive effect or a Revive event happened. Life lengths are
+  graded only from recordings 10+ minutes long; from shorter ones they are
+  shown but not graded, with the lives the end cut off counted as "at least
+  this long" (Kaplan-Meier), or the long lives would be missing; K/D spread from bots seated 5+ minutes, the low-kill share from
   bots seated 10+ minutes.
 - Accuracy: Damage events dealt / Shot events fired (one Damage per hit
   [guess]), for shooters with Shot events.
@@ -81,6 +94,7 @@ import importlib.util
 import json
 import math
 import os
+import random
 import statistics as st
 import struct
 import sys
@@ -89,6 +103,8 @@ import zlib
 from collections import Counter, defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bbrec_layout
 REPO = os.path.dirname(HERE)            # the BotBrain checkout
 SERVED = os.path.dirname(REPO)          # the folder --base serves (it holds the checkout)
 DEFAULT_BASELINES = os.path.join(HERE, "baselines", "human-bands-2010.json")
@@ -96,7 +112,7 @@ _spec = importlib.util.spec_from_file_location("bbrec_dump", os.path.join(HERE, 
 bd = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bd)
 
-SCHEMA = "botbrain-audit/1"
+SCHEMA = "botbrain-audit/1"          # new keys are added to it; none is renamed or removed
 MAGIC, AGENT_FIXED, TRACK = bd.MAGIC, bd.AGENT_FIXED, bd.TRACK
 ENT = struct.Struct("<IBBHfffffB")          # one 29-byte entity record of a frame
 assert ENT.size == 29
@@ -131,6 +147,14 @@ STILL_MS = 0.3
 PACE_MIN_MS = 1.0          # "pace" = mean speed over samples at walking speed or faster [guess]
 LOOKBACK_SPEED, LOOKBACK_DEG = 1.5, 120.0
 SKILL_LOW, SKILL_HIGH = -0.5, 0.5
+APPROACH_M = 40.0          # decisions: "comes up to an objective" [guess]
+CONTACT_NEAR_M, CONTACT_FAR_M = 15.0, 35.0   # decisions: a contact "at 25 m" [guess]
+UNSEEN_S = 5.0             # decisions: no enemy in view this long before makes a contact new [guess]
+HURT_SHARE = 0.4           # decisions: health falling under this share of the most it had in this life
+DECIDE_S = {"approach": 6.0, "contact": 3.0, "hurt": 3.0}   # what it does over this long after is its choice [guess]
+APPROACH_AGAIN_S = 30.0    # decisions: one approach of the same objective in this time [guess]
+DECISIONS_MIN = 30         # fewest choices in a situation before a lift is worked out [guess]
+SHUFFLES = 100
 GRID = 20.0                # spatial hash cell (m) for neighbour searches
 MIN_ALIVE_FOR_BOT_S = 60.0 # a bot alive less than this is left out of features and niches [guess]
 SEATED_KD_S = 300.0        # K/D spread: bots seated 5+ minutes; Skill rho: alive 5+ min (or half a shorter recording)
@@ -293,7 +317,7 @@ def match_label(info, spec):
 class LifeAcc:
     __slots__ = ("t0", "t1", "done", "alive_s", "n", "sprint", "crouch", "prone", "aim", "fire_n",
                  "ads_fire", "still", "speed_sum", "speed_n", "pace_sum", "pace_n", "stops", "lookbacks", "engage", "objd",
-                 "attd", "closing")
+                 "attd", "closing", "top_health", "hurt")
 
     def __init__(self, t0):
         self.t0 = self.t1 = t0
@@ -303,6 +327,7 @@ class LifeAcc:
         self.fire_n = self.ads_fire = self.still = self.speed_n = self.stops = self.lookbacks = self.pace_n = 0
         self.speed_sum = self.pace_sum = 0.0
         self.engage, self.objd, self.attd, self.closing = [], [], [], []
+        self.top_health, self.hurt = 0, False
 
 
 class Player:
@@ -315,6 +340,12 @@ class Player:
         self.first_shot, self.no_shot = [], 0      # [(latency, t, x, y)]
         self.reactions, self.no_turn = [], 0       # [(rt, t, x, y)]
         self.near10 = self.standoff = self.near5 = self.blind5 = 0
+        self.near10_all = self.quiet10_all = 0     # by distance alone, a wall between or not
+        self.decisions = []                        # [(situation, choice, t)]
+        self.unseen_since = None                   # no enemy in view since
+        self.att_prev = None                       # (objective id, distance) at the last sample
+        self.approached = {}                       # objective id -> t of the last approach
+        self.deciding = []                         # [(situation, t0, Counter of what it did since)]
         self.at_obj = Counter()                    # fight / work / watch / idle
         self.obj_work_s = 0.0
         self.revives = self.ally_heals = self.repairs = 0
@@ -365,6 +396,7 @@ class Analyzer:
         self.bursts = []           # explosions at uncrowded in-play objectives, waiting for an attacker [obj id, team, t0]
         self.burst_followed, self.burst_unfollowed, self.burst_crowded = 0, 0, 0
         self.prev_stuck = {}
+        self.fight = {}            # slot -> (t, fight style) from the latest thought
         self.has_thought = False
         self.has_shots = False
         self.has_revive = False
@@ -426,7 +458,7 @@ class Analyzer:
     # ---- objectives
     def on_objectives(self, j):
         self.objectives = []
-        for o in j.get("objectives", []) or []:
+        for o in bbrec_layout.flat_goals(j).get("objectives", []) or []:
             ob = {"id": o.get("id"), "x": o.get("x", 0.0), "y": o.get("y", 0.0), "z": o.get("z", 0.0),
                   "radius": o.get("radius", 2.5), "requires": list(o.get("requires") or []),
                   "owner": o.get("owner_team", 255), "locked": bool(o.get("locked"))}
@@ -530,6 +562,9 @@ class Analyzer:
             if prev is not None and stuck > prev and k:
                 self.players[k].stuck_rises += int(stuck - prev)
             self.prev_stuck[slot] = stuck
+        for ag in j.get("agents") or []:
+            if ag.get("slot") is not None:
+                self.fight[ag["slot"]] = (t, ag.get("fight"))
 
     def on_reaction(self, victim, t_event, rt, x, y):
         k = self.entity_key.get(victim)
@@ -547,6 +582,7 @@ class Analyzer:
         p.near_prev = None
         p.still_run = 0.0
         p.moved = False
+        p.deciding, p.att_prev, p.unseen_since = [], None, None
 
     def end_life(self, p, t, completed):
         if p.cur is not None:
@@ -729,11 +765,16 @@ class Analyzer:
                     lf_i, lf_j = self.last_fire.get(eid), self.last_fire.get(enemy[0])
                     quiet = (lf_i is None or t - lf_i > STANDOFF_QUIET_S) and \
                             (lf_j is None or t - lf_j > STANDOFF_QUIET_S)
-                    # a bot counts only while it sees that enemy (its sight is the only wall check we have);
-                    # people's sight is not recorded, so theirs is distance only
-                    slot_i = ent_slot.get(eid)
-                    sees = slot_i is None or enemy[0] in (agents[slot_i][4] or ())
-                    if sees:
+                    p.near10_all += 1
+                    p.quiet10_all += quiet
+                    # no walls are recorded, so sight stands in for a clear line: a bot's own of that enemy, or, for a
+                    # person (whose sight is not recorded), that enemy's of them. No proof, no standoff.
+                    slot_i, slot_j = ent_slot.get(eid), ent_slot.get(enemy[0])
+                    if slot_i is not None:
+                        clear = enemy[0] in (agents[slot_i][4] or ())
+                    else:
+                        clear = slot_j is not None and eid in (agents[slot_j][4] or ())
+                    if clear:
                         p.near10 += 1
                         if quiet:
                             p.standoff += 1
@@ -806,6 +847,8 @@ class Analyzer:
                         p.at_obj["watch"] += 1
                     else:
                         p.at_obj["idle"] += 1
+            if p.is_bot:
+                self.decide(p, life, t, eid, e, ent_slot.get(eid), agents, ents, att_cache.get(team), x, y)
         # objective bursts: did an attacker go in?
         if self.bursts:
             keep = []
@@ -824,6 +867,58 @@ class Analyzer:
                 else:
                     keep.append(b)
             self.bursts = keep
+
+    def decide(self, p, life, t, eid, e, slot, agents, ents, attacked, x, y):
+        """The same situations for every bot, and what each made of them (see "Decisions" at the top)."""
+        if slot is None:
+            p.deciding, p.att_prev, p.unseen_since = [], None, None
+            return
+        _entity, goal, _target, _held, vis = agents[slot]
+        name = self.goals[goal] if goal < len(self.goals) else str(goal)
+        if name in ("Gun", "Ride", "Drive"):        # in a seat: other choices altogether
+            p.deciding, p.att_prev, p.unseen_since = [], None, None
+            return
+        choice = name
+        if name == "Engage":
+            style = self.fight.get(slot)
+            if style is not None and style[1] and t - style[0] <= 1.0 + self.dt:
+                choice = "Engage:" + style[1]
+        keep = []
+        for sit, t0, did in p.deciding:
+            if t - t0 <= DECIDE_S[sit] + 1e-6:
+                did[choice] += 1
+                keep.append((sit, t0, did))
+            elif did:
+                p.decisions.append((sit, max(did, key=did.get), t0))
+        p.deciding = keep
+
+        # hurt: once a life
+        life.top_health = max(life.top_health, e[9])
+        if not life.hurt and e[9] < HURT_SHARE * life.top_health:
+            life.hurt = True
+            p.deciding.append(("hurt", t, Counter()))
+        # contact: an enemy in view after a while without
+        if vis:
+            if p.unseen_since is not None and t - p.unseen_since >= UNSEEN_S:
+                near = min((math.hypot(ents[v][4] - x, ents[v][5] - y) for v in vis
+                            if v in ents and ents[v][1] == PLAYER and ents[v][2] != e[2]), default=None)
+                if near is not None and CONTACT_NEAR_M <= near <= CONTACT_FAR_M:
+                    p.deciding.append(("contact", t, Counter()))
+            p.unseen_since = None
+        elif p.unseen_since is None:
+            p.unseen_since = t
+        # approach: up to an objective it attacks, nobody in view
+        best = None
+        for o in self.objectives:
+            if attacked and id(o) in attacked:
+                d = math.hypot(o["x"] - x, o["y"] - y)
+                if best is None or d < best[1]:
+                    best = (o["id"], d)
+        if best and p.att_prev and best[0] == p.att_prev[0] and p.att_prev[1] > APPROACH_M >= best[1] and not vis \
+                and t - p.approached.get(best[0], -1e9) > APPROACH_AGAIN_S:
+            p.approached[best[0]] = t
+            p.deciding.append(("approach", t, Counter()))
+        p.att_prev = best
 
     def finish(self):
         for p in self.players.values():
@@ -858,7 +953,7 @@ class Recording:
         magic, version, hlen = struct.unpack("<IIi", head)
         if magic != MAGIC:
             raise ValueError("%s: not a .bbrec (magic %#x)" % (self.path, magic))
-        header = json.loads(read(hlen))
+        header = bbrec_layout.flat_header(json.loads(read(hlen)))
         self.header, self.version = header, version
         m = header["map"]
         read(m["width"] * m["height"])
@@ -1069,9 +1164,10 @@ def player_row(p, recording_s):
     feats["support"] = (support_actions / alive_min) if alive_min > 0 else None
     feats["accuracy"] = (p.hits / p.shots) if p.shots >= 1 else None
     completed = [l.t1 - l.t0 for l in p.lives if l.done and l.t1 > l.t0]
+    cut_off = [l.t1 - l.t0 for l in p.lives if not l.done and l.t1 > l.t0]
     return {
         "player": p, "merged": m, "features": feats, "alive_s": m.alive_s, "seated_s": p.seated_s,
-        "lives": completed, "kd": p.kills / max(1, p.deaths),
+        "lives": completed, "lives_cut_off": cut_off, "kd": p.kills / max(1, p.deaths),
         "kills_per_alive_min": (p.kills / alive_min) if alive_min > 0 else None,
         "support_index_per_min": ((p.obj_work_s + support_actions) / alive_min) if alive_min > 0 else None,
         "support_actions_per_min": feats["support"],
@@ -1114,6 +1210,11 @@ def population_metrics(rows, analyzers, durations, for_bots=True):
     lives = [x for r in rows if dur_of.get(r["player"].rec, 0) >= LIFE_MIN_REC_S for x in r["lives"]]
     for q, p in (("p10", .1), ("p50", .5), ("p90", .9)):
         out["life_length_%s_s" % q] = (percentile(lives, p), len(lives))
+    if not lives:      # only short recordings: said, not graded (see audit())
+        ended = [x for r in rows for x in r["lives"]]
+        cut = [x for r in rows for x in r["lives_cut_off"]]
+        for q, p in (("p10", .1), ("p50", .5), ("p90", .9)):
+            out["life_length_%s_s" % q] = (survival_percentile(ended, cut, p), len(ended), True)
     kd_rows = [r for r in rows if r["seated_s"] >= SEATED_KD_S]
     kds = [r["kd"] for r in kd_rows]
     if len(kds) >= 5:
@@ -1172,7 +1273,104 @@ def population_metrics(rows, analyzers, durations, for_bots=True):
     return out
 
 
+def survival_percentile(ended, cut_off, p):
+    """The length by which share p of lives has ended, where some were still going when the recording ended
+    (Kaplan-Meier). None where too few ended to say."""
+    left, alive = len(ended) + len(cut_off), 1.0
+    ends, cuts = Counter(ended), Counter(cut_off)
+    for x in sorted(set(ends) | set(cuts)):
+        if ends[x]:
+            alive *= 1.0 - ends[x] / left
+            if 1.0 - alive >= p - 1e-9:
+                return x
+        left -= ends[x] + cuts[x]
+    return None
+
+
+def standoffs(rows):
+    """Samples with a living enemy within 10 m: how many had a clear line, and how quiet each kind was."""
+    near = sum(r["player"].near10_all for r in rows)
+    clear = sum(r["player"].near10 for r in rows)
+    quiet = sum(r["player"].quiet10_all for r in rows)
+    quiet_clear = sum(r["player"].standoff for r in rows)
+    return {"samples": near, "clear_line": clear, "clear_line_share": (clear / near) if near else None,
+            "quiet_share_clear_line": (quiet_clear / clear) if clear else None,
+            "quiet_share_no_proof_of_a_line": ((quiet - quiet_clear) / (near - clear)) if near > clear else None,
+            "quiet_share_by_distance_alone": (quiet / near) if near else None}
+
+
 # ---------------------------------------------------------- diversity engines
+def agreement(counters):
+    """(pairs that agree, pairs) within each counter of choices, added up."""
+    same = sum(c * (c - 1) for k in counters for c in k.values())
+    n = [sum(k.values()) for k in counters]
+    return same, sum(x * (x - 1) for x in n)
+
+
+def lift(same, other):
+    return (same - other) / (1.0 - other) if same is not None and other is not None and other < 1.0 else None
+
+
+def decisions(bot_rows, seed=1):
+    """In the same situation, who does what (see "Decisions" at the top). Never graded."""
+    out = {}
+    for sit in DECIDE_S:
+        made = [(r["player"].key, r["player"].info, c) for r in bot_rows for s, c, _t in r["player"].decisions if s == sit]
+        total = Counter(c for _k, _i, c in made)
+        res = {"choices": len(made), "bots": len({k for k, _i, _c in made}),
+               "share": {c: n / len(made) for c, n in total.most_common()}, "by": {}, "lift": {}}
+
+        def lifts(keys, labels, picks):
+            """(same bot against others, same label against others with every pair of one bot's left out)."""
+            all_same, all_pairs = agreement([Counter(picks)])
+            per_bot, per_label = defaultdict(Counter), defaultdict(Counter)
+            for k, l, c in zip(keys, labels, picks):
+                per_bot[k][c] += 1
+                per_label[l][c] += 1
+            bs, bp = agreement(per_bot.values())
+            ls, lp = agreement(per_label.values())
+            rate = lambda a, b: a / b if b > 0 else None
+            return (lift(rate(bs, bp), rate(all_same - bs, all_pairs - bp)),
+                    lift(rate(ls - bs, lp - bp), rate(all_same - ls, all_pairs - lp)),
+                    rate(bs, bp), rate(all_same - bs, all_pairs - bp))
+
+        for field in ("archetype", "manner", "skill_band"):
+            groups = defaultdict(Counter)
+            for _k, info, c in made:
+                groups[str(info.get(field))][c] += 1
+            res["by"][field] = {g: {"n": sum(c.values()), "share": {k: v / sum(c.values()) for k, v in c.most_common(5)}}
+                                for g, c in sorted(groups.items(), key=lambda x: -sum(x[1].values()))}
+        if len(made) >= DECISIONS_MIN:
+            rng = random.Random(seed)
+            keys, picks = [k for k, _i, _c in made], [c for _k, _i, c in made]
+            order = sorted(set(keys))
+            for field in ("archetype", "manner", "skill_band"):
+                labels = [str(i.get(field)) for _k, i, _c in made]
+                of = dict(zip(keys, labels))
+                bot, label, same, other = lifts(keys, labels, picks)
+                if "bot" not in res["lift"]:
+                    # shuffled over the choices: what a crowd with no habits at all would show
+                    noise = []
+                    for _ in range(SHUFFLES):
+                        mixed = picks[:]
+                        rng.shuffle(mixed)
+                        noise.append(lifts(keys, labels, mixed)[0])
+                    noise = [x for x in noise if x is not None]
+                    res["lift"]["bot"] = {"lift": bot, "noise": st.pstdev(noise) if len(noise) > 1 else None,
+                                          "same": same, "others": other}
+                # shuffled over the bots: bots with habits of their own, whatever their label
+                noise = []
+                for _ in range(SHUFFLES):
+                    mixed = [of[k] for k in order]
+                    rng.shuffle(mixed)
+                    new = dict(zip(order, mixed))
+                    noise.append(lifts(keys, [new[k] for k in keys], picks)[1])
+                noise = [x for x in noise if x is not None]
+                res["lift"][field] = {"lift": label, "noise": st.pstdev(noise) if len(noise) > 1 else None}
+        out[sit] = res
+    return out
+
+
 def fill_missing(vectors, names):
     """None -> the population median of that feature (contributes no variance)."""
     for k in names:
@@ -1461,9 +1659,11 @@ def audit(paths, baselines_path, min_life=20.0, step_s=0.5, base="http://127.0.0
 
     metrics = {}
     for key, band in bl["bands"].items():
-        v, n = values.get(key, (None, 0))
+        v, n, *short = values.get(key, (None, 0))
+        # shown and never counted: a band marked so, and life lengths from recordings too short to grade
+        told_only = bool(band.get("informational")) or bool(short)
         min_n = band.get("min_n", NICHE_MIN_BOTS if key.startswith("niche_") else DEFAULT_MIN_N.get(key, 1))
-        g = grade(v, band) if (n or 0) >= min_n else "N/A"
+        g = grade(v, band) if (n or 0) >= min_n and not short else "N/A"
         if key == "kills_best_div_median" and v == 0:
             g = "N/A"      # nobody scored: nothing to compare
         h = hum.get(key, (None, 0))
@@ -1471,7 +1671,7 @@ def audit(paths, baselines_path, min_life=20.0, step_s=0.5, base="http://127.0.0
                         "unit": band.get("unit", ""), "source": band.get("source", "[guess]"),
                         "band": {k: band.get(k) for k in ("warn_low", "ok_low", "ok_high", "warn_high")},
                         "humans": h[0], "humans_n": h[1], "note": band.get("note", ""), "min_n": min_n,
-                        "low_n": v is not None and (n or 0) < min_n}
+                        "low_n": v is not None and (n or 0) < min_n, "informational": told_only}
         if band.get("measured") is not None:
             metrics[key]["measured"] = band["measured"]
     og = worst(o["grade"] for o in ol) if ol else ("PASS" if bots_all else "N/A")
@@ -1483,7 +1683,7 @@ def audit(paths, baselines_path, min_life=20.0, step_s=0.5, base="http://127.0.0
         "humans": None, "humans_n": 0,
         "note": "bots outside a per-bot band: FAIL beyond a warn edge, WARN beyond an ok edge (count shown = FAIL bots)"}
 
-    graded = [m for m in metrics.values() if m["grade"] in GRADE_ORDER]
+    graded = [m for m in metrics.values() if m["grade"] in GRADE_ORDER and not m.get("informational")]
     pts = {"PASS": 1.0, "WARN": 0.5, "FAIL": 0.0}
     health = 100.0 * sum(pts[m["grade"]] for m in graded) / len(graded) if graded else None
     div = [m for m in graded if m["group"] in ("diversity", "niches")]
@@ -1522,6 +1722,8 @@ def audit(paths, baselines_path, min_life=20.0, step_s=0.5, base="http://127.0.0
         "clones": cl,
         "separation": sep,
         "niches": ni,
+        "decisions": decisions(bots_all),
+        "standoffs": {"bots": standoffs(bots_all), "people": standoffs(humans) if humans else None},
         "outliers": [dict(o, flags=[dict(f, where=list(f["where"]) if f["where"] else None) for f in o["flags"]])
                      for o in ol[:25]],
         "per_archetype": group_table(bots, "archetype"),
@@ -1611,6 +1813,33 @@ def compare_markdown(cmp):
     return lines + [""]
 
 
+DECISION_TITLES = {"approach": "Coming up to an objective it attacks, nobody in view", "contact": "An enemy comes into view 15-35 m off",
+                   "hurt": "Health falls under 40%"}
+
+
+def decisions_markdown(dec):
+    L = ["### Same situation, who does what (told only)", "",
+         "Lift: how much more two choices agree when the same bot, or two bots of the same kind, made them (0 = no more than "
+         "anyone's, 1 = always). Within about two noises of 0 it says nothing.", "",
+         "| Situation | Choices | Bots | Same bot | Same archetype | Same manner | Same Skill band | Most chosen |", "|---|---|---|---|---|---|---|---|"]
+    for sit, d in dec.items():
+        cells = []
+        for k in ("bot", "archetype", "manner", "skill_band"):
+            v = d["lift"].get(k)
+            cells.append("–" if not v or v["lift"] is None else "%+.3f (noise %s)" % (v["lift"], "–" if v["noise"] is None else "%.3f" % v["noise"]))
+        L.append("| %s | %d | %d | %s | %s |" % (DECISION_TITLES.get(sit, sit), d["choices"], d["bots"], " | ".join(cells),
+                                                 ", ".join("%s %s" % (c, fmt(v, "share")) for c, v in list(d["share"].items())[:4]) or "–"))
+    L.append("")
+    for sit, d in dec.items():
+        rows = [(g, v) for g, v in d["by"].get("archetype", {}).items() if v["n"] >= 5]
+        if d["choices"] < DECISIONS_MIN or not rows:
+            continue
+        L += ["%s, by archetype:" % DECISION_TITLES.get(sit, sit), "", "| Archetype | Choices | What it chose |", "|---|---|---|"]
+        L += ["| %s | %d | %s |" % (g, v["n"], ", ".join("%s %s" % (c, fmt(x, "share")) for c, x in v["share"].items())) for g, v in rows]
+        L.append("")
+    return L
+
+
 def markdown(s, cmp=None):
     base = s["_links"]["base"]
     hm = s["humans"]
@@ -1645,10 +1874,20 @@ def markdown(s, cmp=None):
             src = m["source"] + (" (measured %s)" % fmt(m["measured"], m["unit"]) if m.get("measured") is not None else "")
             hv = fmt(m["humans"], m["unit"]) if hm["mode"] != "none" and m["humans"] is not None else "–"
             gtxt = ("N/A (n < %d)" % m["min_n"]) if m.get("low_n") else m["grade"]
+            if m.get("informational"):
+                gtxt = "told only" + ("" if m["grade"] == "N/A" else ": " + m["grade"])
             L.append("| %s | %s | %s | %s | **%s** | %s | %s |" % (
                 k, fmt(m["value"], m["unit"]), m["n"], band_text(m["band"], m["unit"]), gtxt, hv, src))
         L.append("")
         if g == "tells":
+            for who, so in (s.get("standoffs") or {}).items():
+                if so and so["samples"]:
+                    L.append("- **Within 10 m of an enemy, %s:** %d samples, a clear line shown in %s of them. Quiet: %s with a "
+                             "clear line (the standoff), %s without proof of one (walls, or nobody looking), %s by distance alone." % (
+                                 who, so["samples"], fmt(so["clear_line_share"], "share"),
+                                 fmt(so["quiet_share_clear_line"], "share"), fmt(so["quiet_share_no_proof_of_a_line"], "share"),
+                                 fmt(so["quiet_share_by_distance_alone"], "share")))
+            L.append("")
             ol = s["outliers"]
             L += ["### Top uncanny outliers", ""]
             if not ol:
@@ -1679,6 +1918,8 @@ def markdown(s, cmp=None):
                     p["a"], p["b"], p["n_a"], p["n_b"], fmt(p["d"]) if p["d"] is not None else "– (needs 2+ each)",
                     ", ".join(p["top"]) or "–"))
             L.append("")
+        if g == "diversity":
+            L += decisions_markdown(s.get("decisions") or {})
         if g == "niches":
             L += ["| Niche | Observed | Share | Labelled for it | Examples |", "|---|---|---|---|---|"]
             for name, nd in s["niches"].items():

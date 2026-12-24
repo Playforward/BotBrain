@@ -11,7 +11,7 @@ A bot can only do what all four of these agree on. Work through them in
 this order.
 
 1. **The vocabulary.** A name in the protocol, the same for every game:
-   an action (`crouch`), an objective primitive (`interact`), a control
+   an action (`crouch`), a kind of goal (`interact_target`), a control
    mode (`drive`), an event. Section 6 of the spec already names most of
    what shooters and racers need. Add a name only when nothing there fits.
 2. **The body.** The game's side says it has the thing (in the manifest),
@@ -28,7 +28,7 @@ objective with a duration.
 
 **What is built and what is only named.** Today the brain drives one
 control mode (`foot_shooter`), three actions (`fire`, `sprint`, `reload`)
-and one objective primitive (`hold_zone`). Everything else in section 6 of
+and one kind of goal (`capture_zone`). Everything else in section 6 of
 the spec is a reserved name with a field on the wire and no code behind it.
 
 | Thing | On the wire | In the brain | In the MAG body |
@@ -44,8 +44,8 @@ the spec is a reserved name with a field on the wire and no code behind it.
 | `carry` on foot (2026-12-23) | Yes: optional `by_hand`, `for_team`; `parent` of the thing is its carrier | Yes (`World.HandCarry.cs`, goal `Carry`) | No body sends it yet; the sandbox does (`--mode carry`) |
 | `interact` objective | Yes | Yes: roles, choice, working it (ATTACH-PROTOCOL.md 14.8) | Sent for Sabotage, Interdiction, and since 2026-12-02 Domination (chains from the level's scripts), Acquisition (transport hacks) and Escalation (three teams) (`BotObjectives.cs`) |
 | `carry` (2026-12-02) | Yes (no new fields: `attached_entity` the vehicle, the objective's position the destination; ATTACH-PROTOCOL 6.3) | Yes: a carry is a site nobody works by hand; its vehicle is driven in only while the side can bring it (`World.Driving.cs` `Deliverable`) | Yes: Acquisition's arrivals, the transport as attached entity (`BotObjectives.Chains`); the server's own arrival check counts a bot's drive |
-| `eliminate`, `protect`, `survive` | Yes (any primitive name) | No | No |
-| Special moves: double jumps, hooks, gliders, dashes (2026-12-23) | Yes (manifest `moves`, `carries` event; ATTACH-PROTOCOL 9.2.1) | Yes (`World.Moves.cs`, tuning `moves`): takes one when it saves enough walking, by persona | No body declares any yet. Sandbox: `--moves <file>` on a map built with the same file |
+| `eliminate`, `protect`, `survive` | Names only (6.3) | No | No |
+| Special moves: double jumps, hooks, gliders, dashes (2026-12-23) | Yes (`controls[].moves`, `carries` event; ATTACH-PROTOCOL 9.2.1) | Yes (`World.Moves.cs`, tuning `moves`): takes one when it saves enough walking, by persona | No body declares any yet. Sandbox: `--moves <file>` on a map built with the same file |
 | `checkpoints` (2026-12-23) | Yes (`points`, `laps`, `locked`, `checkpoint` event) | Yes, in `drive` (`World.Racing.cs`, `RacingLine.cs`, tuning `racing`): racing line, braking, passing, mistakes and pace by driver. On foot: no | No. Sandbox: `--course <file>` |
 | Driving for its own sake, driver's gun, boost, handbrake (2026-12-23) | Yes (`drive` actions, `lateral_ms2`, `drift_s`) | Yes (`World.DriveReasons.cs`, `World.WheelGun.cs`, `World.Handling.cs`, tuning `driving`) | No |
 | Boats (2026-12-23) | Yes (class `water`) | Yes: the same driving, routed over the map's water only | No |
@@ -54,9 +54,9 @@ the spec is a reserved name with a field on the wire and no code behind it.
 | `drive` control mode (2026-11-30) | Yes (axis 0 wheel, axis 1 pedals; manifest `vehicles[].drive` handling) | Yes (`World.Driving.cs`): who takes the wheel (`DriveLove`; a rider in a vehicle nobody drives, or a bot on foot near one), where to (the team's objective, vehicles spread over them), parking short of it out of its sight, pure-pursuit steering on a hull-fit route (`NavMap.VehicleRoute`), following, overtaking and giving way, backing off when stuck; out or onto the gun once parked | Yes (`BotDrive.cs`, `BotGame.Drive.cs`): the server moves a bot-driven vehicle on the mesh (`GroundVehicle`, shared with the sandbox), sends position, rotation and throttle as a driver's client does, run-overs through the person's rule; respawns prefer an APC driven forward. Built and unit-tested, not played |
 | Vehicles and structures fought over (2026-12-01) | No new fields: item `targets` (`vehicle`) on launchers and gun weapons; a `tool: "repair"` structure's owner while a charge runs on it (ATTACH-PROTOCOL 6.3) | Yes (`World.Armour.cs`): launchers at the other side's vehicles in sight, carriers hunt one their side has seen (`HuntReason.Vehicle`), guns laid on vehicles when no person within 70 m, repair kits on their side's damaged vehicles (goal Repair), charges set by a few saboteurs and pulled by the owners (goal `Charge`), leaders' strikes on the other side's structure | Yes (`MagGameComponent.Armour.cs`, `BotGame.Repair`/`Interact`, `BotObjectives`, `BotTurret`): vehicle repair for people and bots, a strike destroys the other side's battery [guess], battery down = that side's strikes off, interact at a battery arms or pulls a charge; built and unit-tested, not played |
 | Loadout choice at each spawn | Yes (`CHOICE` kind `loadout`, `CHOICE_REPLY`) | Yes: kept by habit, else weighted by gun class and gear habits (`World.Gear.cs`) | Yes: the soldier's own five saved loadouts, labelled by what they carry (`BotGearRunner.cs`); since 2026-12-11 built by the brain (next row) |
-| Custom loadouts, shopping, unlocks, looks (2026-12-11) | Yes (manifest `loadout_rules`, `LOADOUT_STATE` 16 / `LOADOUT_UPDATE` 17; ATTACH-PROTOCOL 5.4) | Yes (`Loadouts/`: `LoadoutMind` → `PurchasePlanner` (savings, prerequisite chains, purchase groups, upgrades), `LoadoutPlanner` (slot + budget search with trade-offs, required children, stickiness), `ProfileCosmeticPlanner` (permanent face/voice, earned flexing by `Persona.Aesthetic`), `LoadoutValidator`; tuning `loadouts`) | Yes: `BotLoadoutCatalog.cs` (armory, skills, attachments, armour ↔ uniform ↔ apparel, budget 34 / 3400), `MagLoadoutValidator.cs` (22 slots), `BotSoldierRules.cs` + `BotCharacterStore.cs` (bots' soldiers saved in `<DataDir>/mag-bot-characters.json`, after-match XP, CP, career, ribbons, medals) |
+| Custom loadouts, shopping, unlocks, looks (2026-12-11) | Yes (manifest `progression`, `LOADOUT_STATE` 16 / `LOADOUT_UPDATE` 17; ATTACH-PROTOCOL 5.4) | Yes (`Loadouts/`: `LoadoutMind` → `PurchasePlanner` (savings, prerequisite chains, purchase groups, upgrades), `LoadoutPlanner` (slot + budget search with trade-offs, required children, stickiness), `ProfileCosmeticPlanner` (permanent face/voice, earned flexing by `Persona.Aesthetic`), `LoadoutValidator`; tuning `loadouts`) | Yes: `BotLoadoutCatalog.cs` (armory, skills, attachments, armour ↔ uniform ↔ apparel, budget 34 / 3400), `MagLoadoutValidator.cs` (22 slots), `BotSoldierRules.cs` + `BotCharacterStore.cs` (bots' soldiers saved in `<DataDir>/mag-bot-characters.json`, after-match XP, CP, career, ribbons, medals) |
 | Suppressed shots (2026-12-11) | Yes (`shot` event Value: share of a plain shot's reach, 0 = full) | Yes: heard only that far, no far hearing, no minimap (`World.Perception.cs` `OnShot`) | Yes: a suppressor in the gun's muzzle slot, 0.35 [guess] × the skill (`BotGear.Loudness`), for bots' and people's shots |
-| Leaders: chain of command, orders, reveals, strikes | Yes (`SEAT_TAKE` leadership, manifest `abilities`, events `unit`, `order`, `strike`; 2026-11-29) | Yes: orders by reading the fight, heeded by Obedience, reveals, strikes on known clusters (`World.Leaders.cs`) | Yes: appointment, squad leader / mark / platoon FRAGO in the squad object, people's 0x217 read, strikes (`MagGameComponent.Leaders.cs`); the HUD side is unverified live |
+| Leaders: chain of command, orders, reveals, strikes | Yes (`SEAT_TAKE` leadership, `leader_ability` kit entries, events `unit`, `order`, `strike`; 2026-11-29) | Yes: orders by reading the fight, heeded by Obedience, reveals, strikes on known clusters (`World.Leaders.cs`) | Yes: appointment, squad leader / mark / platoon FRAGO in the squad object, people's 0x217 read, strikes (`MagGameComponent.Leaders.cs`); the HUD side is unverified live |
 | Spawn point (2026-12-10, upgraded 2026-12-15) | Yes (`CHOICE` kind `spawn_point`, `ChoiceOption.{position, x, y, z, kind, contested, delay_s}`) | Yes (`World.SpawnChoice.cs`, `LifecycleTuning`): scored universally from persona, `MatchAgenda`, FRAGO/objective proximity, enemy threat heat, and party/squad proximity | Yes: offered at each death, with spatial coords, `base`/`forward`/`vehicle`/`parachute` kind, enemy-contested check, and wave delay (`BotSupply.cs`) |
 | Human individuality: session, agenda, hands, tells (2026-12-11) | No new fields (`brain_seat_leave` reasons `logged_off_tired`, `rage_quit`; the `aim` action for fidgets) | Yes (`SessionState.cs`, `World.Session.cs`, `World.Agendas.cs`, `World.Tells.cs`, `HumanMotor` hand styles; ATTACH-PROTOCOL 14.10; tuning `individuality`) | Nothing new: bots leave through the existing seat leave |
 | Feelings, tastes, own business (2026-12-21) | No new fields | Yes (`World.Feelings.cs`; ATTACH-PROTOCOL 14.3, CHANGING-BEHAVIOUR "Feelings, tastes and own business") |
@@ -133,10 +133,10 @@ is the pattern to follow. What it means on the wire is in
 ATTACH-PROTOCOL.md section 6.3; how the brain plays it is 14.8.
 
 **Body.**
-- List the primitive in the manifest's `Objectives`, and any action it
+- List the kind in the manifest's `GoalKinds`, and any action it
   needs in the control mode's `Actions` (here `interact`).
 - Send `OBJECTIVES` when the match goes live: one entry per live
-  objective with `primitive`, position, radius, `owner_team`, `progress`,
+  goal with its `kind`, position, radius, `owner_team`, `progress`,
   `requires` and `locked`. The brain is told the order ("take A and B, then C" is C
   requiring A and B); it never learns the mode's name.
 - Send an `Objective` event whenever one changes hands or progresses.
@@ -151,8 +151,10 @@ ATTACH-PROTOCOL.md section 6.3; how the brain plays it is 14.8.
   them outside its own lock, because a step's change can set off a blast
   whose damage comes back into the body.
 
-**Brain** (where `interact` went, for the next primitive):
-- `BrainServer.Open`: the name in the accepted list.
+**Brain** (where `interact` went, for the next kind):
+- `BotBrain.Protocol/Goals.cs`: a class for the kind, and its line in the
+  converter. `BotBrain.Core/ManifestIntake.cs` (`ObjectiveInfo`): what the
+  brain keeps of it, and `Plays`, which is what `WELCOME` accepts.
 - `World.Decision.cs` `SetObjectives` hands the message to each
   primitive's reader (`SetSites` for `interact`); `OnObjective` passes
   events on (`OnSiteEvent`).
@@ -172,7 +174,7 @@ panel; objectives drawn in their owner's colour from the objective events).
 
 **Sandbox**: `InteractObjectives.cs` plays a file of objectives
 (`--objectives`) by simple rules, so the brain can be tried without the
-game. Any new primitive wants the same. Since 2026-11-22 the file can
+game. Any new kind wants the same. Since 2026-11-22 the file can
 also hold `forward_spawns`: points that open with an objective (Sabotage's
 attacker drop zones open with C, as MAG's `ObjectiveControl` script opens
 them once A and B are held), taken by `forward_share` of a team's

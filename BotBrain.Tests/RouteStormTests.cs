@@ -41,12 +41,12 @@ public sealed class RouteStormTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 7 });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives =
+            Goals =
             [
-                new ObjectiveInfo { Id = 0, Primitive = "interact", X = 100, Y = 20, Z = 0, Radius = 3, OwnerTeam = 1 },
-                new ObjectiveInfo { Id = 1, Primitive = "interact", X = 120, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1 },
+                new InteractTargetGoal { Id = 0, X = 100, Y = 20, Z = 0, Radius = 3, OwnerTeam = 1 },
+                new InteractTargetGoal { Id = 1, X = 120, Y = 40, Z = 0, Radius = 3, OwnerTeam = 1 },
             ],
         });
         ObserveFrame observe = new();
@@ -111,9 +111,9 @@ public sealed class RouteStormTests
             new MeshMapOptions { CellSize = 2f }, out _).WithNav(NavMeshBuild.Build(mesh, NavMeshBuild.Default, out _));
         Simulation sim = new(map, 3);
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { Seed = 3 });
-        world.SetObjectives(new ObjectivesMessage
+        world.SetGoals(new GoalsMessage
         {
-            Objectives = [new ObjectiveInfo { Id = 0, Primitive = "interact", X = 50, Y = 20, Z = 0, Radius = 2.5f, OwnerTeam = 1 }],
+            Goals = [new InteractTargetGoal { Id = 0, X = 50, Y = 20, Z = 0, Radius = 2.5f, OwnerTeam = 1 }],
         });
         return world;
     }

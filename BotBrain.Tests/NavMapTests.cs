@@ -322,7 +322,7 @@ public class NavMapTests
         sim.AddPlayer(PlayerKind.Bot, 0);
         World world = new(1, sim.BuildManifest(), map, new BrainOptions { ForceFullFidelity = true });
         world.AddAgent(0, 0);
-        world.SetObjectives(sim.BuildObjectives());
+        world.SetGoals(sim.BuildObjectives());
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
