@@ -5,7 +5,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Leadership (World.Leaders.cs, SandboxLeaders.cs): the trait, the chain of command, orders, followers, tags and strikes.</summary>
+/// <summary>Leadership (ShooterModule.Leaders.cs, SandboxLeaders.cs): the trait, the chain of command, orders, followers, tags and strikes.</summary>
 public sealed class LeaderTests
 {
     private const uint AllSquads = 0xFFFFFFFF;
@@ -135,21 +135,21 @@ public sealed class LeaderTests
         });
         Assert.True(ordered > 0);
         int b = -1;
-        for (int i = 0; i < world.SiteCount; i++)
-            if (world.SiteIdOf(i) == 11)
+        for (int i = 0; i < world.Shooter.SiteCount; i++)
+            if (world.Shooter.SiteIdOf(i) == 11)
                 b = i;
         List<Agent> agents = [.. world.Agents];
-        Assert.All(agents, a => Assert.Equal(person.Id, world.SquadLeaderOf(a)));
-        Assert.All(agents, a => Assert.Equal(b, world.SquadOrderSiteOf(a)));
-        List<Agent> heeders = [.. agents.Where(a => a.HeedsOrder)];
-        List<Agent> others = [.. agents.Where(a => !a.HeedsOrder)];
+        Assert.All(agents, a => Assert.Equal(person.Id, world.Shooter.SquadLeaderOf(a)));
+        Assert.All(agents, a => Assert.Equal(b, world.Shooter.SquadOrderSiteOf(a)));
+        List<Agent> heeders = [.. agents.Where(a => a.Social.HeedsOrder)];
+        List<Agent> others = [.. agents.Where(a => !a.Social.HeedsOrder)];
         Assert.InRange(heeders.Count, 7, 15);
         Assert.NotEmpty(others);
-        Assert.All(heeders, a => Assert.True(World.SiteOf(a) == b || a.Role == Role.Seeker,
-            $"slot {a.Slot} heeds but plays {World.SiteOf(a)}; b {b}; role {a.Role} goal {a.Goal} review {a.SiteReviewAt:F1} recheck {a.SiteRecheckAt:F1} weighed {a.OrderWeighedAt:F1}"));
-        Assert.All(agents.Where(a => a.LoneWolf || a.Role == Role.Seeker), a => Assert.False(a.HeedsOrder));
+        Assert.All(heeders, a => Assert.True(ShooterModule.SiteOf(a) == b || a.Objectives.Role == Role.Seeker,
+            $"slot {a.Slot} heeds but plays {ShooterModule.SiteOf(a)}; b {b}; role {a.Objectives.Role} goal {a.Goal} review {a.Objectives.SiteReviewAt:F1} recheck {a.Objectives.SiteRecheckAt:F1} weighed {a.Social.OrderWeighedAt:F1}"));
+        Assert.All(agents.Where(a => a.Social.LoneWolf || a.Objectives.Role == Role.Seeker), a => Assert.False(a.Social.HeedsOrder));
         // Most heeders are actually at B by now, not just meaning to be.
-        Vector2 stand = world.SiteStandOf(b);
+        Vector2 stand = world.Shooter.SiteStandOf(b);
         int there = heeders.Count(a => Vector2.Distance(new Vector2(sim.Players[a.Slot + 1].Position.X, sim.Players[a.Slot + 1].Position.Y), stand) < 30f);
         Assert.True(there >= heeders.Count / 2, $"{there} of {heeders.Count} heeders within 30 m of B");
     }
@@ -177,9 +177,9 @@ public sealed class LeaderTests
         Assert.Single(sim.Leaders.Places.Values, p => p.Rank == Ranks.PlatoonLeader);
         Assert.True(world.Stats.BotOrders > 0);
         Assert.True(sim.Leaders.Orders + sim.Leaders.PlatoonOrders > 0, "no order reached the body");
-        Assert.True(world.Agents.Count(a => world.SquadOrderSiteOf(a) >= 0) >= 16,
-            $"most squads have an order: {world.Agents.Count(a => world.SquadOrderSiteOf(a) >= 0)}; ranks {string.Join(",", world.Agents.Select(a => a.Rank))}; "
-            + $"init {string.Join(",", world.Agents.Where(a => a.Rank > 0).Select(a => a.P.Initiative.ToString("F2")))}; faults {world.Stats.Faults} {world.LastFault}; orders {world.Stats.Orders}");
+        Assert.True(world.Agents.Count(a => world.Shooter.SquadOrderSiteOf(a) >= 0) >= 16,
+            $"most squads have an order: {world.Agents.Count(a => world.Shooter.SquadOrderSiteOf(a) >= 0)}; ranks {string.Join(",", world.Agents.Select(a => a.Social.Rank))}; "
+            + $"init {string.Join(",", world.Agents.Where(a => a.Social.Rank > 0).Select(a => a.P.Initiative.ToString("F2")))}; faults {world.Stats.Faults} {world.LastFault}; orders {world.Stats.Orders}");
     }
 
     /// <summary>
@@ -214,7 +214,7 @@ public sealed class LeaderTests
                 }
             });
             Assert.NotNull(chosen);
-            HashSet<int> sites = [.. world.Agents.Select(world.SquadOrderSiteOf).Where(x => x >= 0)];
+            HashSet<int> sites = [.. world.Agents.Select(world.Shooter.SquadOrderSiteOf).Where(x => x >= 0)];
             return sites.Count;
         }
         Assert.Equal(2, Spread(good: true));
@@ -250,7 +250,7 @@ public sealed class LeaderTests
                 foreach (SimPlayer d in clump)
                     d.Health = 1000;
                 if (me is not null)
-                    maxSeen = Math.Max(maxSeen, me.Tracks.Count(x => x.State == TrackState.Visible));
+                    maxSeen = Math.Max(maxSeen, me.Perception.Tracks.Count(x => x.State == TrackState.Visible));
             }, seed: seed, afterStep: s =>
             {
                 // A clump in a fight is noisy: it fires (and so is seen and heard).
@@ -258,7 +258,7 @@ public sealed class LeaderTests
                     d.FiredThisTick = true;
             });
             Assert.NotNull(me);
-            Assert.True(friendsInIt || sim.Leaders.StrikesCalled > 0, $"seen {maxSeen} leader at {leader.Position} alive {leader.Alive} clump {clump[0].Position} {clump[0].Alive} rank {me!.Rank} faults {world.Stats.Faults} {world.LastFault} strikes {world.Stats.Strikes} init {me.P.Initiative} sense {me.P.StrikeSense} tracks {string.Join(",", me.Tracks.Select(t => t.State))}");
+            Assert.True(friendsInIt || sim.Leaders.StrikesCalled > 0, $"seen {maxSeen} leader at {leader.Position} alive {leader.Alive} clump {clump[0].Position} {clump[0].Alive} rank {me!.Social.Rank} faults {world.Stats.Faults} {world.LastFault} strikes {world.Stats.Strikes} init {me.P.Initiative} sense {me.P.StrikeSense} tracks {string.Join(",", me.Perception.Tracks.Select(t => t.State))}");
             return (sim.Leaders.StrikeEnemiesUnder, sim.Leaders.StrikeOwnUnder, sim.Leaders.StrikesCalled);
         }
         ulong standard = Enumerable.Range(1, 1000).Select(i => (ulong)i)
@@ -294,7 +294,7 @@ public sealed class LeaderTests
             if (t == 0)
                 s.Leaders!.Appoint(s, null);
         });
-        List<(float Sense, int Enemies, int Friends)> log = world.StrikeLog;
+        List<(float Sense, int Enemies, int Friends)> log = world.Shooter.StrikeLog;
         Assert.True(log.Count >= 6, $"only {log.Count} strikes");
         Assert.True(log.Average(l => l.Enemies) >= 1, $"{log.Average(l => l.Enemies):F1} enemies a strike");
         int carefulOnOwn = log.Count(l => l.Friends > 0 && l.Sense >= 0.3f);

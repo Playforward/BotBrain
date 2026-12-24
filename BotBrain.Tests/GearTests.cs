@@ -170,7 +170,7 @@ public sealed class GearTests
         {
             if (s.Tick != 3)
                 return;
-            livesBefore = w.Agents.Where(a => pairs.Any(p => p.Downed.Slot == a.Slot)).Sum(a => a.Lives);
+            livesBefore = w.Agents.Where(a => pairs.Any(p => p.Downed.Slot == a.Slot)).Sum(a => a.Spawn.Lives);
             foreach ((_, SimPlayer d) in pairs)
             {
                 d.Alive = false;
@@ -186,7 +186,7 @@ public sealed class GearTests
         // Back with half their health, or more: a medic tops a hurt teammate up once its kit is ready again.
         Assert.All(pairs.Where(p => p.Downed.Alive), p => Assert.True(p.Downed.Health >= 49f, $"revived at {p.Downed.Health}"));
         // Revived, not respawned: the lives count of the downed did not move.
-        Assert.Equal(livesBefore, world.Agents.Where(a => pairs.Any(p => p.Downed.Slot == a.Slot)).Sum(a => a.Lives));
+        Assert.Equal(livesBefore, world.Agents.Where(a => pairs.Any(p => p.Downed.Slot == a.Slot)).Sum(a => a.Spawn.Lives));
     }
 
     /// <summary>The sandbox refuses a revive out of the kit's reach, as a game does.</summary>

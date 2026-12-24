@@ -7,7 +7,7 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// Driving (the <c>drive</c> mode; World.Driving.cs, GroundVehicle, SandboxVehicles):
+/// Driving (the <c>drive</c> mode; VehicleRacingModule.Driving.cs, GroundVehicle, SandboxVehicles):
 /// the kinematic vehicle on its own, and brain and sandbox together, on an
 /// open field and on a real level when its package is on this machine.
 /// </summary>
@@ -68,7 +68,7 @@ public sealed class DriveTests
             sim.FillObserve(observe);
             sim.FillEvents(events);
             foreach (Agent a in world.Agents)
-                if (a.DriveJob is { IsCompleted: false } job && observe.Tick >= a.DriveJobTick)
+                if (a.Vehicle.DriveJob is { IsCompleted: false } job && observe.Tick >= a.Vehicle.DriveJobTick)
                     SpinWait.SpinUntil(() => job.IsCompleted, TimeSpan.FromSeconds(5));
             world.OnEvents(events);
             world.Tick(observe, act);
@@ -339,11 +339,11 @@ public sealed class DriveTests
     {
         Vector3 goal = new(100, 0, 0), end = new(60, 0, 0);
         List<Vector3> path = [new(30, 0, 0), end];
-        Assert.Equal(end, World.EndAtPark(path, goal, keepGoal: false));
-        Assert.Equal(goal, World.EndAtPark(path, goal, keepGoal: true));
+        Assert.Equal(end, VehicleRacingModule.EndAtPark(path, goal, keepGoal: false));
+        Assert.Equal(goal, VehicleRacingModule.EndAtPark(path, goal, keepGoal: true));
         Assert.Equal(end, path[^1]);
         path = [new(30, 0, 0), new(99, 1, 0)];
-        Assert.Equal(goal, World.EndAtPark(path, goal, keepGoal: true));
+        Assert.Equal(goal, VehicleRacingModule.EndAtPark(path, goal, keepGoal: true));
         Assert.Equal(goal, path[^1]);
     }
 
@@ -352,10 +352,10 @@ public sealed class DriveTests
     public void Only_a_roadblock_on_the_route_is_in_a_drivers_way()
     {
         List<Vector3> path = [new(20, 0, 0), new(20, 40, 0)];
-        Assert.True(World.OnTheWay(default, 0, path, 0, new Vector2(20, 4), 4));     // round the corner, on the route
-        Assert.True(World.OnTheWay(default, 0, [], 0, new Vector2(12, 0), 4));       // off the nose, where a route ends short of it
-        Assert.False(World.OnTheWay(default, 0, path, 0, new Vector2(10, 15), 4));   // beside the road
-        Assert.False(World.OnTheWay(default, 0, path, 0, new Vector2(-12, 0), 4));   // behind
-        Assert.False(World.OnTheWay(default, 0, path, 0, new Vector2(20, 30), 4));   // on the route, but still far off
+        Assert.True(VehicleRacingModule.OnTheWay(default, 0, path, 0, new Vector2(20, 4), 4));     // round the corner, on the route
+        Assert.True(VehicleRacingModule.OnTheWay(default, 0, [], 0, new Vector2(12, 0), 4));       // off the nose, where a route ends short of it
+        Assert.False(VehicleRacingModule.OnTheWay(default, 0, path, 0, new Vector2(10, 15), 4));   // beside the road
+        Assert.False(VehicleRacingModule.OnTheWay(default, 0, path, 0, new Vector2(-12, 0), 4));   // behind
+        Assert.False(VehicleRacingModule.OnTheWay(default, 0, path, 0, new Vector2(20, 30), 4));   // on the route, but still far off
     }
 }

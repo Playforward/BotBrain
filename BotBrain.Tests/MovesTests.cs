@@ -9,7 +9,7 @@ namespace BotBrain.Tests;
 
 /// <summary>
 /// The game's special moves: the map tool finds where they lead, the brain uses the ones it carries, and a body that
-/// flies them for real gets there (World.Moves.cs, MoveLinkBuild.cs, SimMoves.cs).
+/// flies them for real gets there (NavigationSystem.Moves.cs, MoveLinkBuild.cs, SimMoves.cs).
 /// </summary>
 public sealed class MovesTests
 {
@@ -152,9 +152,9 @@ public sealed class MovesTests
                 Moves = [new MoveVerb { Id = "x", Action = action, Kind = kind, UpMS = 9 }] }],
             Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] }, Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } },
         };
-        Assert.Equal(1, new World(1, With("jump", "leap"), map, new BrainOptions()).MoveCount);
-        Assert.Equal(0, new World(1, With("warp", "leap"), map, new BrainOptions()).MoveCount);
-        Assert.Equal(0, new World(1, With("jump", "teleport"), map, new BrainOptions()).MoveCount);
+        Assert.Equal(1, new World(1, With("jump", "leap"), map, new BrainOptions()).Nav.MoveCount);
+        Assert.Equal(0, new World(1, With("warp", "leap"), map, new BrainOptions()).Nav.MoveCount);
+        Assert.Equal(0, new World(1, With("jump", "teleport"), map, new BrainOptions()).Nav.MoveCount);
     }
 
     [Fact]

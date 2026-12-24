@@ -1,6 +1,6 @@
 namespace BotBrain.Core;
 
-/// <summary>Special moves (World.Moves.cs): when a jump, a hook, a glider or a dash is worth the button. All [guess].</summary>
+/// <summary>Special moves (NavigationSystem.Moves.cs): when a jump, a hook, a glider or a dash is worth the button. All [guess].</summary>
 public sealed class MovesTuning
 {
     /// <summary>Off: whatever the game lists, nobody uses it to get about.</summary>

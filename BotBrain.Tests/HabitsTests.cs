@@ -95,18 +95,18 @@ public sealed class HabitsTests
     public void A_finisher_shoots_a_downed_enemy_in_front_of_it_and_aims_at_the_ground()
     {
         // A finisher whose own draw for this enemy (entity 2, the first 30 s) says yes.
-        (World world, Agent bot, GridMap map) = Open(p => World.FinishHabit(p) >= 0.7f && PersonaHash.Unit(p.Seed, "finish_draw", 2) < World.FinishHabit(p));
+        (World world, Agent bot, GridMap map) = Open(p => ShooterModule.FinishHabit(p) >= 0.7f && PersonaHash.Unit(p.Seed, "finish_draw", 2) < ShooterModule.FinishHabit(p));
         Vector2 me = new(30, 64), body = new(42, 64);
         EntityRecord downed = new() { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Downed, X = body.X, Y = body.Y, Z = map.GroundAt(body), Health = 0 };
         bool fired = false;
         // The frames do not apply the bot's own stick, so it is held looking down at the body, as its hands would have it.
-        float down = MathF.Atan2(map.GroundAt(body) + World.DownedHeight - (map.GroundAt(me) + 1.6f), Vector2.Distance(me, body));
+        float down = MathF.Atan2(map.GroundAt(body) + PerceptionSystem.DownedHeight - (map.GroundAt(me) + 1.6f), Vector2.Distance(me, body));
         bool finishing = Run(world, 0, 360, _ => [Me(map, me, pitch: down), downed], _ => Armed(), () =>
         {
             fired |= bot.Intent.Fire;
-            return bot.FinishEntity == 2 && fired;
+            return bot.Combat.FinishEntity == 2 && fired;
         });
-        Assert.True(finishing, $"the finisher never fired at the downed enemy (goal {bot.Goal}, finishing {bot.FinishEntity}, why '{bot.Why}')");
+        Assert.True(finishing, $"the finisher never fired at the downed enemy (goal {bot.Goal}, finishing {bot.Combat.FinishEntity}, why '{bot.Trace.Why}')");
         Assert.True(world.Stats.FinishesStarted > 0);
         Assert.Equal(Goal.Engage, bot.Goal);
         Assert.True(bot.Intent.LookPoint.Z < map.GroundAt(body) + 1f, $"aimed at {bot.Intent.LookPoint.Z:F2}, a standing chest's height, not the body on the ground");
@@ -115,13 +115,13 @@ public sealed class HabitsTests
     [Fact]
     public void A_bot_with_no_finishing_habit_leaves_a_downed_enemy_alone()
     {
-        (World world, Agent bot, GridMap map) = Open(p => World.FinishHabit(p) <= 0.04f);
+        (World world, Agent bot, GridMap map) = Open(p => ShooterModule.FinishHabit(p) <= 0.04f);
         Vector2 me = new(30, 64), body = new(42, 64);
         EntityRecord downed = new() { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Downed, X = body.X, Y = body.Y, Z = map.GroundAt(body), Health = 0 };
-        bool finished = Run(world, 0, 150, _ => [Me(map, me), downed], _ => Armed(), () => bot.FinishEntity != 0);
+        bool finished = Run(world, 0, 150, _ => [Me(map, me), downed], _ => Armed(), () => bot.Combat.FinishEntity != 0);
         // One in twenty-five draws may still say yes for this habit; the seed's own draw for this enemy decides.
         float draw = PersonaHash.Unit(bot.P.Seed, "finish_draw", 2);
-        Assert.Equal(draw < World.FinishHabit(bot.P), finished);
+        Assert.Equal(draw < ShooterModule.FinishHabit(bot.P), finished);
     }
 
     // ---- parachutists ----
@@ -139,7 +139,7 @@ public sealed class HabitsTests
         }, _ => Armed(), () => world.Stats.ChuteTargets > 0);
         Assert.True(engaged, $"no parachutist was taken as a target (goal {bot.Goal})");
         // Held error drawn ×ChuteAimSpread: on average far wider than the persona's own.
-        Assert.True(bot.AimBias.Length() > 0f);
+        Assert.True(bot.Combat.AimBias.Length() > 0f);
     }
 
     // ---- resupply ----
@@ -158,8 +158,8 @@ public sealed class HabitsTests
         bool wentFull = Run(world, 0, 120, _ => [Me(map, me), Supply(map, crate)], _ => Armed(150), () => bot.Goal == Goal.Resupply);
         Assert.False(wentFull, "a bot with a full reserve went for ammunition");
         bool went = Run(world, 120, 240, _ => [Me(map, me), Supply(map, crate)], _ => Armed(5), () => bot.Goal == Goal.Resupply);
-        Assert.True(went, $"a bot with 5 of 150 rounds left never went to the resupply point (goal {bot.Goal}, why '{bot.Why}')");
-        Assert.Equal(50u, bot.SupplyEntity);
+        Assert.True(went, $"a bot with 5 of 150 rounds left never went to the resupply point (goal {bot.Goal}, why '{bot.Trace.Why}')");
+        Assert.Equal(50u, bot.Supply.Entity);
         Assert.True(world.Stats.SupplyTrips > 0);
     }
 
@@ -172,7 +172,7 @@ public sealed class HabitsTests
         EntityRecord enemy = new() { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive, X = enemyAt.X, Y = enemyAt.Y, Z = map.GroundAt(enemyAt), Health = 200 };
         // Armed: it learns what full is, sees the enemy and fights it.
         bool fought = Run(world, 0, 240, _ => [Me(map, me), enemy, Supply(map, crate)], _ => Armed(150), () => bot.Goal == Goal.Engage);
-        Assert.True(fought, $"an armed bot never engaged the enemy in front of it (goal {bot.Goal}, why '{bot.Why}')");
+        Assert.True(fought, $"an armed bot never engaged the enemy in front of it (goal {bot.Goal}, why '{bot.Trace.Why}')");
         Run(world, 240, 60, _ => [Me(map, me), enemy, Supply(map, crate)], _ => Armed(150), () => false);
         Assert.NotEqual(Goal.Resupply, bot.Goal);
         // Now nothing in the magazine and nothing in reserve, the enemy still in sight.
@@ -180,16 +180,16 @@ public sealed class HabitsTests
         bool seeing = false;
         bool went = Run(world, 300, 300, _ => [Me(map, me), enemy, Supply(map, crate)], Dry, () =>
         {
-            seeing = World.SeesAnyone(bot);
+            seeing = WorldContext.SeesAnyone(bot);
             return bot.Goal == Goal.Resupply;
         });
-        Assert.True(went, $"a bot with no rounds at all and an enemy in sight never went for the resupply point (goal {bot.Goal}, why '{bot.Why}')");
+        Assert.True(went, $"a bot with no rounds at all and an enemy in sight never went for the resupply point (goal {bot.Goal}, why '{bot.Trace.Why}')");
         Assert.True(seeing, "the enemy was out of sight when it went: the visible-enemy preemption was not what it got past");
-        Assert.Equal(50u, bot.SupplyEntity);
+        Assert.Equal(50u, bot.Supply.Entity);
         Assert.True(world.Stats.DryToSupply > 0);
         // And it keeps walking there while the enemy stays in view, not back to strafing with nothing to shoot.
         bool backToFight = Run(world, 600, 150, _ => [Me(map, me), enemy, Supply(map, crate)], Dry, () => bot.Goal == Goal.Engage);
-        Assert.False(backToFight, $"the dry bot went back to fighting with nothing to shoot (why '{bot.Why}')");
+        Assert.False(backToFight, $"the dry bot went back to fighting with nothing to shoot (why '{bot.Trace.Why}')");
     }
 
     // ---- spawn choice ----
@@ -212,8 +212,8 @@ public sealed class HabitsTests
                 keptFirst++;
         Assert.True(keptFirst >= 22, $"with no deaths it took the offered spawn only {keptFirst} of 40 times");
 
-        bot.SpawnDeaths.Add((new Vector2(12, 9), world.Now));
-        bot.SpawnDeaths.Add((new Vector2(9, 12), world.Now));
+        bot.Spawn.Deaths.Add((new Vector2(12, 9), world.Now));
+        bot.Spawn.Deaths.Add((new Vector2(9, 12), world.Now));
         int moved = 0;
         for (int i = 0; i < 40; i++)
             if (world.OnChoice(SpawnOffer(0))?.Option == 1)
@@ -271,14 +271,14 @@ public sealed class HabitsTests
         Vector2 me = new(30, 64);
         EntityRecord enemy = new() { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive, X = 100, Y = 100, Z = map.GroundAt(new Vector2(100, 100)), Health = 200 };
         Run(world, 0, 5, _ => [Me(map, me), enemy], _ => Armed(), () => false);
-        Assert.Equal(-1, world.LosingEnemyOf(0));
+        Assert.Equal(-1, world.Shooter.LosingEnemyOf(0));
         EventBatch kills = new();
         for (int i = 0; i < 10; i++)
             kills.Add(new EventRecord { Kind = EventKind.Death, A = 2, B = 1 });
         kills.Add(new EventRecord { Kind = EventKind.Death, A = 1, B = 2 });
         world.OnEvents(kills);
-        Assert.Equal(1, world.LosingEnemyOf(0));
-        Assert.Equal(-1, world.LosingEnemyOf(1));
+        Assert.Equal(1, world.Shooter.LosingEnemyOf(0));
+        Assert.Equal(-1, world.Shooter.LosingEnemyOf(1));
     }
 
     // ---- crowds: the push cue, flocking, the spawn push ----
@@ -356,9 +356,9 @@ public sealed class HabitsTests
             ],
         });
         crowd.Run(90);
-        Agent[] defenders = [.. crowd.World.Agents.Where(a => a.Team == 0 && a.Role == Role.Defender && a.Site is 0 or 1)];
+        Agent[] defenders = [.. crowd.World.Agents.Where(a => a.Team == 0 && a.Objectives.Role == Role.Defender && a.Objectives.Site is 0 or 1)];
         Assert.NotEmpty(defenders);
-        int[] before = [.. defenders.Select(a => a.Site)];
+        int[] before = [.. defenders.Select(a => a.Objectives.Site)];
         for (int n = 0; n < 6; n++)
         {
             EventBatch news = new();
@@ -366,7 +366,7 @@ public sealed class HabitsTests
             crowd.World.OnEvents(news);
             crowd.Run(90);
         }
-        Assert.Equal(before, defenders.Select(a => a.Site).ToArray());
+        Assert.Equal(before, defenders.Select(a => a.Objectives.Site).ToArray());
         Assert.True(crowd.World.Stats.SiteStays > 0, "the reviews should have run and kept the objective");
     }
 
@@ -381,9 +381,9 @@ public sealed class HabitsTests
         claim.Add(new EventRecord { Kind = EventKind.Objective, A = 0, B = 1, C = 0, Value = 0.2f }); // team 1 is taking A
         crowd.World.OnEvents(claim);
         long flocks = crowd.World.Stats.Flocks;
-        Assert.True(flocks > 0, "nobody headed for the objective under attack: " + string.Join("; ", crowd.World.Agents.Where(a => a.Team == 0).Select(a => $"{a.Role} site {a.Site} post {a.HasPost} goal {a.Goal} disc {a.P.Discipline:F1}")));
+        Assert.True(flocks > 0, "nobody headed for the objective under attack: " + string.Join("; ", crowd.World.Agents.Where(a => a.Team == 0).Select(a => $"{a.Objectives.Role} site {a.Objectives.Site} post {a.Objectives.HasPost} goal {a.Goal} disc {a.P.Discipline:F1}")));
         Assert.True(flocks <= 3, $"{flocks} of 24 went: a few, not everyone");
-        Assert.Contains(crowd.World.Agents, a => a.Team == 0 && (a.FlockSite >= 0 || a.Hunt == HuntReason.Flock));
+        Assert.Contains(crowd.World.Agents, a => a.Team == 0 && (a.Objectives.FlockSite >= 0 || a.Hunting.Reason == HuntReason.Flock));
     }
 
     [Fact]
@@ -393,7 +393,7 @@ public sealed class HabitsTests
         Crowd crowd = new(8, (i, team) => team == 0 ? new Vector2(40 + 3 * i, 20) : new Vector2(120, 100 + i));
         crowd.World.SetGoals(TwoSites(1));
         crowd.Run(120);
-        Agent[] attackers = [.. crowd.World.Agents.Where(a => a.Team == 0 && a.Site == 0)];
+        Agent[] attackers = [.. crowd.World.Agents.Where(a => a.Team == 0 && a.Objectives.Site == 0)];
         Assert.NotEmpty(attackers);
         // A few throws in a row: each attacker answers each by its own habit.
         for (int n = 0; n < 6; n++)
@@ -403,8 +403,8 @@ public sealed class HabitsTests
             crowd.World.OnEvents(blast);
             crowd.Run(3);
         }
-        Assert.True(crowd.World.Stats.PushCues > 0, "no attacker answered a teammate's grenade into the objective: " + string.Join("; ", attackers.Select(a => $"{a.Role} site {a.Site} alive {a.Alive}")));
-        Assert.Contains(attackers, a => a.PushCueUntil > crowd.World.Now);
+        Assert.True(crowd.World.Stats.PushCues > 0, "no attacker answered a teammate's grenade into the objective: " + string.Join("; ", attackers.Select(a => $"{a.Objectives.Role} site {a.Objectives.Site} alive {a.Alive}")));
+        Assert.Contains(attackers, a => a.Objectives.PushCueUntil > crowd.World.Now);
 
         // An enemy's blast there is no cue.
         long before = crowd.World.Stats.PushCues;
@@ -428,10 +428,10 @@ public sealed class HabitsTests
         for (int i = 0; i < 12; i++)
             kills.Add(new EventRecord { Kind = EventKind.Death, A = 2, B = 1 });
         world.OnEvents(kills);
-        bool pushed = Run(world, 30, 90 * 30, _ => [Me(map, me), enemy], _ => Armed(), () => bot.Hunt == HuntReason.SpawnPress);
-        Assert.True(pushed, $"a bold bot of a side 12 kills to 0 up never pushed the enemy spawn in 90 s (goal {bot.Goal}, hunt {bot.Hunt})");
+        bool pushed = Run(world, 30, 90 * 30, _ => [Me(map, me), enemy], _ => Armed(), () => bot.Hunting.Reason == HuntReason.SpawnPress);
+        Assert.True(pushed, $"a bold bot of a side 12 kills to 0 up never pushed the enemy spawn in 90 s (goal {bot.Goal}, hunt {bot.Hunting.Reason})");
         Vector2 spawn = map.PointsOf(MapPointKind.Spawn).Where(p => p.Team == 1).OrderBy(p => Vector2.Distance(p.Position, me)).First().Position;
-        Assert.True(Vector2.Distance(bot.HuntPoint, spawn) > 15f, $"the push went into the spawn itself, not short of it: point {bot.HuntPoint}, spawn {spawn}, me {me}, team-1 spawns {string.Join(" ", map.PointsOf(MapPointKind.Spawn).Where(p => p.Team == 1).Select(p => p.Position))}");
+        Assert.True(Vector2.Distance(bot.Hunting.Point, spawn) > 15f, $"the push went into the spawn itself, not short of it: point {bot.Hunting.Point}, spawn {spawn}, me {me}, team-1 spawns {string.Join(" ", map.PointsOf(MapPointKind.Spawn).Where(p => p.Team == 1).Select(p => p.Position))}");
     }
 
     // ---- anti-vehicle mines on vehicle routes ----
@@ -447,7 +447,7 @@ public sealed class HabitsTests
         world.OnChoice(new ChoiceMessage { Slot = 0, Kind = "loadout", Current = -1, Options = [new ChoiceOption { Items = [1, 20] }] });
         Vector2 me = new(40, 64);
         Run(world, 0, 10, _ => [Me(map, me)], _ => Armed(), () => false);
-        world.NoteVehicleTrail(0, new Vector3(me.X + 2, me.Y, map.GroundAt(me)), new Vector2(6, 0));
+        world.Shooter.NoteVehicleTrail(0, new Vector3(me.X + 2, me.Y, map.GroundAt(me)), new Vector2(6, 0));
         bool laid = Run(world, 10, 60 * 30, _ => [Me(map, me)], _ => Armed(), () => world.Stats.TrailMines > 0);
         Assert.True(laid, $"a bot standing on an enemy vehicle route with an anti-vehicle mine never laid it (goal {bot.Goal})");
     }

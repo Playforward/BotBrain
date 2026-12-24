@@ -56,18 +56,18 @@ public sealed class ChallengeTests
         Dictionary<string, int> picks = [];
         for (int i = 0; i < 400; i++)
         {
-            a.GrindAward = null;
-            world.ChooseChallenge(a, list);
-            if (a.GrindAward is { } id)
+            a.Wants.GrindAward = null;
+            world.Mind.ChooseChallenge(a, list);
+            if (a.Wants.GrindAward is { } id)
                 picks[id] = picks.GetValueOrDefault(id) + 1;
         }
         Assert.True(picks.GetValueOrDefault("pistol_medal") > 4 * picks.GetValueOrDefault("sniper_medal"),
             string.Join(", ", picks.Select(p => $"{p.Key} {p.Value}")));
         Assert.False(picks.ContainsKey("won_medal"));
         Assert.False(picks.ContainsKey("unknown"));
-        world.ChooseChallenge(a, [Medal("pistol_medal", ChallengeKinds.KillsWith, 230, 250, "sidearm")]);
-        Assert.Equal(GrindFocus.Weapon, a.Grind);
-        Assert.Equal("sidearm", a.GrindTag);
+        world.Mind.ChooseChallenge(a, [Medal("pistol_medal", ChallengeKinds.KillsWith, 230, 250, "sidearm")]);
+        Assert.Equal(GrindFocus.Weapon, a.Wants.Grind);
+        Assert.Equal("sidearm", a.Wants.GrindTag);
     }
 
     /// <summary>Grinding sidearm kills: the pistol comes out between fights and stays out.</summary>
@@ -80,11 +80,11 @@ public sealed class ChallengeTests
         World world = Run(sim, 10 * Simulation.TickHz, w =>
         {
             Agent grinder = w.Agents[0];
-            grinder.Agenda = MatchAgenda.ChallengeGrinder;
-            w.ChooseChallenge(grinder, [Medal("pistol_medal", ChallengeKinds.KillsWith, 0, 250, "sidearm")]);
+            grinder.Wants.Agenda = MatchAgenda.ChallengeGrinder;
+            w.Mind.ChooseChallenge(grinder, [Medal("pistol_medal", ChallengeKinds.KillsWith, 0, 250, "sidearm")]);
         });
-        Assert.True(world.Agents[0].UsingSidearm, "the grinder never drew its pistol");
-        Assert.False(world.Agents[1].UsingSidearm, "the other bot drew its pistol for no reason");
+        Assert.True(world.Agents[0].Combat.UsingSidearm, "the grinder never drew its pistol");
+        Assert.False(world.Agents[1].Combat.UsingSidearm, "the other bot drew its pistol for no reason");
     }
 
     /// <summary>The opening slot follows the weapon grind: the slot with a sidearm for a sidearm grind.</summary>
@@ -115,12 +115,12 @@ public sealed class ChallengeTests
         string here = sim.Map.Id;
 
         world.OnLoadoutState(new LoadoutStateMessage { Slot = a.Slot, MapMatches = new() { ["some_other_map"] = 500 } });
-        Assert.Null(a.MapMatches);
+        Assert.Null(a.Tonight.MapMatches);
         world.OnLoadoutState(new LoadoutStateMessage { Slot = a.Slot, MapMatches = new() { [here] = 0 } });
-        Assert.Equal(0, a.MapMatches);
-        float fresh = a.Familiarity;
+        Assert.Equal(0, a.Tonight.MapMatches);
+        float fresh = a.Tonight.Familiarity;
         world.OnLoadoutState(new LoadoutStateMessage { Slot = a.Slot, MapMatches = new() { [here] = 200 } });
-        Assert.Equal(200, a.MapMatches);
-        Assert.True(a.Familiarity > fresh + 0.3f, $"200 matches here: {a.Familiarity:F2}, none: {fresh:F2}");
+        Assert.Equal(200, a.Tonight.MapMatches);
+        Assert.True(a.Tonight.Familiarity > fresh + 0.3f, $"200 matches here: {a.Tonight.Familiarity:F2}, none: {fresh:F2}");
     }
 }

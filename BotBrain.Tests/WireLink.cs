@@ -15,11 +15,11 @@ internal sealed class WireLink : IDisposable
     public readonly List<string> Log = [];
     public Welcome Welcome { get; private set; } = new();
 
-    public WireLink(GridMap map)
+    public WireLink(GridMap map, BrainOptions? options = null)
     {
         MemoryMapStore maps = new();
         maps.Add(map);
-        _server = new BrainServer(maps, new BrainOptions { Seed = 5 });
+        _server = new BrainServer(maps, options ?? new BrainOptions { Seed = 5 });
         _server.Log += line =>
         {
             lock (Log)

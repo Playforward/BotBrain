@@ -34,7 +34,7 @@ public sealed class SocialGestureTests
     [Fact]
     public void Post_revive_thank_you_turns_toward_medic_and_taps_crouch_or_nods()
     {
-        ulong seed = WorldSeedForSlot0(p => World.IsThanker(p) && p.Cast != CastKind.Holder);
+        ulong seed = WorldSeedForSlot0(p => MindSystem.IsThanker(p) && p.Cast != CastKind.Holder);
 
         foreach (bool extended in (bool[])[true, false])
         {
@@ -75,9 +75,9 @@ public sealed class SocialGestureTests
                 sim.ApplyAct(act);
 
                 Agent a = world.Agents[0];
-                if (a.Gesture == GestureKind.ThankYou)
+                if (a.Social.Gesture == GestureKind.ThankYou)
                     triggered = true;
-                if (a.LastGazeSource == GazeSource.SocialGesture)
+                if (a.Trace.LastGazeSource == GazeSource.SocialGesture)
                 {
                     sawSocialGaze = true;
                     minPitch = MathF.Min(minPitch, patient.Pitch);
@@ -102,7 +102,7 @@ public sealed class SocialGestureTests
     public void MirrorBot_human_crouch_spam_and_jump_echo_and_tag_along()
     {
         // High social echo chance so MirrorBot responds consistently once observed.
-        ulong seed = WorldSeedForSlot0(p => World.SocialEchoChance(p) >= 0.72f);
+        ulong seed = WorldSeedForSlot0(p => MindSystem.SocialEchoChance(p) >= 0.72f);
         Simulation sim = new(OpenArena(), seed) { ExtendedVerbs = true };
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20, 32), yaw: 0);
         SimPlayer human = sim.AddPlayer(PlayerKind.Human, 0, new Vector2(24, 32), yaw: MathF.PI);
@@ -110,7 +110,7 @@ public sealed class SocialGestureTests
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
-        world.Agents[0].LoneWolf = false;
+        world.Agents[0].Social.LoneWolf = false;
         world.SetGoals(sim.BuildObjectives());
 
         ObserveFrame observe = new();
@@ -135,9 +135,9 @@ public sealed class SocialGestureTests
             sim.ApplyAct(act);
 
             Agent a = world.Agents[0];
-            sawMirrorCrouch |= a.Gesture == GestureKind.MirrorCrouch;
-            sawMirrorJump |= a.Gesture == GestureKind.MirrorJump;
-            sawTagAlong |= a.TagAlongHuman == human.Id;
+            sawMirrorCrouch |= a.Social.Gesture == GestureKind.MirrorCrouch;
+            sawMirrorJump |= a.Social.Gesture == GestureKind.MirrorJump;
+            sawTagAlong |= a.Social.TagAlongHuman == human.Id;
         }
         world.Close();
 
@@ -150,7 +150,7 @@ public sealed class SocialGestureTests
     [Fact]
     public void Nemesis_payback_taunt_triggers_for_taunter_and_aborts_instantly_on_damage_or_enemy()
     {
-        ulong seed = WorldSeedForSlot0(p => World.IsTaunter(p) && p.Skill >= 0f);
+        ulong seed = WorldSeedForSlot0(p => MindSystem.IsTaunter(p) && p.Skill >= 0f);
         Simulation sim = new(OpenArena(), seed) { ExtendedVerbs = true };
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20, 32), yaw: 0);
         SimPlayer nemesis = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(30, 32), yaw: MathF.PI);
@@ -171,8 +171,8 @@ public sealed class SocialGestureTests
             Agent a = world.Agents[0];
             if (t == 5)
             {
-                a.Edges[0] = new World.RelationEdge { Entity = nemesis.Id, Anger = 0.85f, Touched = 0.1, Faded = 0.1 };
-                a.EdgeCount = 1;
+                a.Social.Edges[0] = new MindSystem.RelationEdge { Entity = nemesis.Id, Anger = 0.85f, Touched = 0.1, Faded = 0.1 };
+                a.Social.EdgeCount = 1;
             }
             if (t == 25)
             {
@@ -191,9 +191,9 @@ public sealed class SocialGestureTests
             world.Tick(observe, act);
             sim.ApplyAct(act);
 
-            if (t is >= 25 and < 32 && a.Gesture == GestureKind.NemesisTaunt)
+            if (t is >= 25 and < 32 && a.Social.Gesture == GestureKind.NemesisTaunt)
                 startedTaunt = true;
-            if (t == 32 && a.Gesture == GestureKind.None)
+            if (t == 32 && a.Social.Gesture == GestureKind.None)
                 abortedOnDamage = true;
         }
         world.Close();
@@ -244,9 +244,9 @@ public sealed class SocialGestureTests
             Agent d = world.Agents[0];
             if (t == 10)
             {
-                d.HasDrivePark = true;
-                d.DrivePhase = DrivePhase.Boarding;
-                d.DriveBoardUntil = t / 30.0 + 3.0;
+                d.Vehicle.HasDrivePark = true;
+                d.Vehicle.DrivePhase = DrivePhase.Boarding;
+                d.Vehicle.DriveBoardUntil = t / 30.0 + 3.0;
             }
 
             sim.FillObserve(observe);
@@ -255,7 +255,7 @@ public sealed class SocialGestureTests
             world.Tick(observe, act);
             sim.ApplyAct(act);
 
-            if (d.DrivePhase == DrivePhase.Boarding && d.LastGazeSource == GazeSource.SocialGesture
+            if (d.Vehicle.DrivePhase == DrivePhase.Boarding && d.Trace.LastGazeSource == GazeSource.SocialGesture
                 && Vector2.Distance(new Vector2(d.Intent.LookPoint.X, d.Intent.LookPoint.Y), runner.Position) < 2f)
                 glanced = true;
         }

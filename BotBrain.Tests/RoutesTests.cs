@@ -7,7 +7,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Everybody's own way across the map, and the line before the objective (World.Routes.cs).</summary>
+/// <summary>Everybody's own way across the map, and the line before the objective (NavigationSystem.Routes.cs).</summary>
 public sealed class RoutesTests
 {
     /// <summary>A flat floor 300 by 160 m with rows of blocks on it, so that there are many ways across.</summary>
@@ -83,7 +83,7 @@ public sealed class RoutesTests
     {
         World world = new(1, new Simulation(map, 1).BuildManifest(), map, new BrainOptions { Seed = 1 });
         world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 145, Y = 15, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, .. structures] });
-        int[] line = [.. world.FirstLineOf(0, 0).Select(i => structures[i].Id)];
+        int[] line = [.. world.Shooter.FirstLineOf(0, 0).Select(i => structures[i].Id)];
         world.Close();
         return line;
     }
@@ -134,7 +134,7 @@ public sealed class RoutesTests
         FlowField from = sim.Map.BuildFlowField(new Vector3(200, 85, 0));
         for (int slot = 0; slot < 6; slot++)
         {
-            Vector3 at = world.WorkPlaceById(slot, 1), other = world.WorkPlaceById(slot, 2);
+            Vector3 at = world.Shooter.WorkPlaceById(slot, 1), other = world.Shooter.WorkPlaceById(slot, 2);
             Assert.True(float.IsFinite(from.DistanceFrom(at)), $"slot {slot}: no way to {at}");
             Assert.InRange(Vector2.Distance(new Vector2(at.X, at.Y), new Vector2(95, 20)), 4f, 9f * 0.9f);
             Assert.True(Vector2.Distance(new Vector2(other.X, other.Y), new Vector2(145, 105)) < 1f, $"slot {slot}: {other}"); // an open one as before
@@ -175,8 +175,8 @@ public sealed class RoutesTests
         {
             if (t != 50 * Simulation.TickHz)
                 return;
-            heed = w.Agents.Count(a => w.HeedsFirstLine(a));
-            past = w.Agents.Count(a => w.HeedsFirstLine(a) && seen.Entities[a.EntityIndex].X > 215);
+            heed = w.Agents.Count(a => w.Nav.HeedsFirstLine(a));
+            past = w.Agents.Count(a => w.Nav.HeedsFirstLine(a) && seen.Entities[a.EntityIndex].X > 215);
             w.SetGoals(new GoalsMessage
             {
                 Goals = [new InteractTargetGoal { Id = 0, X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }, Bunker(1, 45, 0), Bunker(2, 105, 0)],
@@ -185,7 +185,7 @@ public sealed class RoutesTests
         Assert.True(heed >= 8);
         Assert.True(world.Stats.FirstLineStays >= 5, $"{world.Stats.FirstLineStays} stays at the line");
         Assert.True(past <= heed / 3, $"{past} of {heed} had walked past a standing line");
-        Assert.DoesNotContain(world.Agents, world.StaysAtLine);
+        Assert.DoesNotContain(world.Agents, world.Nav.StaysAtLine);
     }
 
     /// <summary>
@@ -198,16 +198,16 @@ public sealed class RoutesTests
         World world = new(1, new Simulation(Field, 1).BuildManifest(), Field, new BrainOptions { Seed = 1 });
         List<Vector3> path = [];
         Vector3 at = new(50, 45, 0);
-        Assert.True(world.MapFindPath(at, new Vector3(260, 105, 0), path, 40000));
+        Assert.True(world.Nav.MapFindPath(at, new Vector3(260, 105, 0), path, 40000));
         Assert.True(path.Count > 1, "no corner on the way");
         foreach (Vector3 corner in path)
         {
-            Assert.True(world.MapClearPath(at, corner), $"no straight walk from {at} to {corner}");
+            Assert.True(world.Nav.MapClearPath(at, corner), $"no straight walk from {at} to {corner}");
             at = corner;
         }
         foreach (Vector3 corner in path.SkipLast(1))
             for (int k = 0; k < 8; k++)
-                Assert.True(world.MapOnFloor(corner + new Vector3(MathF.Cos(k * MathF.PI / 4), MathF.Sin(k * MathF.PI / 4), 0) * 0.3f), $"the corner {corner} is against a wall");
+                Assert.True(world.Nav.MapOnFloor(corner + new Vector3(MathF.Cos(k * MathF.PI / 4), MathF.Sin(k * MathF.PI / 4), 0) * 0.3f), $"the corner {corner} is against a wall");
     }
 
     /// <summary>A stick pushed into a wall with nothing gained: along the wall within half a second, not on into it.</summary>
@@ -232,11 +232,11 @@ public sealed class RoutesTests
             world.Tick(observe, act);
             bot.Goal = Goal.Hunt;
             (bot.Intent.Move, bot.Intent.Speed, bot.Intent.Interact) = (Vector2.UnitX, 1f, false);
-            world.FeelTheWall(bot, at, 0);
+            world.Nav.FeelTheWall(bot, at, 0);
             slid = bot.Intent.Move.X < 0.9f;
         }
         Assert.True(slid, "it pushed on into the wall");
-        Assert.True(world.MapClearPath(new Vector3(at, 0), new Vector3(at + bot.Intent.Move * 0.6f, 0)), $"it slid into a wall: {bot.Intent.Move}");
+        Assert.True(world.Nav.MapClearPath(new Vector3(at, 0), new Vector3(at + bot.Intent.Move * 0.6f, 0)), $"it slid into a wall: {bot.Intent.Move}");
     }
 
     [Fact]
@@ -254,10 +254,10 @@ public sealed class RoutesTests
         for (int i = 0; i < 400; i++)
         {
             Vector2 p = new(i * 3.7f - 500, i * 2.3f - 200);
-            float t = World.GroundTaste(1, p, 45f);
+            float t = NavigationSystem.GroundTaste(1, p, 45f);
             Assert.InRange(t, 0f, 1f);
-            step = MathF.Max(step, MathF.Abs(t - World.GroundTaste(1, p + new Vector2(1, 0), 45f)));
-            apart += MathF.Abs(t - World.GroundTaste(2, p, 45f)) / 400;
+            step = MathF.Max(step, MathF.Abs(t - NavigationSystem.GroundTaste(1, p + new Vector2(1, 0), 45f)));
+            apart += MathF.Abs(t - NavigationSystem.GroundTaste(2, p, 45f)) / 400;
         }
         Assert.True(step < 0.05f, $"{step} in one metre");
         Assert.True(apart > 0.1f, $"{apart} between two players");

@@ -128,10 +128,10 @@ public sealed class RosterTests
 
             Agent a1 = world1.Agents[0];
             Agent a2 = world1.Agents[1];
-            a1.EdgeCount = 1;
-            a1.Edges[0] = new World.RelationEdge { Entity = 500, Anger = 0.85f, Touched = 1, Faded = 1 };
-            a2.EdgeCount = 1;
-            a2.Edges[0] = new World.RelationEdge { Entity = 501, Friend = 0.70f, Respect = 0.40f, Touched = 1, Faded = 1 };
+            a1.Social.EdgeCount = 1;
+            a1.Social.Edges[0] = new MindSystem.RelationEdge { Entity = 500, Anger = 0.85f, Touched = 1, Faded = 1 };
+            a2.Social.EdgeCount = 1;
+            a2.Social.Edges[0] = new MindSystem.RelationEdge { Entity = 501, Friend = 0.70f, Respect = 0.40f, Touched = 1, Faded = 1 };
             world1.Close();
 
             // Match 2: Different title ("GCI") sharing the same SQLite community DB!
@@ -168,9 +168,9 @@ public sealed class RosterTests
             });
             world2.Close();
 
-            float seededAnger = World.EdgeOf(world2.Agents[0], 700, World.RelationKind.Anger);
-            float seededFriend = World.EdgeOf(world2.Agents[1], 701, World.RelationKind.Friend);
-            float seededRespect = World.EdgeOf(world2.Agents[1], 701, World.RelationKind.Respect);
+            float seededAnger = MindSystem.EdgeOf(world2.Agents[0], 700, WorldContext.RelationKind.Anger);
+            float seededFriend = MindSystem.EdgeOf(world2.Agents[1], 701, WorldContext.RelationKind.Friend);
+            float seededRespect = MindSystem.EdgeOf(world2.Agents[1], 701, WorldContext.RelationKind.Respect);
             Assert.True(seededAnger >= 0.50f, $"expected seeded Anger >= 0.50 across matches/titles, got {seededAnger:F3}");
             Assert.True(seededFriend >= 0.40f, $"expected seeded Friend >= 0.40 across matches/titles, got {seededFriend:F3}");
             Assert.True(seededRespect >= 0.20f, $"expected seeded Respect >= 0.20 across matches/titles, got {seededRespect:F3}");
@@ -276,10 +276,10 @@ public sealed class RosterTests
             for (int i = 0; i < batch.Count; i++)
                 world.AddAgent(i, 0, batch[i]);
 
-            int sharedParty = world.Agents[0].Party;
+            int sharedParty = world.Agents[0].Social.Party;
             Assert.True(sharedParty >= 0, "clique mates should confirm a shared party");
-            Assert.All(world.Agents, a => Assert.Equal(sharedParty, a.Party));
-            Assert.All(world.Agents, a => Assert.Equal(firstCliqueMember.ClanTag, a.ClanTag));
+            Assert.All(world.Agents, a => Assert.Equal(sharedParty, a.Social.Party));
+            Assert.All(world.Agents, a => Assert.Equal(firstCliqueMember.ClanTag, a.Social.ClanTag));
             world.Close();
         }
         finally

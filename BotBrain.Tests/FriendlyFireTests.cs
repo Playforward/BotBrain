@@ -85,9 +85,9 @@ public sealed class FriendlyFireTests
         Agent a = world.Agents[0];
         Vector2 me = new(10, 30), enemy = new(30, 30);
         float eye = 1.6f, chest = 1.3f;
-        Assert.True(world.MateInLine(a, me, eye, enemy, chest, 20f), "a friend on the line");
-        Assert.False(world.MateInLine(a, me, eye, new Vector2(30, 40), chest, 22f), "aiming well to the side of the friend");
-        Assert.False(world.MateInLine(a, me, eye, new Vector2(15, 30), chest, 5f), "the friend is beyond the target");
-        Assert.False(world.MateInLine(a, me, eye, enemy, 30f, 20f), "aiming high over the friend");
+        Assert.True(world.Shooter.MateInLine(a, me, eye, enemy, chest, 20f), "a friend on the line");
+        Assert.False(world.Shooter.MateInLine(a, me, eye, new Vector2(30, 40), chest, 22f), "aiming well to the side of the friend");
+        Assert.False(world.Shooter.MateInLine(a, me, eye, new Vector2(15, 30), chest, 5f), "the friend is beyond the target");
+        Assert.False(world.Shooter.MateInLine(a, me, eye, enemy, 30f, 20f), "aiming high over the friend");
     }
 }

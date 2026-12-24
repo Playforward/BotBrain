@@ -182,7 +182,7 @@ public class BrainTests
         Assert.True(MathF.Abs(Corr(aggression, [.. personas.Select(p => p.Obedience)])) < 0.15f,
             "aggression and obedience are entangled: bold should not mean obedient");
 
-        float[] calm = [.. personas.Select(p => World.CalmTopUp(p))];
+        float[] calm = [.. personas.Select(p => ShooterModule.CalmTopUp(p))];
         Assert.InRange(calm.Min(), 4f, 6f);
         Assert.InRange(calm.Max(), 24f, 26f);
         Assert.True(calm.Count(x => x < 10) > 60 && calm.Count(x => x > 20) > 60, "both ends are common");
@@ -591,7 +591,7 @@ public class BrainTests
         }
         Assert.NotNull(camper);
 
-        world.EndCamp(camper);
+        world.Ctx.EndCamp(camper);
         Assert.NotEqual(Goal.Camp, camper.Goal);
 
         // The old bad state, forced: the camp skill must cope, not throw.
@@ -649,7 +649,7 @@ public class BrainTests
                 sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2));
             World world = Run(sim, 120 * Simulation.TickHz, new BrainOptions { ForceFullFidelity = true, Seed = seed });
 
-            int Count(int team, Role role) => world.Agents.Count(a => a.Team == team && a.Role == role);
+            int Count(int team, Role role) => world.Agents.Count(a => a.Team == team && a.Objectives.Role == role);
             // a design rule (2026-11-22): once A and B lock, every seeker
             // joins the fight for C, so the opening seats are judged only in
             // matches where C never opened in the 120 s.
@@ -672,7 +672,7 @@ public class BrainTests
                 int players = Count(team, Role.Defender) + Count(team, Role.Attacker);
                 int major = Math.Max(Count(team, Role.Defender), Count(team, Role.Attacker));
                 // Team 1 owns every objective: 80% defend (2026-12-03, Domination's defenders hung back in the middle).
-                // Team 0 owns nothing it can lose: no rear guard (owner, 2026-12-21; World.Objectives.cs
+                // Team 0 owns nothing it can lose: no rear guard (owner, 2026-12-21; ShooterModule.Objectives.cs
                 // RebalanceStakes), so from 51% (an uplink of its own still at risk) to all of them attack.
                 (float low, float high) = team == 1 ? (0.8f, 0.8f) : (0.51f, 1f);
                 Assert.InRange(major, (int)MathF.Floor(players * low), (int)MathF.Ceiling(players * high) + 1);
@@ -720,12 +720,12 @@ public class BrainTests
                 World world = Run(sim, 2 * Simulation.TickHz);
                 foreach (Agent a in world.Agents)
                 {
-                    Assert.NotEqual(Role.None, a.Role);
+                    Assert.NotEqual(Role.None, a.Objectives.Role);
                     players++;
                     bool hunter = a.P.Archetype is PlayArchetype.Duelist or PlayArchetype.Rusher or PlayArchetype.Flanker;
                     if (hunter)
                         hunterArchs++;
-                    if (a.Role == Role.Seeker)
+                    if (a.Objectives.Role == Role.Seeker)
                     {
                         seekers++;
                         if (hunter)
@@ -1143,7 +1143,7 @@ public class BrainTests
                 world.OnEvents(events);
                 world.Tick(observe, act);
                 sim.ApplyAct(act);
-                inCover = world.Agents.First().HasCover;
+                inCover = world.Agents.First().Combat.HasCover;
                 covered |= inCover;
             }
             if (covered)
@@ -1177,7 +1177,7 @@ public class BrainTests
                 // wolf takes its own zone and roams odd routes, which moves
                 // the approach geometry this fixture was calibrated on. The
                 // subject here is footstep hearing, not wolfhood.
-                world.Agents[0].LoneWolf = false;
+                world.Agents[0].Social.LoneWolf = false;
                 ObserveFrame observe = new();
                 ActFrame act = new();
                 EventBatch events = new();
@@ -1226,7 +1226,7 @@ public class BrainTests
     [Fact]
     public void Reload_habits_differ_and_an_empty_gun_gives_ground()
     {
-        float[] points = [.. Enumerable.Range(0, 400).Select(i => World.CalmTopUp(Persona.Generate((ulong)(7000 + i))))];
+        float[] points = [.. Enumerable.Range(0, 400).Select(i => ShooterModule.CalmTopUp(Persona.Generate((ulong)(7000 + i))))];
         Assert.InRange(points.Min(), 4f, 6f);
         Assert.InRange(points.Max(), 24f, 26f);
         Assert.True(points.Count(x => x < 10) > 60 && points.Count(x => x > 20) > 60, "both ends are common");
@@ -1593,23 +1593,23 @@ public class BrainTests
             // Each new roam pick counts once, not once a tick — and only
             // where the favourite was a candidate (standing on it, the quirk
             // itself excludes it, like any point it is at).
-            if (agent.Alive && agent.Goal == Goal.Roam && agent.RoamTarget >= 0 && agent.RoamTarget != lastTarget)
+            if (agent.Alive && agent.Goal == Goal.Roam && agent.Objectives.RoamTarget >= 0 && agent.Objectives.RoamTarget != lastTarget)
             {
-                if (agent.FavouriteRoam >= 0 && lastTarget != agent.FavouriteRoam)
+                if (agent.Quirk.FavouriteRoam >= 0 && lastTarget != agent.Quirk.FavouriteRoam)
                 {
-                    picks[agent.RoamTarget] = picks.GetValueOrDefault(agent.RoamTarget) + 1;
+                    picks[agent.Objectives.RoamTarget] = picks.GetValueOrDefault(agent.Objectives.RoamTarget) + 1;
                     candidates++;
                 }
-                lastTarget = agent.RoamTarget;
+                lastTarget = agent.Objectives.RoamTarget;
             }
         }
         Assert.True(lives >= 2, $"only {lives} lives in 90 s");
         Assert.Equal(0, world.Stats.Faults);
         Agent driven = world.Agents[0];
         // The bot's own habit from its first life, still on it after the respawns.
-        Assert.InRange(driven.FavouriteRoam, 0, 5);
-        int favourite = picks.GetValueOrDefault(driven.FavouriteRoam);
-        int best = picks.Where(kv => kv.Key != driven.FavouriteRoam).Select(kv => kv.Value).DefaultIfEmpty(0).Max();
+        Assert.InRange(driven.Quirk.FavouriteRoam, 0, 5);
+        int favourite = picks.GetValueOrDefault(driven.Quirk.FavouriteRoam);
+        int best = picks.Where(kv => kv.Key != driven.Quirk.FavouriteRoam).Select(kv => kv.Value).DefaultIfEmpty(0).Max();
         string text = $"the favourite point took {favourite} of {candidates} picks it could take over {lives} lives, the runner-up {best}";
         Assert.True(candidates >= 6, text);
         Assert.True(favourite >= 2 * best, text);
@@ -1629,7 +1629,7 @@ public class BrainTests
         for (ulong s = 1; s < 10000 && (quirkSeeds.Count < 5 || plainSeeds.Count < 5); s++)
         {
             Persona p = Persona.Generate(PersonaSeedOf(s));
-            if (World.CalmTopUp(p) >= 12f)
+            if (ShooterModule.CalmTopUp(p) >= 12f)
                 continue;
             if (p.Has("reload_after_kill"))
             {
@@ -1713,7 +1713,7 @@ public class BrainTests
         Assert.Equal(0, plainMaxReload);
     }
 
-    // ---- : moods over a match (World.Moods.cs) ----
+    // ---- : moods over a match (MindSystem.Moods.cs) ----
 
     private static World NewMoodWorld(Simulation sim, ulong seed, string? record = null)
     {
@@ -1819,7 +1819,7 @@ public class BrainTests
                 }
                 Agent a = world.Agents.First();
                 bool placed = placedAt >= 0;
-                if (!placed && a.Alive && t / 30.0 >= a.SpawnReadyUntil)
+                if (!placed && a.Alive && t / 30.0 >= a.Spawn.ReadyUntil)
                 {
                     other.Alive = true;
                     other.Position = new Vector2(84, 80);
@@ -1852,7 +1852,7 @@ public class BrainTests
                     // a life whose beat took over the cap is a dawdler: that
                     // is the unrelated heavy-tailed draw every life has, so
                     // it is left out of the warm-up comparison
-                    perLife.Add((a.Lives, (t - respawnAt) / 30f, placedAt - respawnAt > (int)(3.5f * Simulation.TickHz)));
+                    perLife.Add((a.Spawn.Lives, (t - respawnAt) / 30f, placedAt - respawnAt > (int)(3.5f * Simulation.TickHz)));
                     baseline = int.MaxValue;
                     pinned = false;
                 }
@@ -1928,7 +1928,7 @@ public class BrainTests
                     {
                         other.Position = new Vector2(400, 80); // the blink
                         blinked = true;
-                        atFight = a.Mood;
+                        atFight = a.Social.Mood;
                     }
                     if (blinked && a.Goal != Goal.Engage)
                     {
@@ -2058,13 +2058,13 @@ public class BrainTests
             sim.FillObserve(observe); sim.FillEvents(events);
             world.OnEvents(events); world.Tick(observe, act); sim.ApplyAct(act);
             Agent a = world.Agents.First();
-            if (tilted && deaths >= 2 && a.Mood != tilt)
-                Assert.Fail($"seed {seed}: two quick deaths left the mood at {a.Mood}, not {tilt}");
+            if (tilted && deaths >= 2 && a.Social.Mood != tilt)
+                Assert.Fail($"seed {seed}: two quick deaths left the mood at {a.Social.Mood}, not {tilt}");
             if (showed && a.Goal == Goal.Engage && holdStart < 0)
             {
                 holdStart = t;
                 if (tilted)
-                    Assert.True(a.Mood == tilt, $"seed {seed}: the tilted fight ran while {a.Mood}");
+                    Assert.True(a.Social.Mood == tilt, $"seed {seed}: the tilted fight ran while {a.Social.Mood}");
             }
             if (holdStart >= 0 && t == holdStart + 60 && !blinked)
             {
@@ -2132,11 +2132,11 @@ public class BrainTests
                 sim.FillObserve(observe); sim.FillEvents(events);
                 world.OnEvents(events); world.Tick(observe, act); sim.ApplyAct(act);
                 Agent a = world.Agents.First(x => x.Slot == 0);
-                sawBored |= a.Mood == Mood.Bored;
-                if (a.Alive && a.Goal == Goal.Roam && a.RoamTarget >= 0 && a.RoamTarget != lastTarget)
+                sawBored |= a.Social.Mood == Mood.Bored;
+                if (a.Alive && a.Goal == Goal.Roam && a.Objectives.RoamTarget >= 0 && a.Objectives.RoamTarget != lastTarget)
                 {
-                    lastTarget = a.RoamTarget;
-                    picks.Add((t, sim.Map.PointsOf(MapPointKind.Interest).ElementAt(a.RoamTarget).Position));
+                    lastTarget = a.Objectives.RoamTarget;
+                    picks.Add((t, sim.Map.PointsOf(MapPointKind.Interest).ElementAt(a.Objectives.RoamTarget).Position));
                 }
             }
             world.Close();
@@ -2223,12 +2223,12 @@ public class BrainTests
             Agent agentA = world.Agents.First(x => x.Slot == 0);
             Agent agentB = world.Agents.First(x => x.Slot == 1);
             bool tilted(Mood m) => m is Mood.Reckless or Mood.Sulky;
-            if (onsetA < 0 && deathsA >= 2 && tilted(agentA.Mood))
+            if (onsetA < 0 && deathsA >= 2 && tilted(agentA.Social.Mood))
                 onsetA = t;
-            if (onsetB < 0 && deathsB >= 2 && tilted(agentB.Mood))
+            if (onsetB < 0 && deathsB >= 2 && tilted(agentB.Social.Mood))
                 onsetB = t;
             if (t % 60 == 0)
-                File.AppendAllText("/tmp/opencode/metronome-debug.txt", $"t={t / 30.0:F1} deathsB={deathsB} bAlive={botB.Alive} moodB={agentB.Mood} aMood={agentA.Mood}\n");
+                File.AppendAllText("/tmp/opencode/metronome-debug.txt", $"t={t / 30.0:F1} deathsB={deathsB} bAlive={botB.Alive} moodB={agentB.Social.Mood} aMood={agentA.Social.Mood}\n");
         }
         Assert.True(onsetA > 0 && onsetB > 0, $"onset A {onsetA}, B {onsetB}");
         float a = onsetA / 30f, b = onsetB / 30f;
@@ -2286,11 +2286,11 @@ public class BrainTests
             $"no warmed-up block: [{string.Join(",", blocks.Select(b => $"{b.Tick}:{b.Slot}:{b.Mood}({b.Cause})"))}]");
     }
 
-    // ---- : memory within a match (World.Memory.cs) ----
+    // ---- : memory within a match (MindSystem.Memory.cs) ----
 
     /// <summary>
     /// The picks the bot's own roam weighting makes, drawn straight through
-    /// <see cref="World.ChooseRoamPoint"/> with its persona's lane habits and
+    /// <see cref="ShooterModule.ChooseRoamPoint"/> with its persona's lane habits and
     /// its memory — the same draw the roaming skill makes for its own picks,
     /// without the squad's orders. Each entry counts one weighted draw.
     /// </summary>
@@ -2300,7 +2300,7 @@ public class BrainTests
         int[] counts = new int[16];
         for (int i = 0; i < draws; i++)
         {
-            int pick = world.ChooseRoamPoint(a.Team, a.P.FrontLine, ref rng, new Vector3(60, 60, 0), -1,
+            int pick = world.Shooter.ChooseRoamPoint(a.Team, a.P.FrontLine, ref rng, new Vector3(60, 60, 0), -1,
                 0, 0, a.P.Seed, a.P.LaneSigma, null, 0, -1, null, 0, false, a);
             if (pick is >= 0 and < 16)
                 counts[pick]++;
@@ -2336,7 +2336,7 @@ public class BrainTests
     }
 
     /// <summary>
-    /// Death spots (World.Memory.cs): after dying at one roam point — in the
+    /// Death spots (MindSystem.Memory.cs): after dying at one roam point — in the
     /// open, moving — a timid bot's roam weighting picks that point far less
     /// than the same bot's weighting without the memory, while a bold bot's
     /// leans back to it. Measured on the same persona seed, so the lane
@@ -2372,12 +2372,12 @@ public class BrainTests
                 }
             });
             Agent memory = world.Agents[0];
-            Assert.True(memory.DeathNoteCount > 0 && memory.DeathNotes[0].Open,
+            Assert.True(memory.Social.DeathNoteCount > 0 && memory.Social.DeathNotes[0].Open,
                 $"seed {seed}: the death was never remembered as an open crossing");
             int[] with = DrawRoamPicks(world, memory, 1000, 77);
             // The control: the same persona seed, no death, no note.
             (_, World control, _) = RunField(seed, 26, (_, _, _, _, _) => { });
-            Assert.Equal(0, control.Agents[0].DeathNoteCount);
+            Assert.Equal(0, control.Agents[0].Social.DeathNoteCount);
             int[] without = DrawRoamPicks(control, control.Agents[0], 1000, 77);
             if (timid)
             {
@@ -2401,7 +2401,7 @@ public class BrainTests
     }
 
     /// <summary>
-    /// Habits form (World.Memory.cs): a kill earned standing at a roam point
+    /// Habits form (MindSystem.Memory.cs): a kill earned standing at a roam point
     /// it had chosen makes the bot pick that point measurably more than it
     /// did before the kill — and the same seed without the kill does not
     /// move at all.
@@ -2447,7 +2447,7 @@ public class BrainTests
             });
             Agent memory = world.Agents[0];
             Assert.True(pre.Length > 0, $"seed {seed}: no pre-kill draws taken");
-            Assert.True(memory.GoodNoteCount > 0 && memory.GoodNotes[0].Strength >= 1,
+            Assert.True(memory.Social.GoodNoteCount > 0 && memory.Social.GoodNotes[0].Strength >= 1,
                 $"seed {seed}: the kill never became a good place");
             // After the kill: same draw seed, so the batches differ by the note alone.
             int[] post = DrawRoamPicks(world, memory, 1000, 77);
@@ -2457,7 +2457,7 @@ public class BrainTests
             // of the same weights, a few counts apart by the draw seed alone.
             (_, World control, _) = RunField(seed, 26, (_, _, _, _, _) => { });
             Agent plain = control.Agents[0];
-            Assert.Equal(0, plain.GoodNoteCount);
+            Assert.Equal(0, plain.Social.GoodNoteCount);
             int[] cpre = DrawRoamPicks(control, plain, 1000, 77);
             int[] cpost = DrawRoamPicks(control, plain, 1000, 78);
             cnear += cpost[point]; call += 1000;
@@ -2471,7 +2471,7 @@ public class BrainTests
     }
 
     /// <summary>
-    /// Repeated mistakes (World.Memory.cs): caught reloading in the open and
+    /// Repeated mistakes (MindSystem.Memory.cs): caught reloading in the open and
     /// hit during it, the bot tops its magazine up earlier for a while — the
     /// effective top-up threshold rises — and after the two-minute window it
     /// is back where it was.
@@ -2540,11 +2540,11 @@ public class BrainTests
             sim.FillObserve(observe); sim.FillEvents(events);
             world.OnEvents(events); world.Tick(observe, act); sim.ApplyAct(act);
             Agent a = world.Agents[0];
-            Assert.True(a.ReloadWaryUntil > 0, $"seed {seed}: the caught-reloading memory never started");
+            Assert.True(a.Social.ReloadWaryUntil > 0, $"seed {seed}: the caught-reloading memory never started");
             // The hit's own uneasiness passes (3 s of last-hit; the rattle
             // drains — outside cover a bot's suppression only drains on new
             // shots or a cover stay, so the fixture settles it by hand).
-            a.Suppression = 0;
+            a.Combat.Suppression = 0;
             for (int t = 0; t < 5 * Simulation.TickHz; t++)
             {
                 sim.Step();
@@ -2568,7 +2568,7 @@ public class BrainTests
     }
 
     /// <summary>
-    /// Memory decay (World.Memory.cs): the death-spot avoidance and the
+    /// Memory decay (MindSystem.Memory.cs): the death-spot avoidance and the
     /// earned good place fade to nothing by their windows' ends — push the
     /// match's clock past both (the death's 180 s, the good place's 300 s)
     /// and the weighting is back exactly to what it was before either
@@ -2616,7 +2616,7 @@ public class BrainTests
                 }
             });
             Agent memory = world.Agents[0];
-            Assert.True(memory.DeathNoteCount > 0 && memory.GoodNoteCount > 0, $"seed {seed}: the memories never formed");
+            Assert.True(memory.Social.DeathNoteCount > 0 && memory.Social.GoodNoteCount > 0, $"seed {seed}: the memories never formed");
             int[] fresh = DrawRoamPicks(world, memory, 1000, 77);
             dNear += fresh[2]; dAll += 1000;
             gNear += fresh[1]; gAll += 1000;
@@ -2628,7 +2628,7 @@ public class BrainTests
             observe.TimeMs = 400_000;
             observe.Tick += 2;
             world.Tick(observe, act);
-            Assert.True(memory.DeathNotes[0].At + memory.DeathNotes[0].Life < 400,
+            Assert.True(memory.Social.DeathNotes[0].At + memory.Social.DeathNotes[0].Life < 400,
                 "the death note should have expired by now");
             int[] late = DrawRoamPicks(world, memory, 1000, 77);
             int[] plain = DrawRoamPicks(world, memory, 1000, 77);
@@ -2644,7 +2644,7 @@ public class BrainTests
         Assert.True(gNear > lateG * 1.1f, text);
     }
 
-    // ---- Parties and lone wolves (World.Parties.cs). ----
+    // ---- Parties and lone wolves (MindSystem.Parties.cs). ----
 
     /// <summary>Seats teams × perTeam agents on a fresh world and hands the world back.</summary>
     private static void Seat(int teams, int perTeam, ulong seed, out World world)
@@ -2677,11 +2677,11 @@ public class BrainTests
         for (ulong seed = 1; seed <= 60 && world is null; seed++)
         {
             Seat(2, 4, seed, out World seeded); // eight agents, four a team
-            if (seeded.Agents.Any(a => a.Party >= 0))
+            if (seeded.Agents.Any(a => a.Social.Party >= 0))
                 world = seeded;
         }
         Assert.NotNull(world);
-        WorldParties roster = world.PartySnapshot();
+        WorldParties roster = world.Mind.PartySnapshot();
 
         var drawn = roster.PartyOf.Where(kv => kv.Value >= 0).GroupBy(kv => kv.Value).ToList();
         Assert.NotEmpty(drawn); // the seed loop above found one
@@ -2693,8 +2693,8 @@ public class BrainTests
         }
         Assert.All(world.Agents, a =>
         {
-            Assert.Equal(a.Party, roster.PartyOf[a.Slot]);
-            Assert.Equal(a.LoneWolf, roster.LoneWolf[a.Slot]);
+            Assert.Equal(a.Social.Party, roster.PartyOf[a.Slot]);
+            Assert.Equal(a.Social.LoneWolf, roster.LoneWolf[a.Slot]);
         });
         Assert.All(drawn.SelectMany(p => p.Select(kv => kv.Key)), slot => Assert.False(roster.LoneWolf[slot], "a partied bot is never a lone wolf (the draw gives a solo the flag)"));
     }
@@ -2746,8 +2746,8 @@ public class BrainTests
         if (noParties)
             foreach (Agent a in world.Agents)
             {
-                a.Party = -1;   // the paired control: the same match, the parties dissolved
-                a.LoneWolf = false;
+                a.Social.Party = -1;   // the paired control: the same match, the parties dissolved
+                a.Social.LoneWolf = false;
             }
         world.SetGoals(sim.BuildObjectives());
         Dictionary<int, List<float>> samples = [];
@@ -2798,8 +2798,8 @@ public class BrainTests
         for (ulong seed = 1; seed <= 12; seed++)
         {
             (Dictionary<int, List<float>> samples, World world) = CompanySamples(seed, 32, 300);
-            partiedBots += world.Agents.Count(a => a.Party >= 0);
-            List<int> partied = [.. world.Agents.Where(a => a.Party >= 0).Select(a => a.Slot)];
+            partiedBots += world.Agents.Count(a => a.Social.Party >= 0);
+            List<int> partied = [.. world.Agents.Where(a => a.Social.Party >= 0).Select(a => a.Slot)];
             (Dictionary<int, List<float>> control, _) = CompanySamples(seed, 32, 300, noParties: true);
             foreach (int slot in partied)
             {
@@ -2872,7 +2872,7 @@ public class BrainTests
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
-            a.Party = party && a.Slot < 2 ? 7 : -1;
+            a.Social.Party = party && a.Slot < 2 ? 7 : -1;
         world.SetGoals(sim.BuildObjectives());
         bool revengePending = false;
         bool avenged = false;
@@ -2898,10 +2898,10 @@ public class BrainTests
             world.Tick(observe, act);
             sim.ApplyAct(act);
             if (t == 3 * Simulation.TickHz + 1)
-                revengePending = world.Agents[0].RevengePending;
+                revengePending = world.Agents[0].Social.RevengePending;
         }
         Assert.Equal(0, world.Stats.Faults);
-        avenged = world.Stats.Hunts[(int)HuntReason.Avenge] > 0 && world.Agents[1].Hunt == HuntReason.Avenge;
+        avenged = world.Stats.Hunts[(int)HuntReason.Avenge] > 0 && world.Agents[1].Hunting.Reason == HuntReason.Avenge;
         bool revengeStarted = world.Stats.Hunts[(int)HuntReason.Revenge] > 0;
         return (avenged, revengePending, revengeStarted);
     }
@@ -2923,7 +2923,7 @@ public class BrainTests
             Agent? controlAgent = world.Agents.FirstOrDefault(a => a.Team == 0 && a != wolfAgent && a.P.Obedience >= 0.85f);
             if (controlAgent is null)
                 continue;
-            wolfAgent.LoneWolf = true; // forced: the draw is the persona's, this is the fixture's
+            wolfAgent.Social.LoneWolf = true; // forced: the draw is the persona's, this is the fixture's
             world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
@@ -2942,13 +2942,13 @@ public class BrainTests
                 // actually goes to: the wolf takes its own pick of zone
                 // (OwnChoiceOfZone) wherever the obedient control takes
                 // the order's.
-                int ordered = world.OrderedZoneIndexOf(wolfAgent);
+                int ordered = world.Shooter.OrderedZoneIndexOf(wolfAgent);
                 if (ordered >= 0)
                 {
                     wolfAll++;
-                    wolfMis += wolfAgent.Zone != ordered ? 1 : 0;
+                    wolfMis += wolfAgent.Objectives.Zone != ordered ? 1 : 0;
                     controlAll++;
-                    controlMis += controlAgent.Zone != ordered ? 1 : 0;
+                    controlMis += controlAgent.Objectives.Zone != ordered ? 1 : 0;
                 }
             }
         }
@@ -2977,7 +2977,7 @@ public class BrainTests
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
             foreach (Agent a in world.Agents)
-                a.LoneWolf = a.Slot < 3;
+                a.Social.LoneWolf = a.Slot < 3;
             world.SetGoals(sim.BuildObjectives());
             ObserveFrame observe = new();
             ActFrame act = new();
@@ -3043,7 +3043,7 @@ public class BrainTests
             sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(55, 86));
         TuningProfile tuning = new();
         tuning.Individuality.Plans.Enabled = false; // the party's pull alone: with plans on, the control may choose to go about with the other bot
-        // The lean by itself: friends who go about together (World.Company.cs) are seldom far enough apart to feel it.
+        // The lean by itself: friends who go about together (ShooterModule.Company.cs) are seldom far enough apart to feel it.
         tuning.Social.Company.Enabled = false;
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
@@ -3054,13 +3054,13 @@ public class BrainTests
             // flag); the fixture honours that when it forces a party on.
             if (party && a.Slot < 2)
             {
-                a.Party = 7;
-                a.LoneWolf = false;
+                a.Social.Party = 7;
+                a.Social.LoneWolf = false;
             }
             else
-                a.Party = -1;
+                a.Social.Party = -1;
             if (wolf && a.Slot == 0)
-                a.LoneWolf = true;
+                a.Social.LoneWolf = true;
         }
         world.SetGoals(sim.BuildObjectives());
         List<CompanySample> samples = [];
@@ -3070,7 +3070,7 @@ public class BrainTests
         for (int t = 0; t < seconds * Simulation.TickHz; t++)
         {
             sim.Step();
-            world.Agents[1].SpawnReadyUntil = 1e9; // the parked mate stands its whole life
+            world.Agents[1].Spawn.ReadyUntil = 1e9; // the parked mate stands its whole life
             sim.FillObserve(observe);
             sim.FillEvents(events);
             world.OnEvents(events);
@@ -3087,9 +3087,9 @@ public class BrainTests
             float speed = vel.Length();
             Vector2 toMate = d > 1f ? (parked.Position - pos) / d : Vector2.UnitX;
             float alignment = speed > 1f ? Vector2.Dot(vel / speed, toMate) : 0;
-            float driftDot = ra.CompanyDrift.LengthSquared() > 0.0001f
-                ? Vector2.Dot(Vector2.Normalize(ra.CompanyDrift), toMate) : 0;
-            samples.Add(new CompanySample(d, ra.Goal, speed, alignment, ra.CompanyDrift, driftDot, 25f * world.MapScale)); // drawn from 25 m on a full-sized map
+            float driftDot = ra.Social.CompanyDrift.LengthSquared() > 0.0001f
+                ? Vector2.Dot(Vector2.Normalize(ra.Social.CompanyDrift), toMate) : 0;
+            samples.Add(new CompanySample(d, ra.Goal, speed, alignment, ra.Social.CompanyDrift, driftDot, 25f * world.Ctx.MapScale)); // drawn from 25 m on a full-sized map
         }
         Assert.Equal(0, world.Stats.Faults);
         return (samples, world);
@@ -3234,11 +3234,11 @@ public class BrainTests
             // flag); the fixture honours that when it forces a party on.
             if (party && a.Slot < 2)
             {
-                a.Party = 7;
-                a.LoneWolf = false;
+                a.Social.Party = 7;
+                a.Social.LoneWolf = false;
             }
             else
-                a.Party = -1;
+                a.Social.Party = -1;
         }
         world.SetGoals(sim.BuildObjectives());
         List<float> series = [];
@@ -3274,9 +3274,9 @@ public class BrainTests
             // The offer stands at the spawn and is spent by the first roam
             // pick inside the window; the solo never gets it.
             if (now - respawnAt < 1.5)
-                offer |= a.RegroupUntil > now;
+                offer |= a.Social.RegroupUntil > now;
             else if (now - respawnAt > 10)
-                spent |= a.RegroupUntil == 0 && offer;
+                spent |= a.Social.RegroupUntil == 0 && offer;
             roamed |= a.Goal == Goal.Roam;
             series.Add(Vector2.Distance(victim.Position, mate.Position));
         }
@@ -3346,7 +3346,7 @@ public class BrainTests
         Assert.True(share < 3f, $"mates spent {share:F1}% of the time inside the 1.5 m body-space");
     }
 
-    // ---- : the relationship web (World.Relations.cs) ----
+    // ---- : the relationship web (MindSystem.Relations.cs) ----
 
     /// <summary>Kills a bot with a known killer the way the body reports it: a damage event names the attacker, then the death. Written to the injected batch (the sim wipes the shared one every tick).</summary>
     private static void KillBy(SimPlayer victim, SimPlayer killer, EventBatch events)
@@ -3383,14 +3383,14 @@ public class BrainTests
     }
 
     /// <summary>The agent's edge about an entity, or an all-zero one when there is none.</summary>
-    private static World.RelationEdge EdgeWith(Agent a, uint entity)
+    private static MindSystem.RelationEdge EdgeWith(Agent a, uint entity)
     {
-        for (int i = 0; i < a.EdgeCount; i++)
+        for (int i = 0; i < a.Social.EdgeCount; i++)
         {
-            if (a.Edges[i].Entity == entity)
-                return a.Edges[i];
+            if (a.Social.Edges[i].Entity == entity)
+                return a.Social.Edges[i];
         }
-        return new World.RelationEdge { Entity = entity };
+        return new MindSystem.RelationEdge { Entity = entity };
     }
 
     /// <summary>A two-enemy fixture: the victim's bot on team 0, its killer on team 1; both driven, one kill schedule. The injected batch carries the test's events (the sim wipes the shared one).</summary>
@@ -3418,15 +3418,15 @@ public class BrainTests
         }
         Agent agent = world.Agents.First(x => x.Slot == a.Slot);
         // A friendship to lower (as a party seed or a fight together would have left one).
-        agent.Edges[0] = new World.RelationEdge { Entity = b.Id, Friend = 0.5f, Touched = 2f, Faded = 2f };
-        agent.EdgeCount = 1;
+        agent.Social.Edges[0] = new MindSystem.RelationEdge { Entity = b.Id, Friend = 0.5f, Touched = 2f, Faded = 2f };
+        agent.Social.EdgeCount = 1;
         float before = EdgeWith(agent, b.Id).Friend;
         injected.Add(new EventRecord { Kind = EventKind.Damage, A = a.Id, B = b.Id });
         Step(sim, world, observe, act, events, injected);
         float after = EdgeWith(agent, b.Id).Friend;
         Assert.True(before - after >= 0.1f,
             $"a teammate's bullet moved the friendship only {before - after} ({before} to {after})");
-        Assert.True(agent.Edges.Any(e => e.Entity == b.Id), "the friendly-fire edge was not kept");
+        Assert.True(agent.Social.Edges.Any(e => e.Entity == b.Id), "the friendly-fire edge was not kept");
     }
 
     [Fact]
@@ -3539,9 +3539,9 @@ public class BrainTests
             for (int i = 0; i < 16; i++)
                 sim.AddPlayer(PlayerKind.Bot, (byte)(i % 2));
             World candidate = NewMoodWorld(sim, seed);
-            if (candidate.Agents.Count(a => a.Party >= 0) >= 2
-                && candidate.Agents.Any(a => a.Party >= 0 && candidate.Agents.Any(b => b != a && b.Party == a.Party))
-                && candidate.Agents.Where(a => a.Party >= 0).All(a => a.P.Composure <= 0.5f))
+            if (candidate.Agents.Count(a => a.Social.Party >= 0) >= 2
+                && candidate.Agents.Any(a => a.Social.Party >= 0 && candidate.Agents.Any(b => b != a && b.Social.Party == a.Social.Party))
+                && candidate.Agents.Where(a => a.Social.Party >= 0).All(a => a.P.Composure <= 0.5f))
                 (foundSim, foundWorld) = (sim, candidate);
         }
         Assert.NotNull(foundWorld);
@@ -3554,11 +3554,11 @@ public class BrainTests
         }
         foreach (Agent a in world.Agents)
         {
-            if (a.Party < 0)
+            if (a.Social.Party < 0)
                 continue;
             foreach (Agent m in world.Agents)
             {
-                if (m == a || m.Party != a.Party)
+                if (m == a || m.Social.Party != a.Social.Party)
                     continue;
                 Assert.True(EdgeWith(a, m.EntityId).Friend >= 0.6f,
                     $"party mates {a.Slot} and {m.Slot} opened at friendship {EdgeWith(a, m.EntityId).Friend}");
@@ -3648,7 +3648,7 @@ public class BrainTests
         clock.Advance(650); // the rest of the window and more
         anger = EdgeWith(a, 2).Anger;
         Assert.True(anger == 0f, $"the unused edge only faded to {anger}");
-        Assert.True(a.EdgeCount == 0, $"the spent edge still sits on the list ({a.EdgeCount} kept)");
+        Assert.True(a.Social.EdgeCount == 0, $"the spent edge still sits on the list ({a.Social.EdgeCount} kept)");
     }
 
     [Fact]
@@ -3679,18 +3679,18 @@ public class BrainTests
                 }
                 Step(sim, world, observe, act, events, injected);
                 Agent a = world.Agents.First(x => x.Slot == 0);
-                if (t >= 13 * Simulation.TickHz && a.Goal == Goal.Hunt && a.Hunt == HuntReason.Revenge)
+                if (t >= 13 * Simulation.TickHz && a.Goal == Goal.Hunt && a.Hunting.Reason == HuntReason.Revenge)
                 {
                     hunted = true;
                     huntedCount++;
-                    if (Vector2.Distance(a.HuntPoint, kill1At) < 30f || Vector2.Distance(a.HuntPoint, kill2At) < 30f)
+                    if (Vector2.Distance(a.Hunting.Point, kill1At) < 30f || Vector2.Distance(a.Hunting.Point, kill2At) < 30f)
                         nearCount++;
                 }
             }
             if (!hunted)
             {
                 Agent a = world.Agents.First(x => x.Slot == 0);
-                missNotes.Add($"seed={seed} style={a.P.Style} mood={a.Mood} goal={a.Goal} hunt={a.Hunt} anger={EdgeWith(a, killer.Id).Anger:F2} revPending={a.RevengePending}");
+                missNotes.Add($"seed={seed} style={a.P.Style} mood={a.Social.Mood} goal={a.Goal} hunt={a.Hunting.Reason} anger={EdgeWith(a, killer.Id).Anger:F2} revPending={a.Social.RevengePending}");
             }
         }
         Assert.True(huntedCount == seeds.Count, $"only {huntedCount}/{seeds.Count} hunted: {string.Join("; ", missNotes)}");
@@ -3717,7 +3717,7 @@ public class BrainTests
             Rng rng = new(99);
             for (int i = 0; i < 600; i++)
             {
-                int pick = world.ChooseRoamPoint(a.Team, a.P.FrontLine, ref rng, from, -1,
+                int pick = world.Shooter.ChooseRoamPoint(a.Team, a.P.FrontLine, ref rng, from, -1,
                     0, 0, a.P.Seed, a.P.LaneSigma, null, 0, -1, null, 0, false, a);
                 if (pick >= 0 && Vector2.Distance(points[pick].Position, spot) < 20f)
                     near++;
@@ -3731,11 +3731,11 @@ public class BrainTests
             Step(sim, world, observe, act, events, injected);
         }
         Agent agent = world.Agents.First(x => x.Slot == 0);
-        agent.Edges[0] = new World.RelationEdge
+        agent.Social.Edges[0] = new MindSystem.RelationEdge
         {
             Entity = killer.Id, Anger = 0.9f, Touched = 4f, Faded = 4f, LastKnown = spot, LastKnownAt = 4f,
         };
-        agent.EdgeCount = 1;
+        agent.Social.EdgeCount = 1;
         int avoided = PicksNear(world, agent);
         // The control: the same seed, no edge, same draws.
         var (sim2, world2, _, _, observe2, act2, events2, injected2) = NewGrudgeWorld(seed);
@@ -3762,7 +3762,7 @@ public class BrainTests
             }
             Step(sim3, world3, observe3, act3, events3, injected3);
             Agent a3 = world3.Agents.First(x => x.Slot == 0);
-            Assert.False(deaths >= 2 && t > 16 * Simulation.TickHz && a3.Hunt == HuntReason.Revenge,
+            Assert.False(deaths >= 2 && t > 16 * Simulation.TickHz && a3.Hunting.Reason == HuntReason.Revenge,
                 "the timid bot hunted its nemesis anyway");
         }
     }
@@ -3781,7 +3781,7 @@ public class BrainTests
             for (int i = 0; i < 5; i++)
                 sim.AddPlayer(PlayerKind.Bot, (byte)(i == 4 ? 1 : 0));
             World world = NewMoodWorld(sim, s);
-            if (world.Agents.All(a => a.Party < 0))
+            if (world.Agents.All(a => a.Social.Party < 0))
                 seeds.Add(s);
         }
         Assert.True(seeds.Count >= 24, $"only {seeds.Count} all-solo seeds of 4000");
@@ -3806,8 +3806,8 @@ public class BrainTests
             foreach ((SimPlayer p, float friend) in new[] { (f1, 0.9f), (f2, 0.4f) })
             {
                 Agent a = world.Agents.First(x => x.Slot == p.Slot);
-                a.Edges[0] = new World.RelationEdge { Entity = victimEntity, Friend = friend, Touched = 2f, Faded = 2f };
-                a.EdgeCount = 1;
+                a.Social.Edges[0] = new MindSystem.RelationEdge { Entity = victimEntity, Friend = friend, Touched = 2f, Faded = 2f };
+                a.Social.EdgeCount = 1;
             }
             bool[] avenged = new bool[3];
             for (int t = 2 * Simulation.TickHz; t < 20 * Simulation.TickHz; t++)
@@ -3824,7 +3824,7 @@ public class BrainTests
                     // that friend meanwhile may avenge them (the
                     // pace drift's changed paths gave the stranger such a
                     // second death to avenge on seed 8).
-                    avenged[i] |= a.Hunt == HuntReason.Avenge && a.VengeanceEntity == victimEntity;
+                    avenged[i] |= a.Hunting.Reason == HuntReason.Avenge && a.Social.VengeanceEntity == victimEntity;
                 }
             }
             for (int i = 0; i < 3; i++)
@@ -3897,7 +3897,7 @@ public class BrainTests
                     bool anyAtC = false;
                     foreach (Agent a in world.Agents)
                     {
-                        if (a.Site != 2)
+                        if (a.Objectives.Site != 2)
                             continue;
                         if (a.Team == 0)
                             attackersAtC++;
@@ -3928,7 +3928,7 @@ public class BrainTests
                     sim.Tick++;
                     Step(sim, world, observe, act, events);
                 }
-                int seekersBefore = world.Agents.Count(a => a.Role == Role.Seeker);
+                int seekersBefore = world.Agents.Count(a => a.Objectives.Role == Role.Seeker);
                 foreach (uint id in new uint[] { 0, 1 })
                     injected.Add(new EventRecord { Kind = EventKind.Objective, A = id, B = 0, C = (uint)ObjectiveFlags.Locked, Value = 1f });
                 world.OnEvents(injected);
@@ -3941,13 +3941,13 @@ public class BrainTests
                 Assert.True(seekersBefore > 0, $"seed {seed}: no seekers to begin with");
                 foreach (Agent a in world.Agents)
                 {
-                    Assert.True(a.Role != Role.Seeker, $"seed {seed}: slot {a.Slot} still a seeker after the lock");
+                    Assert.True(a.Objectives.Role != Role.Seeker, $"seed {seed}: slot {a.Slot} still a seeker after the lock");
                     // A bot in a fight reviews its objective when the fight
                     // ends (Decide), and with the bodies frozen here it never
                     // does (14 of 32 on seed 41): only the rest are held to
                     // it. The bench measures the whole match.
                     if (a.Goal != Goal.Engage)
-                        Assert.True(a.Site == 2, $"seed {seed}: slot {a.Slot} (team {a.Team}, {a.Role}, {a.Goal}) plays site {a.Site} after the lock");
+                        Assert.True(a.Objectives.Site == 2, $"seed {seed}: slot {a.Slot} (team {a.Team}, {a.Objectives.Role}, {a.Goal}) plays site {a.Objectives.Site} after the lock");
                 }
             }
         }
@@ -3994,16 +3994,16 @@ public class BrainTests
                     // Catch the interact the tick it starts, so the fixture's
                     // 4 s window cannot run into a claim settling (a claim
                     // starts 3 s in and runs 20 s).
-                    worker = world.Agents.FirstOrDefault(a => a.Interacting && !interacting.Contains(a.Slot)
-                        && a.Site >= 0 && world.OwesItsSite(a));
+                    worker = world.Agents.FirstOrDefault(a => a.Objectives.Interacting && !interacting.Contains(a.Slot)
+                        && a.Objectives.Site >= 0 && world.Shooter.OwesItsSite(a));
                     foreach (Agent a in world.Agents)
-                        if (a.Interacting)
+                        if (a.Objectives.Interacting)
                             interacting.Add(a.Slot);
                 }
                 if (worker is null)
                     continue; // no claim was started this seed; the gate has nothing to hold
                 scenarios++;
-                Assert.True(world.OwesItsSite(worker), "the fixture needs a bot with live objective business");
+                Assert.True(world.Shooter.OwesItsSite(worker), "the fixture needs a bot with live objective business");
                 Agent held = worker;
                 SimPlayer me = sim.Players.First(p => p.Slot == held.Slot);
                 // A teammate beside it dies to an enemy far enough away not to
@@ -4026,10 +4026,10 @@ public class BrainTests
                     // The gate: the death never pulls the worker onto an
                     // avenging hunt, whatever else interrupts it (a visible
                     // defender legitimately does — it fights, then comes back).
-                    Assert.NotEqual(HuntReason.Avenge, held.Hunt);
+                    Assert.NotEqual(HuntReason.Avenge, held.Hunting.Reason);
                     if (!me.Alive)
                         break; // it died at its work: war, not the behaviour under test
-                    if (held.Interacting || held.Goal == Goal.Objective)
+                    if (held.Objectives.Interacting || held.Goal == Goal.Objective)
                         atWork++;
                 }
                 if (atWork > 0)
@@ -4048,7 +4048,7 @@ public class BrainTests
     [Fact]
     public void A_bot_fights_a_respected_enemy_holding_its_range_a_touch_further_out()
     {
-        // The one caution hook (World.Skills.cs Engage): against a respected
+        // The one caution hook (ShooterModule.Skills.cs Engage): against a respected
         // target the closing push shrinks, so the approach towards a standing
         // enemy beyond preferred range is measurably slower. Same seed, same
         // fight, only the respect edge apart.
@@ -4061,13 +4061,13 @@ public class BrainTests
             SimPlayer other = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(240, 150));
             World world = NewMoodWorld(sim, seed);
             ObserveFrame observe = new(); ActFrame act = new(); EventBatch events = new();
-            if (world.Agents.First().Party >= 0)
+            if (world.Agents.First().Social.Party >= 0)
                 return float.NaN; // a party mate's seeded friendship would evict the injected edge
             if (respect)
             {
                 Agent a = world.Agents.First(x => x.Slot == 0);
-                a.Edges[0] = new World.RelationEdge { Entity = other.Id, Respect = 0.9f, Touched = 0f, Faded = 0f };
-                a.EdgeCount = 1;
+                a.Social.Edges[0] = new MindSystem.RelationEdge { Entity = other.Id, Respect = 0.9f, Touched = 0f, Faded = 0f };
+                a.Social.EdgeCount = 1;
             }
             float approach = 0;
             int samples = 0, engagedAt = -1;
@@ -4177,8 +4177,8 @@ public class BrainTests
             {
                 // A friendship for the friendly fire to lower (as a party seed would have left one).
                 Agent mateAgent = world.Agents.First(x => x.Slot == mate.Slot);
-                mateAgent.Edges[0] = new World.RelationEdge { Entity = victim.Id, Friend = 0.5f, Touched = 2f, Faded = 2f };
-                mateAgent.EdgeCount = 1;
+                mateAgent.Social.Edges[0] = new MindSystem.RelationEdge { Entity = victim.Id, Friend = 0.5f, Touched = 2f, Faded = 2f };
+                mateAgent.Social.EdgeCount = 1;
             }
             if (t == 5 * Simulation.TickHz)
                 injected.Add(new EventRecord { Kind = EventKind.Damage, A = mate.Id, B = victim.Id }); // friendly fire, before the kills
@@ -4372,7 +4372,7 @@ public class BrainTests
                 world.OnEvents(events);
                 world.Tick(observe, act);
                 sim.ApplyAct(act);
-                if (t > arrived && world.Agents.Any(a => a.Tracks.Any(k => k.Entity == intruder.Id && k.State == TrackState.Visible)))
+                if (t > arrived && world.Agents.Any(a => a.Perception.Tracks.Any(k => k.Entity == intruder.Id && k.State == TrackState.Visible)))
                     seen = t - arrived;
             }
             seconds.Add(seen < 0 ? 99f : seen / (float)Simulation.TickHz);

@@ -132,7 +132,7 @@ public sealed class TuningAndArchitectureTests
                     obs.Entities[1] = new EntityRecord { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive | EntityFlags.Firing, X = 50, Y = 64, Z = map.GroundAt(new Vector2(50, 64)), Yaw = MathF.PI, Health = 100 };
                     obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30 };
                     world.Tick(obs, act);
-                    if (bot.Tracks.Any(tr => tr.Entity == 2 && tr.State != TrackState.Free))
+                    if (bot.Perception.Tracks.Any(tr => tr.Entity == 2 && tr.State != TrackState.Free))
                         saw = true;
                 }
                 string? recPath = world.RecordingPath;
@@ -178,14 +178,14 @@ public sealed class TuningAndArchitectureTests
         custom.FootstepRangeM = 40f;
 
         World world = new(1, custom, map, new BrainOptions { ForceFullFidelity = true, Seed = 3 });
-        Assert.False(world.LeadershipActive);
-        Assert.False(world.FrontLineActive);
-        Assert.False(world.VehiclesActive);
+        Assert.False(world.Ctx.LeadershipActive);
+        Assert.False(world.Ctx.FrontLineActive);
+        Assert.False(world.Ctx.VehiclesActive);
 
         for (int s = 0; s < 8; s++)
             world.AddAgent(s, 0);
-        Assert.All(world.Agents.GroupBy(a => a.Squad), g => Assert.InRange(g.Count(), 1, 4));
-        Assert.True(world.Agents.Select(a => a.Squad).Distinct().Count() >= 2);
+        Assert.All(world.Agents.GroupBy(a => a.Social.Squad), g => Assert.InRange(g.Count(), 1, 4));
+        Assert.True(world.Agents.Select(a => a.Social.Squad).Distinct().Count() >= 2);
 
         // MinimapRangeM = 20 vs 50: shot 30 m away triggers NoteMinimap only when MinimapRangeM > 30.
         float FireHeatAfterShot(float minimapRangeM)
@@ -205,7 +205,7 @@ public sealed class TuningAndArchitectureTests
             EventBatch shot = new() { Tick = 1 };
             shot.Add(new EventRecord { Kind = EventKind.Shot, A = 2, X = 60, Y = 64, Z = map.GroundAt(new Vector2(60, 64)) + 1.6f });
             w.OnEvents(shot);
-            float heat = w.FireHeatAt(0, new Vector2(60, 64));
+            float heat = w.Shooter.FireHeatAt(0, new Vector2(60, 64));
             w.Close();
             return heat;
         }
@@ -218,7 +218,7 @@ public sealed class TuningAndArchitectureTests
         {
             Goals = [new InteractTargetGoal { Id = 1, Tool = "repair", X = 40, Y = 64, Z = map.GroundAt(new Vector2(40, 64)), OwnerTeam = 0, Progress = 1f }],
         });
-        Assert.True(world.FrontLineActive);
+        Assert.True(world.Ctx.FrontLineActive);
         world.Close();
 
         // Abilities & Vehicles flags activate their modules.
@@ -226,8 +226,8 @@ public sealed class TuningAndArchitectureTests
         full.KitCatalog.Add(KitEntrySpec.ForLeader(id: 1, effect: EffectKinds.Reveal, target: "entity", targets: ["person"], rank: Ranks.SquadLeader));
         full.Vehicles.Add(new VehicleSpec { Id = 0, Class = "wheeled", Seats = [new SeatSpec { Role = "passenger", Mode = "ride" }] });
         World fullWorld = new(2, full, map, new BrainOptions { ForceFullFidelity = true });
-        Assert.True(fullWorld.LeadershipActive);
-        Assert.True(fullWorld.VehiclesActive);
+        Assert.True(fullWorld.Ctx.LeadershipActive);
+        Assert.True(fullWorld.Ctx.VehiclesActive);
         fullWorld.Close();
     }
 
@@ -290,7 +290,7 @@ public sealed class TuningAndArchitectureTests
         a.Social.Party = 3;
         a.Social.LoneWolf = true;
         a.Social.Mood = Mood.Confident;
-        a.Social.Edges[0] = new World.RelationEdge { Entity = 7, Friend = 0.8f };
+        a.Social.Edges[0] = new MindSystem.RelationEdge { Entity = 7, Friend = 0.8f };
         a.Social.EdgeCount = 1;
         a.Social.CompanyDrift = new Vector2(1, 0);
         a.Social.RegroupUntil = 30;
@@ -302,38 +302,38 @@ public sealed class TuningAndArchitectureTests
         a.ResetForSpawn();
 
         // Per-life state reset cleanly
-        Assert.Equal(TrackState.Free, a.Tracks[0].State);
-        Assert.Equal(0, a.ThreatLookUntil);
-        Assert.Equal(0, a.PreAimUntil);
-        Assert.Equal(0f, a.Suppression);
-        Assert.False(a.HasCover);
-        Assert.Equal(0, a.PostKillUntil);
-        Assert.Empty(a.Path);
-        Assert.False(a.HasSteer);
-        Assert.False(a.HasHoldPoint);
-        Assert.False(a.Following);
-        Assert.False(a.Interacting);
-        Assert.False(a.HasPost);
-        Assert.Equal(-1, a.ChargeSite);
-        Assert.Equal(0u, a.MountVehicle);
-        Assert.Equal(-1, a.MountSeat);
-        Assert.False(a.HasSeatCommand);
-        Assert.Equal(DrivePhase.None, a.DrivePhase);
-        Assert.Empty(a.DrivePath);
-        Assert.Equal(default, a.CompanyDrift);
-        Assert.Equal(0, a.RegroupUntil);
-        Assert.Equal(default, a.LookStick);
-        Assert.False(a.FireHeld);
-        Assert.False(a.SentNeutral);
+        Assert.Equal(TrackState.Free, a.Perception.Tracks[0].State);
+        Assert.Equal(0, a.Perception.ThreatLookUntil);
+        Assert.Equal(0, a.Perception.PreAimUntil);
+        Assert.Equal(0f, a.Combat.Suppression);
+        Assert.False(a.Combat.HasCover);
+        Assert.Equal(0, a.Combat.PostKillUntil);
+        Assert.Empty(a.Nav.Path);
+        Assert.False(a.Nav.HasSteer);
+        Assert.False(a.Nav.HasHoldPoint);
+        Assert.False(a.Nav.Following);
+        Assert.False(a.Objectives.Interacting);
+        Assert.False(a.Objectives.HasPost);
+        Assert.Equal(-1, a.Objectives.ChargeSite);
+        Assert.Equal(0u, a.Vehicle.MountVehicle);
+        Assert.Equal(-1, a.Vehicle.MountSeat);
+        Assert.False(a.Vehicle.HasSeatCommand);
+        Assert.Equal(DrivePhase.None, a.Vehicle.DrivePhase);
+        Assert.Empty(a.Vehicle.DrivePath);
+        Assert.Equal(default, a.Social.CompanyDrift);
+        Assert.Equal(0, a.Social.RegroupUntil);
+        Assert.Equal(default, a.Motor.LookStick);
+        Assert.False(a.Motor.FireHeld);
+        Assert.False(a.Motor.SentNeutral);
 
         // Match-wide identity/memory survives respawn
-        Assert.Equal(0.77f, a.CoverDrive);
-        Assert.Equal(Role.Attacker, a.Role);
-        Assert.Equal(2, a.KnownWaySite);
-        Assert.Equal(3, a.Party);
-        Assert.True(a.LoneWolf);
-        Assert.Equal(Mood.Confident, a.Mood);
-        Assert.Equal(0.8f, a.Edges[0].Friend);
+        Assert.Equal(0.77f, a.Combat.CoverDrive);
+        Assert.Equal(Role.Attacker, a.Objectives.Role);
+        Assert.Equal(2, a.Objectives.KnownWaySite);
+        Assert.Equal(3, a.Social.Party);
+        Assert.True(a.Social.LoneWolf);
+        Assert.Equal(Mood.Confident, a.Social.Mood);
+        Assert.Equal(0.8f, a.Social.Edges[0].Friend);
     }
 
     [Fact]
@@ -347,32 +347,32 @@ public sealed class TuningAndArchitectureTests
         world.SetGoals(new GoalsMessage());
 
         // Leaving Objective clears Interacting; leaving Guard clears HasPost.
-        world.SetGoal(a, Goal.Objective);
-        a.Interacting = true;
-        world.SetGoal(a, Goal.Guard);
-        Assert.False(a.Interacting);
-        a.HasPost = true;
-        world.SetGoal(a, Goal.Roam);
-        Assert.False(a.HasPost);
+        world.Ctx.SetGoal(a, Goal.Objective);
+        a.Objectives.Interacting = true;
+        world.Ctx.SetGoal(a, Goal.Guard);
+        Assert.False(a.Objectives.Interacting);
+        a.Objectives.HasPost = true;
+        world.Ctx.SetGoal(a, Goal.Roam);
+        Assert.False(a.Objectives.HasPost);
 
         // CampSpot == -1 prevents orphaned Goal.Camp.
-        a.CampSpot = -1;
-        world.SetGoal(a, Goal.Camp);
+        a.Camping.Spot = -1;
+        world.Ctx.SetGoal(a, Goal.Camp);
         Assert.Equal(Goal.None, a.Goal);
 
         // Camp -> Engage preserves CampSpot; Camp -> Roam releases CampSpot.
-        a.CampSpot = 0;
-        world.SetGoal(a, Goal.Camp);
+        a.Camping.Spot = 0;
+        world.Ctx.SetGoal(a, Goal.Camp);
         Assert.Equal(Goal.Camp, a.Goal);
-        world.SetGoal(a, Goal.Engage);
+        world.Ctx.SetGoal(a, Goal.Engage);
         Assert.Equal(Goal.Engage, a.Goal);
-        Assert.Equal(0, a.CampSpot);
+        Assert.Equal(0, a.Camping.Spot);
 
-        world.SetGoal(a, Goal.Camp);
+        world.Ctx.SetGoal(a, Goal.Camp);
         Assert.Equal(Goal.Camp, a.Goal);
-        world.SetGoal(a, Goal.Roam);
+        world.Ctx.SetGoal(a, Goal.Roam);
         Assert.Equal(Goal.Roam, a.Goal);
-        Assert.Equal(-1, a.CampSpot);
+        Assert.Equal(-1, a.Camping.Spot);
         world.Close();
     }
 
@@ -393,7 +393,7 @@ public sealed class TuningAndArchitectureTests
         gaze.ApplyTo(ref intent, a);
         Assert.True(intent.HasLook);
         Assert.Equal(new Vector3(0, 8, 1), intent.LookPoint);
-        Assert.Equal(GazeSource.ThreatLook, a.LastGazeSource);
+        Assert.Equal(GazeSource.ThreatLook, a.Trace.LastGazeSource);
         Assert.False(intent.Sprint);
 
         MovementArbitrator move = default;
@@ -408,8 +408,8 @@ public sealed class TuningAndArchitectureTests
         Assert.Equal(1f, intent.Speed);
         Assert.True(intent.Sprint);
         Assert.False(intent.Interact);
-        Assert.Equal(new Vector2(5, 6), a.StuckReference);
-        Assert.Equal(MoveSource.StrikeDodge, a.LastMoveSource);
+        Assert.Equal(new Vector2(5, 6), a.Nav.StuckReference);
+        Assert.Equal(MoveSource.StrikeDodge, a.Trace.LastMoveSource);
     }
 
     [Fact]
@@ -434,7 +434,7 @@ public sealed class TuningAndArchitectureTests
         Persona holderPersona = Persona.Generate(Enumerable.Range(1, 5000)
             .Select(i => (ulong)i)
             .First(s => Persona.Generate(s) is { Cast: CastKind.Holder, Archetype: PlayArchetype.Wildcard }));
-        Agent holder = new(0, 0, holderPersona) { Role = Role.Defender };
+        Agent holder = new(0, 0, holderPersona) { Objectives = { Role = Role.Defender } };
         AgentBias bias = DecisionEngine.ComputeBias(holder, new TuningProfile(), moodHoldMult: 1f);
         Assert.Equal(0.3f, bias.ChaseMult, 3);
         Assert.Equal(0.2f, bias.HuntMult, 3);
@@ -486,16 +486,16 @@ public sealed class TuningAndArchitectureTests
         EntityRecord me = new() { Id = 1, Kind = EntityKind.Player, Flags = EntityFlags.Alive, X = 0f, Y = 0f, Z = 0f, Yaw = 0f, Pitch = 0f };
 
         HumanMotor motor = new();
-        ActFrame act = new();
+        ActRecord act = default;
         ActionBits bits = new(1u, 1u, 2u, 4u, 8u, 16u, 0u, 0u, 0u, 0u, 0u, 0u);
-        motor.Step(a, ref me, dt: 1f / 30f, now: 0.0, tick: 1, act, tune, bits);
-        Assert.Equal(1, act.Count);
+        motor.Step(a, ref me, dt: 1f / 30f, now: 0.0, tick: 1, ref act, tune, bits);
+        Assert.Equal(1u, act.FromTick);
         // Trigger latency prevents frame-0 instant fire, while sustained fire engages within ~0.15 s.
-        Assert.Equal(0u, a.Sent.Held & 1u);
-        Assert.True(a.LookStick.LengthSquared() > 0f);
+        Assert.Equal(0u, act.Held & 1u);
+        Assert.True(a.Motor.LookStick.LengthSquared() > 0f);
 
-        motor.Step(a, ref me, dt: 1f / 30f, now: 0.25, tick: 8, act, tune, bits);
-        Assert.Equal(1u, a.Sent.Held & 1u);
+        motor.Step(a, ref me, dt: 1f / 30f, now: 0.25, tick: 8, ref act, tune, bits);
+        Assert.Equal(1u, act.Held & 1u);
     }
 
     [Fact]
@@ -506,19 +506,19 @@ public sealed class TuningAndArchitectureTests
         world.AddAgent(0, 0);
         Agent a = world.Agents[0];
 
-        a.Mood = Mood.Steady;
-        a.Lives = 3;
+        a.Social.Mood = Mood.Steady;
+        a.Spawn.Lives = 3;
         SocialBias steady = world.Social.ComputeBias(world, a);
         Assert.Equal(1f, steady.HoldMult, 3);
         Assert.Equal(1f, steady.DuckMult, 3);
 
-        a.Mood = Mood.Reckless;
-        a.MoodStrength = 1f;
+        a.Social.Mood = Mood.Reckless;
+        a.Social.MoodStrength = 1f;
         SocialBias reckless = world.Social.ComputeBias(world, a);
         Assert.Equal(1.25f, reckless.HoldMult, 3);
         Assert.Equal(1.70f, reckless.DuckMult, 3);
 
-        a.Mood = Mood.Sulky;
+        a.Social.Mood = Mood.Sulky;
         SocialBias sulky = world.Social.ComputeBias(world, a);
         Assert.Equal(0.85f, sulky.HoldMult, 3);
         Assert.Equal(0.75f, sulky.DuckMult, 3);

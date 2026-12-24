@@ -142,7 +142,7 @@ public sealed class BrainServer : IDisposable
             seated.Add((seat, world.AddAgent(seat.Slot, seat.Team, regular)));
         foreach ((SeatInfo seat, Persona persona) in seated)
         {
-            (int party, bool loneWolf, string? clanTag) = world.PartyOfSlot(seat.Slot);
+            (int party, bool loneWolf, string? clanTag) = world.Mind.PartyOfSlot(seat.Slot);
             GearHabits habits = GearHabits.Of(persona);
             frames.WriteJson(MessageType.SeatTake, new SeatTake
             {
@@ -323,7 +323,7 @@ public sealed class BrainServer : IDisposable
                 _worlds.TryRemove(world.Id, out _);
                 _director.OnMatchClosed(world, unchecked(_options.Seed ^ (ulong)world.Id * 0x9E3779B97F4A7C15UL));
                 if (world.Tuning.Individuality.Enabled)
-                    _sessions.EndMatch(world.SessionSeats().ToList(), world.Tuning.Individuality.Session);
+                    _sessions.EndMatch(world.Mind.SessionSeats().ToList(), world.Tuning.Individuality.Session);
                 world.Close();
                 if (world.RecordingError is { } error)
                     Log?.Invoke($"world {world.Id}: recording stopped: {error}");
@@ -409,12 +409,13 @@ public sealed class BrainServer : IDisposable
         GridMap? map = null;
         if (wrong.Count == 0)
         {
-            ControlIntake controls = new(manifest);
+            IGenreModule[] modules = _options.ModulesFor(manifest);
+            ControlIntake controls = new(manifest, modules);
             welcome.Accepted.AddRange(controls.Played.Select(m => "control_mode:" + m));
             welcome.Rejected.AddRange(controls.NotPlayed.Select(m => "control_mode:" + m));
             welcome.Rejected.AddRange(controls.OtherEyes.Select(m => "perception:" + m));
             foreach (string goal in manifest.GoalKinds)
-                (ObjectiveInfo.Plays(goal) ? welcome.Accepted : welcome.Rejected).Add("goal:" + goal);
+                (ObjectiveInfo.Plays(goal) || modules.Any(m => m.PlaysGoal(goal)) ? welcome.Accepted : welcome.Rejected).Add("goal:" + goal);
             foreach (string capability in manifest.Capabilities)
                 (capability is "brain_seat_leave" or "staggered_joins" ? welcome.Accepted : welcome.Rejected).Add("capability:" + capability);
             if (manifest.Space.Map is not { } wanted)
@@ -448,7 +449,7 @@ public sealed class BrainServer : IDisposable
     /// <summary>
     /// Who parties with whom in one of this server's own worlds: slot →
     /// party id (−1 for a solo) and slot → lone wolf, as seated
-    /// (<see cref="World.PartySnapshot"/>). The body asks this in process,
+    /// (<see cref="MindSystem.PartySnapshot"/>). The body asks this in process,
     /// over no wire, to put a party in one squad and to respawn near its
     /// living mates. Null when the world is not this server's: with an
     /// external BrainHost the world lives in another process, nothing is
@@ -456,7 +457,7 @@ public sealed class BrainServer : IDisposable
     /// grouping, no party-aware spawn.
     /// </summary>
     public WorldParties? PartiesFor(int worldId) =>
-        _worlds.TryGetValue(worldId, out World? world) ? world.PartySnapshot() : null;
+        _worlds.TryGetValue(worldId, out World? world) ? world.Mind.PartySnapshot() : null;
 
     /// <summary>The shared roster's size, for the sandbox's report: regulars kept and relationships carried; null with no roster.</summary>
     public (int Regulars, int Relations)? RosterSummary() =>

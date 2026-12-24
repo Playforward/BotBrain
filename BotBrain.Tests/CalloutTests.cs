@@ -230,7 +230,7 @@ public sealed class CalloutTests
         Assert.Equal(1, world.Stats.CalloutsReceived);
 
         // Flow heat should immediately rise at spotted point (105, 100).
-        Assert.True(world.FlowHeat(0, new Vector2(105, 100)) > 1.0f);
+        Assert.True(world.Shooter.FlowHeat(0, new Vector2(105, 100)) > 1.0f);
 
         // Advance past reaction delay (~0.35-1.1s); teammate should turn gaze toward (105, 100) without wallhack!
         bool glancedAtSpot = false;
@@ -238,7 +238,7 @@ public sealed class CalloutTests
         {
             Step(world, obs, act, 1, ref tick);
             Agent a = world.Agents[0];
-            if (a.LastGazeSource == GazeSource.CalloutGlance)
+            if (a.Trace.LastGazeSource == GazeSource.CalloutGlance)
             {
                 glancedAtSpot = true;
                 break;
@@ -250,8 +250,8 @@ public sealed class CalloutTests
         obs.Entities[2].X = 160;
         obs.Entities[2].Y = 175;
         Step(world, obs, act, 330, ref tick); // +11 s
-        Assert.False(world.IsActiveSpottedTarget(0, 500, new Vector2(160, 175)));
-        Assert.Equal(0f, world.FlowHabitHeat(0, new Vector2(160, 175)), 3);
+        Assert.False(world.Callouts.IsActiveSpottedTarget(0, 500, new Vector2(160, 175)));
+        Assert.Equal(0f, world.Shooter.FlowHabitHeat(0, new Vector2(160, 175)), 3);
     }
 
     [Fact]
@@ -311,7 +311,7 @@ public sealed class CalloutTests
 
         Step(world, obs, act, 50, ref tick); // ~1.67 s: past reaction delay & decision cycle
 
-        int assisting = world.Agents.Count(a => a.Goal == Goal.Assist && a.AssistEntity == 901);
+        int assisting = world.Agents.Count(a => a.Goal == Goal.Assist && a.Work.AssistEntity == 901);
         Assert.InRange(assisting, 1, 2);
 
         // Now test NeedRevive when human goes downed.
@@ -322,7 +322,7 @@ public sealed class CalloutTests
         world.OnEvents(revEv);
 
         Step(world, obs, act, 50, ref tick);
-        int reviving = world.Agents.Count(a => a.Goal == Goal.Assist && a.AssistEntity == 901);
+        int reviving = world.Agents.Count(a => a.Goal == Goal.Assist && a.Work.AssistEntity == 901);
         Assert.InRange(reviving, 1, 2);
     }
 
@@ -351,7 +351,7 @@ public sealed class CalloutTests
         // Let driver get from DrivePhase.None -> Boarding -> Going (~5 s).
         Step(world, obs, act, 180, ref tick);
         Agent driver = world.Agents[0];
-        Assert.Equal(ControlMode.Drive, driver.Mode);
+        Assert.Equal(ControlMode.Drive, driver.Vehicle.Mode);
 
         // Human calls NeedPickup while APC has open seats and isn't under AT fire.
         EventBatch ev = new() { Tick = (uint)tick };
@@ -362,7 +362,7 @@ public sealed class CalloutTests
         for (int i = 0; i < 60; i++)
         {
             Step(world, obs, act, 1, ref tick);
-            if (world.Stats.PickupPauses > 0 && driver.PickupPauseUntil > world.Now && act.Records[0].Axis1 <= 0)
+            if (world.Stats.PickupPauses > 0 && driver.Callout.PickupPauseUntil > world.Now && act.Records[0].Axis1 <= 0)
             {
                 paused = true;
                 break;
@@ -376,7 +376,7 @@ public sealed class CalloutTests
         obs.Entities[1].Seat = 1;
         Step(world, obs, act, 5, ref tick);
         Assert.True(world.Stats.CalloutsAnswered >= 1);
-        Assert.Equal(0.0, driver.PickupPauseUntil);
+        Assert.Equal(0.0, driver.Callout.PickupPauseUntil);
 
         // Lethal AT fire blocks pickup pause!
         obs.Entities[1].Flags = EntityFlags.Alive | EntityFlags.Human;
@@ -549,14 +549,14 @@ public sealed class CalloutTests
         int t2 = 1;
         Step(relWorld, obs2, act, 3, ref t2);
 
-        float friendBefore = World.EdgeOf(relWorld.Agents[0], 905, World.RelationKind.Friend);
-        float respectBefore = World.EdgeOf(relWorld.Agents[0], 905, World.RelationKind.Respect);
+        float friendBefore = MindSystem.EdgeOf(relWorld.Agents[0], 905, WorldContext.RelationKind.Friend);
+        float respectBefore = MindSystem.EdgeOf(relWorld.Agents[0], 905, WorldContext.RelationKind.Respect);
         EventBatch thanksEv = new() { Tick = (uint)t2 };
         thanksEv.Add(new EventRecord { Kind = EventKind.Callout, A = 905, B = 100, C = (uint)CalloutKind.Thanks, X = 64, Y = 100, Z = 0, Value = 0 });
         relWorld.OnEvents(thanksEv);
 
-        Assert.True(World.EdgeOf(relWorld.Agents[0], 905, World.RelationKind.Friend) > friendBefore);
-        Assert.True(World.EdgeOf(relWorld.Agents[0], 905, World.RelationKind.Respect) > respectBefore);
+        Assert.True(MindSystem.EdgeOf(relWorld.Agents[0], 905, WorldContext.RelationKind.Friend) > friendBefore);
+        Assert.True(MindSystem.EdgeOf(relWorld.Agents[0], 905, WorldContext.RelationKind.Respect) > respectBefore);
 
         // 3. LoneWolf ignores non-emergency AttackMark significantly more often than Support/Medic mates.
         ulong wolfSeed = SeedFor(p => p.Obedience <= 0.35f && p.Archetype != PlayArchetype.Medic);
@@ -595,7 +595,7 @@ public sealed class CalloutTests
         for (int s = 0; s < 3; s++)
             world.AddAgent(s, 0);
         foreach (Agent a in world.Agents)
-            a.LoneWolf = loneWolfMix;
+            a.Social.LoneWolf = loneWolfMix;
         world.SetPlayers(new PlayersMessage { Players = [new PlayerInfo { Entity = 950, Name = "PingHuman", AccountId = "h-mark", Team = 0 }] });
 
         ObserveFrame obs = new() { EntityCount = 4, AgentCount = 3 };
@@ -616,12 +616,12 @@ public sealed class CalloutTests
             EventBatch ev = new() { Tick = (uint)tick };
             ev.Add(new EventRecord { Kind = EventKind.Callout, A = 950, B = 0, C = (uint)CalloutKind.AttackMark, X = 80, Y = 100, Z = 0, Value = 0 });
             world.OnEvents(ev);
-            count += world.Agents.Count(a => a.CalloutMarkUntil > world.Now);
+            count += world.Agents.Count(a => a.Callout.MarkUntil > world.Now);
             Step(world, obs, act, 5, ref tick);
             foreach (Agent a in world.Agents)
             {
-                a.ClaimedCalloutId = 0;
-                a.CalloutMarkUntil = 0;
+                a.Callout.ClaimedId = 0;
+                a.Callout.MarkUntil = 0;
             }
         }
         return count;

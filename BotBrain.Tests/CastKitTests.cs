@@ -141,17 +141,17 @@ public sealed class CastKitTests
         SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 0, new Vector2(30, 50));
         World world = WorldFor(sim, seed, Objectives((120, 90)));
         Agent a = world.Agents[0];
-        a.Role = Role.Defender;
+        a.Objectives.Role = Role.Defender;
         bot.Health = 40; // hurt, below the Holder's 75% break-off share
         enemy.Alive = true;
         enemy.Health = 100;
         ObserveFrame observe = new(); ActFrame act = new(); EventBatch events = new();
         Step(sim, world, observe, act, events);
-        bool broke = world.HolderBreakOff(a, new Vector3(30, 50, 1.6f), enemy.Id, 20f);
-        Assert.True(broke && a.HasCover, "the Holder did not break off a losing duel");
+        bool broke = world.Shooter.HolderBreakOff(a, new Vector3(30, 50, 1.6f), enemy.Id, 20f);
+        Assert.True(broke && a.Combat.HasCover, "the Holder did not break off a losing duel");
         Assert.Equal(Goal.Cover, a.Goal);
-        Assert.Equal(PostBand.Off, World.BandOf(Persona.Generate(PersonaSeed(seed))));
-        Assert.True(a.CoverDrive >= 0.78f, $"a Holder ducked at {a.CoverDrive:F2}");
+        Assert.Equal(PostBand.Off, MindSystem.BandOf(Persona.Generate(PersonaSeed(seed))));
+        Assert.True(a.Combat.CoverDrive >= 0.78f, $"a Holder ducked at {a.Combat.CoverDrive:F2}");
 
         // And it does not leave its lane for a remembered contact far from
         // the site: the Holder's chase is cut in Decide. The marker is the
@@ -176,8 +176,8 @@ public sealed class CastKitTests
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(60, 90), yaw: 0);
         World world = WorldFor(sim, seed, Objectives((c.X, c.Y)));
         Agent agent = world.Agents[0];
-        Assert.Equal(AttackManner.Rush, World.MannerOf(agent.P));
-        Assert.True(agent.CoverDrive <= 0.2f, $"a Rusher ducks at {agent.CoverDrive:F2}");
+        Assert.Equal(AttackManner.Rush, MindSystem.MannerOf(agent.P));
+        Assert.True(agent.Combat.CoverDrive <= 0.2f, $"a Rusher ducks at {agent.Combat.CoverDrive:F2}");
         ObserveFrame observe = new();
         ActFrame act = new();
         EventBatch events = new();
@@ -321,7 +321,7 @@ public sealed class CastKitTests
         {
             Step(sim, world, observe, act, events);
             Agent a = world.Agents.First(x => x.Slot == medic.Slot);
-            assisted |= a.Goal == Goal.Assist && a.AssistEntity == patient.Id;
+            assisted |= a.Goal == Goal.Assist && a.Work.AssistEntity == patient.Id;
         }
         Assert.True(assisted, "the supporter fought the distant enemy instead of reviving the mate at arm's length");
     }
@@ -339,14 +339,14 @@ public sealed class CastKitTests
             ObserveFrame observe = new(); ActFrame act = new(); EventBatch events = new();
             Step(sim, world, observe, act, events);
             Agent a = world.Agents[0];
-            a.Role = Role.Attacker;
-            a.Site = 0;
+            a.Objectives.Role = Role.Attacker;
+            a.Objectives.Site = 0;
             // Freshest contact at the far objective, as the FRAGO crowd hears it.
             for (int i = 0; i < 3; i++)
-                world.AddContact(0, new Vector2(120, 90), seen: true);
+                world.Shooter.AddContact(0, new Vector2(120, 90), seen: true);
             int picked = 0;
             for (int i = 0; i < 200; i++)
-                if (world.ChooseSite(a, new Vector2(90, 30), nearest: false, avoid: -1) == 1)
+                if (world.Shooter.ChooseSite(a, new Vector2(90, 30), nearest: false, avoid: -1) == 1)
                     picked++;
             return picked;
         }
@@ -377,7 +377,7 @@ public sealed class CastKitTests
         SimPlayer probe = sim.AddPlayer(PlayerKind.Dummy, 0, new Vector2(96, 100));
         World world = WorldFor(sim, seed, Objectives((120, 100)));
         Agent a = world.Agents[0];
-        a.Role = Role.Defender;
+        a.Objectives.Role = Role.Defender;
         probe.Alive = true; probe.Health = 100;
         ObserveFrame observe = new(); ActFrame act = new(); EventBatch events = new();
         bool saw = false, engaged = false, probeAliveAfter = true; int visNow = 0;
@@ -393,7 +393,7 @@ public sealed class CastKitTests
             world.Tick(observe, act);
             sim.ApplyAct(act);
             probeAliveAfter &= probe.Alive;
-            foreach (Track tr in a.Tracks) if (tr.State == TrackState.Visible) { saw = true; visNow++; }
+            foreach (Track tr in a.Perception.Tracks) if (tr.State == TrackState.Visible) { saw = true; visNow++; }
             engaged |= a.Goal == Goal.Engage;
         }
         Assert.True(saw, $"the probe was never seen at 46 m (bot {bot.Position}, alive {bot.Alive}, probe {probe.Position}, alive {probe.Alive}, spot {a.P.SpotDistance:F0}, idx {a.EntityIndex}, probeEverAlive {probeAliveAfter}, vis {visNow}, shots {bot.Shots})");

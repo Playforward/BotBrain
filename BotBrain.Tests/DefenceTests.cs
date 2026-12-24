@@ -98,7 +98,7 @@ public sealed class DefenceTests
         for (ulong seed = 1; seed <= 4000; seed++)
         {
             Persona p = Persona.Generate(seed);
-            PostBand band = World.BandOf(p);
+            PostBand band = MindSystem.BandOf(p);
             bool holder = p.Cast == CastKind.Holder;
             if (holder)
                 holderBands.Add(band);
@@ -155,23 +155,23 @@ public sealed class DefenceTests
                 if (s.Tick < 25 * Simulation.TickHz || s.Tick % 15 != 0)
                     return;
                 samples++;
-                var holders = w.Agents.Where(a => a.Alive && a.HasPost && a.Goal == Goal.Objective).ToList();
-                var onHolders = holders.Where(a => a.Band == PostBand.On && !a.PostDeep
-                    && Vector2.Distance(a.PostPoint, c) <= 5.5f).ToList();
+                var holders = w.Agents.Where(a => a.Alive && a.Objectives.HasPost && a.Goal == Goal.Objective).ToList();
+                var onHolders = holders.Where(a => a.Objectives.Band == PostBand.On && !a.Objectives.PostDeep
+                    && Vector2.Distance(a.Objectives.PostPoint, c) <= 5.5f).ToList();
                 onPosts += onHolders.Count;
                 // 2026-11-24: the ring is capped, and no post
                 // nearer the thing than its own reach (the console collider).
                 Assert.True(onHolders.Count <= 8, $"{onHolders.Count} concurrent on-objective posts (OnPostCap is 8)");
-                Assert.All(onHolders, a => Assert.True(Vector2.Distance(a.PostPoint, c) >= 2.2f,
-                    $"an on-objective post {Vector2.Distance(a.PostPoint, c):F1} m from the console")); // the grid stand spot sits up to ~0.7 m off the console; the draw clears it by s.Radius + 0.5
-                offPosts += holders.Count(a => a.Band == PostBand.Off && !a.PostDeep
-                    && Vector2.Distance(a.PostPoint, c) is > 4.5f and < 26f);
-                forwardPosts += holders.Count(a => a.PostDeep && Vector2.Distance(a.PostPoint, c) > 24f);
+                Assert.All(onHolders, a => Assert.True(Vector2.Distance(a.Objectives.PostPoint, c) >= 2.2f,
+                    $"an on-objective post {Vector2.Distance(a.Objectives.PostPoint, c):F1} m from the console")); // the grid stand spot sits up to ~0.7 m off the console; the draw clears it by s.Radius + 0.5
+                offPosts += holders.Count(a => a.Objectives.Band == PostBand.Off && !a.Objectives.PostDeep
+                    && Vector2.Distance(a.Objectives.PostPoint, c) is > 4.5f and < 26f);
+                forwardPosts += holders.Count(a => a.Objectives.PostDeep && Vector2.Distance(a.Objectives.PostPoint, c) > 24f);
                 for (int i = 0; i < onHolders.Count; i++)
                     for (int j = i + 1; j < onHolders.Count; j++)
                     {
                         checkedPairs++;
-                        float apart = Vector2.Distance(onHolders[i].PostPoint, onHolders[j].PostPoint);
+                        float apart = Vector2.Distance(onHolders[i].Objectives.PostPoint, onHolders[j].Objectives.PostPoint);
                         Assert.True(apart >= 2.4f, $"two on-objective posts {apart:F1} m apart (OnPostSpacing is 2.5)");
                     }
             });
@@ -225,7 +225,7 @@ public sealed class DefenceTests
                     enemy.Position = new Vector2(84 - (t - 6f) * 2.2f, 90);
                 enemy.Velocity = t < 6f ? default : new Vector2(-2.2f, 0);
                 bool seen = w.Agents.Any(a => a.Team == 1 && a.Alive
-                    && a.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == enemy.Id));
+                    && a.Perception.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == enemy.Id));
                 Goal goal = w.Agents.Where(a => a.Team == 1 && a.Alive).Select(a => a.Goal).FirstOrDefault();
                 if (seen && goal == Goal.Engage && engagedAt < 0)
                     engagedAt = t - 6f;
@@ -285,13 +285,13 @@ public sealed class DefenceTests
                     return;
                 Vector2 to = enemy.Position - defender.Position;
                 float bearing = MathF.Atan2(to.Y, to.X);
-                float err = MathF.Abs(World.WrapAngle(bearing - defender.Yaw)) * 180f / MathF.PI;
+                float err = MathF.Abs(WorldContext.WrapAngle(bearing - defender.Yaw)) * 180f / MathF.PI;
                 Vector2 toC = c - defender.Position;
-                float consoleErr = MathF.Abs(World.WrapAngle(MathF.Atan2(toC.Y, toC.X) - defender.Yaw)) * 180f / MathF.PI;
-                if (a.PostPoint != lastPost)
+                float consoleErr = MathF.Abs(WorldContext.WrapAngle(MathF.Atan2(toC.Y, toC.X) - defender.Yaw)) * 180f / MathF.PI;
+                if (a.Objectives.PostPoint != lastPost)
                 {
                     distinctPosts++;
-                    lastPost = a.PostPoint;
+                    lastPost = a.Objectives.PostPoint;
                 }
                 if (lastAt != default)
                     moved += Vector2.Distance(defender.Position, lastAt);
@@ -402,14 +402,14 @@ public sealed class DefenceTests
                 if (t >= 150f && s.Tick % 21 == 0)
                     injected.Add(Shot(watcher.Id, new Vector2(160, 90)));
                                 if (t > 115f && who == "")
-                    who = string.Join(" ", w.Agents.Where(a => a.Band == PostBand.On).Select(a => $"{a.P.Style}:{a.P.Boldness:F1}"));
+                    who = string.Join(" ", w.Agents.Where(a => a.Objectives.Band == PostBand.On).Select(a => $"{a.P.Style}:{a.P.Boldness:F1}"));
                 if (s.Tick % Simulation.TickHz != 0)
                     return;
                 foreach (Agent a in w.Agents)
                 {
-                    if (a.Team != 1 || !a.Alive || a.Band != PostBand.On || !a.HasPost || a.Goal != Goal.Objective)
+                    if (a.Team != 1 || !a.Alive || a.Objectives.Band != PostBand.On || !a.Objectives.HasPost || a.Goal != Goal.Objective)
                         continue;
-                    series.Add((t, a.Slot, Vector2.Distance(a.PostPoint, c), a.PostPoint.X < c.X, a.PostDrift, a.P.Boldness));
+                    series.Add((t, a.Slot, Vector2.Distance(a.Objectives.PostPoint, c), a.Objectives.PostPoint.X < c.X, a.Objectives.PostDrift, a.P.Boldness));
                 }
             }, seed);
             // Before the quiet: nobody from the on band is far forward.
@@ -464,15 +464,15 @@ public sealed class DefenceTests
                 defender.Health = 100;
                 if (s.Tick == 1)
                     injected.Add(Settled);
-                Agent? a = w.Agents.FirstOrDefault(x => x.Team == 1 && x.Alive && x.HasPost);
+                Agent? a = w.Agents.FirstOrDefault(x => x.Team == 1 && x.Alive && x.Objectives.HasPost);
                 if (a is null)
                     return;
                 samples++;
                 // The invariant: a route reaches the post from where the bot stands.
                 List<Vector3> route = [];
-                Assert.True(map.FindPath(new Vector3(defender.Position, defender.Z), new Vector3(a.PostPoint, a.PostZ), route),
-                    $"seed {seed}: a post at {a.PostPoint} no route reaches from {defender.Position}");
-                if (Vector2.Distance(defender.Position, a.PostPoint) <= 1.5f)
+                Assert.True(map.FindPath(new Vector3(defender.Position, defender.Z), new Vector3(a.Objectives.PostPoint, a.Objectives.PostZ), route),
+                    $"seed {seed}: a post at {a.Objectives.PostPoint} no route reaches from {defender.Position}");
+                if (Vector2.Distance(defender.Position, a.Objectives.PostPoint) <= 1.5f)
                     arrived = true;
             }, seed);
             Assert.True(samples > 50, $"seed {seed}: {samples} post samples");
@@ -532,15 +532,15 @@ public sealed class DefenceTests
                 if (s.Tick >= 6 * Simulation.TickHz && s.Tick % 21 == 0)
                     injected.Add(Shot(enemy.Id, source));
                 foreach (Agent x in w.Agents)
-                    x.Agenda = MatchAgenda.PlayToWin; // a raider would stand further out: the on-objective hold is under test
+                    x.Wants.Agenda = MatchAgenda.PlayToWin; // a raider would stand further out: the on-objective hold is under test
                 Agent? a = w.Agents.FirstOrDefault(x => x.Team == 1 && x.Alive);
                 if (a is null || a.Goal != Goal.Objective)
                     return;
                 float t = s.Tick / (float)Simulation.TickHz;
-                if (a.PeekUntil > t)
+                if (a.Objectives.PeekUntil > t)
                 {
                     peeks++;
-                    Vector2 toPeek = a.PeekAt - defender.Position;
+                    Vector2 toPeek = a.Objectives.PeekAt - defender.Position;
                     Vector2 toThreat = source - defender.Position;
                     if (toPeek.LengthSquared() > 0.01f && toThreat.LengthSquared() > 0.01f)
                         towardBest = MathF.Max(towardBest, Vector2.Dot(Vector2.Normalize(toPeek), Vector2.Normalize(toThreat)));
@@ -575,10 +575,10 @@ public sealed class DefenceTests
                 Agent? a = w.Agents.FirstOrDefault(x => x.Team == 1 && x.Alive);
                 if (a is null)
                     return;
-                a.Suppression = 5f; // past SuppressionPinned (4): pinned, before the tick runs
-                if (a.Goal == Goal.Objective && a.HasPost)
+                a.Combat.Suppression = 5f; // past SuppressionPinned (4): pinned, before the tick runs
+                if (a.Goal == Goal.Objective && a.Objectives.HasPost)
                     pinnedHolds++;
-                if (a.PeekUntil > 0)
+                if (a.Objectives.PeekUntil > 0)
                     pinnedPeeks++;
             }, seed);
             Assert.True(pinnedHolds > 50, $"seed {seed}: {pinnedHolds} pinned post-hold samples");
@@ -611,7 +611,7 @@ public sealed class DefenceTests
                 if (a.Goal == Goal.Engage)
                 {
                     fights++;
-                    if (a.PeekUntil > 0)
+                    if (a.Objectives.PeekUntil > 0)
                         fightPeeks++;
                 }
             }, seed);

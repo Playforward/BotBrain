@@ -20,7 +20,7 @@ public sealed class VehicleModesTests
         if (Environment.GetEnvironmentVariable("SAY") is null || s.Tick % 60 != 0 || s.Tick > 2400)
             return;
         Console.WriteLine($"DBG {s.Tick / 30}: " + string.Join(" | ", s.Players.Take(4).Select(p => p.Vehicle is { Motion: { } m } v && w.Agents[p.Slot] is var a
-            ? $"({v.Position.X:F0},{v.Position.Y:F0}) v{m.Speed:F0} {m.BlockedBy} yaw{m.Yaw * 57.3f:F0} st({a.DriveStick.X:F1},{a.DriveStick.Y:F1}) {a.DrivePhase} n{a.DrivePath.Count}/{a.DrivePathIndex} to({a.DrivePark.X:F0},{a.DrivePark.Y:F0}){(a.DriveJob is null ? "" : "J")}{(a.DriveNeedsReroute ? "R" : "")}" : "out")));
+            ? $"({v.Position.X:F0},{v.Position.Y:F0}) v{m.Speed:F0} {m.BlockedBy} yaw{m.Yaw * 57.3f:F0} st({a.Vehicle.DriveStick.X:F1},{a.Vehicle.DriveStick.Y:F1}) {a.Vehicle.DrivePhase} n{a.Vehicle.DrivePath.Count}/{a.Vehicle.DrivePathIndex} to({a.Vehicle.DrivePark.X:F0},{a.Vehicle.DrivePark.Y:F0}){(a.Vehicle.DriveJob is null ? "" : "J")}{(a.Vehicle.DriveNeedsReroute ? "R" : "")}" : "out")));
     }
 
     [Fact]
@@ -30,8 +30,8 @@ public sealed class VehicleModesTests
         Say("race", sim, world);
         if (Environment.GetEnvironmentVariable("SAY") is not null)
         {
-            RacingLine line = world.CourseLineForTest(0)!;
-            Console.WriteLine($"DBG ideal lap {line.Speed.Sum(s => line.StepM / s):F1} s, {line.Count * line.StepM:F0} m; places " + string.Join(" ", sim.Players.Select(p => (Craft: World.RaceCraftForTest(world.Agents[p.Slot]), Time: sim.Racers[p.Id].FinishedAt)).OrderBy(p => p.Time).Select(p => $"{p.Craft:F2}:{p.Time:F0}")));
+            RacingLine line = world.Vehicles.CourseLineForTest(0)!;
+            Console.WriteLine($"DBG ideal lap {line.Speed.Sum(s => line.StepM / s):F1} s, {line.Count * line.StepM:F0} m; places " + string.Join(" ", sim.Players.Select(p => (Craft: VehicleRacingModule.RaceCraftForTest(world.Agents[p.Slot]), Time: sim.Racers[p.Id].FinishedAt)).OrderBy(p => p.Time).Select(p => $"{p.Craft:F2}:{p.Time:F0}")));
         }
         Assert.Equal(8, sim.Racers.Count);
         Assert.True(sim.Racers.Values.Count(r => !float.IsNaN(r.FinishedAt)) >= 7, sim.Summary());

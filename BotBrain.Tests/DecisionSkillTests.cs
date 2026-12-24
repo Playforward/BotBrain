@@ -50,8 +50,8 @@ public sealed class DecisionSkillTests
             sim.ApplyAct(act);
         }
         // 50 m from the bot: inside the 65 m minimap. The bot's team knows the fire; the shooter's team does not.
-        Assert.True(world.FireHeatAt(0, new Vector2(20, 80)) > 0.05f, $"heat {world.FireHeatAt(0, new Vector2(20, 80)):F2}");
-        Assert.Equal(0f, world.FireHeatAt(1, new Vector2(20, 80)));
+        Assert.True(world.Shooter.FireHeatAt(0, new Vector2(20, 80)) > 0.05f, $"heat {world.Shooter.FireHeatAt(0, new Vector2(20, 80)):F2}");
+        Assert.Equal(0f, world.Shooter.FireHeatAt(1, new Vector2(20, 80)));
     }
     /// <summary>
     /// 2026-11-29: veterans look after their health. Savvy 0 keeps

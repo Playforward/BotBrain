@@ -16,11 +16,11 @@ internal sealed class MatchRecorder : IDisposable
     public const byte BlockFloors = 9;
     /// <summary>What each bot is thinking, twice a second (World.Recording.cs).</summary>
     public const byte BlockThought = 15;
-    /// <summary>Per-team enemy flow heat cells, every few seconds (World.Flow.cs).</summary>
+    /// <summary>Per-team enemy flow heat cells, every few seconds (ShooterModule.Flow.cs).</summary>
     public const byte BlockFlow = 19;
-    /// <summary>Canopy landing zones, climbers, swimmers and vaults in flight, once a second; and the map's ladder and vault links once (World.Traversal.cs).</summary>
+    /// <summary>Canopy landing zones, climbers, swimmers and vaults in flight, once a second; and the map's ladder and vault links once (NavigationSystem.Traversal.cs).</summary>
     public const byte BlockTraversal = 20;
-    /// <summary>Inbound and outbound non-verbal tactical callouts and assigned responder slots (World.Callouts.cs).</summary>
+    /// <summary>Inbound and outbound non-verbal tactical callouts and assigned responder slots (CalloutSystem.cs).</summary>
     public const byte BlockCallout = 21;
     /// <summary>Static soft-concealment volumes emitted once at match start (World.Recording.cs).</summary>
     public const byte BlockConcealment = 22;

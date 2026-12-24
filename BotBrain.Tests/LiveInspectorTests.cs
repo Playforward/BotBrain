@@ -135,7 +135,7 @@ public class LiveInspectorTests
         JsonElement fileBot = JsonDocument.Parse(recorded.Last(b => b.Kind == 15).Payload).RootElement.GetProperty("agents").EnumerateArray().First();
         Assert.False(string.IsNullOrEmpty(fileBot.GetProperty("session").GetString()));
         Assert.False(string.IsNullOrEmpty(fileBot.GetProperty("agenda").GetString()));
-        Assert.Contains(recorded, b => b.Kind == 16); // the individuality events block (World.Session.cs)
+        Assert.Contains(recorded, b => b.Kind == 16); // the individuality events block (MindSystem.Session.cs)
         Assert.True(fileThoughts.Count >= 10, $"only {fileThoughts.Count} thought blocks in the file");
         Assert.Subset(fileThoughts.ToHashSet(), thoughts.Select(t => t.GetProperty("tick").GetUInt32()).ToHashSet());
         // The whole match is inside the window, so the late viewer has every frame the file has.

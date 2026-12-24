@@ -138,13 +138,13 @@ public sealed class IndividualityTests
         Run(world, 0, 5, _ => [Body(map, 1, 0, at)]);
         long stuck = world.Stats.StuckEvents;
         double now = world.Now;
-        (bot.StuckReference, bot.StuckCheckAt, bot.StuckSeenAt, bot.SidestepUntil) = (at, now - 2, now - 3, 0);
+        (bot.Nav.StuckReference, bot.Nav.StuckCheckAt, bot.Nav.StuckSeenAt, bot.Nav.SidestepUntil) = (at, now - 2, now - 3, 0);
         Vector2 way = east;
-        world.CheckStuck(bot, at, ref way);
+        world.Shooter.CheckStuck(bot, at, ref way);
         Assert.Equal(stuck, world.Stats.StuckEvents);
         Assert.Equal(east, way); // no sidestep
-        (bot.StuckCheckAt, bot.StuckSeenAt) = (now - 0.01, now - 0.03);
-        world.CheckStuck(bot, at, ref way);
+        (bot.Nav.StuckCheckAt, bot.Nav.StuckSeenAt) = (now - 0.01, now - 0.03);
+        world.Shooter.CheckStuck(bot, at, ref way);
         Assert.Equal(stuck + 1, world.Stats.StuckEvents);
         Assert.NotEqual(east, way);
     }
@@ -156,25 +156,25 @@ public sealed class IndividualityTests
         World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
         world.AddAgent(0, 0);
         Agent bot = world.Agents[0];
-        bot.Session = SessionCondition.Distracted;
-        bot.NextDistractedAt = 0;
+        bot.Tonight.Session = SessionCondition.Distracted;
+        bot.Tonight.NextDistractedAt = 0;
         Vector2 at = new(40, 64);
-        bool paused = Run(world, 0, 30 * 20, _ => [Body(map, 1, 0, at)], () => bot.DistractedUntil > world.Now);
+        bool paused = Run(world, 0, 30 * 20, _ => [Body(map, 1, 0, at)], () => bot.Tonight.DistractedUntil > world.Now);
         Assert.True(paused, $"no distracted pause in 20 s (goal {bot.Goal})");
-        Assert.Equal("distracted pause", bot.SessionNote);
-        double length = bot.DistractedUntil - world.Now;
+        Assert.Equal("distracted pause", bot.Tonight.Note);
+        double length = bot.Tonight.DistractedUntil - world.Now;
         Assert.InRange(length, 3.9, 12.1);
         long stuck = world.Stats.StuckEvents;
         int tick = (int)(world.Now * 30) + 1;
         Run(world, tick, 60, _ => [Body(map, 1, 0, at)]);
         Assert.Equal(stuck, world.Stats.StuckEvents); // standing distracted is not being stuck
-        Assert.Equal(MoveSource.Distracted, bot.LastMoveSource);
+        Assert.Equal(MoveSource.Distracted, bot.Trace.LastMoveSource);
         Assert.Equal(default, bot.Intent.Move);
         // Shot at: it snaps back at once.
-        bot.LastAttackedAt = world.Now;
+        bot.Combat.LastAttackedAt = world.Now;
         Run(world, tick + 60, 2, _ => [Body(map, 1, 0, at)]);
-        Assert.Equal(0.0, bot.DistractedUntil);
-        Assert.Null(bot.SessionNote);
+        Assert.Equal(0.0, bot.Tonight.DistractedUntil);
+        Assert.Null(bot.Tonight.Note);
         Assert.True(world.Stats.DistractedPauses >= 1);
     }
 
@@ -187,14 +187,14 @@ public sealed class IndividualityTests
         World world = new(1, Foot(map, vehicles: true), map, new BrainOptions { Seed = 3 });
         for (int i = 0; i < 64; i++)
             world.AddAgent(i, i % 2);
-        Dictionary<MatchAgenda, int> counts = world.Agents.GroupBy(a => a.Agenda).ToDictionary(g => g.Key, g => g.Count());
+        Dictionary<MatchAgenda, int> counts = world.Agents.GroupBy(a => a.Wants.Agenda).ToDictionary(g => g.Key, g => g.Count());
         foreach (MatchAgenda agenda in Enum.GetValues<MatchAgenda>())
             Assert.True(counts.GetValueOrDefault(agenda) > 0, $"no {agenda} in 64 bots: {string.Join(", ", counts)}");
         Assert.True(counts[MatchAgenda.PlayToWin] < 40, "play-to-win swamps the lobby");
         // Sessions and hands vary too.
-        Assert.True(world.Agents.Select(a => a.Session).Distinct().Count() >= 4);
-        Assert.Equal(4, world.Agents.Select(a => a.Hand).Distinct().Count());
-        Assert.InRange(world.Agents.Average(a => a.Familiarity), 0.2, 0.8);
+        Assert.True(world.Agents.Select(a => a.Tonight.Session).Distinct().Count() >= 4);
+        Assert.Equal(4, world.Agents.Select(a => a.Tonight.Hand).Distinct().Count());
+        Assert.InRange(world.Agents.Average(a => a.Tonight.Familiarity), 0.2, 0.8);
     }
 
     [Fact]
@@ -213,8 +213,8 @@ public sealed class IndividualityTests
                 {
                     if (list[i].Team != list[j].Team)
                         continue;
-                    bool party = list[i].Party >= 0 && list[i].Party == list[j].Party;
-                    bool match = list[i].Session == list[j].Session;
+                    bool party = list[i].Social.Party >= 0 && list[i].Social.Party == list[j].Social.Party;
+                    bool match = list[i].Tonight.Session == list[j].Tonight.Session;
                     if (party) { pairs++; if (match) same++; }
                     else { strangerPairs++; if (match) strangerSame++; }
                 }
@@ -231,15 +231,15 @@ public sealed class IndividualityTests
         World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 4 });
         world.AddAgent(0, 0);
         Agent a = world.Agents[0];
-        a.Session = SessionCondition.Steady;
-        a.Collapse = CollapseResponse.None;
-        a.Familiarity = 0.5f;
+        a.Tonight.Session = SessionCondition.Steady;
+        a.Wants.Collapse = CollapseResponse.None;
+        a.Tonight.Familiarity = 0.5f;
         AgentBias Bias(MatchAgenda agenda, int grudgeLives = 0)
         {
-            a.Agenda = agenda;
-            a.GrudgeLivesLeft = grudgeLives;
+            a.Wants.Agenda = agenda;
+            a.Wants.GrudgeLivesLeft = grudgeLives;
             AgentBias b = DecisionEngine.ComputeBias(a, world.Tuning, 1f);
-            world.ApplyIndividualityBias(a, ref b);
+            world.Mind.ApplyIndividualityBias(a, ref b);
             return b;
         }
         AgentBias win = Bias(MatchAgenda.PlayToWin);
@@ -251,22 +251,22 @@ public sealed class IndividualityTests
         Assert.True(newbie.HuntMult < win.HuntMult && newbie.CampMult < win.CampMult, "the lost newbie still hunts and camps like anyone");
         Assert.True(duelist.CampMult > 1.5f * win.CampMult && duelist.ChaseMult < win.ChaseMult, "the duelist does not hold its lane");
         Assert.True(padder.ObjectiveMult < win.ObjectiveMult);
-        a.Agenda = MatchAgenda.BacklineDuelist;
-        Assert.True(world.IndivPushMult(a) < 1f, "the duelist closes in like anyone (holds range)");
+        a.Wants.Agenda = MatchAgenda.BacklineDuelist;
+        Assert.True(world.Mind.IndivPushMult(a) < 1f, "the duelist closes in like anyone (holds range)");
 
         // The lost newbie leans its walk toward a teammate ahead of it.
         Vector2 me = new(40, 64), mate = new(55, 72);
         Run(world, 0, 2, _ => [Body(map, 1, 0, me), Body(map, 2, 0, mate)]);
-        a.Agenda = MatchAgenda.LostNewbie;
+        a.Wants.Agenda = MatchAgenda.LostNewbie;
         a.Goal = Goal.Roam;
         a.Intent.Move = new Vector2(1, 0);
         a.Intent.Speed = 1;
         EntityRecord body = Body(map, 1, 0, me);
-        world.IndividualityButtons(a, ref body, me);
+        world.Mind.IndividualityButtons(a, ref body, me);
         Assert.True(a.Intent.Move.Y > 0.1f, $"the newbie walked straight on ({a.Intent.Move}) instead of toward the teammate");
-        a.Agenda = MatchAgenda.PlayToWin;
+        a.Wants.Agenda = MatchAgenda.PlayToWin;
         a.Intent.Move = new Vector2(1, 0);
-        world.IndividualityButtons(a, ref body, me);
+        world.Mind.IndividualityButtons(a, ref body, me);
         Assert.Equal(new Vector2(1, 0), a.Intent.Move); // a player who knows the map keeps its line
     }
 
@@ -277,21 +277,21 @@ public sealed class IndividualityTests
         World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 12 });
         world.AddAgent(0, 0);
         Agent bot = world.Agents[0];
-        bot.Agenda = MatchAgenda.GrudgeHunter;
+        bot.Wants.Agenda = MatchAgenda.GrudgeHunter;
         Vector2 me = new(60, 64), killer = new(30, 64); // behind it: it faces east
         Run(world, 0, 60, _ => [Body(map, 1, 0, me)]);
-        bot.LastAttacker = 2;
-        bot.LastAttackedAt = world.Now;
+        bot.Combat.LastAttacker = 2;
+        bot.Combat.LastAttackedAt = world.Now;
         Run(world, 60, 1, _ => [Body(map, 1, 0, me, alive: false), Body(map, 2, 1, killer, yaw: 0)]);
-        Assert.InRange(bot.GrudgeLivesLeft, 3, 5);
-        Assert.Equal(2u, bot.GrudgeEntity);
-        Assert.True(bot.RevengePending);
-        int lives = bot.GrudgeLivesLeft;
+        Assert.InRange(bot.Wants.GrudgeLivesLeft, 3, 5);
+        Assert.Equal(2u, bot.Wants.GrudgeEntity);
+        Assert.True(bot.Social.RevengePending);
+        int lives = bot.Wants.GrudgeLivesLeft;
         bool hunting = Run(world, 61, 30 * 6, t => [Body(map, 1, 0, me, alive: t >= 90), Body(map, 2, 1, killer, yaw: 0)],
-            () => bot.Hunt == HuntReason.Revenge);
-        Assert.True(hunting, $"no revenge hunt after the respawn (goal {bot.Goal}, hunt {bot.Hunt})");
-        Assert.Equal(lives - 1, bot.GrudgeLivesLeft);
-        Assert.Equal("grudge: hunting its killer", bot.AgendaNote);
+            () => bot.Hunting.Reason == HuntReason.Revenge);
+        Assert.True(hunting, $"no revenge hunt after the respawn (goal {bot.Goal}, hunt {bot.Hunting.Reason})");
+        Assert.Equal(lives - 1, bot.Wants.GrudgeLivesLeft);
+        Assert.Equal("grudge: hunting its killer", bot.Wants.Note);
     }
 
     [Fact]
@@ -310,28 +310,28 @@ public sealed class IndividualityTests
         Agent pusher = team0.First(a => a.P.Archetype is not (PlayArchetype.Wildcard or PlayArchetype.Menace));
         List<Agent> losers = [team0.First(a => a != pusher), pusher, team0.Last(a => a != pusher)];
         Assert.Equal(3, losers.Distinct().Count());
-        losers[0].Agenda = MatchAgenda.StatProtector;
-        losers[1].Agenda = MatchAgenda.PlayToWin;
-        losers[1].Session = SessionCondition.LockedIn;
-        losers[2].Agenda = MatchAgenda.JustVibing;
+        losers[0].Wants.Agenda = MatchAgenda.StatProtector;
+        losers[1].Wants.Agenda = MatchAgenda.PlayToWin;
+        losers[1].Tonight.Session = SessionCondition.LockedIn;
+        losers[2].Wants.Agenda = MatchAgenda.JustVibing;
         EventBatch events = new();
         events.Add(new EventRecord { Kind = EventKind.Score, A = 0, Value = 100 });
         events.Add(new EventRecord { Kind = EventKind.Score, A = 1, Value = 300 });
         world.OnEvents(events);
-        world.UpdateScoreboard();
-        Assert.True(world.TeamCollapsing(0));
-        Assert.False(world.TeamCollapsing(1));
-        Assert.Equal(CollapseResponse.PullBack, losers[0].Collapse);
-        Assert.Equal(CollapseResponse.DesperatePush, losers[1].Collapse);
-        Assert.Equal(CollapseResponse.Chaos, losers[2].Collapse);
-        Assert.All(world.Agents.Where(a => a.Team == 1), a => Assert.Equal(CollapseResponse.None, a.Collapse));
-        Assert.StartsWith("late-match collapse", losers[0].AgendaNote);
+        world.Mind.UpdateScoreboard();
+        Assert.True(world.Shooter.TeamCollapsing(0));
+        Assert.False(world.Shooter.TeamCollapsing(1));
+        Assert.Equal(CollapseResponse.PullBack, losers[0].Wants.Collapse);
+        Assert.Equal(CollapseResponse.DesperatePush, losers[1].Wants.Collapse);
+        Assert.Equal(CollapseResponse.Chaos, losers[2].Wants.Collapse);
+        Assert.All(world.Agents.Where(a => a.Team == 1), a => Assert.Equal(CollapseResponse.None, a.Wants.Collapse));
+        Assert.StartsWith("late-match collapse", losers[0].Wants.Note);
         // The scores level: the collapse is over.
         events.Count = 0;
         events.Add(new EventRecord { Kind = EventKind.Score, A = 0, Value = 300 });
         world.OnEvents(events);
-        world.UpdateScoreboard();
-        Assert.All(world.Agents, a => Assert.Equal(CollapseResponse.None, a.Collapse));
+        world.Mind.UpdateScoreboard();
+        Assert.All(world.Agents, a => Assert.Equal(CollapseResponse.None, a.Wants.Collapse));
     }
 
     // ---- Layer 1: hands ----
@@ -340,12 +340,12 @@ public sealed class IndividualityTests
     private static (float Overshoot, float PeakRate, float SettleS, float MeanLateError, float WeaveX) Turn(AimHandStyle hand, ulong seed, float noise = 1f)
     {
         Persona p = Persona.Generate(seed);
-        Agent a = new(0, 0, p) { Hand = hand, Goal = Goal.Engage, AimNoiseMult = noise };
+        Agent a = new(0, 0, p) { Tonight = { Hand = hand }, Goal = Goal.Engage, Motor = { AimNoiseMult = noise } };
         HumanMotor motor = new() { Hands = new HandsTuning() };
         LookSpec spec = new();
         LookTuning tune = LookTuning.Of(spec);
         ActionBits bits = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        ActFrame act = new();
+        ActRecord act = default;
         EntityRecord me = new() { Id = 1, Kind = EntityKind.Player, Flags = EntityFlags.Alive, X = 0, Y = 0, Z = 0, Yaw = 0 };
         const float dt = 1f / 30f, target = MathF.PI / 2;
         float overshoot = 0, peak = 0, settle = float.NaN, late = 0;
@@ -357,9 +357,8 @@ public sealed class IndividualityTests
             a.Intent.LookPoint = new Vector3(0, 20, BodyHeights.Usual.Eye);
             a.Intent.Move = new Vector2(MathF.Cos(me.Yaw), MathF.Sin(me.Yaw)); // walking the way it faces
             a.Intent.Speed = 1;
-            act.Count = 0;
-            motor.Step(a, ref me, dt, t * dt, (uint)t, act, tune, bits);
-            float s = a.Sent.Axis2 / 32767f;
+            motor.Step(a, ref me, dt, t * dt, (uint)t, ref act, tune, bits);
+            float s = act.Axis2 / 32767f;
             float mag = MathF.Abs(s);
             float rate = mag <= tune.Deadzone ? 0 : -MathF.Sign(s) * tune.MaxTurn * MathF.Pow((mag - tune.Deadzone) / (1 - tune.Deadzone), spec.CurveExponent);
             peak = MathF.Max(peak, MathF.Abs(rate));
@@ -374,7 +373,7 @@ public sealed class IndividualityTests
                 lateN++;
             }
         }
-        return (overshoot, peak, float.IsNaN(settle) ? 99 : settle, late / lateN, a.MoveStick.X);
+        return (overshoot, peak, float.IsNaN(settle) ? 99 : settle, late / lateN, a.Motor.MoveStick.X);
     }
 
     [Fact]
@@ -429,8 +428,8 @@ public sealed class IndividualityTests
         World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 9, Tuning = tuning });
         world.AddAgent(0, 0);
         Agent bot = world.Agents[0];
-        bot.Session = SessionCondition.Tired; // and no distracted pause in the way
-        bot.NextDistractedAt = double.PositiveInfinity;
+        bot.Tonight.Session = SessionCondition.Tired; // and no distracted pause in the way
+        bot.Tonight.NextDistractedAt = double.PositiveInfinity;
         Vector2 me = new(20, 31.5f);
         // Behind the building for two seconds (out of sight), then round its corner, close and fast.
         Vector2 hidden = new(29, 42), burst = new(24.5f, 32f);
@@ -441,14 +440,14 @@ public sealed class IndividualityTests
             : [Body(map, 1, 0, me), Body(map, 2, 0, burst, velocity: new Vector2(-6, -0.5f))];
         Run(world, 0, 60 + 90, Frame, null, t =>
         {
-            if (bot.LastGazeSource == GazeSource.Startle)
+            if (bot.Trace.LastGazeSource == GazeSource.Startle)
                 startleTicks++;
             fired |= bot.Intent.Fire;
         });
         Assert.Equal(1, world.Stats.Startles);
         Assert.InRange(startleTicks, 3, 9); // 150–240 ms at 30 Hz, give or take a tick
         Assert.False(fired, "a startled bot pulled the trigger on a teammate");
-        Assert.Equal(2u, bot.StartleEntity);
+        Assert.Equal(2u, bot.Tells.StartleEntity);
     }
 
     [Fact]
@@ -462,7 +461,7 @@ public sealed class IndividualityTests
         tuning.Individuality.Tells.StartleChance = 1f;
         World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 9, Tuning = tuning });
         world.AddAgent(0, 0);
-        world.Agents[0].NextDistractedAt = double.PositiveInfinity;
+        world.Agents[0].Tonight.NextDistractedAt = double.PositiveInfinity;
         Vector2 me = new(20, 32);
         // Straight at it from 15 m ahead at a run: seen all the way.
         Run(world, 0, 90, t => [Body(map, 1, 0, me), Body(map, 2, 0, new Vector2(35 - t * 0.2f, 32), velocity: new Vector2(-6, 0))]);

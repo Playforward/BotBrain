@@ -144,7 +144,7 @@ public sealed class ProtocolV1Tests
         world.AddAgent(0, 0);
         bool fired = false, moved = false;
         new PlainBodies(Map, 2, number).Play(world, 300, r => (fired, moved) = (fired || (r.Held & 1) != 0, moved || r.Axis1 != 0));
-        Assert.Equal(ControlMode.FootShooter, world.Agents[0].Mode);
+        Assert.Equal(ControlMode.FootShooter, world.Agents[0].Vehicle.Mode);
         Assert.True(fired && moved, $"an enemy 13 m off in the open: fired {fired}, moved {moved}");
         world.Close();
     }

@@ -7,7 +7,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Each side keeps to its own ground (Manifest.PlayAreas, World.PlayAreas.cs).</summary>
+/// <summary>Each side keeps to its own ground (Manifest.PlayAreas, NavigationSystem.PlayAreas.cs).</summary>
 public sealed class PlayAreaTests
 {
     /// <summary>An open floor 200 by 100 m.</summary>
@@ -135,7 +135,7 @@ public sealed class PlayAreaTests
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
         world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 60, Y = 50, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }] });
-        FlowField to = world.SiteFlow(0, 1);
+        FlowField to = world.Nav.SiteFlow(0, 1);
         Assert.True(right.Inside(to.Target) && Vector2.Distance(to.Target, new(110, 50)) < 12f, $"{to.Target}");
         ObserveFrame observe = new();
         ActFrame act = new();
@@ -147,7 +147,7 @@ public sealed class PlayAreaTests
             world.Tick(observe, act);
             sim.ApplyAct(act);
             if (t > 35 * Simulation.TickHz)
-                foreach (Agent a in world.Agents.Where(a => a.Site == 0 && a.Goal == Goal.Objective))
+                foreach (Agent a in world.Agents.Where(a => a.Objectives.Site == 0 && a.Goal == Goal.Objective))
                 {
                     total++;
                     near += Vector2.Distance(new(observe.Entities[a.EntityIndex].X, observe.Entities[a.EntityIndex].Y), to.Target) < 45f ? 1 : 0;

@@ -6,7 +6,7 @@ namespace BotBrain.Core;
 
 internal struct PerceptionState
 {
-    public readonly Track[] Tracks = new Track[World.MaxTracks];
+    public readonly Track[] Tracks = new Track[MaxTracks];
     public double NextFootstepAt;
     public Vector3 HeardPoint;
     public double HeardAt;
@@ -18,6 +18,10 @@ internal struct PerceptionState
     public double PreAimUntil;
     public double NextPreAimAt;
 
+    /// <summary>Enemy-flow awareness &amp; smart sweep state (ShooterModule.Flow.cs, ShooterModule.Camping.cs, ShooterModule.Objectives.cs).</summary>
+    public double LastRearThreatAt = double.NegativeInfinity;
+    public bool WatchingHotLane;
+
     public PerceptionState() { }
 
     public void ResetForSpawn()
@@ -25,6 +29,8 @@ internal struct PerceptionState
         Array.Clear(Tracks);
         ThreatLookUntil = 0;
         PreAimUntil = 0;
+        LastRearThreatAt = double.NegativeInfinity;
+        WatchingHotLane = false;
     }
 }
 
@@ -63,7 +69,7 @@ internal struct CombatState
     public double BreakOffAt;
     public uint LastAttacker;
     public double LastAttackedAt;
-    /// <summary>Whose fire, a hit or a near miss, last told it where to look, and when (World.UnderFire.cs).</summary>
+    /// <summary>Whose fire, a hit or a near miss, last told it where to look, and when (PerceptionSystem.UnderFire.cs).</summary>
     public uint FiredOnBy;
     public double FiredOnAt;
     public double NumbUntil;
@@ -89,6 +95,27 @@ internal struct CombatState
     public uint BushSuppressEntity;
     public Vector3 BushSuppressPoint;
     public int BushSuppressBurstIdx;
+
+    /// <summary>The enemy it last hit, in a match won by kills (ShooterModule.Race.cs).</summary>
+    public uint WoundedEntity;
+    public double WoundedAt = double.NegativeInfinity;
+    /// <summary>Friendly fire (ShooterModule.FriendlyFire.cs): when the line of fire is next looked at, whether a teammate is in it, whether this bot fires through anyway, and when a startle's reflex shot goes.</summary>
+    public double MateCheckAt;
+    public bool MateBlocked;
+    public bool FireThrough;
+    /// <summary>A downed enemy it is finishing off (ShooterModule.Finishing.cs), 0 none, and when it gives up on it.</summary>
+    public uint FinishEntity;
+    public double FinishUntil;
+    /// <summary>When it next looks for a downed enemy worth finishing (a scan of everyone, so not every decision).</summary>
+    public double NextFinishLookAt;
+    /// <summary>Stick-interact threat glance, side-skirmish bypass suppression, and cover-the-planter flag.</summary>
+    public Vector3 StickThreatPoint;
+    public double StickThreatUntil;
+    public uint BypassFireEntity;
+    public Vector3 BypassFirePoint;
+    public double BypassFireUntil;
+    public bool CoveringPlanter;
+    public SteadyState Steady;
 
     public CombatState() { }
 
@@ -130,6 +157,18 @@ internal struct CombatState
         BushSuppressUntil = 0;
         BushSuppressEntity = 0;
         BushSuppressPoint = default;
+        FinishEntity = 0;
+        FinishUntil = 0;
+        NextFinishLookAt = 0;
+        StickThreatPoint = default;
+        StickThreatUntil = 0;
+        BypassFireEntity = 0;
+        BypassFirePoint = default;
+        BypassFireUntil = 0;
+        CoveringPlanter = false;
+        MateCheckAt = 0;
+        MateBlocked = false;
+        FireThrough = false;
     }
 }
 
@@ -151,7 +190,7 @@ internal struct NavState
     public float StuckWalked;
     public Vector2 StuckLast;
     public int StuckCircles;
-    /// <summary>Feeling a wall (World.Walls.cs): where and when it last got anywhere, and the step along the wall it takes till when.</summary>
+    /// <summary>Feeling a wall (NavigationSystem.Walls.cs): where and when it last got anywhere, and the step along the wall it takes till when.</summary>
     public Vector2 WedgeAt, WedgeWay, WallStep;
     public double WedgeSince, WallStepUntil;
     public int StuckRun;
@@ -203,6 +242,17 @@ internal struct NavState
     public Vector3 GlancePoint;
     public double RoamPauseUntil;
 
+    /// <summary>
+    /// Route search backoff (ShooterModule.Roaming.cs RouteTo, 2026-12-21): the last leg a search failed
+    /// for, from where, until when it is not searched again, and how many searches in a row have
+    /// failed (any leg). Three in a row from about the same spot reads as a bot with no way off
+    /// it (a scrap of floor, under the map): it searches nothing until it moves or the wait ends.
+    /// </summary>
+    public Vector2 RouteFailLeg;
+    public Vector3 RouteFailFeet;
+    public double RouteFailUntil;
+    public int RouteFailStreak;
+
     public NavState() { }
 
     public void ResetForSpawn()
@@ -226,6 +276,8 @@ internal struct NavState
         CornerAhead = false;
         SprintSince = 0;
         SprintRestUntil = 0;
+        RouteFailUntil = 0;
+        RouteFailStreak = 0;
     }
 }
 
@@ -286,6 +338,18 @@ internal struct ObjectiveState
     public double ChargeWorkSince = double.NaN;
     public double NextChargeThinkAt;
 
+    /// <summary>A teammate's grenade or smoke went into the objective it attacks: it pushes in until then (ShooterModule.Pushes.cs).</summary>
+    public double PushCueUntil;
+    /// <summary>Drawn to one of its side's objectives under attack (ShooterModule.Pushes.cs): which (index into the sites, -1 none) and until when.</summary>
+    public int FlockSite = -1;
+    public double FlockUntil;
+    /// <summary>When it next weighs pushing up to the enemy's spawn (ShooterModule.Pushes.cs).</summary>
+    public double NextPressThinkAt;
+    public int NoRouteObjectiveSite = -1;
+    public double NoRouteObjectiveUntil;
+    public int Zone = -1;
+    public int RoamTarget = -1;
+
     public ObjectiveState() { }
 
     public void ResetForSpawn()
@@ -312,6 +376,11 @@ internal struct ObjectiveState
         FunnelStandUntil = 0;
         ChargeSite = -1;
         ChargeWorkSince = double.NaN;
+        PushCueUntil = 0;
+        FlockSite = -1;
+        FlockUntil = 0;
+        NoRouteObjectiveSite = -1;
+        NoRouteObjectiveUntil = 0;
     }
 }
 
@@ -376,7 +445,7 @@ internal struct AgentVehicleState
     public bool DriveBuddyWaitExtended;
     public float MountBestDist;
     public double MountBestAt;
-    /// <summary>What a driver or pilot shoots at (World.WheelGun.cs), the race it is in (World.Racing.cs), and its flight (World.Flying.cs).</summary>
+    /// <summary>What a driver or pilot shoots at (VehicleRacingModule.WheelGun.cs), the race it is in (VehicleRacingModule.Racing.cs), and its flight (FlightModule.Flying.cs).</summary>
     public readonly WheelGunState Gun = new();
     public readonly RacerState Racer = new();
     public readonly PilotState Pilot = new();
@@ -450,7 +519,7 @@ internal struct SocialState
     public Vector2 CompanyDrift;
     public double CompanyNextAt, CompanyWaitUntil, CompanyWaitNextAt;
     public Vector2 CompanySeenAt;
-    /// <summary>Where it means to come back in, and when it said so (World.SpawnChoice.cs): its friends pick by it.</summary>
+    /// <summary>Where it means to come back in, and when it said so (ShooterModule.SpawnChoice.cs): its friends pick by it.</summary>
     public Vector2 SpawnPickAt;
     public double SpawnPickedAt = double.NegativeInfinity;
     public bool CompanyEases;
@@ -468,7 +537,7 @@ internal struct SocialState
     public double TagThinkAt;
     public double ScanThinkAt;
     public double StrikeThinkAt;
-    /// <summary>The strike last asked for: which ability, when (0 once answered), where; and the ground a refused one shut, until when (World.Leaders.cs).</summary>
+    /// <summary>The strike last asked for: which ability, when (0 once answered), where; and the ground a refused one shut, until when (ShooterModule.Leaders.cs).</summary>
     public int StrikeAsked;
     public double StrikeAskedAt, StrikeShutUntil;
     public Vector2 StrikeAskedPoint, StrikeShutPoint;
@@ -479,11 +548,11 @@ internal struct SocialState
     public Vector2 StrikeFrom;
     public float StrikeRadius;
     public double StrikeUntil;
-    public readonly World.RelationEdge[] Edges = new World.RelationEdge[World.MaxEdges];
+    public readonly MindSystem.RelationEdge[] Edges = new MindSystem.RelationEdge[MindSystem.MaxEdges];
     public int EdgeCount;
-    public readonly double[] EdgeRecordedAt = new double[World.RecordSlots];
+    public readonly double[] EdgeRecordedAt = new double[MindSystem.RecordSlots];
     public int EdgeRecordIndex;
-    public readonly (uint Entity, double At)[] RecentDamage = new (uint, double)[World.RecentDamageSlots];
+    public readonly (uint Entity, double At)[] RecentDamage = new (uint, double)[RecentDamageSlots];
     public int RecentDamageIndex;
     public Mood Mood;
     public double MoodStarted;
@@ -500,9 +569,9 @@ internal struct SocialState
     public int LifeKills;
     public int SulkyKillsToBreak;
     public int BoredRollStep;
-    public readonly World.PlaceNote[] DeathNotes = new World.PlaceNote[World.MaxDeathNotes];
+    public readonly MindSystem.PlaceNote[] DeathNotes = new MindSystem.PlaceNote[MindSystem.MaxDeathNotes];
     public int DeathNoteCount;
-    public readonly World.PlaceNote[] GoodNotes = new World.PlaceNote[World.MaxGoodNotes];
+    public readonly MindSystem.PlaceNote[] GoodNotes = new MindSystem.PlaceNote[MindSystem.MaxGoodNotes];
     public int GoodNoteCount;
     public double ReloadIntentAt;
     public double ReloadWaryUntil;
@@ -531,6 +600,9 @@ internal struct SocialState
     public int RageQuitDeaths;
     public double LastKillOrStartAt;
     public readonly HashSet<uint> SeededEntities = [];
+
+    /// <summary>In a 3–6 player clan stack (MindSystem.Parties.cs).</summary>
+    public bool ClanStack;
 
     public SocialState() { }
 
@@ -566,6 +638,16 @@ internal struct MotorState
     public bool SentNeutral;
     public ActRecord Sent;
 
+    /// <summary>The aim's judging error multiplier this tick (session, panic); exactly 1 when nothing applies.</summary>
+    public float AimNoiseMult = 1f;
+    /// <summary>The left-stick aimer's strafe weave: which way, and until when (HumanMotor).</summary>
+    public float WeaveSign;
+    /// <summary>The overflicker's latched aim point past the target, radians of yaw (0 when none).</summary>
+    public float FlickPast;
+    /// <summary>The share of the game's top turn the hand may use this plan: its sensitivity, or a whip's (0 before the first plan).</summary>
+    public float WhipSens;
+    public double WeaveUntil;
+
     public MotorState() { }
 
     public void ResetForSpawn()
@@ -580,5 +662,518 @@ internal struct MotorState
         FireHeld = false;
         SentNeutral = false;
         Sent = default;
+        AimNoiseMult = 1f;
+        FlickPast = 0;
+    }
+}
+
+/// <summary>The middle of its target's body above the floor, as the hands follow it (PerceptionSystem.Posture.cs).</summary>
+internal struct AimPostureState
+{
+    /// <summary>The middle of the target's body above its floor, as the hands follow it (PerceptionSystem.Posture.cs).</summary>
+    public float Height;
+    public uint Entity;
+    public double At;
+
+    public AimPostureState() { }
+}
+
+/// <summary>How many keyed draws each habit has made: hashes of their own, not streams, so no other draw moves.</summary>
+internal struct DrawCounts
+{
+    /// <summary>How many draws the 2026-12-10 habits (pushes, flocking, resupply, spawn choice) have made: a keyed hash, not a third stream (World.HabitFloat), so no older draw moves.</summary>
+    public int Habit;
+    public int Individuality;
+    /// <summary>Keyed draw counter for match-lifecycle decisions (MindSystem.Lifecycle.cs).</summary>
+    public int Lifecycle;
+    /// <summary>Keyed draw counter for flow smart-sweep and quirk look-back glances (ShooterModule.Flow.cs).</summary>
+    public int Flow;
+    /// <summary>Non-verbal callout &amp; ping state (CalloutSystem.cs): keyed draw counter, cooldowns, active claimed request/mark, and pickup pauses.</summary>
+    public int Callouts;
+
+    public DrawCounts() { }
+
+    public void ResetForSpawn()
+    {
+        Flow = 0;
+    }
+}
+
+/// <summary>The night it is having and its hands on the pad (MindSystem.Session.cs).</summary>
+internal struct TonightState
+{
+    /// <summary>Whether the individuality layers were drawn for it (off: every layer neutral).</summary>
+    public bool Individual;
+    /// <summary>Layer 2: how it feels tonight, and how far into its night it is.</summary>
+    public SessionCondition Session;
+    public int Matches;
+    public float AgeMin;
+    /// <summary>Tired: extra seconds before it notices something new (drawn at seating).</summary>
+    public float TiredReaction;
+    public double DistractedUntil;
+    public double NextDistractedAt;
+    public float DistractedYaw;
+    /// <summary>Why it is standing still right now, for the inspector ("distracted pause", "checking the scoreboard"); null when nothing.</summary>
+    public string? Note;
+    /// <summary>Matches played on this map, as the game said (LOADOUT_STATE map_matches); null until it does.</summary>
+    public int? MapMatches;
+    /// <summary>Layer 1: its hands on the pad, and how well it knows this map (0..1).</summary>
+    public AimHandStyle Hand;
+    public float Familiarity;
+    public LeaderCadence Cadence;
+
+    public TonightState() { }
+
+    public void ResetForSpawn()
+    {
+        DistractedUntil = 0;
+        Note = null;
+    }
+}
+
+/// <summary>What it wants from this match (MindSystem.Agendas.cs).</summary>
+internal struct WantState
+{
+    /// <summary>Layer 3: what it wants this match.</summary>
+    public MatchAgenda Agenda;
+    public GrindFocus Grind;
+    /// <summary>The weapon tag a <see cref="GrindFocus.Weapon"/> grind is for (or launcher/frag/mines for explosives), and the award picked.</summary>
+    public string? GrindTag;
+    public string? GrindAward;
+    public int GrudgeLivesLeft;
+    public uint GrudgeEntity;
+    public CollapseResponse Collapse;
+    public string? Note;
+
+    public WantState() { }
+}
+
+/// <summary>Its feelings (MindSystem.Feelings.cs).</summary>
+internal struct FeltState
+{
+    /// <summary>Feelings (MindSystem.Feelings.cs): three levels, 0 to 1, as of <see cref="At"/>; how it takes things; and the step they move it by now (-1 back, 1 forward).</summary>
+    public float Anger;
+    public float Fear;
+    public float Pride;
+    public double At;
+    public double OwnWanderAt;
+    public double ErrandUntil;
+    public double ErrandThinkAt;
+    public MindSystem.Temperament Temper;
+    public int Shift;
+
+    public FeltState() { }
+}
+
+/// <summary>The plan it is on (ShooterModule.Plans.cs).</summary>
+internal struct PlanState
+{
+    public PlanKind Kind;
+    public PlanKind Last;
+    public double Until;
+    public double ThinkAt;
+    public double LegAt;
+    public double SeenAt;
+    public int Site = -1;
+    public int Deaths;
+    public int Legs;
+    public uint Entity;
+    public Vector2 Point;
+    public float Z;
+    public string? Note;
+    public Vector2 KilledFrom;
+    public float KilledFromZ;
+    /// <summary>On a walk round its objective, or at the end of one (ShooterModule.Plans.cs TryPatrol).</summary>
+    public bool Patrolling;
+    public double PatrolRestUntil;
+
+    public PlanState() { }
+
+    public void ResetForSpawn()
+    {
+        Patrolling = false;
+        LegAt = 0;
+    }
+}
+
+/// <summary>Its own way on a far walk (NavigationSystem.Routes.cs).</summary>
+internal struct OwnWayState
+{
+    /// <summary>Its own way on a far walk, and its place at the line before its objective (NavigationSystem.Routes.cs).</summary>
+    public readonly List<Vector3> Points = [];
+    public System.Threading.Tasks.Task<List<Vector3>?>? Job;
+    public uint JobTick;
+    public int Index;
+    public int Losses;
+    public Vector2 To;
+    public double RetryAt;
+    public double ThinkAt;
+
+    public OwnWayState() { }
+
+    public void ResetForSpawn()
+    {
+        Points.Clear();
+        Job = null;
+        Index = 0;
+        Losses = 0;
+        RetryAt = 0;
+        ThinkAt = 0;
+    }
+}
+
+/// <summary>Its place at the line before its objective (NavigationSystem.Routes.cs).</summary>
+internal struct FirstLineState
+{
+    public int Site = -1;
+    public Vector2 Place;
+    public Vector2 By;
+    public float PlaceZ;
+    public float Spent;
+    public double Until;
+    public double SeenAt;
+    public bool There;
+    public bool Arrived;
+    public bool Done;
+
+    public FirstLineState() { }
+
+    public void ResetForSpawn()
+    {
+        Until = 0;
+        There = false;
+        Arrived = false;
+        Site = -1;
+    }
+}
+
+/// <summary>How it fights the enemy it is on now (ShooterModule.FightStyles.cs).</summary>
+internal struct StyleState
+{
+    /// <summary>How it fights the enemy it is on now (ShooterModule.FightStyles.cs).</summary>
+    public FightStyle Kind;
+    public uint Entity;
+    public double Since;
+    public double Until;
+    public double FlipAt;
+    public double TurnAt;
+    public int Side;
+    public bool Back;
+    public bool Hurt;
+
+    public StyleState() { }
+
+    public void ResetForSpawn()
+    {
+        Entity = 0;
+    }
+}
+
+/// <summary>The carried thing it is busy with (ShooterModule.HandCarry.cs).</summary>
+internal struct CarryState
+{
+    /// <summary>The carried thing it is busy with, and where that takes it (ShooterModule.HandCarry.cs).</summary>
+    public int Index = -1;
+    public Vector2 Point;
+    public double RestUntil;
+
+    public CarryState() { }
+}
+
+/// <summary>Panics, startles, glances and fidgets (MindSystem.Tells.cs).</summary>
+internal struct TellState
+{
+    /// <summary>Layer 4 tells: a panic spray, a startle double-take, a rubberneck glance, an aim-button fidget, a newbie's orienting beat.</summary>
+    public double PanicUntil;
+    public double StartleUntil;
+    public double NextStartleAt;
+    public double StartleCheckAt;
+    public Vector3 StartlePoint;
+    public uint StartleEntity;
+    public double StartleShotAt = -1;
+    public double RubberneckUntil;
+    public Vector3 RubberneckPoint;
+    public double RubberneckNextAt;
+    public double FidgetUntil;
+    public double NextFidgetAt;
+    public double OrientUntil;
+    public int OrientSite = -1;
+
+    public TellState() { }
+
+    public void ResetForSpawn()
+    {
+        PanicUntil = 0;
+        StartleUntil = 0;
+        RubberneckUntil = 0;
+        FidgetUntil = 0;
+        OrientUntil = 0;
+        StartleEntity = 0;
+        StartleShotAt = -1;
+        RubberneckNextAt = 0;
+    }
+}
+
+/// <summary>Rounds, and going for more (ShooterModule.Supply.cs).</summary>
+internal struct SupplyState
+{
+    /// <summary>The most reserve it has carried on the primary this life: what "full" is (ShooterModule.Supply.cs).</summary>
+    public int ReserveFull;
+    /// <summary>When the gun in its hands last read no rounds at all (magazine and reserve); NaN while it has some (ShooterModule.Supply.cs).</summary>
+    public double DryAt = double.NaN;
+    /// <summary>The sidearm has been seen with no rounds at all this life, so swapping to it is no way out (ShooterModule.Supply.cs).</summary>
+    public bool SidearmDry;
+    /// <summary>Going to a resupply point (ShooterModule.Supply.cs): its entity (0 none), when it arrived (NaN not yet), when it next weighs going.</summary>
+    public uint Entity;
+    public double AtSince = double.NaN;
+    public double NextThinkAt;
+
+    public SupplyState() { }
+
+    public void ResetForSpawn()
+    {
+        Entity = 0;
+        ReserveFull = 0;
+        DryAt = double.NaN;
+        SidearmDry = false;
+        AtSince = double.NaN;
+        NextThinkAt = 0;
+    }
+}
+
+/// <summary>Going after someone (ShooterModule.Roaming.cs).</summary>
+internal struct HuntState
+{
+    public HuntReason Reason;
+    public Vector2 Point;
+    public Vector2 Via;
+    public float Z;
+    public float ViaZ;
+    public bool HasVia;
+    public double Started;
+    public double Until;
+    public double ArsNextAt;
+    public double ArsUntil;
+    public Vector2 ArsPoint;
+    public uint Vehicle;
+    public double NextVehicleAt;
+
+    public HuntState() { }
+
+    public void ResetForSpawn()
+    {
+        Reason = HuntReason.None;
+        ArsUntil = 0;
+        HasVia = false;
+        Vehicle = 0;
+    }
+}
+
+/// <summary>A spot with a long view (ShooterModule.Camping.cs).</summary>
+internal struct CampState
+{
+    public int Spot = -1;
+    public int Avoid = -1;
+    public bool There;
+    public bool StaySet;
+    public double Until;
+    public double LookUntil;
+    public double CooldownUntil;
+    public double AvoidUntil;
+    public float Watch;
+    public float Look;
+    public double SawAt;
+    public bool ReLooked;
+    public int OverwatchKills;
+    public bool OverwatchHit;
+    public double OverwatchRescoreAt;
+    public float OverwatchLastBearing;
+
+    public CampState() { }
+
+    public void ResetForSpawn()
+    {
+        OverwatchKills = 0;
+        OverwatchHit = false;
+        OverwatchRescoreAt = 0;
+        OverwatchLastBearing = 0;
+    }
+}
+
+/// <summary>Getting ready after a spawn (ShooterModule.Roaming.cs, ShooterModule.SpawnChoice.cs).</summary>
+internal struct SpawnState
+{
+    public double ReadyUntil;
+    public float Beat;
+    public float LastZ;
+    public float Yaw;
+    public float LookYaw;
+    public float LookPitch;
+    public int FallingUpdates;
+    public double LookUntil;
+    public double BeatUntil;
+    /// <summary>Recent deaths soon after a spawn, by where it spawned (ShooterModule.SpawnChoice.cs): the spawn position and when.</summary>
+    public readonly List<(System.Numerics.Vector2 At, double When)> Deaths = [];
+    /// <summary>Where it spawned this life (for <see cref="Deaths"/>; the time is <see cref="SpawnedAt"/>), and whether it is known.</summary>
+    public System.Numerics.Vector2 Point;
+    public bool HasPoint;
+    public int Lives;
+    public ulong LifeNoiseSeed;
+    public float LifeNoiseSigma;
+
+    public SpawnState() { }
+}
+
+/// <summary>Signature quirks (ShooterModule.Quirks.cs).</summary>
+internal struct QuirkState
+{
+    public double NextLookBackAt;
+    public double LookBackUntil;
+    public float WallSide;
+    public bool ZigOpen;
+    public double WanderSampleAt;
+    public float ZigPhase;
+    public double NextPrefireAt;
+    public double PrefireUntil;
+    public bool GazerPause;
+    public double GazerUntil;
+    public double GazerTurnUntil;
+    public float GazerYaw;
+    public float GazerTurnYaw;
+    public double NextGazerAt;
+    public int FavouriteRoam = -1;
+
+    public QuirkState() { }
+
+    public void ResetForSpawn()
+    {
+        NextLookBackAt = 0;
+        LookBackUntil = 0;
+        WallSide = 0;
+        ZigPhase = 0;
+        ZigOpen = false;
+        WanderSampleAt = 0;
+        NextPrefireAt = 0;
+        PrefireUntil = 0;
+        GazerPause = false;
+        GazerUntil = 0;
+        GazerTurnUntil = 0;
+        GazerYaw = 0;
+        GazerTurnYaw = 0;
+        NextGazerAt = 0;
+    }
+}
+
+/// <summary>Helping, repairing, charges, and being down (ShooterModule.Gear.cs, ShooterModule.Armour.cs).</summary>
+internal struct WorkState
+{
+    /// <summary>The teammate it is going to revive or heal (Goal.Assist), and when it got within reach of them.</summary>
+    public uint AssistEntity;
+    public double AssistAtSince = double.NaN;
+    /// <summary>A revive event named this agent: its next coming back to life is a revive, not a spawn.</summary>
+    public bool RevivePending;
+    /// <summary>Downed (give_up): when it went down, when its team's next wave comes (NaN unknown), when it next thinks, and whether it has given up.</summary>
+    public double DownedAt = double.NaN;
+    public double WaveAt = double.NaN;
+    public double DownedThinkAt;
+    public bool GaveUp;
+    public double JobAt = double.NegativeInfinity;
+    public double RepairWorkAt = double.NegativeInfinity;
+    public int RepairWatchSite = -1;
+    public float RepairWatchHealth;
+    public double RepairWatchAt;
+    public uint NoRouteEntity;
+    public int NoRouteSite = -1;
+    public double NoRouteUntil;
+    /// <summary>
+    /// Repair sites it found no way to (2026-12-21, ShooterModule.Gear.cs NoteRepairNoRoute): a few at once,
+    /// each with when it may be tried again and how many times running it had no route, so the wait
+    /// grows (10, 30, 90 s). The single <see cref="NoRouteSite"/> slot let a bot alternate between
+    /// two unreachable vehicles every 10 s (about 3,600 repair trips a match on Panama and Baku).
+    /// </summary>
+    public readonly int[] RepairNoRouteSite = [-1, -1, -1, -1];
+    public readonly double[] RepairNoRouteUntil = new double[4];
+    public readonly byte[] RepairNoRouteStrikes = new byte[4];
+    /// <summary>The stand worked out for repairing a vehicle (ShooterModule.Armour.cs VehicleStand): which vehicle, where it stood then, and the spot, kept while the vehicle stays put so the route is not searched anew at every step.</summary>
+    public uint RepairStandFor;
+    public Vector2 RepairStandFrom;
+    public Vector2 RepairStand;
+    public float RepairStandZ;
+    public bool RepairStandOk;
+    /// <summary>When it next lays an anti-vehicle mine on a route enemy vehicles use (ShooterModule.Gear.Throw.cs).</summary>
+    public double NextTrailMineAt;
+    /// <summary>On the way to a charge: where it has stood and since when, and the last tick it was on its way (World.Armour).</summary>
+    public Vector2 ChargeStoodAt;
+    public double ChargeStoodSince;
+    public double ChargeTravelAt = double.NegativeInfinity;
+
+    public WorkState() { }
+}
+
+/// <summary>Callouts and pings (CalloutSystem.cs).</summary>
+internal struct CalloutState
+{
+    public double NextAt;
+    public double NextThinkAt;
+    public double LastThanksSentAt;
+    public bool DownedSent;
+    public double DownedAt = double.NaN;
+    public byte LastObservedHealth = 255;
+    public uint PendingThanksTarget;
+    public double PendingThanksAt = double.NaN;
+    public int ClaimedId;
+    public double ReadyAt;
+    public double GlanceAt;
+    public double GlanceUntil;
+    public Vector3 GlancePoint;
+    public double MarkUntil;
+    public CalloutKind MarkKind;
+    public Vector2 MarkPoint;
+    public float MarkZ;
+    public uint PickupCallerEntity;
+    public double PickupPauseUntil;
+    public double PickupPauseCooldownUntil;
+    public string? Note;
+
+    public CalloutState() { }
+
+    public void ResetForSpawn()
+    {
+        DownedSent = false;
+        DownedAt = double.NaN;
+        LastObservedHealth = 255;
+        PendingThanksTarget = 0;
+        PendingThanksAt = double.NaN;
+        ClaimedId = 0;
+        GlanceAt = 0;
+        GlanceUntil = 0;
+        MarkUntil = 0;
+        MarkKind = default;
+        MarkPoint = default;
+        MarkZ = 0;
+        PickupCallerEntity = 0;
+        PickupPauseUntil = 0;
+        Note = null;
+    }
+}
+
+/// <summary>Its last decision, for the inspector and the recording.</summary>
+internal struct DecisionTrace
+{
+    /// <summary>The last decision, for the live inspector: when, which rule settled it, and the options' scores when weighed.</summary>
+    public double DecidedAt;
+    public string Why = "";
+    public readonly Goal[] ScoreGoals = new Goal[9];
+    public readonly float[] Scores = new float[9];
+    public byte ScoreCount;
+    public GazeSource LastGazeSource;
+    public MoveSource LastMoveSource;
+
+    public DecisionTrace() { }
+
+    public void ResetForSpawn()
+    {
+        LastGazeSource = GazeSource.None;
+        LastMoveSource = MoveSource.None;
     }
 }

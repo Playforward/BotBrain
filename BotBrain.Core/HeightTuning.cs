@@ -1,7 +1,7 @@
 namespace BotBrain.Core;
 
 /// <summary>
-/// Up and down (World.Height.cs): two places over each other are not one place, and somebody in the air is led as well
+/// Up and down (WorldContext.Height.cs): two places over each other are not one place, and somebody in the air is led as well
 /// as somebody running. All [guess].
 /// </summary>
 public sealed class HeightTuning

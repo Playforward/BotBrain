@@ -49,8 +49,8 @@ public sealed class RelationshipTests
         world.SetGoals(sim.BuildObjectives());
 
         Agent agent = world.Agents[0];
-        agent.EdgeCount = 1;
-        agent.Edges[0] = new World.RelationEdge
+        agent.Social.EdgeCount = 1;
+        agent.Social.Edges[0] = new MindSystem.RelationEdge
         {
             Entity = nemesis.Id,
             Anger = 0.90f,
@@ -72,7 +72,7 @@ public sealed class RelationshipTests
             observe.Entities[2].Flags |= EntityFlags.Firing;
             world.Tick(observe, act);
             sim.ApplyAct(act);
-            agent.SpawnBeatUntil = 0;
+            agent.Spawn.BeatUntil = 0;
             if (agent.Goal == Goal.Engage && agent.TargetEntity == nemesis.Id)
                 break;
         }
@@ -120,8 +120,8 @@ public sealed class RelationshipTests
         world.SetGoals(new GoalsMessage());
 
         uint strangerId = 201, friendId = 202;
-        medic.EdgeCount = 1;
-        medic.Edges[0] = new World.RelationEdge { Entity = friendId, Friend = 0.85f, Touched = 0.1, Faded = 0.1 };
+        medic.Social.EdgeCount = 1;
+        medic.Social.Edges[0] = new MindSystem.RelationEdge { Entity = friendId, Friend = 0.85f, Touched = 0.1, Faded = 0.1 };
 
         float z = map.GroundAt(new Vector2(20, 32));
         ObserveFrame observe = new() { Tick = 1, TimeMs = 33, EntityCount = 3, AgentCount = 1 };
@@ -142,7 +142,7 @@ public sealed class RelationshipTests
         world.Close();
 
         Assert.Equal(Goal.Assist, medic.Goal);
-        Assert.Equal(friendId, medic.AssistEntity);
+        Assert.Equal(friendId, medic.Work.AssistEntity);
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public sealed class RelationshipTests
             world.Tick(observe, act);
         }
         Agent a = world.Agents[0];
-        float friendAfterGesture = World.EdgeOf(a, humanAlly.Id, World.RelationKind.Friend);
+        float friendAfterGesture = MindSystem.EdgeOf(a, humanAlly.Id, WorldContext.RelationKind.Friend);
         Assert.True(friendAfterGesture >= 0.10f, $"expected human gesture to build Friend >= 0.10, got {friendAfterGesture:F3}");
 
         // Step 2: attacker shoots bot to low HP, then human kills attacker within 2.5 s -> Savior bonus.
@@ -198,8 +198,8 @@ public sealed class RelationshipTests
         world.Tick(observe, act);
         world.Close();
 
-        float friendAfterSavior = World.EdgeOf(a, humanAlly.Id, World.RelationKind.Friend);
-        float respectAfterSavior = World.EdgeOf(a, humanAlly.Id, World.RelationKind.Respect);
+        float friendAfterSavior = MindSystem.EdgeOf(a, humanAlly.Id, WorldContext.RelationKind.Friend);
+        float respectAfterSavior = MindSystem.EdgeOf(a, humanAlly.Id, WorldContext.RelationKind.Respect);
         Assert.True(friendAfterSavior > friendAfterGesture + 0.15f,
             $"expected savior kill to add Friend (was {friendAfterGesture:F3}, now {friendAfterSavior:F3})");
         Assert.True(respectAfterSavior >= 0.10f, $"expected savior kill to add Respect >= 0.10, got {respectAfterSavior:F3}");
@@ -219,11 +219,11 @@ public sealed class RelationshipTests
         world.SetGoals(sim.BuildObjectives());
 
         Agent a = world.Agents[0];
-        a.Mood = Mood.Sulky;
-        a.MoodUntil = 120;
-        a.SulkyKillsToBreak = 2;
-        a.EdgeCount = 1;
-        a.Edges[0] = new World.RelationEdge { Entity = nemesis.Id, Anger = 0.85f, Touched = 0.1, Faded = 0.1 };
+        a.Social.Mood = Mood.Sulky;
+        a.Social.MoodUntil = 120;
+        a.Social.SulkyKillsToBreak = 2;
+        a.Social.EdgeCount = 1;
+        a.Social.Edges[0] = new MindSystem.RelationEdge { Entity = nemesis.Id, Anger = 0.85f, Touched = 0.1, Faded = 0.1 };
 
         ObserveFrame observe = new();
         EventBatch events = new();
@@ -240,9 +240,9 @@ public sealed class RelationshipTests
         world.Tick(observe, new ActFrame());
         world.Close();
 
-        Assert.Equal(Mood.Confident, a.Mood);
-        Assert.True(World.EdgeOf(a, nemesis.Id, World.RelationKind.Anger) < 0.65f,
-            $"expected payback kill to settle anger, got {World.EdgeOf(a, nemesis.Id, World.RelationKind.Anger):F3}");
+        Assert.Equal(Mood.Confident, a.Social.Mood);
+        Assert.True(MindSystem.EdgeOf(a, nemesis.Id, WorldContext.RelationKind.Anger) < 0.65f,
+            $"expected payback kill to settle anger, got {MindSystem.EdgeOf(a, nemesis.Id, WorldContext.RelationKind.Anger):F3}");
     }
 
     [Fact]
@@ -315,7 +315,7 @@ public sealed class RelationshipTests
             observe.Entities[0].Flags = 0;
             world.Tick(observe, new ActFrame());
         }
-        Assert.Equal(2, bot.NemesisLongRangeKills);
+        Assert.Equal(2, bot.Social.NemesisLongRangeKills);
 
         int sniperCount = 0;
         for (int i = 0; i < 40; i++)
@@ -348,7 +348,7 @@ public sealed class RelationshipTests
             observe.Entities[0].Flags = 0;
             world.Tick(observe, new ActFrame());
         }
-        Assert.Equal(2, bot.NemesisVehicleKills);
+        Assert.Equal(2, bot.Social.NemesisVehicleKills);
 
         int avCount = 0;
         for (int i = 0; i < 40; i++)
@@ -383,7 +383,7 @@ public sealed class RelationshipTests
                     sim.AddPlayer(PlayerKind.Bot, i < 4 ? (byte)0 : (byte)1, new Vector2(i < 4 ? 20 : 140, 60 + (i % 4) * 8), 0);
 
                 // The party is forced after seating, so the individuality layers' party sharing
-                // (a party's shared night, World.Session.cs) cannot apply: they are off here.
+                // (a party's shared night, MindSystem.Session.cs) cannot apply: they are off here.
                 World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = Fixtures.WithoutIndividuality() });
                 foreach (SeatInfo s in sim.BuildSeats().Slots)
                     world.AddAgent(s.Slot, s.Team);
@@ -391,19 +391,19 @@ public sealed class RelationshipTests
                 // Force slots 0 and 1 into the same party (or dissolve in control).
                 if (keepParties)
                 {
-                    world.Agents[0].Party = 0;
-                    world.Agents[1].Party = 0;
-                    world.Agents[0].LoneWolf = false;
-                    world.Agents[1].LoneWolf = false;
-                    world.Agents[0].Edges[0] = new World.RelationEdge { Entity = sim.Players[1].Id, Friend = 0.85f, Touched = 0.1, Faded = 0.1 };
-                    world.Agents[1].Edges[0] = new World.RelationEdge { Entity = sim.Players[0].Id, Friend = 0.85f, Touched = 0.1, Faded = 0.1 };
-                    world.Agents[0].EdgeCount = 1;
-                    world.Agents[1].EdgeCount = 1;
+                    world.Agents[0].Social.Party = 0;
+                    world.Agents[1].Social.Party = 0;
+                    world.Agents[0].Social.LoneWolf = false;
+                    world.Agents[1].Social.LoneWolf = false;
+                    world.Agents[0].Social.Edges[0] = new MindSystem.RelationEdge { Entity = sim.Players[1].Id, Friend = 0.85f, Touched = 0.1, Faded = 0.1 };
+                    world.Agents[1].Social.Edges[0] = new MindSystem.RelationEdge { Entity = sim.Players[0].Id, Friend = 0.85f, Touched = 0.1, Faded = 0.1 };
+                    world.Agents[0].Social.EdgeCount = 1;
+                    world.Agents[1].Social.EdgeCount = 1;
                 }
                 else
                 {
                     foreach (Agent ag in world.Agents)
-                        ag.Party = -1;
+                        ag.Social.Party = -1;
                 }
 
                 // Multi-objective interact layout to test same-site bias.
@@ -431,10 +431,10 @@ public sealed class RelationshipTests
                     if (t % 10 == 0 && sim.Players[0].Alive && sim.Players[1].Alive)
                     {
                         dists.Add(Vector2.Distance(sim.Players[0].Position, sim.Players[1].Position));
-                        if (world.Agents[0].Site >= 0 && world.Agents[1].Site >= 0)
+                        if (world.Agents[0].Objectives.Site >= 0 && world.Agents[1].Objectives.Site >= 0)
                         {
                             totalSite++;
-                            if (world.Agents[0].Site == world.Agents[1].Site)
+                            if (world.Agents[0].Objectives.Site == world.Agents[1].Objectives.Site)
                                 sameSite++;
                         }
                     }
@@ -505,8 +505,8 @@ public sealed class RelationshipTests
         world.AddAgent(1, 0);
         Agent driver = world.Agents[0];
         Agent buddy = world.Agents[1];
-        driver.Party = 5;
-        buddy.Party = 5;
+        driver.Social.Party = 5;
+        buddy.Social.Party = 5;
         world.SetGoals(new GoalsMessage
         {
             Goals = [new InteractTargetGoal { Id = 0, X = 145, Y = 80, Z = map.GroundAt(new Vector2(145, 80)), Radius = 4, OwnerTeam = 1 }],
@@ -528,15 +528,15 @@ public sealed class RelationshipTests
             observe.Tick = (uint)t;
             observe.TimeMs = (uint)(t * 33);
             world.Tick(observe, act);
-            while (driver.DriveJob is { IsCompleted: false })
+            while (driver.Vehicle.DriveJob is { IsCompleted: false })
                 Thread.Sleep(2);
-            if (driver.DriveBuddyWaitExtended && driver.DrivePhase == DrivePhase.Boarding)
+            if (driver.Vehicle.DriveBuddyWaitExtended && driver.Vehicle.DrivePhase == DrivePhase.Boarding)
                 sawExtension = true;
             if (boarded && !backdated)
             {
                 backdated = true;
-                buddy.SeatedAt = 0.1; // > 0, so once _now >= 10.1 s crew bond (>= 10 s seated) fires
-                buddy.LastCrewBondAt = double.NegativeInfinity;
+                buddy.Vehicle.SeatedAt = 0.1; // > 0, so once _now >= 10.1 s crew bond (>= 10 s seated) fires
+                buddy.Social.LastCrewBondAt = double.NegativeInfinity;
             }
             if ((sawExtension || t >= 11 * Simulation.TickHz) && !boarded)
             {
@@ -546,14 +546,14 @@ public sealed class RelationshipTests
                 observe.Entities[2].Seat = 1;
                 observe.Entities[2].Vx = 0;
                 observe.Agents[1].ControlMode = ControlMode.Ride;
-                buddy.Party = -1;
-                buddy.EdgeCount = 0;
+                buddy.Social.Party = -1;
+                buddy.Social.EdgeCount = 0;
             }
         }
         world.Close();
 
         Assert.True(sawExtension, "expected driver to extend boarding window when buddy ran toward vehicle");
-        float crewFriend = World.EdgeOf(buddy, 100, World.RelationKind.Friend);
+        float crewFriend = MindSystem.EdgeOf(buddy, 100, WorldContext.RelationKind.Friend);
         Assert.True(crewFriend >= 0.10f, $"expected crew bond after >=10s riding together, got {crewFriend:F3}");
     }
 }

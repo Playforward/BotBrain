@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Feelings, tastes and the walk to work (World.Feelings.cs).</summary>
+/// <summary>Feelings, tastes and the walk to work (MindSystem.Feelings.cs).</summary>
 public sealed class FeelingsTests
 {
     private static World NewWorld(BrainOptions options)
@@ -47,7 +47,7 @@ public sealed class FeelingsTests
     [Fact]
     public void The_same_event_leaves_players_feeling_differently()
     {
-        var all = Enumerable.Range(1, 2000).Select(s => World.TemperamentOf(Persona.Generate((ulong)s))).ToList();
+        var all = Enumerable.Range(1, 2000).Select(s => MindSystem.TemperamentOf(Persona.Generate((ulong)s))).ToList();
         static float Ratio(IEnumerable<float> v)
         {
             float[] s = [.. v.Order()];
@@ -63,20 +63,20 @@ public sealed class FeelingsTests
     public void A_strong_feeling_moves_the_manner_a_step_and_it_wears_off()
     {
         (World world, Agent camper) = With(p => p.Archetype == PlayArchetype.Camper && p.Composure < 0f);
-        Assert.Equal(AttackManner.HangBack, world.MannerNow(camper));
-        world.FeelForTest(camper);
-        camper.Anger = 1f;
-        world.FeelForTest(camper, anger: 0.01f);
-        Assert.Equal(AttackManner.Middle, world.MannerNow(camper)); // it snapped, and comes out
+        Assert.Equal(AttackManner.HangBack, world.Mind.MannerNow(camper));
+        world.Mind.FeelForTest(camper);
+        camper.Felt.Anger = 1f;
+        world.Mind.FeelForTest(camper, anger: 0.01f);
+        Assert.Equal(AttackManner.Middle, world.Mind.MannerNow(camper)); // it snapped, and comes out
 
         (world, Agent rusher) = With(p => p.Archetype == PlayArchetype.Rusher);
-        world.FeelForTest(rusher);
-        rusher.Fear = 1f;
-        world.FeelForTest(rusher, fear: 0.01f);
-        Assert.Equal(AttackManner.Middle, world.MannerNow(rusher)); // it has had enough
-        rusher.Fear = 0.01f;
-        world.FeelForTest(rusher);
-        Assert.Equal(AttackManner.Rush, world.MannerNow(rusher));
+        world.Mind.FeelForTest(rusher);
+        rusher.Felt.Fear = 1f;
+        world.Mind.FeelForTest(rusher, fear: 0.01f);
+        Assert.Equal(AttackManner.Middle, world.Mind.MannerNow(rusher)); // it has had enough
+        rusher.Felt.Fear = 0.01f;
+        world.Mind.FeelForTest(rusher);
+        Assert.Equal(AttackManner.Rush, world.Mind.MannerNow(rusher));
     }
 
     [Fact]
@@ -89,11 +89,11 @@ public sealed class FeelingsTests
                 continue;
             World world = NewWorld(seed);
             Agent a = world.Agents[0];
-            a.Agenda = MatchAgenda.PlayToWin;
-            a.Collapse = CollapseResponse.None;
+            a.Wants.Agenda = MatchAgenda.PlayToWin;
+            a.Wants.Collapse = CollapseResponse.None;
             AgentBias one = new() { HuntMult = 1, ChaseMult = 1, CampMult = 1, ObjectiveMult = 1 }, two = one;
-            world.ApplyIndividualityBias(a, ref one);
-            world.ApplyIndividualityBias(a, ref two);
+            world.Mind.ApplyIndividualityBias(a, ref one);
+            world.Mind.ApplyIndividualityBias(a, ref two);
             Assert.Equal(one.HuntMult, two.HuntMult);
             hunt.Add(one.HuntMult);
         }
@@ -106,23 +106,23 @@ public sealed class FeelingsTests
     {
         World world = NewWorld(on: false);
         Agent a = world.Agents[0];
-        world.FeelForTest(a, anger: 1f, fear: 1f, pride: 1f);
-        Assert.Equal(0f, a.Anger + a.Fear + a.Pride);
-        Assert.Equal(0f, world.FeltDrive(a));
-        Assert.Equal(World.MannerOf(a.P), world.MannerNow(a));
-        Assert.False(world.WalksOwnWay(a, new Vector2(10, 10)));
+        world.Mind.FeelForTest(a, anger: 1f, fear: 1f, pride: 1f);
+        Assert.Equal(0f, a.Felt.Anger + a.Felt.Fear + a.Felt.Pride);
+        Assert.Equal(0f, world.Mind.FeltDrive(a));
+        Assert.Equal(MindSystem.MannerOf(a.P), world.Mind.MannerNow(a));
+        Assert.False(world.Shooter.WalksOwnWay(a, new Vector2(10, 10)));
     }
 
     [Fact]
     public void Loners_wander_off_and_team_players_do_not()
     {
         (World w1, Agent loner) = With(p => p.Archetype == PlayArchetype.Flanker && p.Obedience < 0.5f && p.Cast == CastKind.Regular);
-        loner.Agenda = MatchAgenda.JustVibing;
+        loner.Wants.Agenda = MatchAgenda.JustVibing;
         (World w2, Agent medic) = With(p => p.Archetype == PlayArchetype.Medic && p.Obedience > 0.5f);
-        medic.LoneWolf = false;
-        medic.Agenda = MatchAgenda.PlayToWin;
-        Assert.True(w1.Independence(loner) > 0.45f, $"the loner stays with the team ({w1.Independence(loner):F2})");
-        Assert.True(w2.Independence(medic) < 0.1f, $"the medic wanders off ({w2.Independence(medic):F2})");
+        medic.Social.LoneWolf = false;
+        medic.Wants.Agenda = MatchAgenda.PlayToWin;
+        Assert.True(w1.Mind.Independence(loner) > 0.45f, $"the loner stays with the team ({w1.Mind.Independence(loner):F2})");
+        Assert.True(w2.Mind.Independence(medic) < 0.1f, $"the medic wanders off ({w2.Mind.Independence(medic):F2})");
     }
 
     [Fact]
@@ -144,14 +144,14 @@ public sealed class FeelingsTests
         world.Tick(observe, act);
         foreach (Agent m in world.Agents)
         {
-            m.Role = Role.Attacker;
-            m.Site = 0;
+            m.Objectives.Role = Role.Attacker;
+            m.Objectives.Site = 0;
             m.Goal = Goal.Objective;
         }
         Agent a = world.Agents[0];
-        Assert.True(world.CrewHasIt(a), "eight on the way is not enough hands");
+        Assert.True(world.Shooter.CrewHasIt(a), "eight on the way is not enough hands");
         for (int i = 1; i < 6; i++)
             world.Agents[i].Goal = Goal.Hunt; // off hunting, far from it
-        Assert.False(world.CrewHasIt(a), "three left on it is enough");
+        Assert.False(world.Shooter.CrewHasIt(a), "three left on it is enough");
     }
 }

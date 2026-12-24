@@ -1,7 +1,7 @@
 namespace BotBrain.Core;
 
 /// <summary>
-/// A match won by a score (World.Race.cs): what the clock and the scoreboard do to a side. All [guess].
+/// A match won by a score (ShooterModule.Race.cs): what the clock and the scoreboard do to a side. All [guess].
 /// Only a body that sends a <c>score_race</c> objective is played this way, so the defaults are on.
 /// </summary>
 public sealed class RaceTuning
@@ -9,7 +9,7 @@ public sealed class RaceTuning
     public bool Enabled { get; set; } = true;
     /// <summary>How much of the match must be played (score or clock, whichever is further) before the scoreboard changes how anyone plays.</summary>
     public float PostureFrom { get; set; } = 0.35f;
-    /// <summary>And before a side far behind may fall apart (World.Agendas.cs), in place of AgendaTuning.CollapseAfterS.</summary>
+    /// <summary>And before a side far behind may fall apart (MindSystem.Agendas.cs), in place of AgendaTuning.CollapseAfterS.</summary>
     public float CollapseFrom { get; set; } = 0.6f;
     /// <summary>A lead or a gap of this share of the winning score is a lead or a gap.</summary>
     public float Margin { get; set; } = 0.08f;
@@ -24,7 +24,7 @@ public sealed class RaceTuning
     public float AreaM { get; set; } = 45f;
 }
 
-/// <summary>Things carried on foot (World.HandCarry.cs): how many of a side do what about one. All [guess].</summary>
+/// <summary>Things carried on foot (ShooterModule.HandCarry.cs): how many of a side do what about one. All [guess].</summary>
 public sealed class HandCarryTuning
 {
     public bool Enabled { get; set; } = true;

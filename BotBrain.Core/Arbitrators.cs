@@ -25,7 +25,7 @@ internal enum GazeSource : byte
     GearAction,
     CombatAim,
     ThreatLook,
-    /// <summary>Individuality (World.Session.cs, World.Tells.cs): a half-AFK stand, a startle double-take, a look at an ally's death.</summary>
+    /// <summary>Individuality (MindSystem.Session.cs, MindSystem.Tells.cs): a half-AFK stand, a startle double-take, a look at an ally's death.</summary>
     Distracted,
     Startle,
     Rubberneck,
@@ -94,7 +94,7 @@ internal struct GazeArbitrator
             if (SuppressSprint)
                 intent.Sprint = false;
         }
-        a.LastGazeSource = WinningSource;
+        a.Trace.LastGazeSource = WinningSource;
     }
 }
 
@@ -140,10 +140,10 @@ internal struct MovementArbitrator
                 intent.Interact = false;
             if (ResetStuck)
             {
-                a.StuckReference = position;
-                a.StuckCheckAt = now + 1;
+                a.Nav.StuckReference = position;
+                a.Nav.StuckCheckAt = now + 1;
             }
         }
-        a.LastMoveSource = WinningSource;
+        a.Trace.LastMoveSource = WinningSource;
     }
 }

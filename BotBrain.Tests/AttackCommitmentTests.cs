@@ -93,10 +93,10 @@ public sealed class AttackCommitmentTests
         world.AddAgent(1, 0);
         Agent planter = world.Agents[0];
         Agent coverMate = world.Agents[1];
-        planter.Role = Role.Attacker;
-        planter.Site = 0;
-        coverMate.Role = Role.Attacker;
-        coverMate.Site = 0;
+        planter.Objectives.Role = Role.Attacker;
+        planter.Objectives.Site = 0;
+        coverMate.Objectives.Role = Role.Attacker;
+        coverMate.Objectives.Site = 0;
 
         Vector2 sitePos = new(80, 80);
         Vector2 matePos = new(76, 80);
@@ -130,7 +130,7 @@ public sealed class AttackCommitmentTests
             Step(world, obs, act, 1, ref tick);
             tick--;
         }
-        Assert.True(planter.Interacting);
+        Assert.True(planter.Objectives.Interacting);
         Assert.Equal(Goal.Objective, planter.Goal);
 
         // Distant enemy appears 35 m away in view for 2.5 s -> planter sticks the plant!
@@ -141,7 +141,7 @@ public sealed class AttackCommitmentTests
             tick--;
         }
         Assert.Equal(Goal.Objective, planter.Goal);
-        Assert.True(planter.Interacting, "planter aborted interact for an enemy 35 m away");
+        Assert.True(planter.Objectives.Interacting, "planter aborted interact for an enemy 35 m away");
         Assert.True(planter.Intent.Interact);
         Assert.True(world.Stats.InteractStuck > 0, "expected InteractStuck to record sticking under distant fire");
 
@@ -177,14 +177,14 @@ public sealed class AttackCommitmentTests
             Agent a = world.Agents[i];
             if (a.P.Archetype == PlayArchetype.Camper || a.P.Cast == CastKind.StatPadder)
                 continue;
-            a.Role = Role.Attacker;
-            a.Site = 0;
-            a.BackHold = true;
+            a.Objectives.Role = Role.Attacker;
+            a.Objectives.Site = 0;
+            a.Objectives.BackHold = true;
         }
         world.AddAgent(6, 1);
         Agent defender = world.Agents[6];
-        defender.Role = Role.Defender;
-        defender.Site = 0;
+        defender.Objectives.Role = Role.Defender;
+        defender.Objectives.Site = 0;
 
         ObserveFrame obs = new();
         ActFrame act = new();
@@ -212,7 +212,7 @@ public sealed class AttackCommitmentTests
         for (int i = 0; i < 35; i++)
             TickOnce(includeSmokeDeployable: true);
         Assert.True(world.Stats.PushSmoke > 0, "smoke cloud on Take site never cued PushSmoke");
-        Assert.Contains(world.Agents.Where(a => a.Team == 0 && a.Role == Role.Attacker), a => a.PushCueUntil > world.Now && !a.BackHold);
+        Assert.Contains(world.Agents.Where(a => a.Team == 0 && a.Objectives.Role == Role.Attacker), a => a.Objectives.PushCueUntil > world.Now && !a.Objectives.BackHold);
 
         // 2. Flash explosion on site cues ordnance push (multiple events to clear HabitFloat across candidates).
         for (int n = 0; n < 4; n++)
@@ -245,8 +245,8 @@ public sealed class AttackCommitmentTests
         {
             world.AddAgent(i, 0);
             Agent a = world.Agents[i];
-            a.Role = Role.Attacker;
-            a.Site = 0;
+            a.Objectives.Role = Role.Attacker;
+            a.Objectives.Site = 0;
         }
         ObserveFrame obs = new();
         ActFrame act = new();
@@ -265,7 +265,7 @@ public sealed class AttackCommitmentTests
                 break;
         }
         Assert.True(world.Stats.PushWave >= 2, $"expected wave critical-mass push for >=2 attackers, got {world.Stats.PushWave}");
-        Assert.True(world.Agents.Count(a => a.PushCueUntil > world.Now) >= 2);
+        Assert.True(world.Agents.Count(a => a.Objectives.PushCueUntil > world.Now) >= 2);
     }
 
     [Fact]
@@ -273,15 +273,15 @@ public sealed class AttackCommitmentTests
     {
         GridMap map = OpenMap();
         // Pick a skilled Rusher (Savvy >= 0.45, previously excluded by RusherDriving's mute/no-drive cutoff).
-        ulong seed = SeedFor(p => World.MannerOf(p) == AttackManner.Rush && p.Savvy >= 0.55f && p.Cast != CastKind.StatPadder);
+        ulong seed = SeedFor(p => MindSystem.MannerOf(p) == AttackManner.Rush && p.Savvy >= 0.55f && p.Cast != CastKind.StatPadder);
         World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         world.SetGoals(SingleSite(100, 80, owner: 1));
 
         world.AddAgent(0, 0);
         Agent rusher = world.Agents[0];
-        rusher.Role = Role.Attacker;
-        rusher.Site = 0;
-        rusher.PushCueUntil = 30.0; // active push
+        rusher.Objectives.Role = Role.Attacker;
+        rusher.Objectives.Site = 0;
+        rusher.Objectives.PushCueUntil = 30.0; // active push
 
         Vector2 botPos = new(70, 80); // 30 m from site
         Vector2 enemyPos = new(92, 80); // 22 m ahead, on the site side
@@ -326,8 +326,8 @@ public sealed class AttackCommitmentTests
         {
             Persona p0 = Persona.Generate(s * 1000003UL + 0 * 7919UL + 17);
             Persona p1 = Persona.Generate(s * 1000003UL + 1 * 7919UL + 17);
-            if (World.MannerOf(p0) != AttackManner.HangBack && p0.Cast != CastKind.StatPadder
-                && World.MannerOf(p1) != AttackManner.HangBack && p1.Cast != CastKind.StatPadder)
+            if (MindSystem.MannerOf(p0) != AttackManner.HangBack && p0.Cast != CastKind.StatPadder
+                && MindSystem.MannerOf(p1) != AttackManner.HangBack && p1.Cast != CastKind.StatPadder)
             {
                 seed = s;
                 break;
@@ -340,11 +340,11 @@ public sealed class AttackCommitmentTests
         world.AddAgent(1, 0);
         Agent worker1 = world.Agents[0];
         Agent worker2 = world.Agents[1];
-        worker1.Role = Role.Attacker;
-        worker1.Site = 0;
-        worker2.Role = Role.Attacker;
-        worker2.Site = 0;
-        worker1.Agenda = worker2.Agenda = MatchAgenda.PlayToWin; // neither hangs back for the sake of its stats
+        worker1.Objectives.Role = Role.Attacker;
+        worker1.Objectives.Site = 0;
+        worker2.Objectives.Role = Role.Attacker;
+        worker2.Objectives.Site = 0;
+        worker1.Wants.Agenda = worker2.Wants.Agenda = MatchAgenda.PlayToWin; // neither hangs back for the sake of its stats
 
         ObserveFrame obs = new();
         ActFrame act = new();
@@ -362,8 +362,8 @@ public sealed class AttackCommitmentTests
             obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             obs.Agents[1] = new AgentRecord { Slot = 1, Entity = 2, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             Step(world, obs, act, 1, ref tick);
-            worker1Started |= worker1.Interacting;
-            if (worker1.InteractCooldownUntil > world.Now)
+            worker1Started |= worker1.Objectives.Interacting;
+            if (worker1.Objectives.InteractCooldownUntil > world.Now)
             {
                 worker1CooledDown = true;
                 break;
@@ -384,7 +384,7 @@ public sealed class AttackCommitmentTests
             obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             obs.Agents[1] = new AgentRecord { Slot = 1, Entity = 2, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             Step(world, obs, act, 1, ref tick);
-            if (worker2.Interacting && worker2.Intent.Interact)
+            if (worker2.Objectives.Interacting && worker2.Intent.Interact)
             {
                 worker2Started = true;
                 break;
@@ -404,8 +404,8 @@ public sealed class AttackCommitmentTests
         world.SetGoals(SingleSite(90, 80, owner: 1));
         world.AddAgent(0, 0);
         Agent camper = world.Agents[0];
-        camper.Role = Role.Attacker;
-        camper.Site = 0;
+        camper.Objectives.Role = Role.Attacker;
+        camper.Objectives.Site = 0;
 
         ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
         obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = 65, Y = 80, Z = 0, Health = 254 };
@@ -418,17 +418,17 @@ public sealed class AttackCommitmentTests
         blast.Events[0] = new EventRecord { Kind = EventKind.Explosion, A = 1, C = FragItem, X = 89, Y = 80, Z = 0, Value = 6f };
         world.OnEvents(blast);
 
-        Assert.Equal(0.0, camper.PushCueUntil);
-        Assert.False(world.AssaultAdvancing(camper, new Vector2(65, 80)));
+        Assert.Equal(0.0, camper.Objectives.PushCueUntil);
+        Assert.False(world.Shooter.AssaultAdvancing(camper, new Vector2(65, 80)));
 
         // StatPadder without covering mates bails from StickInteract when an enemy is spotted.
         World statWorld = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = statSeed });
         statWorld.SetGoals(SingleSite(80, 80, owner: 1));
         statWorld.AddAgent(0, 0);
         Agent statPadder = statWorld.Agents[0];
-        statPadder.Role = Role.Attacker;
-        statPadder.Site = 0;
-        statPadder.BackNextDrawAt = double.MaxValue;
+        statPadder.Objectives.Role = Role.Attacker;
+        statPadder.Objectives.Site = 0;
+        statPadder.Objectives.BackNextDrawAt = double.MaxValue;
 
         ObserveFrame sObs = new();
         ActFrame sAct = new();
@@ -441,12 +441,12 @@ public sealed class AttackCommitmentTests
             sObs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             if (t == 1)
             {
-                statPadder.BackHold = false;
-                statPadder.BackNextDrawAt = double.MaxValue;
+                statPadder.Objectives.BackHold = false;
+                statPadder.Objectives.BackNextDrawAt = double.MaxValue;
             }
             Step(statWorld, sObs, sAct, 1, ref sTick);
         }
-        Assert.True(statPadder.Interacting);
+        Assert.True(statPadder.Objectives.Interacting);
 
         bool statBailed = false;
         for (int t = 0; t < 150; t++)

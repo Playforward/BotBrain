@@ -239,11 +239,11 @@ public sealed class LateFrameTests
             for (int i = 0; i < beats.Length; i++)
             {
                 (uint every, uint phase) = beats[i];
-                bool due = world.Due(every, phase);
+                bool due = world.Ctx.Due(every, phase);
                 if (one == 1)
                     Assert.Equal((t + phase) % every == 0, due);
                 times[i] += due ? 1 : 0;
-                covered[i] += due ? world.Beat(every) : 0;
+                covered[i] += due ? world.Ctx.Beat(every) : 0;
             }
         }
         for (int i = 0; i < beats.Length; i++)
@@ -294,7 +294,7 @@ public sealed class LateFrameTests
                     continue;
                 alive++;
                 idle += a.Goal == Goal.None ? 1 : 0;
-                if (a.Tracks.Any(k => k.Awareness >= 1))
+                if (a.Perception.Tracks.Any(k => k.Awareness >= 1))
                     saw.Add(a.Slot);
             }
         }

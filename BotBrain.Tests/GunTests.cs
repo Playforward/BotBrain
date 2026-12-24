@@ -5,7 +5,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Mounted guns and seats (World.Guns.cs, SandboxVehicles.cs), brain and sandbox together on an open field.</summary>
+/// <summary>Mounted guns and seats (VehicleRacingModule.Guns.cs, SandboxVehicles.cs), brain and sandbox together on an open field.</summary>
 public sealed class GunTests
 {
     /// <summary>A bunker of MAG's shape: one gun all the way round, four passenger seats; the minigun's numbers [data].</summary>
@@ -365,7 +365,7 @@ public sealed class GunTests
             {
                 sim.Step();
                 sim.FillObserve(observe);
-                world.AddContact(1, foe.Position); // its side meets the enemy there all the while
+                world.Shooter.AddContact(1, foe.Position); // its side meets the enemy there all the while
                 world.Tick(observe, act);
                 sim.ApplyAct(act);
                 off |= gunner.Vehicle is null;
@@ -409,7 +409,7 @@ public sealed class GunTests
         sim.Step();
         sim.FillObserve(observe);
         world.Tick(observe, act);
-        Assert.Equal(idle, world.IdlePostById(7));
+        Assert.Equal(idle, world.Vehicles.IdlePostById(7));
     }
 
     /// <summary>

@@ -324,7 +324,7 @@ public sealed class ExtendedVerbsTests
         Assert.True(done.Wait(5000, TestContext.Current.CancellationToken));
         Assert.NotNull(closedWorld);
 
-        WorldParties parties = closedWorld!.PartySnapshot();
+        WorldParties parties = closedWorld!.Mind.PartySnapshot();
         Assert.NotNull(parties.ClanTagOf);
 
         Dictionary<int, List<int>> byParty = [];

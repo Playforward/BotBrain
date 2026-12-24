@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Quick matches with one thing to win by: kills (World.Race.cs), a zone (World.ZonePlans.cs), a thing carried on foot (World.HandCarry.cs), and small maps (World.Rulers.cs).</summary>
+/// <summary>Quick matches with one thing to win by: kills (ShooterModule.Race.cs), a zone (ShooterModule.ZonePlans.cs), a thing carried on foot (ShooterModule.HandCarry.cs), and small maps (WorldContext.Rulers.cs).</summary>
 public sealed class SmallModesTests
 {
     private const float MapM = 128;
@@ -54,16 +54,16 @@ public sealed class SmallModesTests
     {
         (_, World race) = Match(SmallMode.Race);
         (_, World plain) = Match(SmallMode.Race, tuning: new TuningProfile { Race = new RaceTuning { Enabled = false } });
-        Assert.True(race.KillRace);
-        Assert.False(plain.KillRace);
-        float[] w = new float[World.PlanKinds];
+        Assert.True(race.Ctx.KillRace);
+        Assert.False(plain.Ctx.KillRace);
+        float[] w = new float[WorldContext.PlanKinds];
         foreach (MatchAgenda agenda in new[] { MatchAgenda.PlayToWin, MatchAgenda.Strategist, MatchAgenda.Watchdog })
         {
-            race.Agents[0].Agenda = plain.Agents[0].Agenda = agenda;
-            race.PlanWants(race.Agents[0], w);
+            race.Agents[0].Wants.Agenda = plain.Agents[0].Wants.Agenda = agenda;
+            race.Mind.PlanWants(race.Agents[0], w);
             Assert.True(w[(int)PlanKind.HoldArea] > 0 && w[(int)PlanKind.Prowl] > 0, $"{agenda} wants nothing of a kill race");
             Assert.True(w[(int)PlanKind.Take] == 0 && w[(int)PlanKind.Patrol] == 0, $"{agenda} looks for an objective that is not there");
-            plain.PlanWants(plain.Agents[0], w);
+            plain.Mind.PlanWants(plain.Agents[0], w);
             Assert.Equal(0, w[(int)PlanKind.HoldArea]);
         }
     }
@@ -73,33 +73,33 @@ public sealed class SmallModesTests
     {
         (Simulation sim, World world) = Match(SmallMode.Race, target: 50);
         Play(sim, world, 1.5f);
-        Assert.Equal(RacePosture.Level, world.PostureOf(0));
+        Assert.Equal(RacePosture.Level, world.Mind.PostureOf(0));
 
         Say(world, (0, 9), (1, 1)); // a lead, but the match is young
         Play(sim, world, 0);
-        world.UpdateRaceForTest();
-        Assert.Equal(RacePosture.Level, world.PostureOf(0));
+        world.Shooter.UpdateRaceForTest();
+        Assert.Equal(RacePosture.Level, world.Mind.PostureOf(0));
 
         Say(world, (0, 30), (1, 20));
-        world.UpdateRaceForTest();
-        Assert.Equal((RacePosture.Ahead, RacePosture.Behind), (world.PostureOf(0), world.PostureOf(1)));
+        world.Shooter.UpdateRaceForTest();
+        Assert.Equal((RacePosture.Ahead, RacePosture.Behind), (world.Mind.PostureOf(0), world.Mind.PostureOf(1)));
 
         float Want(int team, PlanKind kind)
         {
             Agent a = world.Agents.First(x => x.Team == team);
-            a.Agenda = MatchAgenda.PlayToWin;
+            a.Wants.Agenda = MatchAgenda.PlayToWin;
             a.Char = new Character(.5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f);
-            a.LastPlan = PlanKind.None;
-            float[] w = new float[World.PlanKinds];
-            world.PlanWants(a, w);
+            a.Plan.Last = PlanKind.None;
+            float[] w = new float[WorldContext.PlanKinds];
+            world.Mind.PlanWants(a, w);
             return w[(int)kind] / w.Sum();
         }
         Assert.True(Want(0, PlanKind.HoldArea) > Want(1, PlanKind.HoldArea));
         Assert.True(Want(1, PlanKind.Prowl) > Want(0, PlanKind.Prowl));
 
         Say(world, (0, 30), (1, 29));
-        world.UpdateRaceForTest();
-        Assert.Equal((RacePosture.Level, RacePosture.Level), (world.PostureOf(0), world.PostureOf(1)));
+        world.Shooter.UpdateRaceForTest();
+        Assert.Equal((RacePosture.Level, RacePosture.Level), (world.Mind.PostureOf(0), world.Mind.PostureOf(1)));
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public sealed class SmallModesTests
     {
         (Simulation sim, World world) = Match(SmallMode.None);
         Assert.Contains(GoalKinds.ScoreRace, sim.BuildManifest().GoalKinds);
-        Assert.False(world.KillRace);
+        Assert.False(world.Ctx.KillRace);
         Play(sim, world, 20);
         Assert.Equal(0, world.Stats.RacePostures.Sum());
     }
@@ -122,7 +122,7 @@ public sealed class SmallModesTests
             GridMap map = new("scale", 200, 200, 2f, new byte[200 * 200], corners);
             Manifest manifest = new() { Title = "test", Build = "1", TickHz = 30, Space = new SpaceSpec { Map = new MapRef { Id = map.Id, Hash = map.Hash() } }, Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] } };
             manifest.SetControl(new ControlContract { ModeId = (byte)ControlMode.FootShooter, Name = "foot_shooter", Actions = ["fire"], Look = new LookSpec(), Move = new MoveSpec() });
-            return new World(1, manifest, map, new BrainOptions { Tuning = new TuningProfile { Pace = new PaceTuning { MapReferenceM = reference } } }).MapScale;
+            return new World(1, manifest, map, new BrainOptions { Tuning = new TuningProfile { Pace = new PaceTuning { MapReferenceM = reference } } }).Ctx.MapScale;
         }
         Assert.Equal(1f, ScaleOf(237)); // the smallest level the distances were set on
         Assert.Equal(1f, ScaleOf(380));
@@ -142,7 +142,7 @@ public sealed class SmallModesTests
             Play(sim, world, 90, () =>
             {
                 foreach (Agent a in world.Agents)
-                    if (a.Alive && world.PlanAway(a))
+                    if (a.Alive && world.Shooter.PlanAway(a))
                         outside++;
                     else if (a.Alive)
                         inside++;

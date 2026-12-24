@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// Vehicles and structures fought over (World.Armour.cs, 2026-12-01): main
+/// Vehicles and structures fought over (ShooterModule.Armour.cs, 2026-12-01): main
 /// guns and launchers at the other side's vehicles, repair kits on one's
 /// own, charges set on and pulled off structures, and leaders' strikes on the
 /// other side's structure. Brain and sandbox together on an open field.
@@ -232,7 +232,7 @@ public sealed class ArmourTests
     /// <summary>
     /// Two of the side's structures go down at once, the roadblock (0.3)
     /// nearer the side's engineers than the AA battery (1.0): the one worth
-    /// more is mended first all the same (World.Structures.cs, 2026-12-03).
+    /// more is mended first all the same (ShooterModule.Structures.cs, 2026-12-03).
     /// </summary>
     [Fact]
     public void Engineers_mend_the_structure_worth_more_first()
@@ -349,7 +349,7 @@ public sealed class ArmourTests
         while (true)
         {
             Persona p = Persona.Generate(leaderSeed * 1000003UL + 17);
-            if (!World.IsScout(p) && p.Initiative < 0.1f)
+            if (!ShooterModule.IsScout(p) && p.Initiative < 0.1f)
                 break;
             leaderSeed++;
         }
@@ -374,7 +374,7 @@ public sealed class ArmourTests
     /// A squad on its own with the other side's AA battery standing 60 m off
     /// and nothing else to play: its squad leader marks the battery, and the
     /// squad (scouts or not: a mark is an order) sets a charge on it
-    /// (World.Structures.cs, 2026-12-03).
+    /// (ShooterModule.Structures.cs, 2026-12-03).
     /// </summary>
     [Fact]
     public void A_squad_leader_marks_the_enemy_aa_and_the_squad_blows_it()
@@ -398,7 +398,7 @@ public sealed class ArmourTests
         }, leaders: true);
         SandboxDemolition demolition = sim.Interacts.Demolition!;
         Assert.True(world.Stats.StructureMarks >= 1, $"marks {world.Stats.StructureMarks}; orders {world.Stats.BotOrders}");
-        Assert.True(demolition.Destroyed >= 1, $"destroyed {demolition.Destroyed}; charges {demolition.Charges}, charge jobs {world.Stats.ChargesStarted}; heeded {world.Stats.OrdersHeeded} ignored {world.Stats.OrdersIgnored}; goals {string.Join(", ", world.Agents.Select(a => a.Goal + "/" + a.Rank))}");
+        Assert.True(demolition.Destroyed >= 1, $"destroyed {demolition.Destroyed}; charges {demolition.Charges}, charge jobs {world.Stats.ChargesStarted}; heeded {world.Stats.OrdersHeeded} ignored {world.Stats.OrdersIgnored}; goals {string.Join(", ", world.Agents.Select(a => a.Goal + "/" + a.Social.Rank))}");
         Assert.Equal(0, world.Stats.Faults);
     }
 
@@ -440,7 +440,7 @@ public sealed class ArmourTests
     }
 
     /// <summary>
-    /// Squad lanes (World.Lanes.cs, 2026-12-04): two enemy AA batteries, one
+    /// Squad lanes (ShooterModule.Lanes.cs, 2026-12-04): two enemy AA batteries, one
     /// 22 m from the squad in another squad's area, one 68 m off in its own.
     /// Its leader marks its own lane's, and the squad blows that one, not the
     /// near one. The owner, live: squad leaders "pick objectives for our squad
@@ -476,7 +476,7 @@ public sealed class ArmourTests
     }
 
     /// <summary>
-    /// Squad lanes for members (World.Lanes.cs): two objectives to take, one
+    /// Squad lanes for members (ShooterModule.Lanes.cs): two objectives to take, one
     /// 35 m off in another squad's area, one 74 m off (the other way) in this
     /// squad's. Most of the squad goes to its own.
     /// </summary>
@@ -505,7 +505,7 @@ public sealed class ArmourTests
                 // Stop accumulating once team 0 captures its own lane's objective (id 1).
                 if (t >= 25 * Simulation.TickHz && t % Simulation.TickHz == 0 && !s.Interacts!.Holds(1, 0))
                     foreach (SimPlayer p in s.Players)
-                        if (p.Alive && w.Agents.FirstOrDefault(a => a.Slot == p.Slot) is { LoneWolf: false })
+                        if (p.Alive && w.Agents.FirstOrDefault(a => a.Slot == p.Slot) is { Social.LoneWolf: false })
                         {
                             if (Vector2.Distance(p.Position, new Vector2(26, 80)) < 15)
                                 near++;
@@ -547,7 +547,7 @@ public sealed class ArmourTests
     }
 
     /// <summary>
-    /// The front line (World.Front.cs, 2026-12-05): a side defending an objective
+    /// The front line (ShooterModule.Front.cs, 2026-12-05): a side defending an objective
     /// at its rear with a bunker out front. Most of its defenders hold the bunker,
     /// not the objective (live on Panama: the defence "sat with the
     /// hands in pocket in the back by the target cars").
@@ -594,7 +594,7 @@ public sealed class ArmourTests
         ulong nonScoutSeed = 1;
         while (true)
         {
-            if (Enumerable.Range(0, 4).All(s => !World.IsScout(Persona.Generate(nonScoutSeed * 1000003UL + (ulong)s * 7919UL + 17))))
+            if (Enumerable.Range(0, 4).All(s => !ShooterModule.IsScout(Persona.Generate(nonScoutSeed * 1000003UL + (ulong)s * 7919UL + 17))))
                 break;
             nonScoutSeed++;
         }
@@ -613,7 +613,7 @@ public sealed class ArmourTests
 
         World world = Run(sim, 30 * Simulation.TickHz, seed: nonScoutSeed);
         SandboxDemolition demolition = sim.Interacts.Demolition!;
-        Assert.All(world.Agents, a => Assert.False(World.IsScout(a)));
+        Assert.All(world.Agents, a => Assert.False(ShooterModule.IsScout(a)));
         Assert.True(demolition.Charges >= 1, $"charges {demolition.Charges}, started {world.Stats.ChargesStarted}, chargeTicks {world.Stats.ChargeTicks}");
         Assert.True(demolition.Destroyed >= 1, $"destroyed {demolition.Destroyed}");
         Assert.Equal(0, world.Stats.Faults);

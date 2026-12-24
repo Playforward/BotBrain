@@ -68,17 +68,17 @@ public sealed class LifecycleTests
             if (rusherSlot < 0 && p.Archetype == PlayArchetype.Rusher)
             {
                 rusherSlot = s;
-                a.Agenda = MatchAgenda.PlayToWin;
+                a.Wants.Agenda = MatchAgenda.PlayToWin;
             }
             else if (cautiousSlot < 0 && (p.Archetype == PlayArchetype.Camper || p.Cast == CastKind.StatPadder))
             {
                 cautiousSlot = s;
-                a.Agenda = MatchAgenda.StatProtector;
+                a.Wants.Agenda = MatchAgenda.StatProtector;
             }
             else if (devoteeSlot < 0)
             {
                 devoteeSlot = s;
-                a.Agenda = MatchAgenda.VehicleDevotee;
+                a.Wants.Agenda = MatchAgenda.VehicleDevotee;
             }
         }
         Assert.True(rusherSlot >= 0 && cautiousSlot >= 0 && devoteeSlot >= 0);
@@ -120,8 +120,8 @@ public sealed class LifecycleTests
             world.AddAgent(s, 0);
 
         // Force two 4-bot parties on slots 0..3 and 4..7 to test party vote correlation clearly.
-        for (int s = 0; s < 4; s++) world.Agents[s].Party = 10;
-        for (int s = 4; s < 8; s++) world.Agents[s].Party = 11;
+        for (int s = 0; s < 4; s++) world.Agents[s].Social.Party = 10;
+        for (int s = 4; s < 8; s++) world.Agents[s].Social.Party = 11;
 
         for (int s = 0; s < 24; s++)
         {
@@ -267,8 +267,8 @@ public sealed class LifecycleTests
         for (int s = 0; s < 40; s++)
         {
             direct.AddAgent(s, 0);
-            direct.Agents[s].Party = -1;
-            direct.Agents[s].Session = s < 20 ? SessionCondition.Tired : SessionCondition.LockedIn;
+            direct.Agents[s].Social.Party = -1;
+            direct.Agents[s].Tonight.Session = s < 20 ? SessionCondition.Tired : SessionCondition.LockedIn;
         }
         direct.OnPhase(new PhaseMessage { Phase = "post_match" });
         for (int s = 0; s < 40; s++)

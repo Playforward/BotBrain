@@ -245,7 +245,7 @@ internal sealed class GearState
     public double NextThrowAt, ThrowAimUntil, NextMineAt;
     public int ThrowItem = -1;
     public System.Numerics.Vector3 ThrowAt;
-    /// <summary>What the item being lined up is aimed at, for the brain's own count (World.Gear.Throw.cs's BlastAim, as a byte).</summary>
+    /// <summary>What the item being lined up is aimed at, for the brain's own count (ShooterModule.Gear.Throw.cs's BlastAim, as a byte).</summary>
     public byte ThrowAimKind;
     /// <summary>A launcher raised (item 5): which (-1 none), at whom, where it aims, since when raised, until when it gives up, until when the trigger is held; when it next considers one.</summary>
     public int RocketItem = -1;

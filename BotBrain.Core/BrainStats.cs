@@ -12,7 +12,7 @@ public sealed class BrainStats
     public double IngestMs, PerceptionMs, DecisionMs, MotorMs, CodecMs, EventsMs, FlowFieldMs, RecordMs;
     public long Rays, PathRequests, PathFailures, NoRouteSteps, PocketVetoes, Alerts, Noticed, StuckEvents, WallsFelt, Plants, SteadyWaits, FullAgentTicks, ReducedAgentTicks;
     /// <summary>
-    /// World.Roaming.cs RouteTo's searches (2026-12-21), by the asking bot's goal and team, asked
+    /// ShooterModule.Roaming.cs RouteTo's searches (2026-12-21), by the asking bot's goal and team, asked
     /// and failed; searches it wanted with the tick's budget spent; searches held back after a
     /// failure (the backoff); objective searches skipped because the objective's field has no
     /// walk from where the bot stands.
@@ -21,16 +21,16 @@ public sealed class BrainStats
     public const int RouteTeams = 4;
     public readonly long[] RouteAsksTeam = new long[RouteTeams], RouteFailsTeam = new long[RouteTeams];
     public long RouteStarved, RouteHeldBack, RouteNoWalk;
-    /// <summary>Repair trips given up for no way to the site (World.Gear.cs NoteRepairNoRoute, 2026-12-21).</summary>
+    /// <summary>Repair trips given up for no way to the site (ShooterModule.Gear.cs NoteRepairNoRoute, 2026-12-21).</summary>
     public long RepairNoRoutes;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
     public readonly long[] Hunts = new long[9];
-    /// <summary>Stops of a party's lead for a friend behind it (World.Company.cs).</summary>
+    /// <summary>Stops of a party's lead for a friend behind it (ShooterModule.Company.cs).</summary>
     public long CompanyWaits;
     public long Flanks, Camps, AgentsLeft;
     /// <summary>Agent updates that threw: the agent is reset and the world carries on (see World.Tick).</summary>
     public long Faults;
-    /// <summary>Custom loadouts (World.Loadouts.cs): states answered, and purchases asked for in them.</summary>
+    /// <summary>Custom loadouts (MindSystem.Loadouts.cs): states answered, and purchases asked for in them.</summary>
     public long LoadoutPlans, LoadoutBuys;
 
     /// <summary>Agent updates spent on each goal, and how many of those the agent was standing still.</summary>
@@ -45,13 +45,13 @@ public sealed class BrainStats
     /// <summary>2026-11-24: defending posts drawn per band (1 on, 2 off, 3 forward) and quiet drifts, for the bench log.</summary>
     public readonly long[] BandDraws = new long[4];
     public long DriftDraws;
-    /// <summary>Being shot at (World.Suppression.cs): bullets past within the near-miss and miss distances, times pinned down and sent to cover, times pinned with no cover in reach.</summary>
+    /// <summary>Being shot at (ShooterModule.Suppression.cs): bullets past within the near-miss and miss distances, times pinned down and sent to cover, times pinned with no cover in reach.</summary>
     public long NearMisses, Misses, CoverTaken, CoverNone;
     /// <summary>K3 (2026-11-29): veteran fight break-offs, pre-aim looks, rookie mistakes.</summary>
     public long BreakOffs, PreAims, Mistakes;
     /// <summary>pinned with the shooter in view, it shot back instead; and cover spots left because an enemy in view could see it there.</summary>
     public long CoverAnswered, CoverExposed;
-    /// <summary>Diagnostic (World.Perception.cs CountCloseSight): perception ticks with an enemy within 15 m; of them, seeing someone; seeing no one with that enemy behind a wall; in the open but still being noticed.</summary>
+    /// <summary>Diagnostic (PerceptionSystem.Looking.cs CountCloseSight): perception ticks with an enemy within 15 m; of them, seeing someone; seeing no one with that enemy behind a wall; in the open but still being noticed.</summary>
     public long CloseChecks, CloseSeeing, CloseWalled, CloseNoticing, CloseSmoked, CloseOutOfView;
     /// <summary>ways in to an objective chosen by attackers coming from far off.</summary>
     public long WaysIn;
@@ -59,35 +59,35 @@ public sealed class BrainStats
     public long WayInSwitches, WayInKeeps, BackHolds, FunnelStands;
     /// <summary>diagnostic: deaths while taking an objective, by manner (rush/middle/hang-back) and by how near the stand they fell (within 10 / 25 / 60 m, or out).</summary>
     public readonly long[] MannerDeaths = new long[12];
-    /// <summary>Gear (World.Gear.cs): uses by kind ("self heal" and so on), loadout changes, lives the gear was forgotten, heals taken in the fight.</summary>
+    /// <summary>Gear (ShooterModule.Gear.cs): uses by kind ("self heal" and so on), loadout changes, lives the gear was forgotten, heals taken in the fight.</summary>
     public readonly SortedDictionary<string, long> GearUses = [];
     public long LoadoutChanges, GearForgottenLives, GearHealsInFight, CoverHeals;
     /// <summary>Assists (item 2): set off to a teammate, revived one, healed one; and revives the agents got.</summary>
     public long AssistsStarted, Revives, AllyHeals, RevivesReceived;
     /// <summary>Repairs (item 3): set off to a structure, and agent updates spent holding the repair tool at one.</summary>
     public long RepairsStarted, RepairTicks;
-    /// <summary>Vehicles and structures fought over (World.Armour.cs): repairs of vehicles set off and updates at work; rockets at vehicles; seconds a gun was laid on an enemy vehicle, and of those firing; charges set off for and pulled, and updates holding interact at one; strikes called on a structure.</summary>
+    /// <summary>Vehicles and structures fought over (ShooterModule.Armour.cs): repairs of vehicles set off and updates at work; rockets at vehicles; seconds a gun was laid on an enemy vehicle, and of those firing; charges set off for and pulled, and updates holding interact at one; strikes called on a structure.</summary>
     public long RepairsStalled;
-    /// <summary>Front-line holding (World.Front.cs): structures picked to hold, and updates spent holding one.</summary>
+    /// <summary>Front-line holding (ShooterModule.Front.cs): structures picked to hold, and updates spent holding one.</summary>
     public long HoldPicks, GuardTicks;
     public long VehicleRepairsStarted, VehicleRepairTicks, RocketsAtVehicles, ChargesStarted, ChargesUnreached, DefusesStarted, ChargeTicks, StructureStrikes;
     public double GunVehicleSeconds, GunVehicleFireSeconds;
     /// <summary>Items 4–8: agents blinded by a flash; times a bot decided to get clear of a grenade, gas or a mine, and the updates spent running that step.</summary>
     public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, WaitedForMedic;
-    /// <summary>World.Finishing.cs: downed enemies a bot set about finishing; parachutists taken as a target.</summary>
+    /// <summary>ShooterModule.Finishing.cs: downed enemies a bot set about finishing; parachutists taken as a target.</summary>
     public long FinishesStarted, ChuteTargets;
-    /// <summary>World.Traversal.cs: canopy landings and the metres steered across under them; ladder climbs, bail-outs, give-ups and ticks queued; vaults and cautious holds before one; ticks swimming and escapes to shore under fire.</summary>
+    /// <summary>NavigationSystem.Traversal.cs: canopy landings and the metres steered across under them; ladder climbs, bail-outs, give-ups and ticks queued; vaults and cautious holds before one; ticks swimming and escapes to shore under fire.</summary>
     public long ParachuteLandings, LadderClimbs, LadderBails, LadderGiveUps, LadderWaitTicks, Vaults, VaultHesitations, SwimTicks, SwimShoreEscapes;
     public double ParachuteSteeredM;
-    /// <summary>World.Pushes.cs: pushes in on a teammate's grenade or smoke, bots drawn to a contested objective of their own, enemy-spawn pushes; World.Gear.Passive.cs: enemies revealed by sensors.</summary>
+    /// <summary>ShooterModule.Pushes.cs: pushes in on a teammate's grenade or smoke, bots drawn to a contested objective of their own, enemy-spawn pushes; ShooterModule.Gear.Passive.cs: enemies revealed by sensors.</summary>
     public long PushCues, PushOrdnance, PushSmoke, PushKill, PushWave, Flocks, SpawnPushes, SensorReveals;
     /// <summary>Attack commitment: stuck plant/defuse under distant fire, bailed to fight, and assault-advance ticks.</summary>
     public long InteractStuck, InteractBailed, AssaultAdvanceTicks;
-    /// <summary>World.Supply.cs: walks to a resupply point, arrivals; World.SpawnChoice.cs: spawn choices answered, of them away from the spawn the body offered first.</summary>
+    /// <summary>ShooterModule.Supply.cs: walks to a resupply point, arrivals; ShooterModule.SpawnChoice.cs: spawn choices answered, of them away from the spawn the body offered first.</summary>
     public long SupplyTrips, SupplyArrivals, SpawnChoices, SpawnMoves;
-    /// <summary>World.Supply.cs: out of rounds with no sidearm left and an enemy in sight, broke off for a resupply point, or for cover when none was known.</summary>
+    /// <summary>ShooterModule.Supply.cs: out of rounds with no sidearm left and an enemy in sight, broke off for a resupply point, or for cover when none was known.</summary>
     public long DryToSupply, DryToCover;
-    /// <summary>World.Barriers.cs: times every walking field was worked out again, the worker's time for it, and what that held up the match's own thread for.</summary>
+    /// <summary>NavigationSystem.Barriers.cs: times every walking field was worked out again, the worker's time for it, and what that held up the match's own thread for.</summary>
     public long WaysRebuilds;
     public double WaysRebuildMs, WaysRebuildMsMax, WaysHeldMs, WaysHeldMsMax;
     public void AddWaysHeld(double ms)
@@ -95,43 +95,43 @@ public sealed class BrainStats
         WaysHeldMs += ms;
         WaysHeldMsMax = Math.Max(WaysHeldMsMax, ms);
     }
-    /// <summary>World.Barriers.cs &amp; World.Lifecycle.cs: dynamic nav barriers and match-lifecycle choices/phases.</summary>
+    /// <summary>NavigationSystem.Barriers.cs &amp; MindSystem.Lifecycle.cs: dynamic nav barriers and match-lifecycle choices/phases.</summary>
     public long BarrierUpdates, BarrierRepaths, BarrierDriveReroutes, PhaseTransitions, VoteChoices, ReadyChoices, RematchChoices, RematchDeclines;
-    /// <summary>World.Flow.cs: team flow cache stats, rest awareness, wall-glance rejections, mount stalls, and objective fallbacks.</summary>
+    /// <summary>ShooterModule.Flow.cs: team flow cache stats, rest awareness, wall-glance rejections, mount stalls, and objective fallbacks.</summary>
     public long FlowViewHits, FlowViewMisses, FlowRays, RestSamples, RestFacingEnemy, RestLookingBehind, GlanceWallBlocked, RubberneckWallBlocked, MountStalls, ObjectiveNoRouteFallbacks;
-    /// <summary>Seats an attacking side moved between defence and attack as its stake changed (World.Objectives.cs RebalanceStakes).</summary>
+    /// <summary>Seats an attacking side moved between defence and attack as its stake changed (ShooterModule.Objectives.cs RebalanceStakes).</summary>
     public long StakeRoleSwitches;
     /// <summary>Soft concealment &amp; foliage occlusion: sight rays blocked by opaque foliage, muzzle-flash breakthroughs, and loose suppressive bursts into bushes.</summary>
     public long ConcealmentBlockedLooks, ConcealmentMuzzleBreaks, ConcealmentSuppressBursts;
     /// <summary>Non-verbal tactical callouts: outbound callouts sent by <see cref="BotBrain.Protocol.CalloutKind"/>, inbound received, answered, and APC pickup pauses.</summary>
     public readonly long[] CalloutsSent = new long[10];
     public long CalloutsReceived, CalloutsAnswered, PickupPauses;
-    /// <summary>World.Gear.Throw.cs: anti-vehicle mines laid on a route enemy vehicles use.</summary>
+    /// <summary>ShooterModule.Gear.Throw.cs: anti-vehicle mines laid on a route enemy vehicles use.</summary>
     public long TrailMines;
     /// <summary>The individuality layers: tonight's conditions, agendas and hands as seated, and the tells.</summary>
-    /// <summary>Plans taken up by kind, seen through and given up; walks round an objective; fights by style (World.Plans.cs, World.FightStyles.cs).</summary>
-    public readonly long[] Plans = new long[World.PlanKinds], FightStyles = new long[World.FightStyles];
-    /// <summary>World.Race.cs: times a side went level, ahead, behind. World.HandCarry.cs: times a player set about a carried thing.</summary>
+    /// <summary>Plans taken up by kind, seen through and given up; walks round an objective; fights by style (ShooterModule.Plans.cs, ShooterModule.FightStyles.cs).</summary>
+    public readonly long[] Plans = new long[PlanKinds], FightStyles = new long[ShooterModule.FightStyles];
+    /// <summary>ShooterModule.Race.cs: times a side went level, ahead, behind. ShooterModule.HandCarry.cs: times a player set about a carried thing.</summary>
     public readonly long[] RacePostures = new long[3];
     public long CarryStarts;
     public long PlansDone, PlansGivenUp, PatrolLegs, LetBe;
-    public readonly long[] Sessions = new long[6], Agendas = new long[World.AgendaKinds], Hands = new long[4], CollapseResponses = new long[4];
-    /// <summary>Friendly fire (World.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
+    public readonly long[] Sessions = new long[6], Agendas = new long[MindSystem.AgendaKinds], Hands = new long[4], CollapseResponses = new long[4];
+    /// <summary>Friendly fire (ShooterModule.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
     public long MateInLine, FiredThrough, MateHoldTicks, FriendlyHits, StartleShots;
-    /// <summary>Feelings (World.Feelings.cs): times a strong one moved a bot a step forward or back, and stops to look about on the walk to an objective.</summary>
+    /// <summary>Feelings (MindSystem.Feelings.cs): times a strong one moved a bot a step forward or back, and stops to look about on the walk to an objective.</summary>
     public long FeltForward, FeltBack, OwnWalkStops, OwnWalkTicks, OwnErrands;
-    /// <summary>World.Routes.cs: own ways searched, dropped for the enemy on them, lost; stays at the line before an objective, how long, and those who had enough of it.</summary>
+    /// <summary>NavigationSystem.Routes.cs: own ways searched, dropped for the enemy on them, lost; stays at the line before an objective, how long, and those who had enough of it.</summary>
     public long OwnWays, OwnWayFails, OwnWayNews, OwnWayLost, FirstLineStays, FirstLineTicks, FirstLineFedUp, CarriedStays, CarriedTicks;
     public long DistractedPauses, ScoreboardChecks, VoluntaryLeaves, Startles, StartleTicks, Rubbernecks, Fidgets, PanicSprays,
         OrientBeats, CrowdLeanTicks, FriendTagAlongs, Grudges, GrudgesSettled, Collapses, AgendaBreakOffs, ClanStacks;
 
     /// <summary>
-    /// Leadership (World.Leaders.cs): squad orders set (anyone's), of them
+    /// Leadership (ShooterModule.Leaders.cs): squad orders set (anyone's), of them
     /// bots' own, followers' weighings (heeded or not), platoon and commander
     /// thinks, tags, and strikes called, landed, and what was under them.
     /// </summary>
     public long Orders, BotOrders, OrdersHeeded, OrdersIgnored, PlatoonThinks, CommanderOrders, Tags;
-    /// <summary>Squad orders by bot leaders that marked a structure to repair or destroy (World.Structures.cs).</summary>
+    /// <summary>Squad orders by bot leaders that marked a structure to repair or destroy (ShooterModule.Structures.cs).</summary>
     public long StructureMarks;
     public long Strikes, StrikesLanded, StrikeEnemies, StrikeFriends, StrikesEmpty, StrikesOnOwn, StrikesOnObjectives, StrikeEscapeTicks;
 
@@ -139,26 +139,26 @@ public sealed class BrainStats
     public long FragsAtClump, FragsAtClumpNearObjective, FragsAtOurObjective, FragsAtPushObjective;
 
     /// <summary>
-    /// Guns and seats (World.Guns.cs): walks to a gun set off, seat asks
+    /// Guns and seats (VehicleRacingModule.Guns.cs): walks to a gun set off, seat asks
     /// sent, seats taken (gunner, passenger), agent-seconds at a gun and
     /// riding, kills made from a gun, times a gun locked from overheating
     /// while held, and getting off by reason (index = GunLeave).
     /// </summary>
     public long MountsStarted, SeatAsks, GunnerSeats, RideSeats, GunKills, GunOverheats;
-    /// <summary>Guns not walked to: the only floor within reach of one was too far above or below it (World.Guns.cs, 2026-12-21).</summary>
+    /// <summary>Guns not walked to: the only floor within reach of one was too far above or below it (VehicleRacingModule.Guns.cs, 2026-12-21).</summary>
     public long MountsOtherFloor;
     /// <summary>Guns not walked to because their vehicle has doors and none joins the map (2026-12-21).</summary>
     public long MountsNoDoor;
     /// <summary>Exits by a door the bot picked (2026-12-21).</summary>
     public long DoorExits;
-    /// <summary>Driving (World.Driving.cs): asks for the wheel (from a seat, from on foot), seats at the wheel, drives planned, parked where meant, stuck backing-offs, drives given up, got out after parking or moved to the gun.</summary>
+    /// <summary>Driving (VehicleRacingModule.Driving.cs): asks for the wheel (from a seat, from on foot), seats at the wheel, drives planned, parked where meant, stuck backing-offs, drives given up, got out after parking or moved to the gun.</summary>
     public long WheelAsksRiding, WheelAsksOnFoot, DriverSeats, DrivesPlanned, DrivesParked, DriveStucks, DriveStalls, DrivesGivenUp, DriversOut, DriversToGun;
     /// <summary>Solid things on a planned vehicle route that the route was searched round (GridMap.VehicleRoute, 2026-12-21).</summary>
     public long DriveSolidReroutes;
     public double DriveSeconds, DriveMeters, ParkDistanceSum;
     /// <summary>Time spent planning drives and at the wheel, all and the longest one call, ms.</summary>
     public double DrivePlanMs, DrivePlanMsMax, DriveSkillMs, DriveSkillMsMax;
-    /// <summary>Updates at the wheel while driving, by the rule that set the speed wanted (World.Driving.cs Limit).</summary>
+    /// <summary>Updates at the wheel while driving, by the rule that set the speed wanted (VehicleRacingModule.Driving.cs Limit).</summary>
     public readonly long[] DriveLimits = new long[8];
     public double GunSeconds, RideSeconds, GunFightSeconds, GunFireSeconds;
     public readonly long[] GunLeaves = new long[8];
@@ -370,15 +370,15 @@ public sealed class BrainStats
         return s.ToString();
     }
 
-    /// <summary>World.DriveReasons.cs, World.WheelGun.cs.</summary>
+    /// <summary>VehicleRacingModule.DriveReasons.cs, VehicleRacingModule.WheelGun.cs.</summary>
     public long ErrandDrives, ErrandHunts;
     public double WheelGunS;
-    /// <summary>World.Racing.cs.</summary>
+    /// <summary>VehicleRacingModule.Racing.cs.</summary>
     public long RacePasses, RaceFinishes, RaceOvertakes, RaceMistakes, RaceBacks;
-    /// <summary>World.Flying.cs.</summary>
+    /// <summary>FlightModule.Flying.cs.</summary>
     public double FlySeconds;
     public long TakeOffs, FlightPlans, AttackRuns, RunsBrokenOff, FlyLandings;
 
-    /// <summary>World.Moves.cs: special moves set out for, landed where they lead, gone wrong; dashes.</summary>
+    /// <summary>NavigationSystem.Moves.cs: special moves set out for, landed where they lead, gone wrong; dashes.</summary>
     public long MovesTried, MovesLanded, MovesMissed, MoveBursts;
 }

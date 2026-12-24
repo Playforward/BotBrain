@@ -1,7 +1,7 @@
 namespace BotBrain.Core;
 
 /// <summary>
-/// What the brain's distances and times were set against (World.Rulers.cs). Each is measured in the match at hand and
+/// What the brain's distances and times were set against (WorldContext.Rulers.cs). Each is measured in the match at hand and
 /// a number set for the reference shrinks with it, never grows: a game at or over every reference plays exactly by the
 /// numbers in the code. 0 turns a ruler off. The map's own reference is <see cref="PaceTuning.MapReferenceM"/>.
 /// All [guess] but for what they were read from.
@@ -28,7 +28,7 @@ public sealed class RulerTuning
     public float FireReach { get; set; }
 }
 
-/// <summary>What a number in the settings is a share of (World.Rulers.cs).</summary>
+/// <summary>What a number in the settings is a share of (WorldContext.Rulers.cs).</summary>
 internal enum Ruler : byte { Map, Gun, Match }
 
 /// <summary>Marks a setting that shrinks with its ruler unless the game sets it for itself.</summary>

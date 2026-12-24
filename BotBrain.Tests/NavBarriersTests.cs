@@ -160,21 +160,21 @@ public sealed class NavBarriersTests
 
         Agent bot = world.Agents[0];
         // Give the bot an active stored path directly through the open gate corridor.
-        Assert.True(world.MapFindPath(new Vector3(pos, 0), new Vector3(80, 16, 0), bot.Path, 40000));
-        Assert.DoesNotContain(bot.Path, c => c.Y > 40f);
-        bot.PathIndex = 0;
-        bot.PathGoal = new Vector2(80, 16);
+        Assert.True(world.Nav.MapFindPath(new Vector3(pos, 0), new Vector3(80, 16, 0), bot.Nav.Path, 40000));
+        Assert.DoesNotContain(bot.Nav.Path, c => c.Y > 40f);
+        bot.Nav.PathIndex = 0;
+        bot.Nav.PathGoal = new Vector2(80, 16);
 
         // Close the gate mid-path!
         world.SetNavBarriers(new NavBarriersMessage { States = new Dictionary<int, bool> { [1] = true } });
         Assert.True(world.Stats.BarrierRepaths >= 1, "active infantry path crossing newly closed gate must be invalidated");
-        Assert.Empty(bot.Path);
+        Assert.Empty(bot.Nav.Path);
 
         // Replan must take the northern bypass (y > 45) without wedging.
         List<Vector3> replanned = [];
-        Assert.True(world.MapFindPath(new Vector3(pos, 0), new Vector3(80, 16, 0), replanned, 40000));
+        Assert.True(world.Nav.MapFindPath(new Vector3(pos, 0), new Vector3(80, 16, 0), replanned, 40000));
         Assert.Contains(replanned, c => c.Y > 45f);
-        Assert.True(bot.Flow is not null && bot.Flow.SteerPoint(new Vector3(pos, 0)).Y > 20f || replanned.Any(c => c.Y > 45f));
+        Assert.True(bot.Nav.Flow is not null && bot.Nav.Flow.SteerPoint(new Vector3(pos, 0)).Y > 20f || replanned.Any(c => c.Y > 45f));
     }
 
     [Fact]
@@ -227,21 +227,21 @@ public sealed class NavBarriersTests
             sim.FillObserve(observe);
             sim.FillEvents(events);
             foreach (Agent a in world.Agents)
-                if (a.DriveJob is { IsCompleted: false } job && observe.Tick >= a.DriveJobTick)
+                if (a.Vehicle.DriveJob is { IsCompleted: false } job && observe.Tick >= a.Vehicle.DriveJobTick)
                     SpinWait.SpinUntil(() => job.IsCompleted, TimeSpan.FromSeconds(5));
             world.OnEvents(events);
             world.Tick(observe, act);
             sim.ApplyAct(act);
 
-            if (!closedGate && bot.DrivePhase == DrivePhase.Going && bot.DrivePath.Count > 0)
+            if (!closedGate && bot.Vehicle.DrivePhase == DrivePhase.Going && bot.Vehicle.DrivePath.Count > 0)
             {
                 // Initial drive goes straight east through the open gate corridor.
-                Assert.DoesNotContain(bot.DrivePath, c => c.Y > 40f);
+                Assert.DoesNotContain(bot.Vehicle.DrivePath, c => c.Y > 40f);
                 sim.SetBarrierBlocked(1, true);
                 world.SetNavBarriers(new NavBarriersMessage { States = new Dictionary<int, bool> { [1] = true } });
                 closedGate = true;
             }
-            if (closedGate && bot.DrivePath.Any(c => c.Y > 40f))
+            if (closedGate && bot.Vehicle.DrivePath.Any(c => c.Y > 40f))
                 sawBypass = true;
             if (closedGate && apc.Position.X > 65f)
                 break;
@@ -331,12 +331,12 @@ public sealed class NavBarriersTests
             List<Vector3> p = [];
             if ((i & 1) == 0)
             {
-                Assert.True(worldA.MapFindPath(from, to, p, 40000));
+                Assert.True(worldA.Nav.MapFindPath(from, to, p, 40000));
                 Assert.Contains(p, c => c.Y > 45f);
             }
             else
             {
-                Assert.True(worldB.MapFindPath(from, to, p, 40000));
+                Assert.True(worldB.Nav.MapFindPath(from, to, p, 40000));
                 Assert.DoesNotContain(p, c => c.Y > 35f);
             }
         });
@@ -372,11 +372,11 @@ public sealed class NavBarriersTests
         // Verify direct path is blocked when gate is closed, and opens on breach in World.
         World w = new(2, sim.BuildManifest(), sim.Map, new BrainOptions { Seed = 3 });
         List<Vector3> path = [];
-        Assert.True(w.MapFindPath(new Vector3(18, 52, 0), new Vector3(110, 52, 0), path, 40000));
+        Assert.True(w.Nav.MapFindPath(new Vector3(18, 52, 0), new Vector3(110, 52, 0), path, 40000));
         Assert.Contains(path, c => c.Y > 85f);
 
         w.SetNavBarriers(new NavBarriersMessage { States = new Dictionary<int, bool> { [SandboxBarriers.GateBarrierId] = false } });
-        Assert.True(w.MapFindPath(new Vector3(18, 52, 0), new Vector3(110, 52, 0), path, 40000));
+        Assert.True(w.Nav.MapFindPath(new Vector3(18, 52, 0), new Vector3(110, 52, 0), path, 40000));
         Assert.DoesNotContain(path, c => c.Y > 85f);
     }
 
@@ -391,21 +391,21 @@ public sealed class NavBarriersTests
         Vector3 insideGate = new(45, 16, 0);
         List<Vector3> path = [];
 
-        Assert.False(world.MapFindPath(from, insideGate, path, 40000, allowBreachable: false));
-        Assert.True(world.MapFindPath(from, insideGate, path, 40000, allowBreachable: true));
+        Assert.False(world.Nav.MapFindPath(from, insideGate, path, 40000, allowBreachable: false));
+        Assert.True(world.Nav.MapFindPath(from, insideGate, path, 40000, allowBreachable: true));
 
         // Wrecked vehicle cylinder blocks bypass corridor (y=60) without needing structural barrier state changes.
         Vector3 acrossMap = new(80, 16, 0);
-        Assert.True(world.MapFindPath(from, acrossMap, path, 40000));
+        Assert.True(world.Nav.MapFindPath(from, acrossMap, path, 40000));
         world.SetNavBarriers(new NavBarriersMessage
         {
             Obstacles = [new DynamicObstacleSpec { Id = 9001, X = 45, Y = 60, Z = 0, RadiusM = 9f, HeightM = 3f }],
         });
-        Assert.False(world.MapFindPath(from, acrossMap, path, 40000));
+        Assert.False(world.Nav.MapFindPath(from, acrossMap, path, 40000));
         world.Close();
     }
 
-    // ---- New walking fields on a worker (2026-12-24, World.Barriers.cs). ----
+    // ---- New walking fields on a worker (2026-12-24, NavigationSystem.Barriers.cs). ----
 
     /// <summary>Two corridors, a gate in each, an objective in the east hall, a structure before it in the bypass; the east side has ground of its own, without the bypass.</summary>
     private static World TwoGates(GridMap map, bool directShut, bool wait)
@@ -445,7 +445,7 @@ public sealed class NavBarriersTests
                 observe.Agents[i] = new AgentRecord { Slot = (ushort)i, Entity = (uint)i + 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
             }
             world.Tick(observe, act);
-            pending += world.NewWaysPending ? 1 : 0;
+            pending += world.Nav.NewWaysPending ? 1 : 0;
         }
         return pending;
     }
@@ -457,11 +457,11 @@ public sealed class NavBarriersTests
         for (int team = 0; team < 2; team++)
             for (int site = 0; site < 2; site++)
             {
-                FlowField to = world.SiteFlow(site, team);
+                FlowField to = world.Nav.SiteFlow(site, team);
                 for (float x = 7; x < 95; x += 4)
                     for (float y = 7; y < 75; y += 4)
                         s.Append(to.DistanceFrom(new Vector3(x, y, 0))).Append(' ').Append(to.SteerPoint(new Vector3(x, y, 0))).Append(' ');
-                s.Append(" line ").AppendJoin(',', world.FirstLineOf(site, team)).AppendLine();
+                s.Append(" line ").AppendJoin(',', world.Shooter.FirstLineOf(site, team)).AppendLine();
             }
         return s.ToString();
     }
@@ -483,16 +483,16 @@ public sealed class NavBarriersTests
         World world = TwoGates(map, directShut: false, wait: true), shut = TwoGates(map, directShut: true, wait: true);
         string open = WaysOf(world), wanted = WaysOf(shut);
         Assert.NotEqual(open, wanted);
-        Assert.True(float.IsFinite(shut.SiteFlow(0, 0).DistanceFrom(new Vector3(15, 16, 0))));    // round by the bypass
-        Assert.False(float.IsFinite(shut.SiteFlow(0, 1).DistanceFrom(new Vector3(15, 16, 0))));   // which is not the other side's to use
-        Assert.NotEmpty(shut.FirstLineOf(0, 0));
+        Assert.True(float.IsFinite(shut.Nav.SiteFlow(0, 0).DistanceFrom(new Vector3(15, 16, 0))));    // round by the bypass
+        Assert.False(float.IsFinite(shut.Nav.SiteFlow(0, 1).DistanceFrom(new Vector3(15, 16, 0))));   // which is not the other side's to use
+        Assert.NotEmpty(shut.Shooter.FirstLineOf(0, 0));
         uint tick = 0;
         Stand(world, ref tick, 2);
 
         world.SetNavBarriers(Gates(direct: true));
         Assert.Equal(open, WaysOf(world)); // the old ways meanwhile
         List<Vector3> path = [];
-        Assert.True(world.MapFindPath(new Vector3(15, 16, 0), new Vector3(80, 16, 0), path, 40000)); // a route search knows at once
+        Assert.True(world.Nav.MapFindPath(new Vector3(15, 16, 0), new Vector3(80, 16, 0), path, 40000)); // a route search knows at once
         Assert.Contains(path, c => c.Y > 45f);
         int pending = Stand(world, ref tick, 2);
 
@@ -516,7 +516,7 @@ public sealed class NavBarriersTests
         world.SetNavBarriers(Gates(direct: true, bypass: true));
         world.SetNavBarriers(Gates(bypass: false));
         Stand(world, ref tick, 3);
-        Assert.False(world.NewWaysPending);
+        Assert.False(world.Nav.NewWaysPending);
         Assert.Equal(2, world.Stats.WaysRebuilds); // the second has both later changes in it
         Assert.Equal(wanted, WaysOf(world));
         world.Close();
@@ -538,7 +538,7 @@ public sealed class NavBarriersTests
             Assert.Equal(wanted, WaysOf(world)); // not for a moment
             Stand(world, ref tick, 0.1);
         }
-        Assert.False(world.NewWaysPending);
+        Assert.False(world.Nav.NewWaysPending);
         Assert.Equal(0, world.Stats.Faults);
         world.Close();
         other.Close();
@@ -551,14 +551,14 @@ public sealed class NavBarriersTests
         GridMap map = BuildTwoCorridorNavMap(out _);
         World world = TwoGates(map, directShut: false, wait: false), shut = TwoGates(map, directShut: true, wait: false);
         using ManualResetEventSlim hold = new(false);
-        world.BeforeNewWays = () => hold.Wait(TimeSpan.FromSeconds(20));
+        world.Nav.BeforeNewWays = () => hold.Wait(TimeSpan.FromSeconds(20));
         string open = WaysOf(world);
         uint tick = 0;
         world.SetNavBarriers(Gates(direct: true));
         Assert.Equal(150, Stand(world, ref tick, 5)); // the worker is stuck: five seconds of match go by
         Assert.Equal(open, WaysOf(world));
         hold.Set();
-        for (int i = 0; i < 1000 && world.NewWaysPending; i++)
+        for (int i = 0; i < 1000 && world.Nav.NewWaysPending; i++)
         {
             Thread.Sleep(5);
             Stand(world, ref tick, 0.04);
@@ -870,8 +870,8 @@ public sealed class NavBarriersTests
             }
             Agent charger = chargeWorld.Agents[0];
             Assert.Equal(Goal.Charge, charger.Goal);
-            Assert.Equal(0, charger.ChargeSite);
-            Assert.False(charger.ChargeDefuse);
+            Assert.Equal(0, charger.Objectives.ChargeSite);
+            Assert.False(charger.Objectives.ChargeDefuse);
         }
         finally
         {
@@ -910,7 +910,7 @@ public sealed class NavBarriersTests
             Agent engineer = repairWorld.Agents[0];
             Assert.False(engineer.Gear!.Forgot);
             Assert.Equal(Goal.Repair, engineer.Goal);
-            Assert.Equal(0, engineer.RepairSite);
+            Assert.Equal(0, engineer.Objectives.RepairSite);
         }
         finally
         {

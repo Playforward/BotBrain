@@ -291,10 +291,10 @@ public sealed class PopulationDirectorTests
         world.AddAgent(3, 0);
 
         // Make slots 0, 1 a confirmed party (both living), slot 2 a living solo, slot 3 a dead solo.
-        world.Agents[0].Party = 0; world.Agents[0].Alive = true;
-        world.Agents[1].Party = 0; world.Agents[1].Alive = false;
-        world.Agents[2].Party = -1; world.Agents[2].Alive = true;
-        world.Agents[3].Party = -1; world.Agents[3].Alive = false;
+        world.Agents[0].Social.Party = 0; world.Agents[0].Alive = true;
+        world.Agents[1].Social.Party = 0; world.Agents[1].Alive = false;
+        world.Agents[2].Social.Party = -1; world.Agents[2].Alive = true;
+        world.Agents[3].Social.Party = -1; world.Agents[3].Alive = false;
 
         Assert.Equal(3, world.PickYieldSlot(0)); // dead solo first
         world.RemoveAgent(3);

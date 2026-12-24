@@ -6,7 +6,7 @@ using BotBrain.Protocol;
 
 namespace BotBrain.Tests;
 
-/// <summary>Up and down (World.Height.cs): floors over each other are not one place, and somebody in the air is led.</summary>
+/// <summary>Up and down (WorldContext.Height.cs): floors over each other are not one place, and somebody in the air is led.</summary>
 public sealed class HeightTests
 {
     private const int Size = 200;
@@ -30,11 +30,11 @@ public sealed class HeightTests
     {
         World world = Game(), before = Game(on: false);
         Vector2 a = new(50, 50), b = new(53, 50);
-        Assert.Equal(9, before.ApartSquared(a, 0, b, 8));
-        Assert.True(world.ApartSquared(a, 0, b, 8) > 15 * 15);
-        Assert.Equal(9, world.ApartSquared(a, 0, b, 1.2f)); // a step or a kerb
-        Assert.Equal(900, world.ApartSquared(a, 0, new Vector2(80, 50), 12), 0); // up a hillside
-        Assert.Equal(9, world.ApartSquared(a, float.NaN, b, 8)); // nobody said how high
+        Assert.Equal(9, before.Ctx.ApartSquared(a, 0, b, 8));
+        Assert.True(world.Ctx.ApartSquared(a, 0, b, 8) > 15 * 15);
+        Assert.Equal(9, world.Ctx.ApartSquared(a, 0, b, 1.2f)); // a step or a kerb
+        Assert.Equal(900, world.Ctx.ApartSquared(a, 0, new Vector2(80, 50), 12), 0); // up a hillside
+        Assert.Equal(9, world.Ctx.ApartSquared(a, float.NaN, b, 8)); // nobody said how high
     }
 
     [Fact]
@@ -43,10 +43,10 @@ public sealed class HeightTests
         foreach (bool on in new[] { true, false })
         {
             World world = Game(on);
-            world.AddContact(0, new Vector2(60, 60), z: 0);
-            world.AddContact(0, new Vector2(61, 60), z: 8);
-            Assert.Equal(on ? 2 : 1, world.ContactCount);
-            float up = world.FlowHeat(0, new Vector2(60, 60), 8), down = world.FlowHeat(0, new Vector2(60, 60), 0), roof = world.FlowHeat(0, new Vector2(60, 60), 20);
+            world.Shooter.AddContact(0, new Vector2(60, 60), z: 0);
+            world.Shooter.AddContact(0, new Vector2(61, 60), z: 8);
+            Assert.Equal(on ? 2 : 1, world.Ctx.ContactCount);
+            float up = world.Shooter.FlowHeat(0, new Vector2(60, 60), 8), down = world.Shooter.FlowHeat(0, new Vector2(60, 60), 0), roof = world.Shooter.FlowHeat(0, new Vector2(60, 60), 20);
             Assert.True(up > 0.5f && down > 0.5f);
             Assert.Equal(on, roof == 0);
         }
@@ -92,7 +92,7 @@ public sealed class HeightTests
             for (int i = 0; i < 6; i++)
             {
                 Vector2 to = new(25, 10 - 4 * i);
-                if (MathF.Abs(World.WrapAngle(MathF.Atan2(to.Y, to.X) - yaw[i])) > 0.1f)
+                if (MathF.Abs(WorldContext.WrapAngle(MathF.Atan2(to.Y, to.X) - yaw[i])) > 0.1f)
                     continue;
                 sum += MathF.Abs(1.6f + MathF.Tan(pitch[i]) * to.Length() - (z + 1.2f));
                 count++;

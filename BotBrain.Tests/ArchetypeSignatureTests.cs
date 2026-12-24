@@ -235,8 +235,8 @@ public sealed class ArchetypeSignatureTests
                 lowWorld.Tick(obsLow, lowAct);
                 if (t == 0)
                 {
-                    highWorld.Agents[0].SpawnBeatUntil = highWorld.Agents[0].SpawnReadyUntil = highWorld.Agents[0].SpawnLookUntil = 0;
-                    lowWorld.Agents[0].SpawnBeatUntil = lowWorld.Agents[0].SpawnReadyUntil = lowWorld.Agents[0].SpawnLookUntil = 0;
+                    highWorld.Agents[0].Spawn.BeatUntil = highWorld.Agents[0].Spawn.ReadyUntil = highWorld.Agents[0].Spawn.LookUntil = 0;
+                    lowWorld.Agents[0].Spawn.BeatUntil = lowWorld.Agents[0].Spawn.ReadyUntil = lowWorld.Agents[0].Spawn.LookUntil = 0;
                     highBot.Yaw = swapSides ? MathF.PI : 0f;
                     lowBot.Yaw = swapSides ? 0f : MathF.PI;
                 }
@@ -319,14 +319,14 @@ public sealed class ArchetypeSignatureTests
         flowWorld.Tick(observe, act);
         flowWorld.OnEvents(kills);
 
-        Assert.Equal(Mood.OnFire, flowAgent.Mood);
-        Assert.True(flowAgent.PostKillUntil - 2.0 <= 0.30, $"expected near-zero post-kill hesitation in FlowState, got {flowAgent.PostKillUntil - 2.0:F2}");
+        Assert.Equal(Mood.OnFire, flowAgent.Social.Mood);
+        Assert.True(flowAgent.Combat.PostKillUntil - 2.0 <= 0.30, $"expected near-zero post-kill hesitation in FlowState, got {flowAgent.Combat.PostKillUntil - 2.0:F2}");
 
         observe.Tick = 3; observe.TimeMs = 2500;
         observe.Entities[0].Flags = EntityFlags.None; // died
         flowWorld.Tick(observe, act);
-        Assert.NotEqual(Mood.OnFire, flowAgent.Mood);
-        Assert.Equal(0, flowAgent.LifeKills);
+        Assert.NotEqual(Mood.OnFire, flowAgent.Social.Mood);
+        Assert.Equal(0, flowAgent.Social.LifeKills);
         flowWorld.Close();
 
         // 2. Rager (low Composure) vs Sulker (high Composure) loadout preference shift after quick deaths.
@@ -349,7 +349,7 @@ public sealed class ArchetypeSignatureTests
                 ],
             };
             if (forceTilt)
-                a.Mood = a.P.Composure < 0 ? Mood.Reckless : Mood.Sulky;
+                a.Social.Mood = a.P.Composure < 0 ? Mood.Reckless : Mood.Sulky;
 
             int count = 0;
             for (int k = 0; k < 40; k++)

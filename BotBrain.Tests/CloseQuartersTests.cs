@@ -39,7 +39,7 @@ public sealed class CloseQuartersTests
     /// <summary>How long until the bot has the enemy as a Visible track, seconds, or null if never within the run.</summary>
     private static float? FirstSeen(Simulation sim, World world, SimPlayer enemy, ref float? seen)
     {
-        if (seen is null && world.Agents[0].Tracks.Any(k => k.State == TrackState.Visible && k.Entity == enemy.Id))
+        if (seen is null && world.Agents[0].Perception.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == enemy.Id))
             seen = sim.Tick / (float)Simulation.TickHz;
         return seen;
     }

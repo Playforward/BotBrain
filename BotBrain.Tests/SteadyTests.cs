@@ -5,7 +5,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>What the feet and the sight do to the aim (World.Steady.cs): a range where only they differ.</summary>
+/// <summary>What the feet and the sight do to the aim (ShooterModule.Steady.cs): a range where only they differ.</summary>
 public sealed class SteadyTests
 {
     internal enum Feet { Still, Strafe }
@@ -32,7 +32,7 @@ public sealed class SteadyTests
                 target.Position = there + new Vector2(0, targetSway * MathF.Sin(t * 1.5f / Simulation.TickHz));
                 sim.Step();
                 sim.FillObserve(observe);
-                a.LastAttackedAt = world.Now; // under fire, so that nobody holds it for the distance
+                a.Combat.LastAttackedAt = world.Now; // under fire, so that nobody holds it for the distance
                 world.Tick(observe, act);
                 for (int i = 0; i < act.Count; i++)
                 {
@@ -41,7 +41,7 @@ public sealed class SteadyTests
                     r.Axis0 = (short)(side * 32767);
                     r.Axis1 = 0;
                     if (!sight)
-                        r.Held &= ~world.AimBit;
+                        r.Held &= ~world.Mind.AimBit;
                 }
                 sim.ApplyAct(act);
             }

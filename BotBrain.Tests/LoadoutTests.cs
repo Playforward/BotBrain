@@ -417,7 +417,7 @@ public sealed class LoadoutTests
         string[] files =
         [
             .. Directory.GetFiles(Path.Combine(root, "BotBrain.Core/Loadouts"), "*.cs"),
-            Path.Combine(root, "BotBrain.Core/World.Loadouts.cs"),
+            Path.Combine(root, "BotBrain.Core/Mind/MindSystem.Loadouts.cs"),
             Path.Combine(root, "BotBrain.Protocol/Loadouts.cs"),
             Path.Combine(root, "BotBrain.Sandbox/SandboxLoadouts.cs"),
         ];

@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Being shot at, near and far (World.UnderFire.cs).</summary>
+/// <summary>Being shot at, near and far (PerceptionSystem.UnderFire.cs).</summary>
 public sealed class UnderFireTests
 {
     private const int Hz = Simulation.TickHz;
@@ -56,7 +56,7 @@ public sealed class UnderFireTests
         events.Add(new EventRecord { Kind = EventKind.Damage, A = victim.Id, B = shooter.Id, X = way.X, Y = way.Y, Value = 5 });
     }
 
-    private static bool Sees(World w, uint id) => w.Agents[0].Tracks.Any(k => k.State == TrackState.Visible && k.Entity == id);
+    private static bool Sees(World w, uint id) => w.Agents[0].Perception.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == id);
 
     /// <summary>Seconds until a still enemy 12 m off and to one side is made out, averaged over seeds (the run's length when never).</summary>
     private static float NoticeTime(bool on, bool hit)
@@ -113,7 +113,7 @@ public sealed class UnderFireTests
                     if (t % Hz == 5 && t < 5 * Hz)
                         Hit(events, bot, enemy);
                     seen |= Sees(w, enemy.Id);
-                    cover |= w.Agents[0].HasCover;
+                    cover |= w.Agents[0].Combat.HasCover;
                 });
                 if (on)
                 {

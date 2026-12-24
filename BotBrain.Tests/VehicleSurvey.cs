@@ -24,7 +24,7 @@ public sealed class VehicleSurvey
             runs.Add(() =>
             {
                 (Simulation s, World w) = VehicleArenas.Play(track, VehicleArenas.Grid(8), 8, 160, seed, VehicleArenas.Course(3));
-                List<(float Craft, float Time)> done = [.. s.Players.Where(p => !float.IsNaN(s.Racers[p.Id].FinishedAt)).Select(p => (World.RaceCraftForTest(w.Agents[p.Slot]), s.Racers[p.Id].FinishedAt))];
+                List<(float Craft, float Time)> done = [.. s.Players.Where(p => !float.IsNaN(s.Racers[p.Id].FinishedAt)).Select(p => (VehicleRacingModule.RaceCraftForTest(w.Agents[p.Slot]), s.Racers[p.Id].FinishedAt))];
                 Note("race: finished of 8", done.Count);
                 Note("race: winner s", done.Min(d => d.Time));
                 Note("race: last s behind", done.Max(d => d.Time) - done.Min(d => d.Time));

@@ -55,9 +55,9 @@ public sealed class TuningProfile
     public RaceTuning Race { get; set; } = new();
     /// <summary>What the brain's distances and times were set against, so a smaller game gets smaller ones (RulerTuning.cs).</summary>
     public RulerTuning Rulers { get; set; } = new();
-    /// <summary>Floors over each other, and people in the air (World.Height.cs).</summary>
+    /// <summary>Floors over each other, and people in the air (WorldContext.Height.cs).</summary>
     public HeightTuning Height { get; set; } = new();
-    /// <summary>The game's special moves (World.Moves.cs).</summary>
+    /// <summary>The game's special moves (NavigationSystem.Moves.cs).</summary>
     public MovesTuning Moves { get; set; } = new();
     public RacingTuning Racing { get; set; } = new();
     public FlyingTuning Flying { get; set; } = new();
@@ -237,7 +237,7 @@ public sealed class PerceptionTuning
     public float AwarenessFloor { get; set; } = 0.02f;
     public float FootstepRange { get; set; } = 15f;
     public float MinimapRange { get; set; } = 65f;
-    /// <summary>Fire gives its shooter away, near figures are made out sooner, and ground where the side is falling is minded (World.UnderFire.cs). Off: as before it.</summary>
+    /// <summary>Fire gives its shooter away, near figures are made out sooner, and ground where the side is falling is minded (PerceptionSystem.UnderFire.cs). Off: as before it.</summary>
     public bool UnderFire { get; set; } = true;
     /// <summary>Within this, metres, standing still or being off to one side hides less, by up to NearEase [guess].</summary>
     public float NearM { get; set; } = 30f;
@@ -336,7 +336,7 @@ public sealed class LoadoutTuning
     /// <summary>How many best items per category the builder weighs (plus the cheapest).</summary>
     public int TopCandidates { get; set; } = 4;
     /// <summary>
-    /// Chance a player grinding a challenge tonight (World.Agendas.cs
+    /// Chance a player grinding a challenge tonight (MindSystem.Agendas.cs
     /// GrindFocus) opens the match on the saved slot that serves it best
     /// rather than the signature slot [guess]. Only the preferred slot moves:
     /// what is built in each slot is unchanged.
@@ -362,7 +362,7 @@ public sealed class DrivingTuning
     public float ShoreReachM { get; set; } = 90f;
 }
 
-/// <summary>Racing round checkpoints (World.Racing.cs). All [guess].</summary>
+/// <summary>Racing round checkpoints (VehicleRacingModule.Racing.cs). All [guess].</summary>
 public sealed class RacingTuning
 {
     public bool Enabled { get; set; } = true;
@@ -383,7 +383,7 @@ public sealed class RacingTuning
     public float UsualGateM { get; set; } = 8f;
 }
 
-/// <summary>Flying (World.Flying.cs). All [guess].</summary>
+/// <summary>Flying (FlightModule.Flying.cs). All [guess].</summary>
 public sealed class FlyingTuning
 {
     public bool Enabled { get; set; } = true;
@@ -409,10 +409,10 @@ public sealed class SocialTuning
     public CompanyTuning Company { get; set; } = new();
 }
 
-/// <summary>Friends of one party go about together (World.Company.cs). All [guess]; metres and seconds.</summary>
+/// <summary>Friends of one party go about together (ShooterModule.Company.cs). All [guess]; metres and seconds.</summary>
 public sealed class CompanyTuning
 {
-    /// <summary>Off: a party is the loose leans of World.Parties.cs only.</summary>
+    /// <summary>Off: a party is the loose leans of MindSystem.Parties.cs only.</summary>
     public bool Enabled { get; set; } = true;
     /// <summary>How near is near enough: each bot has its own between these.</summary>
     public float NearMinM { get; set; } = 6f;
@@ -469,7 +469,7 @@ public sealed class IndividualityTuning
     public SteadinessTuning Steadiness { get; set; } = new();
 }
 
-/// <summary>How the feet and the sights tell on the aim (World.Steady.cs). All [guess]; angles are one standard deviation, radians.</summary>
+/// <summary>How the feet and the sights tell on the aim (ShooterModule.Steady.cs). All [guess]; angles are one standard deviation, radians.</summary>
 public sealed class SteadinessTuning
 {
     /// <summary>Off: the hands are as steady at a run as standing, and from the hip as through the sight.</summary>
@@ -494,7 +494,7 @@ public sealed class SteadinessTuning
     public float MoveBias { get; set; } = 0.75f;
 }
 
-/// <summary>Fixed guns that guard nothing are left alone or left again, by personality (World.Guns.cs). All [guess].</summary>
+/// <summary>Fixed guns that guard nothing are left alone or left again, by personality (VehicleRacingModule.Guns.cs). All [guess].</summary>
 public sealed class GunsTuning
 {
     /// <summary>Off: any fight within a gun's reach, seen from it or not, keeps its gunner there.</summary>
@@ -515,7 +515,7 @@ public sealed class GunsTuning
     public float IdleKeen { get; set; } = 0.3f;
 }
 
-/// <summary>Everybody's own way across the map, and the line before the objective (World.Routes.cs). All [guess].</summary>
+/// <summary>Everybody's own way across the map, and the line before the objective (NavigationSystem.Routes.cs). All [guess].</summary>
 public sealed class RoutesTuning
 {
     /// <summary>Off: everyone going to one place takes the one shortest way, and attackers head straight for their objective.</summary>
@@ -545,7 +545,7 @@ public sealed class RoutesTuning
     public float SortieM { get; set; } = 16f;
 }
 
-/// <summary>What players want from a match, the plans they make for it, and how they fight (World.Plans.cs, World.FightStyles.cs). All [guess].</summary>
+/// <summary>What players want from a match, the plans they make for it, and how they fight (ShooterModule.Plans.cs, ShooterModule.FightStyles.cs). All [guess].</summary>
 public sealed class PlansTuning
 {
     /// <summary>Off: the older eight agendas, no plans, nobody walks round an objective, and one way of fighting.</summary>
@@ -558,14 +558,14 @@ public sealed class PlansTuning
     /// <summary>The most of a side away from its objectives on plans of their own at once, and what is left of the objective's pull for them.</summary>
     public float AwayShare { get; set; } = 0.32f;
     public float AwayObjective { get; set; } = 0.3f;
-    /// <summary>Plans where the objective is a zone to stand in (World.ZonePlans.cs), and how much of a side may be off the zone on one.</summary>
+    /// <summary>Plans where the objective is a zone to stand in (ShooterModule.ZonePlans.cs), and how much of a side may be off the zone on one.</summary>
     public bool Zones { get; set; } = true;
     public float ZoneAwayShare { get; set; } = 0.5f;
     /// <summary>The most of an objective's defenders walking round it at once.</summary>
     public float PatrolShare { get; set; } = 0.6f;
 }
 
-/// <summary>Feelings, tastes and the walk to work (World.Feelings.cs). All [guess].</summary>
+/// <summary>Feelings, tastes and the walk to work (MindSystem.Feelings.cs). All [guess].</summary>
 public sealed class FeelingsTuning
 {
     /// <summary>Off: no feelings, no tastes, and everyone walks to an objective alike.</summary>
@@ -600,7 +600,7 @@ public sealed class FeelingsTuning
     public float OwnWayInExtraM { get; set; } = 40f;
 }
 
-/// <summary>Layer 2: how a player feels tonight (SessionState.cs, World.Session.cs). All [guess].</summary>
+/// <summary>Layer 2: how a player feels tonight (SessionState.cs, MindSystem.Session.cs). All [guess].</summary>
 public sealed class SessionTuning
 {
     /// <summary>A player unseen this long has logged off; their next visit is a new night, minutes.</summary>
@@ -642,7 +642,7 @@ public sealed class SessionTuning
     public float DistractedQuietS { get; set; } = 8f;
 }
 
-/// <summary>Layer 3: what a player wants this match (World.Agendas.cs). All [guess].</summary>
+/// <summary>Layer 3: what a player wants this match (MindSystem.Agendas.cs). All [guess].</summary>
 public sealed class AgendaTuning
 {
     /// <summary>Base weights: PlayToWin, ChallengeGrinder, LostNewbie, GrudgeHunter, BacklineDuelist, VehicleDevotee, StatProtector, JustVibing.</summary>
@@ -683,7 +683,7 @@ public sealed class HandsTuning
     public int FamiliarityMatchesCap { get; set; } = 60;
 }
 
-/// <summary>Layer 4 split-second tells (World.Tells.cs). All [guess].</summary>
+/// <summary>Layer 4 split-second tells (MindSystem.Tells.cs). All [guess].</summary>
 public sealed class TellsTuning
 {
     /// <summary>A teammate this close, closing this fast, out of nowhere startles.</summary>

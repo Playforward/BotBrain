@@ -13,11 +13,11 @@ namespace BotBrain.Tests;
 /// destroyed there is no need to defend the back unless the enemies managed
 /// to repair a bunker then that should be taken care of". An attacking side
 /// holds defender seats only while it owns an objective it can lose
-/// (World.Objectives.cs RebalanceStakes).
+/// (ShooterModule.Objectives.cs RebalanceStakes).
 /// </summary>
 public sealed class StakeTests
 {
-    private static int Count(World world, byte team, Role role) => world.Agents.Count(a => a.Team == team && a.Role == role);
+    private static int Count(World world, byte team, Role role) => world.Agents.Count(a => a.Team == team && a.Objectives.Role == role);
 
     [Fact]
     public void An_attacking_side_keeps_defenders_only_while_it_holds_something_it_can_lose()
@@ -81,16 +81,16 @@ public sealed class StakeTests
     /// <summary>
     /// The owner, 2026-12-21, on structures: "some people will seek out those objectives themselves while
     /// others will join in when tagged". A gate draws a bot that is neither a scout nor tagged only when it
-    /// stands between the bot and the objective it plays (World.Armour.cs ChargeScore): live, every gate
+    /// stands between the bot and the objective it plays (ShooterModule.Armour.cs ChargeScore): live, every gate
     /// within 45 m drew bots off the push.
     /// </summary>
     [Fact]
     public void A_gate_counts_as_in_the_way_only_between_the_bot_and_its_objective()
     {
         Vector2 bot = new(0, 0), objective = new(100, 0);
-        Assert.True(World.OnTheWay(bot, new Vector2(40, 0), objective, 10));      // straight on the route
-        Assert.True(World.OnTheWay(bot, new Vector2(40, 15), objective, 10));     // a little off it
-        Assert.False(World.OnTheWay(bot, new Vector2(-30, 0), objective, 10));    // behind the bot
-        Assert.False(World.OnTheWay(bot, new Vector2(40, 45), objective, 10));    // well off to the side
+        Assert.True(ShooterModule.OnTheWay(bot, new Vector2(40, 0), objective, 10));      // straight on the route
+        Assert.True(ShooterModule.OnTheWay(bot, new Vector2(40, 15), objective, 10));     // a little off it
+        Assert.False(ShooterModule.OnTheWay(bot, new Vector2(-30, 0), objective, 10));    // behind the bot
+        Assert.False(ShooterModule.OnTheWay(bot, new Vector2(40, 45), objective, 10));    // well off to the side
     }
 }

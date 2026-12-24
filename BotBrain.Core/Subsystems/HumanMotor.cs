@@ -56,41 +56,41 @@ internal sealed class HumanMotor
         float dt,
         double now,
         uint tick,
-        ActFrame act,
+        ref ActRecord act,
         LookTuning tune,
         ActionBits bits)
     {
         ref Intent intent = ref a.Intent;
         Persona p = a.P;
 
-        if (a.RecoilShots > 0)
+        if (a.Combat.RecoilShots > 0)
         {
-            float tau = MathF.Max(0.05f, a.RecoilRecoverS > 0f ? a.RecoilRecoverS : 0.25f);
+            float tau = MathF.Max(0.05f, a.Combat.RecoilRecoverS > 0f ? a.Combat.RecoilRecoverS : 0.25f);
             float decay = MathF.Exp(-dt / tau);
-            a.RecoilKickPitch *= decay;
-            a.RecoilKickYaw *= decay;
-            if (now - a.RecoilLastShotAt > Math.Max(0.35, tau * 1.6f))
+            a.Combat.RecoilKickPitch *= decay;
+            a.Combat.RecoilKickYaw *= decay;
+            if (now - a.Combat.RecoilLastShotAt > Math.Max(0.35, tau * 1.6f))
             {
-                a.RecoilShots = 0;
-                a.RecoilKickPitch = 0;
-                a.RecoilKickYaw = 0;
+                a.Combat.RecoilShots = 0;
+                a.Combat.RecoilKickPitch = 0;
+                a.Combat.RecoilKickYaw = 0;
             }
         }
 
-        bool aiming = a.Mode == ControlMode.FootShooter
+        bool aiming = a.Vehicle.Mode == ControlMode.FootShooter
             && ((intent.Aim && bits.Aim != 0) || (me.Flags & EntityFlags.Aiming) != 0);
         float aimScale = aiming ? tune.AimScale : 1f;
         float maxTurn = tune.MaxTurn * aimScale, maxPitch = tune.MaxPitch * aimScale;
 
         if (intent.HasLook)
         {
-            if (now >= a.NextPlanAt)
+            if (now >= a.Motor.NextPlanAt)
             {
                 Vector3 eye = new(me.X, me.Y, me.Z + EyeHeight);
                 Vector3 d = intent.LookPoint - eye;
-                float yawError = World.WrapAngle(MathF.Atan2(d.Y, d.X) - me.Yaw);
+                float yawError = WrapAngle(MathF.Atan2(d.Y, d.X) - me.Yaw);
                 float pitchError = MathF.Atan2(d.Z, MathF.Sqrt(d.X * d.X + d.Y * d.Y)) - me.Pitch;
-                float noise = p.AimNoise * a.AimNoiseMult; // tonight's hands and a panic (World.Tells.cs); 1 when nothing applies
+                float noise = p.AimNoise * a.Motor.AimNoiseMult; // tonight's hands and a panic (MindSystem.Tells.cs); 1 when nothing applies
                 yawError = yawError * (1 + noise * a.SimRng.Gaussian()) + p.AimJitter * a.SimRng.Gaussian();
                 pitchError = pitchError * (1 + noise * a.SimRng.Gaussian()) + p.AimJitter * a.SimRng.Gaussian();
                 // The hand style (AimHandStyle), in a fight only: a high-sensitivity
@@ -99,17 +99,17 @@ internal sealed class HumanMotor
                 float whip = 1f, gain = 1f;
                 if (Hands is { } hands && a.Goal == Goal.Engage)
                 {
-                    if (a.Hand == AimHandStyle.HighSensOverflicker)
+                    if (a.Tonight.Hand == AimHandStyle.HighSensOverflicker)
                     {
                         // A big flick latches an aim point this share past the target; the whip
                         // runs to it, and once there the latch drops and the hand comes back.
-                        if (a.FlickPast == 0 && MathF.Abs(yawError) > 0.35f)
-                            a.FlickPast = hands.OverflickOvershoot * yawError;
-                        if (a.FlickPast != 0)
+                        if (a.Motor.FlickPast == 0 && MathF.Abs(yawError) > 0.35f)
+                            a.Motor.FlickPast = hands.OverflickOvershoot * yawError;
+                        if (a.Motor.FlickPast != 0)
                         {
-                            float past = yawError + a.FlickPast;
-                            if (MathF.Sign(past) != MathF.Sign(a.FlickPast))
-                                a.FlickPast = 0; // reached the far point: back to the target
+                            float past = yawError + a.Motor.FlickPast;
+                            if (MathF.Sign(past) != MathF.Sign(a.Motor.FlickPast))
+                                a.Motor.FlickPast = 0; // reached the far point: back to the target
                             else
                             {
                                 yawError = past;
@@ -117,69 +117,69 @@ internal sealed class HumanMotor
                             }
                         }
                     }
-                    else if (a.Hand == AimHandStyle.LeftStickAimer && MathF.Abs(yawError) < hands.LeftStickNearRad)
+                    else if (a.Tonight.Hand == AimHandStyle.LeftStickAimer && MathF.Abs(yawError) < hands.LeftStickNearRad)
                     {
                         gain = hands.LeftStickLookGain;
-                        a.WeaveSign = MathF.Sign(yawError);
-                        a.WeaveUntil = now + 0.4;
+                        a.Motor.WeaveSign = MathF.Sign(yawError);
+                        a.Motor.WeaveUntil = now + 0.4;
                     }
                 }
                 float yawRate = yawError / (p.AimTimeConstant * tune.AimTime) * whip * gain + intent.LookYawRate * p.Pursuit;
                 float pitchRate = pitchError / (p.AimTimeConstant * tune.AimTime) + intent.LookPitchRate * p.Pursuit;
-                if (a.Mode == ControlMode.FootShooter && a.FireHeld && a.RecoilShots >= 2
-                    && (MathF.Abs(a.RecoilKickPitch) > 1e-4f || MathF.Abs(a.RecoilKickYaw) > 1e-4f))
+                if (a.Vehicle.Mode == ControlMode.FootShooter && a.Motor.FireHeld && a.Combat.RecoilShots >= 2
+                    && (MathF.Abs(a.Combat.RecoilKickPitch) > 1e-4f || MathF.Abs(a.Combat.RecoilKickYaw) > 1e-4f))
                 {
                     // [guess] Skilled players pull down and center horizontal drift against sustained kick.
                     float comp = Math.Clamp(0.40f + 0.30f * p.Skill, 0.05f, 0.95f);
                     float pullTau = MathF.Max(0.08f, p.AimTimeConstant);
-                    pitchRate -= comp * a.RecoilKickPitch / pullTau;
-                    yawRate -= comp * 0.5f * a.RecoilKickYaw / pullTau;
+                    pitchRate -= comp * a.Combat.RecoilKickPitch / pullTau;
+                    yawRate -= comp * 0.5f * a.Combat.RecoilKickYaw / pullTau;
                 }
-                if (a.Overshoot != 0 && a.OvershootCrossedAt == 0 && MathF.Abs(yawRate) > 1e-3f)
+                if (a.Combat.Overshoot != 0 && a.Combat.OvershootCrossedAt == 0 && MathF.Abs(yawRate) > 1e-3f)
                     yawRate = MathF.Sign(yawRate) * MathF.Max(MathF.Abs(yawRate), FlickFloor * p.Sensitivity * maxTurn);
                 // A whip may run past the bot's own sensitivity, never past the game's top turn.
-                a.WhipSens = whip > 1f ? MathF.Min(1f, p.Sensitivity * 1.15f) : p.Sensitivity;
-                float topYaw = a.WhipSens * maxTurn;
+                a.Motor.WhipSens = whip > 1f ? MathF.Min(1f, p.Sensitivity * 1.15f) : p.Sensitivity;
+                float topYaw = a.Motor.WhipSens * maxTurn;
                 yawRate = Math.Clamp(yawRate, -topYaw, topYaw);
                 pitchRate = Math.Clamp(pitchRate, -p.Sensitivity * maxPitch, p.Sensitivity * maxPitch);
                 Vector2 target = new(-StickFor(yawRate, maxTurn, tune), StickFor(pitchRate, maxPitch, tune));
                 float length = target.Length();
-                a.LookTarget = length > 1 ? target / length : target;
-                a.NextPlanAt = now + p.PlanInterval * a.SimRng.Range(0.7f, 1.3f);
+                a.Motor.LookTarget = length > 1 ? target / length : target;
+                a.Motor.NextPlanAt = now + p.PlanInterval * a.SimRng.Range(0.7f, 1.3f);
             }
         }
         else
         {
-            a.LookTarget = default;
-            a.FlickPast = 0;
+            a.Motor.LookTarget = default;
+            a.Motor.FlickPast = 0;
         }
 
-        float demand = a.LookTarget.Length();
+        float demand = a.Motor.LookTarget.Length();
         // The bot's own top (its sensitivity), or a whip's, which may run a little past it.
-        float own = StickFor((a.WhipSens > 0 ? a.WhipSens : p.Sensitivity) * maxTurn, maxTurn, tune);
+        float own = StickFor((a.Motor.WhipSens > 0 ? a.Motor.WhipSens : p.Sensitivity) * maxTurn, maxTurn, tune);
         float top = 0.95f * own;
         float peak = (0.88f + 0.12f * p.Rotate) * own;
         float carry = (0.78f + 0.05f * p.Rotate) * own;
         if (demand > top)
         {
-            if (a.PushHoldUntil == 0)
+            if (a.Motor.PushHoldUntil == 0)
             {
-                a.PushCap = MathF.Min(peak, a.PushCap + dt / 0.06f);
-                if (a.PushCap >= peak - 0.01f)
-                    a.PushHoldUntil = now + 0.1 + 0.1 * p.Rotate;
+                a.Motor.PushCap = MathF.Min(peak, a.Motor.PushCap + dt / 0.06f);
+                if (a.Motor.PushCap >= peak - 0.01f)
+                    a.Motor.PushHoldUntil = now + 0.1 + 0.1 * p.Rotate;
             }
-            else if (now >= a.PushHoldUntil)
-                a.PushCap = MathF.Max(carry, a.PushCap - dt / 0.1f);
+            else if (now >= a.Motor.PushHoldUntil)
+                a.Motor.PushCap = MathF.Max(carry, a.Motor.PushCap - dt / 0.1f);
         }
         else
         {
-            a.PushCap = demand;
-            a.PushHoldUntil = 0;
+            a.Motor.PushCap = demand;
+            a.Motor.PushHoldUntil = 0;
         }
-        Vector2 eased = a.PushCap < demand ? a.LookTarget * (a.PushCap / demand) : a.LookTarget;
-        Spring(ref a.LookStick, ref a.LookVelocity, eased, p.ThumbSpeed, dt);
-        float unsteady = p.Tremor * (0.3f + a.LookStick.Length());
-        Vector2 look = a.LookStick + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * unsteady;
+        Vector2 eased = a.Motor.PushCap < demand ? a.Motor.LookTarget * (a.Motor.PushCap / demand) : a.Motor.LookTarget;
+        Spring(ref a.Motor.LookStick, ref a.Motor.LookVelocity, eased, p.ThumbSpeed, dt);
+        float unsteady = p.Tremor * (0.3f + a.Motor.LookStick.Length());
+        Vector2 look = a.Motor.LookStick + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * unsteady;
 
         Vector2 wanted = default;
         if (intent.Speed > 0)
@@ -188,35 +188,35 @@ internal sealed class HumanMotor
             Vector2 right = new(forward.Y, -forward.X);
             wanted = new Vector2(Vector2.Dot(intent.Move, right), Vector2.Dot(intent.Move, forward)) * intent.Speed;
             // The left-stick aimer's weave: strafe toward the side the target is on, dragging the crosshair across it.
-            if (Hands is { } weaveHands && a.Hand == AimHandStyle.LeftStickAimer && a.Goal == Goal.Engage && now < a.WeaveUntil)
-                wanted.X = Math.Clamp(wanted.X - a.WeaveSign * weaveHands.LeftStickWeave, -1f, 1f);
+            if (Hands is { } weaveHands && a.Tonight.Hand == AimHandStyle.LeftStickAimer && a.Goal == Goal.Engage && now < a.Motor.WeaveUntil)
+                wanted.X = Math.Clamp(wanted.X - a.Motor.WeaveSign * weaveHands.LeftStickWeave, -1f, 1f);
         }
-        a.MoveStick += (wanted - a.MoveStick) * (1 - MathF.Exp(-dt / 0.07f));
-        if (a.Mode == ControlMode.Drive)
-            a.MoveStick = a.DriveStick;
-        else if (a.Mode == ControlMode.Fly)
+        a.Motor.MoveStick += (wanted - a.Motor.MoveStick) * (1 - MathF.Exp(-dt / 0.07f));
+        if (a.Vehicle.Mode == ControlMode.Drive)
+            a.Motor.MoveStick = a.Vehicle.DriveStick;
+        else if (a.Vehicle.Mode == ControlMode.Fly)
         {
             Vector4 stick = a.Vehicle.Pilot.Stick;
-            a.MoveStick = new Vector2(stick.X, stick.Y);
+            a.Motor.MoveStick = new Vector2(stick.X, stick.Y);
             look = new Vector2(stick.Z, stick.W); // sliding and climbing: a pilot looks where the nose does
         }
-        else if (a.Mode != ControlMode.FootShooter)
-            a.MoveStick = default;
+        else if (a.Vehicle.Mode != ControlMode.FootShooter)
+            a.Motor.MoveStick = default;
 
-        if (intent.Fire != a.FireWanted)
+        if (intent.Fire != a.Motor.FireWanted)
         {
-            a.FireWanted = intent.Fire;
+            a.Motor.FireWanted = intent.Fire;
             // [guess] Skilled hands pull the trigger slightly faster while preserving >= 25 ms human reaction floor.
             float pressLo = Math.Clamp(0.055f - 0.013f * p.Skill, 0.025f, 0.095f);
             float pressHi = Math.Clamp(0.115f - 0.026f * p.Skill, 0.055f, 0.19f);
-            a.FireChangeAt = now + (intent.Fire ? a.SimRng.Range(pressLo, pressHi) : a.SimRng.Range(0.03f, 0.1f));
+            a.Motor.FireChangeAt = now + (intent.Fire ? a.SimRng.Range(pressLo, pressHi) : a.SimRng.Range(0.03f, 0.1f));
         }
-        if (a.FireHeld != a.FireWanted && now >= a.FireChangeAt)
-            a.FireHeld = a.FireWanted;
+        if (a.Motor.FireHeld != a.Motor.FireWanted && now >= a.Motor.FireChangeAt)
+            a.Motor.FireHeld = a.Motor.FireWanted;
 
         uint held = 0;
-        if (a.FireHeld)
-            held |= a.Mode switch
+        if (a.Motor.FireHeld)
+            held |= a.Vehicle.Mode switch
             {
                 ControlMode.Turret => bits.GunFire,
                 ControlMode.FootShooter => bits.Fire,
@@ -224,13 +224,13 @@ internal sealed class HumanMotor
                 ControlMode.Fly => bits.FlyFire,
                 _ => 0,
             };
-        if (a.Mode == ControlMode.FootShooter)
+        if (a.Vehicle.Mode == ControlMode.FootShooter)
         {
             bool sprintBlocked = (intent.Aim && bits.Aim != 0)
                 || (intent.Crouch && bits.Crouch != 0)
                 || (intent.Prone && (bits.Prone != 0 || bits.Crouch != 0))
                 || (intent.Melee && bits.Melee != 0);
-            if (intent.Sprint && !sprintBlocked && (!SprintForwardOnly || a.MoveStick.Y >= MathF.Abs(a.MoveStick.X)))
+            if (intent.Sprint && !sprintBlocked && (!SprintForwardOnly || a.Motor.MoveStick.Y >= MathF.Abs(a.Motor.MoveStick.X)))
                 held |= bits.Sprint;
             if (intent.Reload)
                 held |= bits.Reload;
@@ -256,7 +256,7 @@ internal sealed class HumanMotor
                 held |= bits.Climb;
             held |= intent.Special;
         }
-        else if (a.Mode is ControlMode.Drive or ControlMode.Fly)
+        else if (a.Vehicle.Mode is ControlMode.Drive or ControlMode.Fly)
             held |= intent.Special; // its own buttons only: another mode's bits mean other things here
         else
         {
@@ -270,17 +270,16 @@ internal sealed class HumanMotor
                 held |= bits.UseItem;
         }
 
-        a.Sent = new ActRecord
+        act = new ActRecord
         {
             Slot = (ushort)a.Slot,
             FromTick = tick,
-            Axis0 = ToAxis(a.MoveStick.X),
-            Axis1 = ToAxis(a.MoveStick.Y),
+            Axis0 = ToAxis(a.Motor.MoveStick.X),
+            Axis1 = ToAxis(a.Motor.MoveStick.Y),
             Axis2 = ToAxis(look.X),
             Axis3 = ToAxis(look.Y),
             Held = held,
         };
-        act.Add(a.Sent);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

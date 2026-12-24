@@ -103,14 +103,14 @@ public sealed class SmokeTests
     public void Smoke_thins_sight_by_how_much_of_it_the_line_crosses()
     {
         Vector3 c = new(0, 0, 1);
-        Assert.Equal(16f, World.Chord(new Vector3(-20, 0, 1), new Vector3(20, 0, 1), c, 8f), 2);
-        float edge = World.Chord(new Vector3(-20, 7.5f, 1), new Vector3(20, 7.5f, 1), c, 8f);
+        Assert.Equal(16f, WorldContext.Chord(new Vector3(-20, 0, 1), new Vector3(20, 0, 1), c, 8f), 2);
+        float edge = WorldContext.Chord(new Vector3(-20, 7.5f, 1), new Vector3(20, 7.5f, 1), c, 8f);
         Assert.InRange(edge, 5f, 6f);
-        float clip = World.Chord(new Vector3(-20, 7.9f, 1), new Vector3(20, 7.9f, 1), c, 8f);
-        Assert.InRange(clip, 0.5f, World.SmokeOpaque * 0.5f);
-        Assert.Equal(0f, World.Chord(new Vector3(-20, 9f, 1), new Vector3(20, 9f, 1), c, 8f));
-        Assert.Equal(4f, World.Chord(new Vector3(4, 0, 1), new Vector3(12, 0, 1), c, 8f), 2); // from inside, out
-        Assert.True(World.SmokeSeeThrough >= 2.5f, "an enemy at Darien's console distance must be seen in smoke");
+        float clip = WorldContext.Chord(new Vector3(-20, 7.9f, 1), new Vector3(20, 7.9f, 1), c, 8f);
+        Assert.InRange(clip, 0.5f, WorldContext.SmokeOpaque * 0.5f);
+        Assert.Equal(0f, WorldContext.Chord(new Vector3(-20, 9f, 1), new Vector3(20, 9f, 1), c, 8f));
+        Assert.Equal(4f, WorldContext.Chord(new Vector3(4, 0, 1), new Vector3(12, 0, 1), c, 8f), 2); // from inside, out
+        Assert.True(WorldContext.SmokeSeeThrough >= 2.5f, "an enemy at Darien's console distance must be seen in smoke");
     }
 
     /// <summary>

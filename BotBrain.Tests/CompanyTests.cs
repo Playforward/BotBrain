@@ -7,7 +7,7 @@ using Xunit;
 
 namespace BotBrain.Tests;
 
-/// <summary>Friends of one party go about together (World.Company.cs).</summary>
+/// <summary>Friends of one party go about together (ShooterModule.Company.cs).</summary>
 public class CompanyTests
 {
     /// <summary>Two sides of 16 roaming for two minutes; the distance from each partied bot to the nearest living friend, twice a second,
@@ -23,7 +23,7 @@ public class CompanyTests
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         world.SetGoals(sim.BuildObjectives());
-        Dictionary<int, int> party = world.Agents.Where(a => a.Party >= 0).ToDictionary(a => a.Slot, a => a.Party);
+        Dictionary<int, int> party = world.Agents.Where(a => a.Social.Party >= 0).ToDictionary(a => a.Slot, a => a.Social.Party);
         List<float> all = [];
         Run(sim, world, 120, t =>
         {
@@ -89,7 +89,7 @@ public class CompanyTests
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
-            (a.Party, a.LoneWolf) = (a.Slot < 2 ? 0 : -1, false);
+            (a.Social.Party, a.Social.LoneWolf) = (a.Slot < 2 ? 0 : -1, false);
         world.SetGoals(sim.BuildObjectives());
         List<float> late = [];
         Run(sim, world, 60, t =>
@@ -97,7 +97,7 @@ public class CompanyTests
             if (t < 25 * Simulation.TickHz || !one.Alive || !two.Alive)
                 return;
             late.Add(Vector2.Distance(one.Position, two.Position));
-            Assert.True(world.CompanyLead(world.Agents[0]) is null != world.CompanyLead(world.Agents[1]) is null, "one leads, the other goes with them");
+            Assert.True(world.Mind.CompanyLead(world.Agents[0]) is null != world.Mind.CompanyLead(world.Agents[1]) is null, "one leads, the other goes with them");
         });
         world.Close();
         late.Sort();
@@ -117,18 +117,18 @@ public class CompanyTests
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         foreach (Agent a in world.Agents)
-            (a.Party, a.LoneWolf) = (0, false);
+            (a.Social.Party, a.Social.LoneWolf) = (0, false);
         world.SetGoals(sim.BuildObjectives());
         Run(sim, world, 2, _ => { });
         for (int lead = 0; lead < 3; lead++)
         {
             foreach (Agent a in world.Agents)
-                a.SpawnedAt = a.Slot == lead ? 0 : 100;
+                a.Social.SpawnedAt = a.Slot == lead ? 0 : 100;
             foreach (Agent a in world.Agents)
-                Assert.Equal(a.Slot == lead ? null : world.Agents[lead], world.CompanyLead(a));
+                Assert.Equal(a.Slot == lead ? null : world.Agents[lead], world.Mind.CompanyLead(a));
         }
-        world.Agents[2].LoneWolf = true;
-        Assert.Null(world.CompanyLead(world.Agents[2]));
+        world.Agents[2].Social.LoneWolf = true;
+        Assert.Null(world.Mind.CompanyLead(world.Agents[2]));
         world.Close();
     }
 
@@ -148,7 +148,7 @@ public class CompanyTests
                 foreach (SeatInfo seat in sim.BuildSeats().Slots)
                     world.AddAgent(seat.Slot, seat.Team);
                 foreach (Agent a in world.Agents)
-                    (a.Party, a.LoneWolf) = (friends ? 0 : -1, false);
+                    (a.Social.Party, a.Social.LoneWolf) = (friends ? 0 : -1, false);
                 int[] picks = [.. Enumerable.Range(0, 2).Select(slot => world.OnChoice(new ChoiceMessage
                 {
                     Slot = slot, Kind = "spawn_point", Current = 5 * slot,

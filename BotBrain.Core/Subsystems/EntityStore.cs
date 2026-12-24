@@ -10,7 +10,7 @@ namespace BotBrain.Core;
 /// </summary>
 internal sealed class EntityStore
 {
-    public const float BucketSize = World.BucketSize;
+    public const float BucketSize = WorldContext.BucketSize;
 
     public EntityRecord[] Entities = new EntityRecord[512];
     public uint[] SeenTick = new uint[512];
@@ -86,8 +86,8 @@ internal sealed class EntityStore
                 || now - SeenAt[i] <= evictSeconds
                 || Entities[i].Kind == EntityKind.Player
                 || AgentOfEntity[i] >= 0
-                || world.IsVehicleEntity(id)
-                || world.IsEntityTracked(id))
+                || world.Ctx.IsVehicleEntity(id)
+                || world.Ctx.IsEntityTracked(id))
             {
                 i++;
                 continue;
@@ -128,7 +128,7 @@ internal sealed class EntityStore
         Array.Clear(BucketStart);
         for (int i = 0; i < Count; i++)
         {
-            if (world.IsLivePlayer(i))
+            if (world.Ctx.IsLivePlayer(i))
                 BucketStart[BucketOf(Entities[i].X, Entities[i].Y) + 1]++;
         }
         for (int b = 1; b < BucketStart.Length; b++)
@@ -137,7 +137,7 @@ internal sealed class EntityStore
         BucketStart.CopyTo(cursor);
         for (int i = 0; i < Count; i++)
         {
-            if (world.IsLivePlayer(i))
+            if (world.Ctx.IsLivePlayer(i))
                 BucketItems[cursor[BucketOf(Entities[i].X, Entities[i].Y)]++] = i;
         }
     }

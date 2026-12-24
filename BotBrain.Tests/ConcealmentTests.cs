@@ -128,7 +128,7 @@ public sealed class ConcealmentTests
         rig.AfterTick = r =>
         {
             Agent a = r.World.Agents.First(x => x.Slot == bot.Slot);
-            if (a.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
+            if (a.Perception.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
                 everVisible = true;
         };
 
@@ -175,7 +175,7 @@ public sealed class ConcealmentTests
             rig.AfterTick = r =>
             {
                 Agent a = r.World.Agents.First(x => x.Slot == bot.Slot);
-                if (a.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
+                if (a.Perception.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
                     spotted = true;
             };
             rig.Run(30 * 10, _ => spotted);
@@ -280,7 +280,7 @@ public sealed class ConcealmentTests
         rig.AfterTick = r =>
         {
             Agent a = r.World.Agents.First(x => x.Slot == bot.Slot);
-            if (a.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
+            if (a.Perception.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
                 spottedFlash = true;
             if (moved && a.Intent.Fire && a.Intent.HasLook)
                 suppressedLookPoints.Add(a.Intent.LookPoint);
@@ -290,7 +290,7 @@ public sealed class ConcealmentTests
         Assert.True(spottedFlash, "muzzle flash inside opaque hedge should reveal the shooter");
         Assert.True(rig.World.Stats.ConcealmentMuzzleBreaks > 0);
         // After crawling 6 m sideways inside the hedge, the bot must never see the new y=70 position as Visible.
-        Assert.DoesNotContain(botAgent.Tracks, t => t.State == TrackState.Visible && t.Entity == enemy.Id);
+        Assert.DoesNotContain(botAgent.Perception.Tracks, t => t.State == TrackState.Visible && t.Entity == enemy.Id);
         // Loose suppressive fire after the crawl must occur and aim near the old flash point (y ≈ 64), NOT y = 70.
         Assert.NotEmpty(suppressedLookPoints);
         Assert.True(rig.World.Stats.ConcealmentSuppressBursts > 0);
@@ -328,7 +328,7 @@ public sealed class ConcealmentTests
         sRig.AfterTick = r =>
         {
             Agent a = r.World.Agents.First(x => x.Slot == sBot.Slot);
-            if (a.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == sEnemy.Id))
+            if (a.Perception.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == sEnemy.Id))
                 sprintSpotted = true;
         };
         sRig.Run(30 * 4, _ => sprintSpotted);
@@ -358,7 +358,7 @@ public sealed class ConcealmentTests
             rig.AfterTick = r =>
             {
                 Agent a = r.World.Agents.First(x => x.Slot == bot.Slot);
-                if (spottedAt < 0 && a.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
+                if (spottedAt < 0 && a.Perception.Tracks.Any(t => t.State == TrackState.Visible && t.Entity == enemy.Id))
                     spottedAt = (int)r.Sim.Tick;
             };
             rig.Run(30 * 8, _ => spottedAt >= 0);
@@ -416,10 +416,10 @@ public sealed class ConcealmentTests
         rig.AfterTick = r =>
         {
             Agent a = r.World.Agents.First(x => x.Slot == bot.Slot);
-            if (a.HasCover)
+            if (a.Combat.HasCover)
             {
                 Vector3 shooterEye = new(shooter.Position, BodyHeights.Usual.Eye);
-                Vector3 coverChest = a.CoverPoint + new Vector3(0f, 0f, BodyHeights.Usual.Chest);
+                Vector3 coverChest = a.Combat.CoverPoint + new Vector3(0f, 0f, BodyHeights.Usual.Chest);
                 if (!map.LineOfSight(shooterEye, coverChest))
                     reachedHardCover = true;
             }
@@ -428,7 +428,7 @@ public sealed class ConcealmentTests
         rig.Run(30 * 4);
         Agent finalAgent = rig.World.Agents.First(x => x.Slot == bot.Slot);
         Assert.True(reachedHardCover, "bot hit inside bush must pick solid wall cover that blocks solid LOS");
-        Assert.True(finalAgent.CoverPoint.X > 66f || !map.LineOfSight(new(shooter.Position, BodyHeights.Usual.Eye), finalAgent.CoverPoint + new Vector3(0, 0, BodyHeights.Usual.Chest)));
+        Assert.True(finalAgent.Combat.CoverPoint.X > 66f || !map.LineOfSight(new(shooter.Position, BodyHeights.Usual.Eye), finalAgent.Combat.CoverPoint + new Vector3(0, 0, BodyHeights.Usual.Chest)));
     }
 
     /// <summary>

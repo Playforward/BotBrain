@@ -103,11 +103,18 @@ internal sealed class ControlIntake
     /// <summary>Modes played though their way of seeing is not one this brain has (it sees as through the player's own eyes), for WELCOME.</summary>
     public readonly List<string> OtherEyes = [];
 
-    public ControlIntake(Manifest manifest)
+    /// <param name="others">Kinds of game the host brought, whose modes are theirs to play.</param>
+    public ControlIntake(Manifest manifest, IReadOnlyList<IGenreModule>? others = null)
     {
         Array.Fill(_kindOf, Unplayable);
         foreach (ControlContract c in manifest.Controls)
         {
+            if (others is not null && others.Any(m => m.OwnsControlMode(c.ModeId, c)))
+            {
+                Play(c);
+                _playedElsewhere = true;
+                continue;
+            }
             ControlMode kind = KindOf(c);
             if (kind == Unplayable || (_contracts.TryGetValue(kind, out ControlContract? first) && !first.Actions.SequenceEqual(c.Actions)))
             {
@@ -117,15 +124,27 @@ internal sealed class ControlIntake
             _contracts.TryAdd(kind, c);
             _kindOf[c.ModeId] = kind;
             _byName[c.Name] = kind;
+            Play(c);
+        }
+
+        void Play(ControlContract c)
+        {
             Played.Add(c.Name);
             if (c.PerceptionMode != PerceptionModes.Fov3DLos)
                 OtherEyes.Add($"{c.Name}:{c.PerceptionMode}");
         }
     }
 
-    public bool Any => _contracts.Count > 0;
+    private readonly bool _playedElsewhere;
+    public bool Any => _contracts.Count > 0 || _playedElsewhere;
+
+    /// <summary>Whether the brain's own kinds of game play any mode of this one, or one of the kind given.</summary>
+    public static bool PlaysAny(Manifest manifest, ControlMode? kind = null) => manifest.Controls.Any(c => KindOf(c) is var k && k != Unplayable && (kind is null || k == kind));
 
     public ControlContract? Contract(ControlMode kind) => _contracts.GetValueOrDefault(kind);
+
+    /// <summary>What a player sees of the world in a mode: one of <see cref="PerceptionModes"/>.</summary>
+    public string EyesOf(ControlMode kind) => _contracts.TryGetValue(kind, out ControlContract? c) ? c.PerceptionMode : PerceptionModes.Fov3DLos;
 
     /// <summary>The kind of a mode as an agent's record gives it.</summary>
     public ControlMode KindOf(ControlMode wire) => _kindOf[(byte)wire];
@@ -192,10 +211,10 @@ internal sealed class ObjectivesMessage
     /// <summary>The kinds it left alone, each once.</summary>
     public readonly List<string> Skipped = [];
 
-    public static ObjectivesMessage Of(GoalsMessage message)
+    public static ObjectivesMessage Of(IReadOnlyList<GoalSpec> goals)
     {
         ObjectivesMessage read = new();
-        foreach (GoalSpec goal in message.Goals)
+        foreach (GoalSpec goal in goals)
             if (ObjectiveInfo.Of(goal) is { } o)
                 read.Objectives.Add(o);
             else if (!read.Skipped.Contains(goal.WireKind))

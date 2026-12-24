@@ -68,12 +68,12 @@ public sealed class BugfixRegressionTests
         return seeds;
     }
 
-    private static World.RelationEdge EdgeWith(Agent a, uint entity)
+    private static MindSystem.RelationEdge EdgeWith(Agent a, uint entity)
     {
-        for (int i = 0; i < a.EdgeCount; i++)
-            if (a.Edges[i].Entity == entity)
-                return a.Edges[i];
-        return new World.RelationEdge { Entity = entity };
+        for (int i = 0; i < a.Social.EdgeCount; i++)
+            if (a.Social.Edges[i].Entity == entity)
+                return a.Social.Edges[i];
+        return new MindSystem.RelationEdge { Entity = entity };
     }
 
     // ---- Continuous Awareness Accumulator ----
@@ -105,11 +105,11 @@ public sealed class BugfixRegressionTests
             world.Tick(observe, act);
         }
 
-        int slot = Array.FindIndex(bot.Tracks, k => k.State != TrackState.Free && k.Entity == 2);
+        int slot = Array.FindIndex(bot.Perception.Tracks, k => k.State != TrackState.Free && k.Entity == 2);
         Assert.True(slot >= 0);
-        Assert.Equal(TrackState.Noticing, bot.Tracks[slot].State);
-        Assert.True(bot.Tracks[slot].Awareness > 0f && bot.Tracks[slot].Awareness < 0.5f,
-            $"expected partial peripheral awareness, got {bot.Tracks[slot].Awareness}");
+        Assert.Equal(TrackState.Noticing, bot.Perception.Tracks[slot].State);
+        Assert.True(bot.Perception.Tracks[slot].Awareness > 0f && bot.Perception.Tracks[slot].Awareness < 0.5f,
+            $"expected partial peripheral awareness, got {bot.Perception.Tracks[slot].Awareness}");
 
         // Phase 2: enemy closes to 10 m dead-center and opens fire.
         Vector2 nearPos = new(30, 64);
@@ -127,7 +127,7 @@ public sealed class BugfixRegressionTests
             events.Add(new EventRecord { Kind = EventKind.Shot, A = 2, X = nearPos.X, Y = nearPos.Y, Z = nearZ + 1.6f });
             world.OnEvents(events);
             world.Tick(observe, act);
-            int idx = Array.FindIndex(bot.Tracks, k => k.State == TrackState.Visible && k.Entity == 2);
+            int idx = Array.FindIndex(bot.Perception.Tracks, k => k.State == TrackState.Visible && k.Entity == 2);
             if (idx >= 0)
             {
                 visibleAtTick = t;
@@ -169,10 +169,10 @@ public sealed class BugfixRegressionTests
             observe.Entities[1] = new EntityRecord { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive, X = 35, Y = 20, Z = 0, Health = 100 };
             observe.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30 };
             world.Tick(observe, act);
-            int s = Array.FindIndex(bot.Tracks, k => k.State == TrackState.Noticing && k.Entity == 2);
-            if (s >= 0 && bot.Tracks[s].Awareness >= 0.25f)
+            int s = Array.FindIndex(bot.Perception.Tracks, k => k.State == TrackState.Noticing && k.Entity == 2);
+            if (s >= 0 && bot.Perception.Tracks[s].Awareness >= 0.25f)
             {
-                awarenessBeforeOcclusion = bot.Tracks[s].Awareness;
+                awarenessBeforeOcclusion = bot.Perception.Tracks[s].Awareness;
                 t++;
                 break;
             }
@@ -190,11 +190,11 @@ public sealed class BugfixRegressionTests
             world.Tick(observe, act);
         }
 
-        int slot = Array.FindIndex(bot.Tracks, k => k.Entity == 2 && k.State != TrackState.Free);
+        int slot = Array.FindIndex(bot.Perception.Tracks, k => k.Entity == 2 && k.State != TrackState.Free);
         Assert.True(slot >= 0, "brief 100 ms occlusion freed the Noticing track");
-        Assert.Equal(TrackState.Noticing, bot.Tracks[slot].State);
-        Assert.True(bot.Tracks[slot].Awareness > awarenessBeforeOcclusion * 0.85f,
-            $"awareness dropped too fast during 100 ms blink: {awarenessBeforeOcclusion:F3} -> {bot.Tracks[slot].Awareness:F3}");
+        Assert.Equal(TrackState.Noticing, bot.Perception.Tracks[slot].State);
+        Assert.True(bot.Perception.Tracks[slot].Awareness > awarenessBeforeOcclusion * 0.85f,
+            $"awareness dropped too fast during 100 ms blink: {awarenessBeforeOcclusion:F3} -> {bot.Perception.Tracks[slot].Awareness:F3}");
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public sealed class BugfixRegressionTests
                 observe.Entities[1] = new EntityRecord { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive | extraFlags, X = 20 + distance, Y = 64, Z = z, Vx = vx, Health = 100 };
                 observe.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30 };
                 world.Tick(observe, act);
-                if (bot.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == 2))
+                if (bot.Perception.Tracks.Any(k => k.State == TrackState.Visible && k.Entity == 2))
                     return t;
             }
             return -1;
@@ -286,7 +286,7 @@ public sealed class BugfixRegressionTests
         observe.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.Drive };
         ActFrame act = new();
         world.Tick(observe, act);
-        Assert.Equal(ControlMode.Drive, bot.Mode);
+        Assert.Equal(ControlMode.Drive, bot.Vehicle.Mode);
         world.Close();
     }
 
@@ -375,8 +375,8 @@ public sealed class BugfixRegressionTests
             world.Tick(observe, act);
         }
 
-        Assert.True(bot.Tracks.Count(k => k.State == TrackState.Visible) >= 2, "bot did not spot both enemies");
-        Assert.True(world.Outnumbered(bot), "Outnumbered counted non-player or stale entities as nearby teammates");
+        Assert.True(bot.Perception.Tracks.Count(k => k.State == TrackState.Visible) >= 2, "bot did not spot both enemies");
+        Assert.True(world.Shooter.Outnumbered(bot), "Outnumbered counted non-player or stale entities as nearby teammates");
 
         // Now report a live friendly player within 15 m on the current tick: 2 enemies vs 2 allies -> not outnumbered.
         observe.Tick = 90;
@@ -389,7 +389,7 @@ public sealed class BugfixRegressionTests
         observe.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30 };
         world.Tick(observe, act);
 
-        Assert.False(world.Outnumbered(bot));
+        Assert.False(world.Shooter.Outnumbered(bot));
         world.Close();
     }
 
@@ -420,7 +420,7 @@ public sealed class BugfixRegressionTests
             world.Tick(observe, act);
         }
 
-        Task<DrivePlan?>? launched = bot.DriveJob;
+        Task<DrivePlan?>? launched = bot.Vehicle.DriveJob;
         Stopwatch sw = Stopwatch.StartNew();
         world.Close();
         sw.Stop();
@@ -455,10 +455,10 @@ public sealed class BugfixRegressionTests
 
         // Attach a pending job whose DriveJobTick has already passed.
         TaskCompletionSource<DrivePlan?> tcs = new();
-        bot.DriveJob = tcs.Task;
-        bot.DriveJobTick = 2;
-        bot.DriveJobStartedAt = Stopwatch.GetTimestamp();
-        bot.DriveJobReroute = false;
+        bot.Vehicle.DriveJob = tcs.Task;
+        bot.Vehicle.DriveJobTick = 2;
+        bot.Vehicle.DriveJobStartedAt = Stopwatch.GetTimestamp();
+        bot.Vehicle.DriveJobReroute = false;
 
         observe.Tick = 5;
         observe.TimeMs = 166;
@@ -467,8 +467,8 @@ public sealed class BugfixRegressionTests
         sw.Stop();
 
         Assert.True(sw.ElapsedMilliseconds < 100, $"Tick blocked for {sw.ElapsedMilliseconds} ms on pending DriveJob");
-        Assert.Same(tcs.Task, bot.DriveJob);
-        Assert.False(bot.HasDrivePark);
+        Assert.Same(tcs.Task, bot.Vehicle.DriveJob);
+        Assert.False(bot.Vehicle.HasDrivePark);
 
         // Complete the job and verify the next tick collects it cleanly.
         Vector3 park = new(90, 64, map.GroundAt(new Vector2(90, 64)));
@@ -477,13 +477,13 @@ public sealed class BugfixRegressionTests
         observe.TimeMs = 200;
         world.Tick(observe, act);
 
-        Assert.Null(bot.DriveJob);
-        Assert.True(bot.HasDrivePark);
+        Assert.Null(bot.Vehicle.DriveJob);
+        Assert.True(bot.Vehicle.HasDrivePark);
         Assert.Equal(1, world.Stats.DrivesPlanned);
         world.Close();
     }
 
-    // ---- Part E: World.Relations.cs Bug Fixes ----
+    // ---- Part E: MindSystem.Relations.cs Bug Fixes ----
 
     [Fact]
     public void High_composure_bots_forgive_anger_strictly_faster_than_low_composure_bots()
@@ -506,8 +506,8 @@ public sealed class BugfixRegressionTests
             observe.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30 };
             world.Tick(observe, act);
 
-            bot.Edges[0] = new World.RelationEdge { Entity = 2, Anger = 0.8f, Touched = 0, Faded = 16 };
-            bot.EdgeCount = 1;
+            bot.Social.Edges[0] = new MindSystem.RelationEdge { Entity = 2, Anger = 0.8f, Touched = 0, Faded = 16 };
+            bot.Social.EdgeCount = 1;
 
             for (int sec = 16; sec <= 76; sec++)
             {
@@ -561,7 +561,7 @@ public sealed class BugfixRegressionTests
         // First death: damage then dead.
         Step(true, damage: true);
         Step(false, death: true);
-        World.RelationEdge afterFirst = EdgeWith(bot, 2);
+        MindSystem.RelationEdge afterFirst = EdgeWith(bot, 2);
         Assert.Equal(1, afterFirst.KilledMe);
         float delta1 = afterFirst.Anger;
         Assert.True(delta1 > 0.1f && delta1 < 0.5f, $"unexpected first-death anger {delta1}");
@@ -571,7 +571,7 @@ public sealed class BugfixRegressionTests
         float beforeSecond = EdgeWith(bot, 2).Anger;
         Step(true, damage: true);
         Step(false, death: true);
-        World.RelationEdge afterSecond = EdgeWith(bot, 2);
+        MindSystem.RelationEdge afterSecond = EdgeWith(bot, 2);
         Assert.Equal(2, afterSecond.KilledMe);
         float delta2 = afterSecond.Anger - beforeSecond;
         Assert.True(delta2 > delta1 + 0.05f,
@@ -592,8 +592,8 @@ public sealed class BugfixRegressionTests
             World probe = new(1, FootAndDriveManifest(map), map, new BrainOptions { Seed = seed });
             for (int i = 0; i < 12; i++)
                 probe.AddAgent(i, i % 2);
-            bool hasParty = probe.Agents.Any(a => a.Party >= 0);
-            bool hasWolf = probe.Agents.Any(a => a.LoneWolf);
+            bool hasParty = probe.Agents.Any(a => a.Social.Party >= 0);
+            bool hasWolf = probe.Agents.Any(a => a.Social.LoneWolf);
             probe.Close();
             if (hasParty && hasWolf)
             {
@@ -642,8 +642,8 @@ public sealed class BugfixRegressionTests
         foreach (SeatTake t in takes)
         {
             Agent a = world!.Agents.First(x => x.Slot == t.Slot);
-            Assert.Equal(a.Party >= 0 ? a.Party : (int?)null, t.PartyId);
-            Assert.Equal(a.LoneWolf ? true : (bool?)null, t.LoneWolf);
+            Assert.Equal(a.Social.Party >= 0 ? a.Social.Party : (int?)null, t.PartyId);
+            Assert.Equal(a.Social.LoneWolf ? true : (bool?)null, t.LoneWolf);
         }
     }
 

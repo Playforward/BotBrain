@@ -6,7 +6,7 @@ using BotBrain.Sandbox;
 
 namespace BotBrain.Tests;
 
-/// <summary>Match goals, plans, characters and fighting styles (World.Plans.cs, World.FightStyles.cs, Character.cs).</summary>
+/// <summary>Match goals, plans, characters and fighting styles (ShooterModule.Plans.cs, ShooterModule.FightStyles.cs, Character.cs).</summary>
 public sealed class PlansTests
 {
     private static World NewWorld(ulong seed = 4, bool on = true, int bots = 1)
@@ -53,10 +53,10 @@ public sealed class PlansTests
         Agent a = world.Agents[0];
         PlanKind Top(MatchAgenda agenda)
         {
-            a.Agenda = agenda;
+            a.Wants.Agenda = agenda;
             a.Char = new Character(.5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f);
-            float[] w = new float[World.PlanKinds];
-            world.PlanWants(a, w);
+            float[] w = new float[WorldContext.PlanKinds];
+            world.Mind.PlanWants(a, w);
             return (PlanKind)Array.IndexOf(w, w.Max());
         }
         Assert.Equal(PlanKind.Take, Top(MatchAgenda.Strategist));
@@ -74,8 +74,8 @@ public sealed class PlansTests
         World on = NewWorld(), off = NewWorld(on: false);
         (AttackManner, PostBand) As(World w, MatchAgenda agenda)
         {
-            w.Agents[0].Agenda = agenda;
-            return (w.MannerNow(w.Agents[0]), w.BandNow(w.Agents[0]));
+            w.Agents[0].Wants.Agenda = agenda;
+            return (w.Mind.MannerNow(w.Agents[0]), w.Shooter.BandNow(w.Agents[0]));
         }
         Assert.Equal((AttackManner.Rush, PostBand.Forward), As(on, MatchAgenda.Raider));
         Assert.Equal((AttackManner.HangBack, PostBand.Off), As(on, MatchAgenda.BacklineDuelist));
@@ -87,9 +87,9 @@ public sealed class PlansTests
     public void A_lobby_holds_many_match_goals_and_off_only_the_older_ones()
     {
         World on = NewWorld(3, bots: 64), off = NewWorld(3, on: false, bots: 64);
-        Assert.True(on.Agents.Select(a => a.Agenda).Distinct().Count() >= 10);
-        Assert.All(off.Agents, a => Assert.True(a.Agenda <= MatchAgenda.JustVibing, $"{a.Agenda} with plans off"));
-        Assert.True(on.Agents.GroupBy(a => a.Agenda).Max(g => g.Count()) < 20, "one goal swamps the lobby");
+        Assert.True(on.Agents.Select(a => a.Wants.Agenda).Distinct().Count() >= 10);
+        Assert.All(off.Agents, a => Assert.True(a.Wants.Agenda <= MatchAgenda.JustVibing, $"{a.Wants.Agenda} with plans off"));
+        Assert.True(on.Agents.GroupBy(a => a.Wants.Agenda).Max(g => g.Count()) < 20, "one goal swamps the lobby");
     }
 
     [Fact]
@@ -99,8 +99,8 @@ public sealed class PlansTests
         Dictionary<FightStyle, int> favourite = [];
         foreach (Agent a in world.Agents)
         {
-            float[] w = new float[World.FightStyles];
-            world.FightWants(a, 20f, false, false, w);
+            float[] w = new float[ShooterModule.FightStyles];
+            world.Shooter.FightWants(a, 20f, false, false, w);
             FightStyle f = (FightStyle)Array.IndexOf(w, w.Max());
             favourite[f] = favourite.GetValueOrDefault(f) + 1;
         }
@@ -149,12 +149,12 @@ public sealed class PlansTests
         int Deaths(float stubborn)
         {
             a.Char = a.Char with { Stubborn = stubborn };
-            a.Plan = PlanKind.Raid;
-            a.PlanDeaths = 0;
+            a.Plan.Kind = PlanKind.Raid;
+            a.Plan.Deaths = 0;
             int n = 0;
-            while (a.Plan != PlanKind.None && n < 20)
+            while (a.Plan.Kind != PlanKind.None && n < 20)
             {
-                world.PlanDeathForTest(a);
+                world.Mind.PlanDeathForTest(a);
                 n++;
             }
             return n;

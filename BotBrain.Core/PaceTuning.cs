@@ -9,7 +9,7 @@ namespace BotBrain.Core;
 public sealed class PaceTuning
 {
     /// <summary>
-    /// The size, metres across, from which a map is full-sized (World.Rulers.cs): on a smaller one the distances that
+    /// The size, metres across, from which a map is full-sized (WorldContext.Rulers.cs): on a smaller one the distances that
     /// are about the map shrink with it. 0: never. The smallest level those distances were set on is 237 m across.
     /// </summary>
     public float MapReferenceM { get; set; } = 230f;

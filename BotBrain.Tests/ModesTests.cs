@@ -68,7 +68,7 @@ public sealed class ModesTests
             sim.FillObserve(observe);
             sim.FillEvents(events);
             foreach (Agent a in world.Agents)
-                if (a.DriveJob is { IsCompleted: false } job && observe.Tick >= a.DriveJobTick)
+                if (a.Vehicle.DriveJob is { IsCompleted: false } job && observe.Tick >= a.Vehicle.DriveJobTick)
                     SpinWait.SpinUntil(() => job.IsCompleted, TimeSpan.FromSeconds(5));
             world.OnEvents(events);
             world.Tick(observe, act);
@@ -193,7 +193,7 @@ public sealed class ModesTests
         Simulation sim = Transport(0, out SandboxVehicles.SimVehicle transport);
         sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(140, 128));
         World world = Run(sim, 30 * 10);
-        Assert.True(world.Agents.Any(a => a.Goal == Goal.Mount && a.MountVehicle == transport.Id), "nobody goes back for it");
+        Assert.True(world.Agents.Any(a => a.Goal == Goal.Mount && a.Vehicle.MountVehicle == transport.Id), "nobody goes back for it");
         sim = Transport(0, out transport);
         sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(140, 128));
         Run(sim, 30 * 100);

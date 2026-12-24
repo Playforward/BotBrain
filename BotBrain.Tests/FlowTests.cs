@@ -85,17 +85,17 @@ public sealed class FlowTests
         StepWorld(world, frame, act, ticks: 1, startTick: 30, stepMs: 1000 / 30);
 
         Vector2 hot = new(140, 100);
-        world.ReportFlow(0, hot, 0f, 1.0f);
+        world.Shooter.ReportFlow(0, hot, 0f, 1.0f);
 
-        float t0 = world.FlowHeat(0, hot);
+        float t0 = world.Shooter.FlowHeat(0, hot);
         Assert.True(t0 > 1.0f, $"expected initial Recent+Habit > 1.0, got {t0}");
-        Assert.Equal(0f, world.FlowHeat(1, hot)); // Team 1 is isolated
+        Assert.Equal(0f, world.Shooter.FlowHeat(1, hot)); // Team 1 is isolated
 
         // Advance clock by 45 s (Recent half-life): Recent halves, Habit remains mostly intact.
         frame.Tick = 30 * 46;
         frame.TimeMs = 46_000;
         world.Tick(frame, act);
-        float t45 = world.FlowHeat(0, hot);
+        float t45 = world.Shooter.FlowHeat(0, hot);
         Assert.InRange(t45, 0.7f, 1.3f);
         Assert.True(t45 < t0);
 
@@ -103,7 +103,7 @@ public sealed class FlowTests
         frame.Tick = 30 * 300;
         frame.TimeMs = 300_000;
         world.Tick(frame, act);
-        float t300 = world.FlowHeat(0, hot);
+        float t300 = world.Shooter.FlowHeat(0, hot);
         Assert.True(t300 < t45 * 0.6f);
     }
 
@@ -131,19 +131,19 @@ public sealed class FlowTests
         // Heavy assault combat heat on the friendly/west side (x=95) BEFORE capture.
         Vector2 assaultSide = new(95, 125);
         for (int i = 0; i < 6; i++)
-            world.ReportFlow(0, assaultSide, 0f, 1.0f);
-        float beforeFlip = world.FlowHabitHeat(0, assaultSide);
+            world.Shooter.ReportFlow(0, assaultSide, 0f, 1.0f);
+        float beforeFlip = world.Shooter.FlowHabitHeat(0, assaultSide);
         Assert.True(beforeFlip > 2f);
 
         // Team 0 captures objective 1; then counter-attack heat arrives from east (x=175).
         EventBatch flipEvents = new() { Count = 1 };
         flipEvents.Events[0] = new EventRecord { Kind = EventKind.Objective, A = 1, B = 0, Value = 1f };
         world.OnEvents(flipEvents);
-        float afterFlip = world.FlowHabitHeat(0, assaultSide);
+        float afterFlip = world.Shooter.FlowHabitHeat(0, assaultSide);
         Assert.True(afterFlip < beforeFlip * 0.25f, $"old assault habit {beforeFlip} was not dampened ({afterFlip})");
 
-        world.ReportFlow(0, new Vector2(175, 125), 0f, 1.0f);
-        Assert.True(world.FlowBearing(0, new Vector3(125, 125, 1.6f), 0f, 100f, out float yaw, out _));
+        world.Shooter.ReportFlow(0, new Vector2(175, 125), 0f, 1.0f);
+        Assert.True(world.Shooter.FlowBearing(0, new Vector3(125, 125, 1.6f), 0f, 100f, out float yaw, out _));
         // East = 0 rad (facing counter-attackers rather than back west toward own spawn).
         Assert.True(MathF.Abs(yaw) < 0.6f, $"expected eastward counter-attack facing (~0 rad), got {yaw:F2}");
     }
@@ -171,13 +171,13 @@ public sealed class FlowTests
         ActFrame act = new();
         StepWorld(world, frame, act, ticks: 2, startTick: 1, stepMs: 33);
 
-        world.ReportFlow(0, new Vector2(150, 100), z: 0f, weight: 2.0f);
+        world.Shooter.ReportFlow(0, new Vector2(150, 100), z: 0f, weight: 2.0f);
 
-        Span<float> groundSectors = stackalloc float[World.FlowSectors];
-        bool groundSees = world.FlowView(0, new Vector3(95, 100, 1.6f), 0f, 120f, groundSectors);
+        Span<float> groundSectors = stackalloc float[ShooterModule.FlowSectors];
+        bool groundSees = world.Shooter.FlowView(0, new Vector3(95, 100, 1.6f), 0f, 120f, groundSectors);
 
-        Span<float> upperSectors = stackalloc float[World.FlowSectors];
-        bool upperSees = world.FlowView(0, new Vector3(95, 100, 11.6f), 0f, 120f, upperSectors);
+        Span<float> upperSectors = stackalloc float[ShooterModule.FlowSectors];
+        bool upperSees = world.Shooter.FlowView(0, new Vector3(95, 100, 11.6f), 0f, 120f, upperSectors);
 
         Assert.False(groundSees, "ground floor at Z=1.6 should be blocked by the 6m wall at x=115");
         Assert.True(upperSees, "upper floor at Z=11.6 should see over the 6m wall without inheriting ground cache");
@@ -201,16 +201,16 @@ public sealed class FlowTests
         ActFrame act = new();
         StepWorld(world, frame, act, ticks: 2, startTick: 30, stepMs: 33);
 
-        world.ReportFlow(0, new Vector2(180, 160), 0f, 3.0f); // 140 m east of (40, 160)
+        world.Shooter.ReportFlow(0, new Vector2(180, 160), 0f, 3.0f); // 140 m east of (40, 160)
 
-        float marksmanReach = world.AgentFlowReach(world.Agents[0]);
-        float rifleReach = world.AgentFlowReach(world.Agents[1]);
+        float marksmanReach = world.Shooter.AgentFlowReach(world.Agents[0]);
+        float rifleReach = world.Shooter.AgentFlowReach(world.Agents[1]);
         Assert.Equal(150f, marksmanReach);
         Assert.Equal(60f, rifleReach);
 
         // Rifle reach (60 m) must NOT see the 140 m flow report, while 150 m marksman reach DOES see it (~0 rad).
-        Assert.False(world.FlowBearing(0, new Vector3(40, 164, 1.6f), 0f, rifleReach, out _, out _));
-        Assert.True(world.FlowBearing(0, new Vector3(40, 160, 1.6f), 0f, marksmanReach, out float yaw, out _));
+        Assert.False(world.Shooter.FlowBearing(0, new Vector3(40, 164, 1.6f), 0f, rifleReach, out _, out _));
+        Assert.True(world.Shooter.FlowBearing(0, new Vector3(40, 160, 1.6f), 0f, marksmanReach, out float yaw, out _));
         Assert.True(MathF.Abs(yaw) < 0.35f);
     }
 
@@ -232,7 +232,7 @@ public sealed class FlowTests
 
         ActFrame act = new();
         StepWorld(world, frame, act, ticks: 2, startTick: 30, stepMs: 33);
-        world.ReportFlow(0, new Vector2(120, 100), 0f, 3.0f); // enemy flow due east
+        world.Shooter.ReportFlow(0, new Vector2(120, 100), 0f, 3.0f); // enemy flow due east
 
         Agent a = world.Agents[0];
         EntityRecord me = frame.Entities[0];
@@ -240,10 +240,10 @@ public sealed class FlowTests
         int rear = 0, walledGlances = 0;
         for (int i = 0; i < 500; i++)
         {
-            float yaw = world.PickFlowGlance(a, ref me, new Vector2(61, 100), 0f, 0f, 120f);
+            float yaw = world.Shooter.PickFlowGlance(a, ref me, new Vector2(61, 100), 0f, 0f, 120f);
             if (MathF.Abs(yaw) > 2f * MathF.PI / 3f)
                 rear++;
-            if (!world.WallClearAt(eye, yaw, world.Tuning.Flow.WallClearanceM))
+            if (!world.Nav.WallClearAt(eye, yaw, world.Tuning.Flow.WallClearanceM))
                 walledGlances++;
         }
         Assert.True(rear < 25, $"expected < 5% rear glances when teammates guard behind and no rear heat, got {rear}/500");
@@ -251,12 +251,12 @@ public sealed class FlowTests
 
         // Now remove teammate (open rear), report enemy flow due west (rear > 120 deg), and advance past 5s FlowView cache TTL:
         frame.Entities[1] = frame.Entities[1] with { Flags = EntityFlags.None };
-        world.ReportFlow(0, new Vector2(30, 100), 0f, 4.0f);
+        world.Shooter.ReportFlow(0, new Vector2(30, 100), 0f, 4.0f);
         StepWorld(world, frame, act, ticks: 1, startTick: 240, stepMs: 33);
         int rearOpenCount = 0;
         for (int i = 0; i < 200; i++)
         {
-            float yaw = world.PickFlowGlance(a, ref me, new Vector2(61, 100), 0f, 0f, 120f);
+            float yaw = world.Shooter.PickFlowGlance(a, ref me, new Vector2(61, 100), 0f, 0f, 120f);
             if (MathF.Abs(yaw) > 2f * MathF.PI / 3f)
                 rearOpenCount++;
         }
@@ -312,16 +312,16 @@ public sealed class FlowTests
         ActFrame act = new();
         StepWorld(world, frame, act, ticks: 2, startTick: 30, stepMs: 33);
         world.Agents[0].Gear = new GearState { Kit = new KitProfile(KitRole.Marksman, 150f, 1.5f, 0.8f, 0.7f, 0.8f, true) };
-        world.ReportFlow(0, new Vector2(180, 120), 0f, 4.0f); // 100 m east from (80, 120) -> inside [60..150] m!
+        world.Shooter.ReportFlow(0, new Vector2(180, 120), 0f, 4.0f); // 100 m east from (80, 120) -> inside [60..150] m!
 
         Agent a = world.Agents[0];
-        float openScore = world.OverwatchSpotScore(a, new Vector3(80, 120, 0));
-        float walledScore = world.OverwatchSpotScore(a, new Vector3(60, 180, 0));
+        float openScore = world.Shooter.OverwatchSpotScore(a, new Vector3(80, 120, 0));
+        float walledScore = world.Shooter.OverwatchSpotScore(a, new Vector3(60, 180, 0));
         Assert.True(openScore > walledScore * 2f, $"expected open overwatch spot ({openScore:F2}) to beat walled spot ({walledScore:F2})");
 
         // Verify ApplyOverwatchStance picks Prone on open lane.
         a.Intent = default;
-        world.ApplyOverwatchStance(a, new Vector2(80, 120), 0f, 0f);
+        world.Shooter.ApplyOverwatchStance(a, new Vector2(80, 120), 0f, 0f);
         Assert.True(a.Intent.Prone, "marksman on clear overwatch lane should drop prone");
     }
 
@@ -364,11 +364,11 @@ public sealed class FlowTests
 
         Agent mountBot = world.Agents[0];
         mountBot.Goal = Goal.Mount;
-        mountBot.MountVehicle = 500;
-        mountBot.MountSeat = 0;
-        mountBot.MountStand = new Vector2(58, 30);
-        mountBot.MountStandZ = 0f;
-        mountBot.MountSince = world.Now;
+        mountBot.Vehicle.MountVehicle = 500;
+        mountBot.Vehicle.MountSeat = 0;
+        mountBot.Vehicle.MountStand = new Vector2(58, 30);
+        mountBot.Vehicle.MountStandZ = 0f;
+        mountBot.Vehicle.MountSince = world.Now;
         mountBot.NeedsDecision = false;
         mountBot.Vehicle.MountBestDist = float.MaxValue;
         mountBot.Vehicle.MountBestAt = world.Now;
@@ -384,12 +384,12 @@ public sealed class FlowTests
                 break;
         }
         Assert.True(world.Stats.MountStalls >= 1, "expected unreachable Mount to stall out and ban the vehicle");
-        Assert.Equal(500u, mountBot.LeftVehicle);
+        Assert.Equal(500u, mountBot.Vehicle.LeftVehicle);
         Assert.NotEqual(Goal.Mount, mountBot.Goal);
 
         // Agent 1 on Goal.Objective with no route across split wall falls back instead of staying permanently wedged.
         Agent stuckObj = world.Agents[1];
-        Assert.True(stuckObj.NoRouteObjectiveSite >= 0 || stuckObj.Goal != Goal.Objective);
+        Assert.True(stuckObj.Objectives.NoRouteObjectiveSite >= 0 || stuckObj.Goal != Goal.Objective);
     }
 
     [Fact]
@@ -404,7 +404,7 @@ public sealed class FlowTests
             GridMap map = BuildGrid("flow-rec", 160);
             LiveFeed feed = inspector.Open(1, "flow-test", "0", map.Id);
             World world = new(1, TestManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 9, RecordDirectory = recDir, Live = feed });
-            world.ReportFlow(0, new Vector2(120, 80), 0f, 3.0f);
+            world.Shooter.ReportFlow(0, new Vector2(120, 80), 0f, 3.0f);
 
             ObserveFrame frame = new();
             ActFrame act = new();

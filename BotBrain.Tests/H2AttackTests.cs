@@ -47,7 +47,7 @@ public sealed class H2AttackTests
         for (ulong seed = 1; seed <= draws; seed++)
         {
             Persona p = Persona.Generate(seed);
-            AttackManner manner = World.MannerOf(p);
+            AttackManner manner = MindSystem.MannerOf(p);
             count[(int)manner]++;
             if (!byStyle.TryGetValue(p.Style, out var list))
                 byStyle[p.Style] = list = [];
@@ -65,10 +65,10 @@ public sealed class H2AttackTests
         Assert.All(camperHolds, m => Assert.Equal(AttackManner.HangBack, m));
         foreach (Persona p in Enumerable.Range(1, draws).Select(i => Persona.Generate((ulong)i)))
         {
-            if (p.Cast == CastKind.Regular && p.Archetype == PlayArchetype.Duelist && World.MannerOf(p) == AttackManner.HangBack)
+            if (p.Cast == CastKind.Regular && p.Archetype == PlayArchetype.Duelist && MindSystem.MannerOf(p) == AttackManner.HangBack)
                 Assert.True(p.Boldness <= 0.5f, $"a bold duelist hung back ({p.Boldness:F2})");
             if (p.Cast == CastKind.Regular && p.Boldness <= -1.2f && p.Archetype != PlayArchetype.Rusher)
-                Assert.True(World.MannerOf(p) != AttackManner.Rush, $"a deeply timid persona ({p.Boldness:F2}) was a rusher");
+                Assert.True(MindSystem.MannerOf(p) != AttackManner.Rush, $"a deeply timid persona ({p.Boldness:F2}) was a rusher");
         }
         Assert.True(byStyle["wildcard"].Distinct().Count() == 3, "wildcards never drew all three manners");
     }
@@ -90,11 +90,11 @@ public sealed class H2AttackTests
         float Factor(ulong simSeed)
         {
             Agent a = new(0, 0, Persona.Generate(PersonaSeedOf(simSeed)));
-            a.DeathNotes[0] = new World.PlaceNote { Position = spot, At = 0, Life = 999f };
-            a.DeathNoteCount = 1;
-            return world.MemoryFactor(a, spot);
+            a.Social.DeathNotes[0] = new MindSystem.PlaceNote { Position = spot, At = 0, Life = 999f };
+            a.Social.DeathNoteCount = 1;
+            return world.Mind.MemoryFactor(a, spot);
         }
-        float rusher = Factor(SeedOf(p => World.MannerOf(p) == AttackManner.Rush, "is a rusher"));
+        float rusher = Factor(SeedOf(p => MindSystem.MannerOf(p) == AttackManner.Rush, "is a rusher"));
         float deepTimid = Factor(SeedOf(p => p.Boldness <= -1.2f, "is deeply timid"));
         float mildTimid = Factor(SeedOf(p => p.Boldness is >= -0.6f and <= -0.2f, "is mildly timid"));
         Assert.True(rusher >= 1f, $"the rusher was deterred by its own death spot ({rusher:F2})");
@@ -115,7 +115,7 @@ public sealed class H2AttackTests
     [Fact]
     public void A_rusher_keeps_its_route_through_deaths_and_never_switches()
     {
-        ulong seed = SeedOf(p => World.MannerOf(p) == AttackManner.Rush, "is a rusher");
+        ulong seed = SeedOf(p => MindSystem.MannerOf(p) == AttackManner.Rush, "is a rusher");
         const int size = 180;
         Vector2 c = new(120, 90);
         // The wall north of the stand hides the dummy from the west approach.
@@ -137,8 +137,8 @@ public sealed class H2AttackTests
             if (a.Alive)
             {
                 closest = MathF.Min(closest, Vector2.Distance(bot.Position, c));
-                if (a.WayInIndex >= 0 && !picks.ContainsKey(a.Lives))
-                    picks[a.Lives] = a.WayInIndex;
+                if (a.Objectives.WayInIndex >= 0 && !picks.ContainsKey(a.Spawn.Lives))
+                    picks[a.Spawn.Lives] = a.Objectives.WayInIndex;
                 float t = s.Tick / (float)Simulation.TickHz;
                 // One kill a life, when it is in close (the rusher's way).
                 if (t >= 8f && kills < 3 && a.Alive && Vector2.Distance(bot.Position, c) < 15f)
@@ -174,7 +174,7 @@ public sealed class H2AttackTests
         for (ulong s = 1; s < 40000 && seeds.Count < 5; s++)
         {
             Persona p = Persona.Generate(PersonaSeedOf(s));
-            if (World.MannerOf(p) == AttackManner.HangBack && p.Cast != CastKind.Rusher
+            if (MindSystem.MannerOf(p) == AttackManner.HangBack && p.Cast != CastKind.Rusher
                 && p.Camper < 0.2f && MathF.Abs(p.Skill) < 0.4f)
                 seeds.Add(s);
         }
@@ -200,12 +200,12 @@ public sealed class H2AttackTests
                 if (a is null || !a.Alive)
                     return;
                 float dist = Vector2.Distance(bot.Position, c);
-                if (t is >= 20f and < 28f && a.BackHold)
+                if (t is >= 20f and < 28f && a.Objectives.BackHold)
                 {
                     held = true;
                     holdDist = dist;
-                    Assert.True(sim.Map.ClearPath(new Vector3(a.BackPoint, a.BackZ), new Vector3(c, 2f)),
-                        $"a held spot without a sight line to the stand: {a.BackPoint}");
+                    Assert.True(sim.Map.ClearPath(new Vector3(a.Objectives.BackPoint, a.Objectives.BackZ), new Vector3(c, 2f)),
+                        $"a held spot without a sight line to the stand: {a.Objectives.BackPoint}");
                 }
                 if (up && a.Goal == Goal.Engage && !engaged)
                 {
@@ -228,7 +228,7 @@ public sealed class H2AttackTests
     [Fact]
     public void A_switcher_tries_a_different_way_after_repeated_deaths_and_keeps_the_way_that_worked()
     {
-        ulong seed = SeedOf(p => World.MannerOf(p) == AttackManner.Middle
+        ulong seed = SeedOf(p => MindSystem.MannerOf(p) == AttackManner.Middle
             && (p.Discipline >= 0.6f || p.Curiosity >= 0.6f) && p.Camper < 0.2f,
             "is a switch-capable middle");
         const int size = 180;
@@ -246,20 +246,20 @@ public sealed class H2AttackTests
             if (a is null || !a.Alive)
                 return;
             switches = w.Stats.WayInSwitches;
-            if (a.Lives <= 1)
+            if (a.Spawn.Lives <= 1)
             {
                 // Life one: let it pick, then die on that way.
-                if (a.WayInIndex >= 0 && firstIndex < 0)
+                if (a.Objectives.WayInIndex >= 0 && firstIndex < 0)
                 {
-                    firstIndex = a.WayInIndex;
-                    firstBearing = a.WayInBearing;
+                    firstIndex = a.Objectives.WayInIndex;
+                    firstBearing = a.Objectives.WayInBearing;
                 }
                 if (firstIndex >= 0 && s.Tick >= 6 * Simulation.TickHz && kills == 0)
                 {
                     // The fixture compresses the drawn 2–3-deaths need to one
                     // death, so one life proves the switch; the count itself
                     // (consecutive deaths on one way) is what is under test.
-                    a.WayDeathsNeed = 1;
+                    a.Objectives.WayDeathsNeed = 1;
                     sim.Events.Add(new EventRecord { Kind = EventKind.Damage, A = bot.Id, B = bot.Id, X = 1, Y = 0, Value = 100 });
                     sim.Events.Add(new EventRecord { Kind = EventKind.Death, A = bot.Id, B = bot.Id, C = 1 });
                     bot.Alive = false;
@@ -270,20 +270,20 @@ public sealed class H2AttackTests
                 return;
             }
             // Life two: the way-death count is over the line before the pick.
-            if (a.WayInIndex < 0)
+            if (a.Objectives.WayInIndex < 0)
                 return;
             if (switchedIndex < 0)
             {
-                switchedIndex = a.WayInIndex;
-                switchedBearing = a.WayInBearing;
-                why = $"deaths {a.WayDeaths}/{a.WayDeathsNeed} lastSite {a.LastWaySite} disc {a.P.Discipline:F2} cur {a.P.Curiosity:F2} manner {World.MannerOf(a.P)} lives {a.Lives}";
+                switchedIndex = a.Objectives.WayInIndex;
+                switchedBearing = a.Objectives.WayInBearing;
+                why = $"deaths {a.Objectives.WayDeaths}/{a.Objectives.WayDeathsNeed} lastSite {a.Objectives.LastWaySite} disc {a.P.Discipline:F2} cur {a.P.Curiosity:F2} manner {MindSystem.MannerOf(a.P)} lives {a.Spawn.Lives}";
             }
-            if (Vector2.DistanceSquared(bot.Position, c) < 12f * 12f && a.KnownWaySite >= 0)
-                kept = a.KnownWayIndex == switchedIndex;
+            if (Vector2.DistanceSquared(bot.Position, c) < 12f * 12f && a.Objectives.KnownWaySite >= 0)
+                kept = a.Objectives.KnownWayIndex == switchedIndex;
         }, seed);
         Assert.True(firstIndex >= 0, "life one never picked a way");
         Assert.True(switchedIndex >= 0, "life two never picked a way");
-        float apart = MathF.Abs(World.WrapAngle(switchedBearing - firstBearing)) * 180f / MathF.PI;
+        float apart = MathF.Abs(WorldContext.WrapAngle(switchedBearing - firstBearing)) * 180f / MathF.PI;
         Assert.True(apart >= 30f, $"the switch took a way {apart:F0}° from the one it died on — that is not a switch ({why}; deaths-on-way at pick)");
         Assert.True(switches >= 1, "no switch was counted");
         Assert.True(kept, $"the way that got it in was not kept (first {firstIndex}, switched {switchedIndex})");
@@ -373,7 +373,7 @@ public sealed class H2AttackTests
             Assert.True(manners.Count >= 6, $"the recording carries {manners.Count} agent blocks");
             foreach ((int slot, string? manner) in manners)
             {
-                AttackManner want = World.MannerOf(Persona.Generate(PersonaSeedOf(7, slot)));
+                AttackManner want = MindSystem.MannerOf(Persona.Generate(PersonaSeedOf(7, slot)));
                 string text = $"slot {slot}: recorded {manner}, MannerOf {want}";
                 Assert.True(manner is "rush" or "middle" or "hang-back", text);
                 Assert.Equal(manner, want switch { AttackManner.Rush => "rush", AttackManner.HangBack => "hang-back", _ => "middle" });

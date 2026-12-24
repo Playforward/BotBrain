@@ -285,8 +285,8 @@ public sealed class TraversalTests
             if (r.Sim.Tick % 15 != 1)
                 return;
             foreach (Vector2 w in watchers)
-                r.World.AddContact(0, w, seen: true, z: 0f);
-            r.World.ReportFlow(0, TraversalArena.Courtyard, 0f, 1f);
+                r.World.Shooter.AddContact(0, w, seen: true, z: 0f);
+            r.World.Shooter.ReportFlow(0, TraversalArena.Courtyard, 0f, 1f);
         }
         rig.BeforeTick = Know;
         Dictionary<uint, (Vector3 At, float Yaw)> landed = [];
@@ -396,7 +396,7 @@ public sealed class TraversalTests
         Assert.True(letGo, $"still on the ladder at z {bot.Z:F2}");
         rig.Run(30 * 2);
         Agent a = rig.World.Agents[0];
-        Assert.True(a.Goal == Goal.Cover || a.HasCover || rig.World.Stats.CoverTaken > 0 || rig.World.Stats.CoverNone > 0, $"goal {a.Goal}");
+        Assert.True(a.Goal == Goal.Cover || a.Combat.HasCover || rig.World.Stats.CoverTaken > 0 || rig.World.Stats.CoverNone > 0, $"goal {a.Goal}");
     }
 
     /// <summary>A bot whose goal is beyond the 0.9 m wall vaults it when the game has "vault", and walks round its end when it does not.</summary>
@@ -510,14 +510,14 @@ public sealed class TraversalTests
         Simulation sim = new(map, 1);
         sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10, 10));
         World world = new(1, sim.BuildManifest(), map, new BrainOptions { ForceFullFidelity = true, Seed = 1 });
-        Assert.Null(world.NavOverlay);
+        Assert.Null(world.Nav.NavOverlay);
         // A game without "vault" on a map with vault links gets a world filter that leaves them out.
         GridMap vaultMap = TraversalArena.Map(TraversalArena.Spec(), out _);
         Simulation vsim = new(vaultMap, 1);
         vsim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10, 10));
         World vworld = new(1, vsim.BuildManifest(), vaultMap, new BrainOptions { ForceFullFidelity = true, Seed = 1 });
-        Assert.NotNull(vworld.NavOverlay);
-        Assert.False(vworld.NavOverlay!.Traversal.Allows(NavMap.VaultArea));
-        Assert.True(vworld.NavOverlay.Traversal.Allows(NavMap.LadderArea));
+        Assert.NotNull(vworld.Nav.NavOverlay);
+        Assert.False(vworld.Nav.NavOverlay!.Traversal.Allows(NavMap.VaultArea));
+        Assert.True(vworld.Nav.NavOverlay.Traversal.Allows(NavMap.LadderArea));
     }
 }

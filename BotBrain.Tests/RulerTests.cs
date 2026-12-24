@@ -6,7 +6,7 @@ using BotBrain.Protocol;
 
 namespace BotBrain.Tests;
 
-/// <summary>What a distance, a time and a head count are shares of (World.Rulers.cs), and how tall people are (BodyHeights.cs).</summary>
+/// <summary>What a distance, a time and a head count are shares of (WorldContext.Rulers.cs), and how tall people are (BodyHeights.cs).</summary>
 public sealed class RulerTests
 {
     private static GridMap Ground(int size) => new("rulers-" + size, size, size, 1f, new byte[size * size],
@@ -54,26 +54,26 @@ public sealed class RulerTests
         TuningProfile tuning = new();
         World world = Game(tuning: tuning);
         Play(world, perSide: 32, seconds: 40);
-        Assert.Equal((1f, 1f, 1f, 1f, 1f), (world.MapScale, world.GunScale, world.LifeScale, world.MatchScale, world.SideScale));
+        Assert.Equal((1f, 1f, 1f, 1f, 1f), (world.Ctx.MapScale, world.Ctx.GunScale, world.Ctx.LifeScale, world.Ctx.MatchScale, world.Ctx.SideScale));
         Assert.Same(tuning, world.Tuning); // not so much as a copy
     }
 
     [Fact]
     public void Shorter_rifles_shorten_what_counts_as_far()
     {
-        Assert.Equal(55f / 80f, Game(rifle: 55).GunScale);
-        Assert.Equal(1f, Game(rifle: 300).GunScale); // never more: nothing was set for that
-        Assert.Equal(1f, Game(guns: false).GunScale); // a game that does not say
+        Assert.Equal(55f / 80f, Game(rifle: 55).Ctx.GunScale);
+        Assert.Equal(1f, Game(rifle: 300).Ctx.GunScale); // never more: nothing was set for that
+        Assert.Equal(1f, Game(guns: false).Ctx.GunScale); // a game that does not say
     }
 
     [Fact]
     public void A_sniper_does_not_give_up_its_reach_because_the_rifles_are_short()
     {
         World world = Game(rifle: 40);
-        Assert.Equal(40f, world.ByHeldGun(new EntityRecord { HeldItem = 1 }, 80f));
-        Assert.Equal(40f, world.ByHeldGun(new EntityRecord { HeldItem = 2 }, 80f)); // the shotgun: no less than a rifle's share
-        Assert.Equal(80f, world.ByHeldGun(new EntityRecord { HeldItem = 3 }, 80f));
-        Assert.Equal(80f, Game(rifle: 80).ByHeldGun(new EntityRecord { HeldItem = 2 }, 80f));
+        Assert.Equal(40f, world.Ctx.ByHeldGun(new EntityRecord { HeldItem = 1 }, 80f));
+        Assert.Equal(40f, world.Ctx.ByHeldGun(new EntityRecord { HeldItem = 2 }, 80f)); // the shotgun: no less than a rifle's share
+        Assert.Equal(80f, world.Ctx.ByHeldGun(new EntityRecord { HeldItem = 3 }, 80f));
+        Assert.Equal(80f, Game(rifle: 80).Ctx.ByHeldGun(new EntityRecord { HeldItem = 2 }, 80f));
     }
 
     [Fact]
@@ -81,10 +81,10 @@ public sealed class RulerTests
     {
         World world = Game();
         world.SetGoals(new GoalsMessage { Goals = [new ScoreRaceGoal { Target = 50, TimeLeftS = 600 }] });
-        Assert.Equal(0.5f, world.MatchScale);
+        Assert.Equal(0.5f, world.Ctx.MatchScale);
         Play(world, perSide: 6, seconds: 40, deaths: 80);
-        Assert.Equal(6f / 32f, world.SideScale);
-        Assert.InRange(world.LifeScale, 0.25f, 0.5f); // 480 s lived and 80 deaths, with 20 usual lives assumed before them
+        Assert.Equal(6f / 32f, world.Ctx.SideScale);
+        Assert.InRange(world.Ctx.LifeScale, 0.25f, 0.5f); // 480 s lived and 80 deaths, with 20 usual lives assumed before them
     }
 
     [Fact]
@@ -112,11 +112,11 @@ public sealed class RulerTests
     [Fact]
     public void A_body_is_as_tall_as_its_game_says()
     {
-        Assert.Equal(1.6f, Game().EyeHeight);
+        Assert.Equal(1.6f, Game().Ctx.EyeHeight);
         World tall = Game(body: new BodySpec { EyeM = 1.7f });
-        Assert.Equal(1.7f, tall.EyeHeight);
-        Assert.Equal(1.275f, tall.ChestHeight, 1e-4f); // left out: in proportion
-        Assert.Equal(1.1f, Game(body: new BodySpec { EyeM = 1.7f, ChestM = 1.1f }).ChestHeight);
+        Assert.Equal(1.7f, tall.Ctx.EyeHeight);
+        Assert.Equal(1.275f, tall.Ctx.ChestHeight, 1e-4f); // left out: in proportion
+        Assert.Equal(1.1f, Game(body: new BodySpec { EyeM = 1.7f, ChestM = 1.1f }).Ctx.ChestHeight);
         BodyHeights big = new(3.2f, 2.4f);
         Assert.Equal(2 * BodyHeights.Usual.AimOf(EntityFlags.Crouched), big.AimOf(EntityFlags.Crouched), 1e-4f);
         Assert.Equal(2 * BodyHeights.Usual.GunOf(EntityFlags.Prone), big.GunOf(EntityFlags.Prone), 1e-4f);
@@ -130,10 +130,10 @@ public sealed class RulerTests
     {
         World world = Game(rifle: 55);
         world.AddAgent(0, 0);
-        KitRole role = world.KitRoleForTest(world.Agents[0], reach);
+        KitRole role = world.Shooter.KitRoleForTest(world.Agents[0], reach);
         Assert.True(role.ToString() == expected || expected == nameof(KitRole.Brawler) && role == KitRole.Breacher, $"{reach} m: {role}");
         Assert.True(Game(rifle: 80) is var full && full.AddAgent(0, 0) is not null
-            && full.KitRoleForTest(full.Agents[0], 40f) is KitRole.Brawler or KitRole.Breacher, "beside an 80 m rifle, 40 m is close");
+            && full.Shooter.KitRoleForTest(full.Agents[0], 40f) is KitRole.Brawler or KitRole.Breacher, "beside an 80 m rifle, 40 m is close");
     }
 
     [Fact]
@@ -141,9 +141,9 @@ public sealed class RulerTests
     {
         EntityRecord shotgunner = new() { HeldItem = 2 };
         World minds = Game(tuning: new TuningProfile { Rulers = new RulerTuning { FireReach = 1.5f } });
-        Assert.False(minds.OutOfGunReach(shotgunner, 29f));
-        Assert.True(minds.OutOfGunReach(shotgunner, 31f));
-        Assert.False(minds.OutOfGunReach(new EntityRecord { HeldItem = 99 }, 500f)); // a gun it knows nothing of
-        Assert.False(Game().OutOfGunReach(shotgunner, 500f)); // off unless a game asks for it
+        Assert.False(minds.Ctx.OutOfGunReach(shotgunner, 29f));
+        Assert.True(minds.Ctx.OutOfGunReach(shotgunner, 31f));
+        Assert.False(minds.Ctx.OutOfGunReach(new EntityRecord { HeldItem = 99 }, 500f)); // a gun it knows nothing of
+        Assert.False(Game().Ctx.OutOfGunReach(shotgunner, 500f)); // off unless a game asks for it
     }
 }
