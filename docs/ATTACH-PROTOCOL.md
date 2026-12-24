@@ -660,6 +660,11 @@ observation's tick, then a record for each agent whose controls changed. An
 agent at a lower fidelity tier is not in every message; the body keeps its
 last record.
 
+A brain that has fallen behind answers only the newest `OBSERVE` it has: one
+that a later `OBSERVE` has already followed gets no `ACT` (since 2026-12-23). A
+body must not count on one answer for each. Every other message is still taken,
+in order.
+
 | Field | Type | Notes |
 |---|---|---|
 | slot | u16 | |

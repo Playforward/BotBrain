@@ -21,6 +21,15 @@ public sealed class BrainOptions
     /// mechanisms' test fixtures run with it off).
     /// </summary>
     public bool DecisionSkill { get; set; } = Environment.GetEnvironmentVariable("BB_K3OFF") is null;
+
+    /// <summary>
+    /// V2-0b (2026-12-23): when the brain has fallen behind and a newer OBSERVE has already arrived, the older one is not
+    /// played or answered, so it does not spend its time on where people were. Every other message is still taken, in
+    /// order. Only a <see cref="BrainServer"/> reads it. Off answers every OBSERVE in turn, as before (the environment
+    /// variable BB_KEEPSTALE turns it off for a brain already deployed).
+    /// </summary>
+    public bool DropStaleObserve { get; set; } = Environment.GetEnvironmentVariable("BB_KEEPSTALE") is null;
+
     /// <summary>Individual route searches allowed per tick; the rest wait a tick.</summary>
     public int MaxPathRequestsPerTick { get; set; } = 2;
 
@@ -170,6 +179,22 @@ public sealed partial class World
     private double _now;
     private float _tickDt = 1f / 30f;
     private uint _tick;
+    /// <summary>The tick played before this one: the one just before it, or further back when late frames were dropped.</summary>
+    private uint _tickBefore;
+
+    /// <summary>
+    /// Whether work done every <paramref name="every"/> ticks is due: its tick is this one, or was among those dropped
+    /// since the last one played (V2-0b). Asking for the exact tick number instead, a brain that steadily plays every
+    /// second or third frame can miss all of them. <paramref name="phase"/> spreads agents over the ticks.
+    /// </summary>
+    internal bool Due(uint every, uint phase = 0) => (_tick + phase) / every != (_tickBefore + phase) / every;
+
+    /// <summary>
+    /// The time that work due every <paramref name="every"/> ticks stands for, s: that many ticks, or all the time since
+    /// the last tick played where that is longer. Not simply so many times the tick's own time, which with frames dropped
+    /// is already several ticks long.
+    /// </summary>
+    internal float Beat(uint every) => _tickDt * MathF.Max(1f, every / (float)Math.Max(1u, _tick - _tickBefore));
     private bool _started;
     private int _pathBudget;
     private readonly CancellationTokenSource _cts = new();
@@ -491,6 +516,7 @@ public sealed partial class World
         long faults0 = ProcessStalls.MajorFaults();
         double now = frame.TimeMs / 1000.0;
         float dt = _started ? (float)Math.Clamp(now - _now, 0.001, 0.25) : 1f / _tickHz;
+        _tickBefore = _started ? _tick : frame.Tick - 1;
         if (!_started)
             _startedAt = now;
         _started = true;
@@ -529,7 +555,7 @@ public sealed partial class World
                 ProcessStalls.JitMs - jit0);
             return;
         }
-        if (_tick % (uint)_tickHz == 0)
+        if (Due((uint)_tickHz))
         {
             if (LeadershipActive)
                 UpdateLeaders();
@@ -543,20 +569,20 @@ public sealed partial class World
             UpdateRace(); // who is in front (World.Race.cs)
             UpdateScoreboard(); // the late-match collapse (World.Agendas.cs)
         }
-        if (_tick % 15 == 0)
+        if (Due(15))
         {
             UpdateFidelity();
             SnapshotPositions(); // where everyone stood, for the startle (World.Tells.cs)
         }
         long t1 = Stopwatch.GetTimestamp();
 
-        _perception.RunTick(this, _tick, dt, _agents);
+        _perception.RunTick(this, _agents);
         UpdateCallouts();
         long t2 = Stopwatch.GetTimestamp();
 
         foreach (Agent a in _agents)
         {
-            if (a.Alive && (a.NeedsDecision || (_tick + (uint)a.Slot * 3) % 8 == 0) && !InTransit(a))
+            if (a.Alive && (a.NeedsDecision || Due(8, (uint)a.Slot * 3)) && !InTransit(a))
             {
                 try
                 {
@@ -594,13 +620,13 @@ public sealed partial class World
                 continue;
             }
             uint period = a.Tier == Tier.Full ? 1u : 3u;
-            if ((_tick + (uint)a.Slot) % period != 0)
+            if (!Due(period, (uint)a.Slot))
                 continue;
             if (a.Tier == Tier.Full)
                 Stats.FullAgentTicks++;
             else
                 Stats.ReducedAgentTicks++;
-            float step = dt * period;
+            float step = Beat(period);
             Stats.GoalTicks[(int)a.Goal]++;
             ref EntityRecord body = ref _entities[a.EntityIndex];
             if (body.Vx * body.Vx + body.Vy * body.Vy < 0.04f)

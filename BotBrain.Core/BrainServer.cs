@@ -176,7 +176,7 @@ public sealed class BrainServer : IDisposable
             ActFrame act = new();
             EventBatch events = new();
             byte[] buffer = new byte[64 * 1024];
-            long faultsLogged = 0;
+            long faultsLogged = 0, dropsLogged = 0;
             Queue<List<(SeatInfo Seat, RosterEntry? Regular)>> pendingBursts = new();
             double nextBurstAt = 0;
             uint seatBatchSeq = 0;
@@ -247,6 +247,13 @@ public sealed class BrainServer : IDisposable
                     }
                     case MessageType.Observe:
                     {
+                        // Behind: the next one is here already, so this one is history (BrainOptions.DropStaleObserve). What lies
+                        // between the two is read in its turn, before the newer one is played.
+                        if (world is not null && _options.DropStaleObserve && frames.HasQueued(MessageType.Observe, barrier: MessageType.Bye))
+                        {
+                            world.Stats.DroppedObserveFrames++;
+                            break;
+                        }
                         long start = Stopwatch.GetTimestamp();
                         observe.Decode(payload.Span);
                         double decode = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -260,6 +267,12 @@ public sealed class BrainServer : IDisposable
                             if ((world.Stats.Faults & (world.Stats.Faults - 1)) == 0)
                                 Log?.Invoke($"world {world.Id}: agent fault #{world.Stats.Faults} (agent reset, match goes on): {world.LastFault}");
                             faultsLogged = world.Stats.Faults;
+                        }
+                        if (world is not null && world.Stats.DroppedObserveFrames >= Math.Max(1, 2 * dropsLogged))
+                        {
+                            // The first, then each time they have doubled: a stall shows while the match is played.
+                            dropsLogged = world.Stats.DroppedObserveFrames;
+                            Log?.Invoke($"world {world.Id}: falling behind, {dropsLogged} late OBSERVE frames dropped so far (slowest tick {world.Stats.TickMaxMs:F0} ms, {world.Stats.TicksOver33Ms} over 33 ms, {world.Stats.TicksOver100Ms} over 100 ms)");
                         }
                         start = Stopwatch.GetTimestamp();
                         int length = act.Encode(ref buffer);

@@ -13,13 +13,16 @@ internal sealed class PerceptionSystem
     private World.Sighting[]?[] _sightings = [];
     private int[] _sightingCounts = [];
 
-    public void RunTick(World world, uint tick, float dt, IReadOnlyList<Agent> agents)
+    /// <summary>Ticks between one agent's looks about.</summary>
+    private static uint LookEvery(Agent a) => a.Tier == Tier.Full ? 3u : 6u;
+
+    public void RunTick(World world, IReadOnlyList<Agent> agents)
     {
         _perceivers.Clear();
         for (int i = 0; i < agents.Count; i++)
         {
             Agent a = agents[i];
-            if (a.Alive && (tick + (uint)a.Slot) % (a.Tier == Tier.Full ? 3u : 6u) == 0)
+            if (a.Alive && world.Due(LookEvery(a), (uint)a.Slot))
                 _perceivers.Add(a);
         }
 
@@ -44,7 +47,7 @@ internal sealed class PerceptionSystem
         for (int k = 0; k < n; k++)
         {
             Agent a = _perceivers[k];
-            float beatDt = (a.Tier == Tier.Full ? 3u : 6u) * dt;
+            float beatDt = world.Beat(LookEvery(a));
             world.Perceive(a, (_sightings[k] ?? []).AsSpan(0, _sightingCounts[k]), beatDt);
             world.UpdateBodySpace(a);
             world.HearFootsteps(a, beatDt);

@@ -172,6 +172,13 @@ public sealed class BrainStats
     public long SlowTicksJit;
     public long SlowTicks, SlowTicksGc, SlowTicksPaging, MajorFaults;
 
+    /// <summary>OBSERVE frames not played because a newer one had already arrived (<see cref="BrainOptions.DropStaleObserve"/>).</summary>
+    public long DroppedObserveFrames;
+    /// <summary>The slowest tick so far, ms, and how many took longer than a frame at 30 Hz and than 100 ms.</summary>
+    public double TickMaxMs => _worstTotal;
+    public long TicksOver33Ms;
+    public long TicksOver100Ms => SlowTicks;
+
     internal void AddTick(double ingest, double perception, double decision, double motor, double gcMs = 0, long majorFaults = -1, double jitMs = 0)
     {
         JitMs += jitMs;
@@ -183,6 +190,8 @@ public sealed class BrainStats
         DecisionMs += decision;
         MotorMs += motor;
         double total = ingest + perception + decision + motor;
+        if (total > 1000.0 / 30)
+            TicksOver33Ms++;
         if (total >= 100)
         {
             SlowTicks++;
@@ -234,6 +243,8 @@ public sealed class BrainStats
         s.AppendLine($"  per tick   mean {MeanMs:F3} ms   p50 {Percentile(0.5):F3}   p99 {Percentile(0.99):F3}   max {Percentile(1.0):F3} (tick {worst + 1}; {over} ticks over 5 ms)");
         s.AppendLine($"  worst tick {_worst}");
         s.AppendLine($"  stalls     {SlowTicks} ticks of 100 ms+ ({SlowTicksGc} mostly a GC pause, {SlowTicksPaging} waited on paged-out memory, {SlowTicksJit} mostly compiling code); GC paused {GcPauseMs:F0} ms in ticks, compiling {JitMs:F0} ms; {MajorFaults} page faults from disk");
+        if (DroppedObserveFrames > 0)
+            s.AppendLine($"  late       {DroppedObserveFrames} OBSERVE frames dropped for a newer one ({100.0 * DroppedObserveFrames / (DroppedObserveFrames + n):F1}% of those sent); {TicksOver33Ms} ticks over 33 ms, slowest {TickMaxMs:F0} ms");
         s.AppendLine($"  one core   {CoreShare(tickHz) * 100:F1}% at {tickHz} Hz (tick budget {1000.0 / tickHz:F1} ms)");
         s.AppendLine($"  phases     ingest {IngestMs / n:F3}  perception {PerceptionMs / n:F3}  decision {DecisionMs / n:F3}  skills+motor {MotorMs / n:F3}  codec {CodecMs / n:F3}  events {EventsMs / n:F3}  (ms per tick)");
         if (RecordMs > 0)
