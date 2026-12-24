@@ -5,8 +5,12 @@ namespace BotBrain.Core;
 /// <summary>What the mind makes of the moment: its feelings and mood, what it is after in this match, and those it knows.</summary>
 internal readonly partial struct MindFrame
 {
-    /// <summary>What it wants from this match.</summary>
-    public MatchAgenda Agenda => _a!.Wants.Agenda;
+    /// <summary>What it is there for; ask <see cref="After"/> before going by it.</summary>
+    public MatchMotivation Motivation => _a!.Wants.Motive;
+    /// <summary>Whether it is there for that.</summary>
+    public bool After(MatchMotivation m) => _a!.Wants.After(m);
+    /// <summary>The job the kind of game gave it on top; null for none.</summary>
+    public JobLean? Job => _a!.Wants.Job;
     public uint GrudgeEntity => _a!.Wants.GrudgeEntity;
     public int GrudgeLivesLeft => _a!.Wants.GrudgeLivesLeft;
     /// <summary>What a lost cause has done to it.</summary>

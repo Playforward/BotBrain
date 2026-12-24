@@ -734,8 +734,29 @@ internal struct TonightState
 /// <summary>What it wants from this match (MindSystem.Agendas.cs).</summary>
 internal struct WantState
 {
-    /// <summary>Layer 3: what it wants this match.</summary>
-    public MatchAgenda Agenda;
+    /// <summary>What it is there for (V2-C), and the job the kind of game gave it on top; null for none.</summary>
+    public MatchMotivation Motive;
+    public JobLean? Job;
+    /// <summary>The job took the motive's place, as before V2-C, when a player had one goal of fourteen: the motive says nothing.</summary>
+    public bool JobOnly;
+
+    /// <summary>Whether it is there for that, and it tells.</summary>
+    public readonly bool After(MatchMotivation m) => Motive == m && !JobOnly;
+
+    /// <summary>
+    /// Layer 3, as one of the fourteen that recordings and reports go by: the job where it has one, else the motive. Set, it is that and
+    /// nothing else.
+    /// </summary>
+    public MatchAgenda Agenda
+    {
+        readonly get => Job?.Name ?? AgendaSystem.AgendaOf(Motive);
+        set
+        {
+            Job = ShooterRoles.LeanOf(value);
+            JobOnly = Job is not null;
+            Motive = AgendaSystem.MotiveOf(value) ?? MatchMotivation.PlayToWin;
+        }
+    }
     public GrindFocus Grind;
     /// <summary>The weapon tag a <see cref="GrindFocus.Weapon"/> grind is for (or launcher/frag/mines for explosives), and the award picked.</summary>
     public string? GrindTag;

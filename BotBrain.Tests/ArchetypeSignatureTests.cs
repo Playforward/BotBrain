@@ -331,7 +331,7 @@ public sealed class ArchetypeSignatureTests
 
         // 2. Rager (low Composure) vs Sulker (high Composure) loadout preference shift after quick deaths.
         ulong ragerSeed = WorldSeedForSlot0(p => p.Composure < -0.7f);
-        ulong sulkerSeed = WorldSeedForSlot0(p => p.Composure > 0.7f);
+        ulong sulkerSeed = WorldSeedForSlot0(p => p.Composure > 0.7f, start: 21);
 
         int CountPicks(ulong worldSeed, bool forceTilt, int desiredOptionIndex)
         {

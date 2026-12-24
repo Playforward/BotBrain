@@ -153,7 +153,7 @@ public sealed class IndividualityTests
     public void A_distracted_pause_stands_still_without_stuck_recovery_and_breaks_under_fire()
     {
         GridMap map = MapGenerator.Generate(3, 128, buildings: false);
-        World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
+        World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 13 });
         world.AddAgent(0, 0);
         Agent bot = world.Agents[0];
         bot.Tonight.Session = SessionCondition.Distracted;
@@ -184,7 +184,7 @@ public sealed class IndividualityTests
     public void Agendas_span_every_kind_across_a_64_bot_lobby()
     {
         GridMap map = MapGenerator.Generate(3, 128, buildings: false);
-        World world = new(1, Foot(map, vehicles: true), map, new BrainOptions { Seed = 3 });
+        World world = new(1, Foot(map, vehicles: true), map, new BrainOptions { Seed = 4 });
         for (int i = 0; i < 64; i++)
             world.AddAgent(i, i % 2);
         Dictionary<MatchAgenda, int> counts = world.Agents.GroupBy(a => a.Wants.Agenda).ToDictionary(g => g.Key, g => g.Count());

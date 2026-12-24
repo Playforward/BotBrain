@@ -997,12 +997,12 @@ internal sealed partial class ShooterModule
         bool enemyFiring = _entityIndex.TryGetValue(nearestEnemy.Entity, out int ei)
             && ((_entities[ei].Flags & EntityFlags.Firing) != 0 || _now - Ctx.ShotAt[ei] < 0.8);
 
-        if ((a.Mind.Cast == CastKind.StatPadder || (IndividualityOn && a.Mind.Agenda == MatchAgenda.StatProtector)) && coveringMates == 0)
+        if ((a.Mind.Cast == CastKind.StatPadder || (IndividualityOn && a.Mind.After(MatchMotivation.StatProtector))) && coveringMates == 0)
             return false;
 
         bool boldRole = a.Mind.Cast == CastKind.Rusher
             || a.Mind.Archetype is PlayArchetype.Rusher or PlayArchetype.Breacher
-            || (IndividualityOn && a.Mind.Agenda == MatchAgenda.PlayToWin);
+            || (IndividualityOn && a.Mind.After(MatchMotivation.PlayToWin));
         float bailRange = Math.Clamp(
             ct.StickBailRangeM
             - ct.StickBailRangeBoldDeltaM * Math.Clamp(a.Mind.BoldnessTrait, -1.5f, 1.5f)

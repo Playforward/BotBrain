@@ -101,11 +101,11 @@ public sealed class CastKitTests
     {
         // A review (2026-11-27): the lean must follow the person.
         // A very patient, very timid persona is a Holder almost every time,
-        // far above the population's Holder share.
+        // far above the population's Holder share. (Since V2-C the ends of a trait are at about 1.4, with many people near them: "very" is 1.2, not 1.5.)
         const int n = 20000;
         Persona[] ps = [.. Enumerable.Range(1, n).Select(i => Persona.Generate((ulong)i))];
-        Persona[] timid = [.. ps.Where(p => p.Patience >= 1.5f && p.Boldness <= -1.5f)];
-        Persona[] bold = [.. ps.Where(p => p.Boldness >= 1.5f && p.Aggression >= 0.75f)];
+        Persona[] timid = [.. ps.Where(p => p.Patience >= 1.2f && p.Boldness <= -1.2f)];
+        Persona[] bold = [.. ps.Where(p => p.Boldness >= 1.2f && p.Aggression >= 0.75f)];
         float holderShare = 100f * ps.Count(p => p.Cast == CastKind.Holder) / n;
         float rusherShare = 100f * ps.Count(p => p.Cast == CastKind.Rusher) / n;
         Assert.True(timid.Length >= 100, $"only {timid.Length} patient-timid personas to test");

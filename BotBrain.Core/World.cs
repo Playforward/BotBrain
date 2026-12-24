@@ -91,6 +91,8 @@ public sealed partial class World : BrainPart
         Nav.InitTraversal(mode?.Move ?? new MoveSpec()); // ladders, vaults, swimming, the canopy (NavigationSystem.Traversal.cs)
         Nav.InitMoves(mode); // the game's own jumps, hooks and dashes (NavigationSystem.Moves.cs)
         Ctx.Modules = [.. new IGenreModule[] { Vehicles, Flight, Shooter }.Where(m => m.Matches(manifest)), .. Ctx.OtherModules];
+        if (Array.IndexOf(Ctx.Modules, Shooter) >= 0)
+            Mind.JobFor = Shooter.JobFor; // the jobs a shooter has (ShooterModule.Roles.cs): in any other game a player has its motive alone
         foreach (ControlContract c in manifest.Controls) // one the host brought goes before the brain's own
             _ownerOf[c.ModeId] = Array.FindLast(Ctx.Modules, m => m.OwnsControlMode(c.ModeId, c));
     }
@@ -107,17 +109,18 @@ public sealed partial class World : BrainPart
                 regular = picked[0];
         }
 
+        bool unified = _tuning.Individuality.UnifiedProfile;
         Persona persona;
         if (regular is not null)
         {
-            persona = Persona.Generate(regular.Seed, _tuning.Archetypes)
+            persona = Persona.Generate(regular.Seed, _tuning.Archetypes, unified)
                 .WithName(Ctx.UsedNames.Contains(regular.Name) ? Persona.GenerateUniqueName(regular.Seed, Ctx.UsedNames) : regular.Name)
                 .WithSkillOffset(regular.SkillOffset);
             Ctx.ActiveAccounts.Add(regular.AccountId);
         }
         else
         {
-            persona = Persona.Generate(Ctx.Options.Seed * 1000003UL + (ulong)slot * 7919UL + 17, _tuning.Archetypes);
+            persona = Persona.Generate(Ctx.Options.Seed * 1000003UL + (ulong)slot * 7919UL + 17, _tuning.Archetypes, unified);
             if (Ctx.UsedNames.Contains(persona.Name))
                 persona = persona.WithName(Persona.GenerateUniqueName(persona.Seed, Ctx.UsedNames));
         }

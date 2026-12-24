@@ -29,6 +29,8 @@ internal sealed partial class MindSystem
             session = agent.Tonight.Individual ? agent.Tonight.Session.ToString() : null,
             session_matches = agent.Tonight.Individual ? agent.Tonight.Matches : (int?)null,
             agenda = agent.Tonight.Individual ? agent.Wants.Agenda.ToString() : null,
+            motivation = agent.Tonight.Individual && agent.P.Profile is not null ? agent.Wants.Motive.ToString() : null,
+            role = agent.Tonight.Individual && agent.P.Profile is not null ? agent.Wants.Job?.Name.ToString() : null,
             grind = agent.Tonight.Individual && agent.Wants.Grind != GrindFocus.None ? agent.Wants.Grind.ToString() : null,
             hand = agent.Tonight.Individual ? agent.Tonight.Hand.ToString() : null,
             familiarity = agent.Tonight.Individual ? MathF.Round(agent.Tonight.Familiarity, 2) : (float?)null,

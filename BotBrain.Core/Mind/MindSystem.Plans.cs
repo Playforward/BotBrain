@@ -16,21 +16,12 @@ internal sealed partial class MindSystem
     }
 
     /// <summary>How it attacks, by what it wants from the match: over its own nature.</summary>
-    private AttackManner GoalManner(Agent a, AttackManner own) => !PlansOn ? own : a.Wants.Agenda switch
-    {
-        MatchAgenda.Raider or MatchAgenda.TopScorer => AttackManner.Rush,
-        MatchAgenda.StatProtector or MatchAgenda.BacklineDuelist => AttackManner.HangBack,
-        _ => own,
-    };
+    private AttackManner GoalManner(Agent a, AttackManner own) => !PlansOn ? own : a.Wants.Job?.Manner
+        ?? (a.Wants.After(MatchMotivation.TopScorer) ? AttackManner.Rush : a.Wants.After(MatchMotivation.StatProtector) ? AttackManner.HangBack : own);
 
     /// <summary>Where it stands when it defends, by what it wants from the match: out where the enemy comes from, or close in.</summary>
-    internal PostBand GoalBand(Agent a, PostBand own) => !PlansOn || a.P.Cast == CastKind.Holder ? own : a.Wants.Agenda switch
-    {
-        MatchAgenda.Raider or MatchAgenda.TopScorer or MatchAgenda.GrudgeHunter => PostBand.Forward,
-        MatchAgenda.BacklineDuelist or MatchAgenda.Watchdog => PostBand.Off,
-        MatchAgenda.Strategist or MatchAgenda.Fixer => PostBand.On,
-        _ => own,
-    };
+    internal PostBand GoalBand(Agent a, PostBand own) => !PlansOn || a.P.Cast == CastKind.Holder ? own : a.Wants.Job?.Band
+        ?? (a.Wants.After(MatchMotivation.TopScorer) || a.Wants.After(MatchMotivation.GrudgeHunter) ? PostBand.Forward : own);
 
     public void EndPlan(Agent a, string why)
     {
@@ -103,7 +94,7 @@ internal sealed partial class MindSystem
         foreach (Agent m in _agents)
         {
             if (m == a || m.Team != a.Team || !m.Alive || m.EntityIndex < 0 || m.Vehicle.Mode != ControlMode.FootShooter
-                || m.Plan.Kind == PlanKind.StickWith || m.Wants.Agenda == MatchAgenda.BacklineDuelist)
+                || m.Plan.Kind == PlanKind.StickWith || m.Wants.Job is { Alone: true })
                 continue;
             float d = Vector2.Distance(position, PositionOf(m.EntityIndex));
             if (d > Scaled(90f))
@@ -123,37 +114,38 @@ internal sealed partial class MindSystem
     internal void PlanWants(Agent a, Span<float> w)
     {
         w.Clear();
-        void Set(Span<float> to, params ReadOnlySpan<(PlanKind Kind, float Want)> wants)
+        // With a job as well the motive still says something: what it is there for shows between the jobs.
+        void Add(Span<float> to, float share, params ReadOnlySpan<(PlanKind Kind, float Want)> wants)
         {
             foreach ((PlanKind kind, float want) in wants)
-                to[(int)kind] = want;
+                to[(int)kind] += share * want;
         }
-        switch (a.Wants.Agenda)
+        if (a.Wants.Job is { } job)
+            Add(w, 1f, job.Plans);
+        if (!a.Wants.JobOnly)
         {
-            case MatchAgenda.PlayToWin: Set(w, (PlanKind.Take, 3f), (PlanKind.Patrol, 1.5f), (PlanKind.Fix, 0.7f), (PlanKind.Wreck, 0.7f)); break;
-            case MatchAgenda.Strategist: Set(w, (PlanKind.Take, 5f), (PlanKind.Patrol, 1f), (PlanKind.Fix, 1f), (PlanKind.Wreck, 1.5f)); break;
-            case MatchAgenda.TopScorer: Set(w, (PlanKind.Prowl, 4f), (PlanKind.HuntPlayer, 1f), (PlanKind.Raid, 1f), (PlanKind.Patrol, 0.5f)); break;
-            case MatchAgenda.Raider: Set(w, (PlanKind.Raid, 5f), (PlanKind.Prowl, 1f), (PlanKind.Wreck, 1.5f)); break;
-            case MatchAgenda.Watchdog: Set(w, (PlanKind.Patrol, 5f), (PlanKind.HuntPlayer, 0.6f), (PlanKind.Fix, 0.5f)); break;
-            case MatchAgenda.Fixer: Set(w, (PlanKind.Fix, 6f), (PlanKind.Patrol, 1.5f), (PlanKind.StickWith, 0.7f)); break;
-            case MatchAgenda.Sidekick: Set(w, (PlanKind.StickWith, 6f), (PlanKind.Patrol, 1f)); break;
-            case MatchAgenda.LostNewbie: Set(w, (PlanKind.StickWith, 3f), (PlanKind.Wander, 2f), (PlanKind.Patrol, 1f)); break;
-            case MatchAgenda.GrudgeHunter: Set(w, (PlanKind.HuntPlayer, 6f), (PlanKind.Prowl, 1.5f), (PlanKind.Patrol, 1f)); break;
-            case MatchAgenda.BacklineDuelist: Set(w, (PlanKind.HoldSpot, 5f), (PlanKind.Patrol, 0.5f)); break;
-            case MatchAgenda.VehicleDevotee: Set(w, (PlanKind.Patrol, 1f), (PlanKind.Take, 1f), (PlanKind.Fix, 0.7f)); break;
-            case MatchAgenda.StatProtector: Set(w, (PlanKind.HoldSpot, 2f), (PlanKind.Patrol, 2f)); break;
-            case MatchAgenda.JustVibing: Set(w, (PlanKind.Wander, 3f), (PlanKind.Prowl, 1.5f), (PlanKind.Raid, 1f), (PlanKind.StickWith, 1f), (PlanKind.HuntPlayer, 0.7f)); break;
-            case MatchAgenda.ChallengeGrinder:
-                switch (a.Wants.Grind)
-                {
-                    case GrindFocus.Medic: Set(w, (PlanKind.StickWith, 3f), (PlanKind.Patrol, 1f)); break;
-                    case GrindFocus.Repair: Set(w, (PlanKind.Fix, 6f), (PlanKind.Patrol, 1f)); break;
-                    case GrindFocus.Explosives: Set(w, (PlanKind.Wreck, 5f), (PlanKind.Prowl, 1f)); break;
-                    case GrindFocus.Objective: Set(w, (PlanKind.Take, 5f), (PlanKind.Wreck, 2f), (PlanKind.Patrol, 1f)); break;
-                    case GrindFocus.LongRange: Set(w, (PlanKind.HoldSpot, 4f), (PlanKind.Patrol, 1f)); break;
-                    default: Set(w, (PlanKind.Prowl, 4f), (PlanKind.Patrol, 1f)); break;
-                }
-                break;
+            float share = a.Wants.Job is null ? 1f : 0.7f * BesideJob;
+            switch (a.Wants.Motive)
+            {
+                case MatchMotivation.PlayToWin: Add(w, share, (PlanKind.Take, 3f), (PlanKind.Patrol, 1.5f), (PlanKind.Fix, 0.7f), (PlanKind.Wreck, 0.7f)); break;
+                case MatchMotivation.TopScorer: Add(w, share, (PlanKind.Prowl, 4f), (PlanKind.HuntPlayer, 1f), (PlanKind.Raid, 1f), (PlanKind.Patrol, 0.5f)); break;
+                case MatchMotivation.Sidekick: Add(w, share, (PlanKind.StickWith, 6f), (PlanKind.Patrol, 1f)); break;
+                case MatchMotivation.LostNewbie: Add(w, share, (PlanKind.StickWith, 3f), (PlanKind.Wander, 2f), (PlanKind.Patrol, 1f)); break;
+                case MatchMotivation.GrudgeHunter: Add(w, share, (PlanKind.HuntPlayer, 6f), (PlanKind.Prowl, 1.5f), (PlanKind.Patrol, 1f)); break;
+                case MatchMotivation.StatProtector: Add(w, share, (PlanKind.HoldSpot, 2f), (PlanKind.Patrol, 2f)); break;
+                case MatchMotivation.JustVibing: Add(w, share, (PlanKind.Wander, 3f), (PlanKind.Prowl, 1.5f), (PlanKind.Raid, 1f), (PlanKind.StickWith, 1f), (PlanKind.HuntPlayer, 0.7f)); break;
+                case MatchMotivation.ChallengeGrinder:
+                    switch (a.Wants.Grind)
+                    {
+                        case GrindFocus.Medic: Add(w, share, (PlanKind.StickWith, 3f), (PlanKind.Patrol, 1f)); break;
+                        case GrindFocus.Repair: Add(w, share, (PlanKind.Fix, 6f), (PlanKind.Patrol, 1f)); break;
+                        case GrindFocus.Explosives: Add(w, share, (PlanKind.Wreck, 5f), (PlanKind.Prowl, 1f)); break;
+                        case GrindFocus.Objective: Add(w, share, (PlanKind.Take, 5f), (PlanKind.Wreck, 2f), (PlanKind.Patrol, 1f)); break;
+                        case GrindFocus.LongRange: Add(w, share, (PlanKind.HoldSpot, 4f), (PlanKind.Patrol, 1f)); break;
+                        default: Add(w, share, (PlanKind.Prowl, 4f), (PlanKind.Patrol, 1f)); break;
+                    }
+                    break;
+            }
         }
         if (Ctx.KillRace)
             RaceWants(a, w); // ShooterModule.Race.cs

@@ -590,13 +590,7 @@ internal sealed partial class NavigationSystem
     /// <summary>Whether this player bothers with the first line at all: most do; those out for the enemy's rear, loners and flankers often run past.</summary>
     internal bool HeedsFirstLine(Agent a)
     {
-        float past = a.Wants.Agenda switch
-        {
-            MatchAgenda.Raider => 0.45f,
-            MatchAgenda.Strategist or MatchAgenda.PlayToWin => 0.05f,
-            MatchAgenda.LostNewbie => 0.25f,
-            _ => 0.1f,
-        };
+        float past = a.Wants.Job?.RunsPast ?? (a.Wants.After(MatchMotivation.PlayToWin) ? 0.05f : a.Wants.After(MatchMotivation.LostNewbie) ? 0.25f : 0.1f);
         if (a.Social.LoneWolf || a.P.Archetype == PlayArchetype.Flanker)
             past += 0.2f;
         return PersonaHash.Unit(a.P.Seed, "first_line") >= past;

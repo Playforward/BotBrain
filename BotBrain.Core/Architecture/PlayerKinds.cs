@@ -147,20 +147,26 @@ public enum PlanKind : byte
     CutOff,
 }
 
-/// <summary>What it attends to first when there is more than it can take in (V2-C to F give players their own; until then <see cref="Balanced"/>).</summary>
-public enum FocusStyle : byte { Balanced, Target, Space, Objective }
+/// <summary>
+/// What a player is there for, in any game (V2-C): the eight that make sense in a shooter, a race, a lane game or a course. What it does
+/// about it is the kind of game's to say (<see cref="JobLean"/>).
+/// </summary>
+public enum MatchMotivation : byte { PlayToWin, TopScorer, ChallengeGrinder, GrudgeHunter, StatProtector, LostNewbie, Sidekick, JustVibing }
 
-/// <summary>How it goes about a duel.</summary>
-public enum DuelMentality : byte { Even, TakesIt, Disengages }
+/// <summary>What it takes in when there is a lot going on: the one thing before it, or everything a little.</summary>
+public enum FocusStyle : byte { TunnelVision, Balanced, Scanner }
 
-/// <summary>When it goes in: with the others, ahead of them, or once it is quiet.</summary>
-public enum PushTempo : byte { WithTheOthers, First, Late }
+/// <summary>How it goes about a duel: has to win it, or leaves when that is wiser.</summary>
+public enum DuelMentality : byte { EgoDuelist, Balanced, Pragmatist }
+
+/// <summary>When it goes in: ahead of the others, or once they have drawn the fire.</summary>
+public enum PushTempo : byte { EntryFragger, Balanced, Baiter }
 
 /// <summary>What being under pressure does to it.</summary>
-public enum PressureResponse : byte { Steady, Freezes, LashesOut }
+public enum PressureResponse : byte { Impulsive, Balanced, Deliberate }
 
 /// <summary>What it does with ammunition, cooldowns and the like.</summary>
-public enum ResourceHabit : byte { AsNeeded, Hoards, Spends }
+public enum ResourceHabit : byte { Compulsive, Normal, Forgetful }
 
 /// <summary>What it is among its friends right now.</summary>
 public enum PartyRole : byte

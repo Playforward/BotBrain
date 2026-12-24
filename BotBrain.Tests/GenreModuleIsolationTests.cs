@@ -177,6 +177,19 @@ public sealed class GenreModuleIsolationTests
         Assert.True(trail[^1][0].X > 60 && trail[^1][2].X > 60);
     }
 
+    /// <summary>Raider, watchdog and the rest are a shooter's: anywhere else a player has only what it is there for.</summary>
+    [Fact]
+    public void A_shooters_jobs_are_handed_out_only_where_the_shooter_plays()
+    {
+        (World toy, _, _, _) = Play(1, [.. Enumerable.Repeat(ToyModule.HoverMode, 48)]);
+        Assert.All(toy.Agents, a => Assert.Null(a.Wants.Job));
+        Assert.True(toy.Agents.Select(a => a.Wants.Motive).Distinct().Count() >= 5);
+
+        (World beside, _, _, _) = Play(1, [.. Enumerable.Repeat((byte)7, 48)]);
+        Assert.Contains("shooter", beside.Ctx.Modules.Select(m => m.Id));
+        Assert.InRange(beside.Agents.Count(a => a.Wants.Job is not null), 5, 40);
+    }
+
     /// <summary>The same over a real link, where the server answers HELLO before there is a match: it must ask the modules too.</summary>
     [Fact]
     public void It_plays_over_a_real_link_and_WELCOME_says_so()

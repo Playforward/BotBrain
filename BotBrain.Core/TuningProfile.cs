@@ -458,6 +458,11 @@ public sealed class IndividualityTuning
 {
     /// <summary>Off reproduces the brain as it was before the individuality layers (every layer neutral).</summary>
     public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// Who a player is comes from one profile of twelve traits (<see cref="PlayerProfile"/>), and what it is there for is a motive any
+    /// game has, with a job of the kind of game's on top (V2-C). Off: some seventy traits drawn one by one, and one goal of fourteen, as before.
+    /// </summary>
+    public bool UnifiedProfile { get; set; } = true;
     public SessionTuning Session { get; set; } = new();
     public AgendaTuning Agenda { get; set; } = new();
     public HandsTuning Hands { get; set; } = new();

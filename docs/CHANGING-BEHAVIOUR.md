@@ -80,7 +80,7 @@ overrides, `Archetypes` included).
 bot feels tonight is `SessionState.cs` (the night per account, its drift
 after each match, `SessionDirector` on `BrainServer`) and `MindSystem.Session.cs`
 (seating, the effects, distracted pauses and scoreboard looks, tired
-log-offs). What it wants this match is `MindSystem.Agendas.cs` (the agenda draw
+log-offs). What it wants this match is `AgendaSystem.cs` and `MindSystem.Agendas.cs` (the draw
 and its weights on Decide's options, grudges, the late-match collapse,
 leader cadence, order heeding). Its hands are `Persona.AimHandOf` and the
 hand styles in `HumanMotor`; its map knowledge `MindSystem.Session.cs`
@@ -98,6 +98,32 @@ Sandbox baseline (seed 1, sver, 31+1, 180 s), layers off → on: kills
 reproduces the old baseline exactly; seeds 1–3 in ATTACH-PROTOCOL.md 14.10).
 
 ### 2.1 Who a bot is: `Persona.cs`, `Persona.Generate`
+
+**Since V2-C (2026-12-24) a player's character is twelve traits** (`PlayerProfile.cs`,
+`Persona.Profile`): `Skill`, and from 0 to 1 `Aggression`, `Closeness`, `Patience`,
+`Discipline`, `Teamplay`, `Nerve`, `Spite`, `Curiosity`, `Footwork`,
+`Stubbornness` and `Volatility`. Each is drawn more often near an end than in the
+middle, then leaned by the archetype (`LeansOf`). The archetype also sets
+bounds, so nobody is a contradiction: a camper is not aggressive or close, a
+rusher is both, a medic plays for the others.
+
+- **To change what kind of people there are**, change `LeansOf` or the bounds in `PlayerProfile.Draw`.
+- **Everything else about character follows from the twelve.** The older traits
+  (`Boldness`, `Obedience`, `Grudge`, the ten of `Character`...) are still there
+  and still what most code reads. Do not draw a new trait: derive it. What
+  each one comes to is in `Persona.Generate` and `PlayerProfile.Character`.
+- **Eyes and hands** (reaction, aim, view, speed) are not character: they go
+  by skill and the seed, and are the same with the profile on or off.
+- **How it thinks** (`FocusStyle`, `DuelMentality`, `PushTempo`,
+  `PressureResponse`, `ResourceHabit`, `HudAttentionDelayS`) is worked out and
+  shown on `MindFrame`. Nothing acts on it yet.
+- **Off:** `individuality.unified_profile: false` draws every trait by itself
+  and one goal of fourteen, exactly as before.
+
+**When a test wants one kind of player**, search a seed with `Persona.Generate` and say what you
+need. A test that passes on one seating and not the next says nothing: try it on ten.
+
+The older way, which still gives the archetype, the skill and the hands:
 
 Each bot gets a persona from a seed. Drawn first is one of ten
 **`PlayArchetype` corners**, then `Skill` and the five temperaments
@@ -1099,10 +1125,18 @@ before. All sizes are [guess]. All draws are keyed hashes, never `SimRng`.
 
 A bot's goals come in three layers:
 
-1. **What it wants from the match** (`MatchAgenda`, drawn once in
-   `DrawAgenda`). To the older eight this adds `TopScorer`, `Strategist`,
-   `Raider`, `Watchdog`, `Fixer` and `Sidekick`. Base weights: `goal_weights`,
-   in the enum's order.
+1. **What it wants from the match**, in two parts since V2-C, drawn once in `DrawAgenda`:
+   - **What it is there for** (`MatchMotivation`, eight that make sense in any
+     game: to win, top the board, settle a grudge...), by who it is:
+     `AgendaSystem.Weigh`.
+   - **The job it gives itself**, if any (`ShooterModule.Roles.cs`: raider, watchdog,
+     fixer, strategist, backline duelist, vehicle devotee). The kind of game picks it and
+     hands the mind a `JobLean`: how it attacks and defends, what it would rather do.
+     The mind never asks which job it is. Beside a job the motive counts half.
+     Another kind of game sets `MindSystem.JobFor` to its own.
+
+   `MatchAgenda`, one name of fourteen, is what recordings and reports show: the
+   job where there is one, else the motive. Base weights: `goal_weights`, in that order.
 2. **What it is set on for the next minute or two** (`PlanKind`, picked in
    `PickPlan` from the weights in `PlanWants`). A plan ends when it comes off,
    when its time is up, after too many deaths at it (more for the stubborn),
@@ -1120,9 +1154,8 @@ side is away at once (fewer when it is losing), only while `CrewHasIt`, never
 against an order it heeds. `PlanCalledBack`: most come back when an objective
 has to be stopped from falling. Raise `away_share` for looser matches.
 
-- **Characters.** `Character` has ten traits drawn so that the ends are more
-  common than the middle; the older traits are bell curves, and most players
-  are average at most of them. `TraitNow` moves a trait with the bot's
+- **Characters.** `Character` has ten traits, the ends more common than the
+  middle, which follow from the profile (2.1). `TraitNow` moves a trait with the bot's
   feelings and a slow drift. Read traits through it where it matters now.
 - **Round the objective.** `TryPatrol`: with no attack on, a restless
   defender walks to another place round its objective and looks about, instead

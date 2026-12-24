@@ -39,6 +39,7 @@ public sealed class Persona
             return this;
         Persona copy = (Persona)MemberwiseClone();
         copy.Skill = Math.Clamp(Skill + delta, -SkillClamp, SkillClamp);
+        copy.Profile = Profile?.AtSkill(Seed, copy.Skill);
         return copy;
     }
 
@@ -216,6 +217,14 @@ public sealed class Persona
     }
 
     public ulong Seed { get; private init; }
+
+    /// <summary>
+    /// The twelve traits that all that is a matter of character here follows from (V2-C). Null for a persona drawn the older way
+    /// (<see cref="IndividualityTuning.UnifiedProfile"/> off).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PlayerProfile? Profile { get; private set; }
+
     public string Name { get; private set; } = "";
 
     /// <summary>
@@ -769,6 +778,10 @@ public sealed class Persona
         return picked;
     }
 
+    private static float CampChance(Temperament t) => Math.Clamp(0.25f + 0.12f * t.Patience - 0.05f * t.Boldness, 0.03f, 0.6f);
+
+    private static float Grudging(float drawn, PlayerProfile? profile) => profile is null ? drawn : 0.05f + 0.65f * profile.Spite;
+
     private static float BySkill(float skill, float atMinus, float atZero, float atPlus)
     {
         const float at = 2.3f;
@@ -825,10 +838,20 @@ public sealed class Persona
         return new Temperament(skill, boldness, patience, discipline, curiosity, composure);
     }
 
-    public static Persona Generate(ulong seed, ArchetypeTuning? tuning = null)
+    /// <param name="unified">
+    /// The character from a <see cref="PlayerProfile"/>. Off, every trait is drawn by itself, as before V2-C. Either way each stream
+    /// is drawn from the same number of times, so a seed keeps its archetype, skill, name, quirks and hands.
+    /// </param>
+    public static Persona Generate(ulong seed, ArchetypeTuning? tuning = null, bool unified = true)
     {
         Rng rng = new(seed);
         Temperament t = DrawTemperament(ref rng, tuning, out int styleIndex);
+        Temperament drawn = t;
+        PlayerProfile? profile = unified ? PlayerProfile.Draw(seed, Archetypes[styleIndex].Archetype, t.Skill) : null;
+        if (profile is not null)
+            t = new Temperament(t.Skill, PlayerProfile.Bell(profile.Boldness, seed, "own_boldness"), PlayerProfile.Bell(profile.Patience, seed, "own_patience"),
+                PlayerProfile.Bell(profile.Discipline, seed, "own_discipline"), PlayerProfile.Bell(profile.Curiosity, seed, "own_curiosity"),
+                PlayerProfile.Bell(profile.Composure, seed, "own_composure"));
         string styleName = Archetypes[styleIndex].Name;
         PlayArchetype archetype = Archetypes[styleIndex].Archetype;
         string name = GenerateName(seed);
@@ -852,9 +875,13 @@ public sealed class Persona
         float spaceKeep = Math.Clamp(1f + 0.09f * t.Discipline + 0.075f * rng.Gaussian(), 0.6f, 1.4f);
         float flank = rng.NextFloat() < Math.Clamp(0.3f + 0.08f * t.Curiosity, 0.05f, 0.55f)
             ? style.Range(0.5f, 0.9f) : style.Range(0f, 0.2f);
-        float camper = rng.NextFloat() < Math.Clamp(0.25f + 0.12f * t.Patience - 0.05f * t.Boldness, 0.03f, 0.6f)
-            ? Math.Clamp(0.775f + 0.05f * t.Patience + 0.065f * rng.Gaussian(), 0.6f, 0.95f)
-            : style.Range(0f, 0.1f);
+        // Which stream the next number comes from goes by the temperament as it was drawn, profile or none: else both would be out of step from here on.
+        float campRoll = rng.NextFloat();
+        bool camps = campRoll < CampChance(t), campsAsDrawn = campRoll < CampChance(drawn);
+        float campDraw = campsAsDrawn ? rng.Gaussian() : style.Range(0f, 0.1f);
+        float camper = camps
+            ? Math.Clamp(0.775f + 0.05f * t.Patience + 0.065f * (campsAsDrawn ? campDraw : PersonaHash.Float(seed, "camper_high", -1.7f, 1.7f)), 0.6f, 0.95f)
+            : campsAsDrawn ? PersonaHash.Float(seed, "camper_low", 0f, 0.1f) : campDraw;
         float rush = Math.Clamp(0.57f + 0.15f * t.Boldness + 0.12f * rng.Gaussian() - 0.5f * flank, 0f, 1f);
         float nerve = Math.Clamp(0.52f + 0.09f * (t.Boldness + t.Composure) + 0.104f * rng.Gaussian(), 0.05f, 0.95f);
 
@@ -862,6 +889,19 @@ public sealed class Persona
         float fovHalfAngle = 0.7f + rng.Range(-0.08f, 0.08f);
         float preferredRange = rng.Range(Archetypes[styleIndex].RangeLo, Archetypes[styleIndex].RangeHi);
         float frontLine = Math.Clamp(0.52f + 0.072f * t.Boldness + 0.059f * rng.Gaussian(), 0.2f, 0.8f);
+
+        // What is one of the twelve is not drawn a second time: the same ranges and middles, no wobble of its own.
+        if (profile is not null)
+        {
+            aggression = 0.2f + 0.7f * profile.Aggression;
+            obedience = Math.Clamp(0.665f + 0.6f * (profile.Heeds - 0.5f) + PersonaHash.Float(seed, "own_obedience", -0.12f, 0.12f), 0.3f, 1f);
+            nerve = 0.12f + 0.8f * profile.Nerve;
+            strafeHabit = Math.Clamp(0.3f + 0.7f * profile.Footwork + 0.1f * t.Skill, 0f, 1f);
+            reloadHabit = Math.Clamp(0.5f + 0.6f * profile.ReloadLean(seed), 0f, 1f);
+            // Its kind's range, nearer or further off by how close it likes to be; a third of it still its own.
+            (float near, float far) = (Archetypes[styleIndex].RangeLo, Archetypes[styleIndex].RangeHi);
+            preferredRange = 0.35f * preferredRange + 0.65f * (far + (near - far) * profile.Closeness);
+        }
 
         string[] quirks = [];
         float quirkRoll = rng.NextFloat();
@@ -916,10 +956,17 @@ public sealed class Persona
 
         Rng castRng = new(seed ^ 0xCA57F0110A11BEEFUL);
         float castRoll = castRng.NextFloat();
-        float holderPull = 0.19f * MathF.Exp(1.2f * t.Patience - 1.5f * t.Boldness - 1.836f);
+        // The ends of the profile's traits are nearer the middle than a bell curve's: the same step for "very" is a longer one here, and as many hold as before.
+        float very = profile is null ? 1f : 1.2f;
+        float holderPull = 0.19f * MathF.Exp(very * (1.2f * t.Patience - 1.5f * t.Boldness) - 1.836f);
         float rusherPull = 0.16f * MathF.Exp(1.0f * t.Boldness + 3.0f * (aggression - 0.55f) - 1.195f);
         float statPadderPull = archetype is PlayArchetype.Breacher or PlayArchetype.Medic ? 0f
             : 0.10f * MathF.Exp(-0.4f * t.Boldness - 0.067f);
+        // A camper who commits every life is no camper, nor a rusher who never takes a bad fight a rusher.
+        if (profile is not null && archetype == PlayArchetype.Camper)
+            rusherPull = 0f;
+        if (profile is not null && archetype == PlayArchetype.Rusher)
+            holderPull = 0f;
         float castTotal = holderPull + rusherPull + statPadderPull + 0.68f;
         float castPick = castRoll * castTotal;
         CastKind castKind = castPick < holderPull ? CastKind.Holder
@@ -927,6 +974,8 @@ public sealed class Persona
             : castPick < holderPull + rusherPull + statPadderPull ? CastKind.StatPadder
             : CastKind.Regular;
         float follows = castRng.NextFloat();
+        if (profile is not null)
+            follows = 0.65f * profile.Teamplay + 0.35f * (1f - profile.Stubbornness);
 
         Rng savvyRng = new(seed ^ 0x5A77C0DE4B1D0001UL);
         float savvy = 1f / (1f + MathF.Exp(-1.7f * (t.Skill + 0.45f * savvyRng.Gaussian() - 0.9f)));
@@ -974,6 +1023,7 @@ public sealed class Persona
         return new Persona
         {
             Seed = seed,
+            Profile = profile,
             Name = name,
             Style = styleName,
             Archetype = archetype,
@@ -1004,7 +1054,7 @@ public sealed class Persona
             MemorySeconds = memorySeconds,
             FovHalfAngle = fovHalfAngle,
             PreferredRange = preferredRange,
-            Grudge = Math.Clamp(style.Range(0.05f, 0.7f) + 0.2f * aggression, 0f, 1f),
+            Grudge = Math.Clamp(Grudging(style.Range(0.05f, 0.7f), profile) + 0.2f * aggression, 0f, 1f),
             Rush = rush,
             Flank = flank,
             FrontLine = frontLine,

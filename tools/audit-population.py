@@ -438,7 +438,8 @@ class Analyzer:
             info = {"name": name, "slot": slot, "team": a.get("team"), "squad": a.get("squad"),
                     "archetype": arch, "cast": cast, "manner": a.get("manner"),
                     "lone_wolf": bool(a.get("lone_wolf", False)), "skill": skill, "skill_band": band,
-                    "style": per.get("style")}
+                    "style": per.get("style"),
+                    "motive": a.get("motivation"), "job": a.get("role") or ("none" if a.get("motivation") else None)}
             if is_bot:
                 self.players[key] = Player(key, self.rec, True, info)
             else:   # a stand-in person driven by a bot:false agent
@@ -1311,6 +1312,10 @@ def lift(same, other):
     return (same - other) / (1.0 - other) if same is not None and other is not None and other < 1.0 else None
 
 
+# What two bots are compared by. "motive" and "job" are in recordings since 2026-12-24 (a dash before).
+DECIDE_BY = ("archetype", "manner", "skill_band", "motive", "job")
+
+
 def decisions(bot_rows, seed=1):
     """In the same situation, who does what (see "Decisions" at the top). Never graded."""
     out = {}
@@ -1334,7 +1339,7 @@ def decisions(bot_rows, seed=1):
                     lift(rate(ls - bs, lp - bp), rate(all_same - ls, all_pairs - lp)),
                     rate(bs, bp), rate(all_same - bs, all_pairs - bp))
 
-        for field in ("archetype", "manner", "skill_band"):
+        for field in DECIDE_BY:
             groups = defaultdict(Counter)
             for _k, info, c in made:
                 groups[str(info.get(field))][c] += 1
@@ -1344,7 +1349,7 @@ def decisions(bot_rows, seed=1):
             rng = random.Random(seed)
             keys, picks = [k for k, _i, _c in made], [c for _k, _i, c in made]
             order = sorted(set(keys))
-            for field in ("archetype", "manner", "skill_band"):
+            for field in DECIDE_BY:
                 labels = [str(i.get(field)) for _k, i, _c in made]
                 of = dict(zip(keys, labels))
                 bot, label, same, other = lifts(keys, labels, picks)
@@ -1821,10 +1826,10 @@ def decisions_markdown(dec):
     L = ["### Same situation, who does what (told only)", "",
          "Lift: how much more two choices agree when the same bot, or two bots of the same kind, made them (0 = no more than "
          "anyone's, 1 = always). Within about two noises of 0 it says nothing.", "",
-         "| Situation | Choices | Bots | Same bot | Same archetype | Same manner | Same Skill band | Most chosen |", "|---|---|---|---|---|---|---|---|"]
+         "| Situation | Choices | Bots | Same bot | Same archetype | Same manner | Same Skill band | Same motive | Same job | Most chosen |", "|---|---|---|---|---|---|---|---|---|---|"]
     for sit, d in dec.items():
         cells = []
-        for k in ("bot", "archetype", "manner", "skill_band"):
+        for k in ("bot",) + DECIDE_BY:
             v = d["lift"].get(k)
             cells.append("–" if not v or v["lift"] is None else "%+.3f (noise %s)" % (v["lift"], "–" if v["noise"] is None else "%.3f" % v["noise"]))
         L.append("| %s | %d | %d | %s | %s |" % (DECISION_TITLES.get(sit, sit), d["choices"], d["bots"], " | ".join(cells),

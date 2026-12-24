@@ -42,7 +42,7 @@ internal sealed partial class ShooterModule
     {
         MindFrame c = a.Mind;
         float drive = a.Mind.FeltDrive, fear = Mind.FeelingsOn ? a.Mind.Fear : 0f;
-        bool fresh = a.Mind.Agenda == MatchAgenda.LostNewbie || a.Mind.Skill < -1f;
+        bool fresh = a.Mind.After(MatchMotivation.LostNewbie) || a.Mind.Skill < -1f;
         w[(int)FightStyle.Plain] = 0.35f;
         w[(int)FightStyle.Charge] = 1.3f * c.Closeness * c.Closeness * (a.Mind.Archetype == PlayArchetype.Rusher ? 1.8f : 1f) * MathF.Exp(0.8f * drive) * (hurt ? 0.4f : 1f) * (distance > Ctx.ByGun(a, 45f) ? 0.4f : 1f);
         w[(int)FightStyle.HoldAngle] = 1.1f * (1f - c.Footwork) * (1.2f - c.Closeness) * (a.Mind.Archetype == PlayArchetype.Camper ? 1.8f : 1f) * (distance < Ctx.ByGun(a, 8f) ? 0.4f : 1f);

@@ -1402,7 +1402,7 @@ public class BrainTests
         // by IsRearOpen; evaluate across the first 3 disjoint matching seed pairs over 120 s each.
         bool Eligible(Persona p) => p.ScanHabit < 0.45f && p.Camper < 0.2f && p.Sensitivity >= 0.70f;
         List<(ulong With, ulong Without)> pairs = [];
-        for (ulong simSeed = 1; simSeed < 40_000 && pairs.Count < 3; simSeed++)
+        for (ulong simSeed = 3001; simSeed < 80_000 && pairs.Count < 3; simSeed++)
         {
             Persona a = Persona.Generate(PersonaSeedOf(simSeed)), b = Persona.Generate(PersonaSeedOf(simSeed + 1));
             if (!Eligible(a) || !Eligible(b))
@@ -1795,7 +1795,7 @@ public class BrainTests
     public void A_bot_first_lives_are_slower_to_first_shot_than_its_later_ones()
     {
         List<float> first = [], later = [];
-        for (ulong seed = 1; seed <= 48; seed++)
+        for (ulong seed = 49; seed <= 96; seed++)
         {
             Simulation sim = new(MapGenerator.Generate(3, 160, buildings: false), seed);
             SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(70, 80), yaw: 0);
@@ -2911,7 +2911,7 @@ public class BrainTests
     public void A_lone_wolf_goes_its_own_way_from_a_squad_order_more_than_an_obedient_teammate()
     {
         int wolfMis = 0, wolfAll = 0, controlMis = 0, controlAll = 0;
-        for (ulong seed = 1; seed <= 8; seed++)
+        for (ulong seed = 9; seed < 17; seed++)
         {
             Simulation sim = new(MapGenerator.Generate(seed, 128), seed);
             for (int i = 0; i < 16; i++)

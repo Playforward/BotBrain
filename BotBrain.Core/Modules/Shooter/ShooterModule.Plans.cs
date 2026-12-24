@@ -94,7 +94,7 @@ internal sealed partial class ShooterModule
         if (a.Mind.GrudgeLivesLeft > 0 && a.Mind.GrudgeEntity != 0)
             entity = a.Mind.GrudgeEntity;
         else if (a.Combat.LastAttacker != 0 && (a.Mind.EdgeOf(a.Combat.LastAttacker, RelationKind.Anger) > 0.05f
-            || a.Mind.Agenda == MatchAgenda.GrudgeHunter || a.Mind.Spiteful > 0.7f))
+            || a.Mind.After(MatchMotivation.GrudgeHunter) || a.Mind.Spiteful > 0.7f))
             entity = a.Combat.LastAttacker;
         return entity != 0 && a.Plan.KilledFrom != default && _entityIndex.TryGetValue(entity, out int i)
             && Ctx.HostileTo(a.Team, _entities[i].Team);

@@ -13,8 +13,8 @@ public readonly record struct Character(
     float Restless, float Stubborn, float Loyal, float Greedy, float Spiteful,
     float Nosy, float Dutiful, float Footwork, float Closeness, float Sly)
 {
-    /// <summary>Drawn from the persona's own keyed hash: no older trait moves, and the same player always has the same character.</summary>
-    public static Character Of(Persona p) => new(
+    /// <summary>What its <see cref="PlayerProfile"/> comes to; without one, drawn trait by trait from the persona's own keyed hash. The same player always has the same character.</summary>
+    public static Character Of(Persona p) => p.Profile is { } profile ? profile.Character : new(
         Draw(p, "char_restless", -0.10f * p.Patience + 0.05f * p.Boldness),
         Draw(p, "char_stubborn", 0.06f * p.Discipline),
         Draw(p, "char_loyal", 0.4f * (p.Obedience - 0.65f)),

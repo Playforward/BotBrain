@@ -61,15 +61,15 @@ internal readonly partial struct MindFrame
     /// <summary>Overall ability, about -2.6 (poor) to +2.6 (very good).</summary>
     public float Skill => _p.Skill;
 
-    // ---- How it thinks: the same for everyone until V2-C to F ----
+    // ---- How it thinks: middling for everyone with the profile off ----
 
-    public FocusStyle FocusStyle => FocusStyle.Balanced;
-    public DuelMentality DuelMentality => DuelMentality.Even;
-    public PushTempo PushTempo => PushTempo.WithTheOthers;
-    public PressureResponse PressureResponse => PressureResponse.Steady;
-    public ResourceHabit ResourceHabit => ResourceHabit.AsNeeded;
+    public FocusStyle FocusStyle => _p.Profile?.Focus ?? FocusStyle.Balanced;
+    public DuelMentality DuelMentality => _p.Profile?.Duel ?? DuelMentality.Balanced;
+    public PushTempo PushTempo => _p.Profile?.Tempo ?? PushTempo.Balanced;
+    public PressureResponse PressureResponse => _p.Profile?.Pressure ?? PressureResponse.Balanced;
+    public ResourceHabit ResourceHabit => _p.Profile?.Resources ?? ResourceHabit.Normal;
     /// <summary>How late it takes in what its screen says, s.</summary>
-    public float HudAttentionDelayS => 0f;
+    public float HudAttentionDelayS => _p.Profile?.HudAttentionDelayS ?? 0f;
 
     // ---- Friends, the side, and what it remembers ----
 

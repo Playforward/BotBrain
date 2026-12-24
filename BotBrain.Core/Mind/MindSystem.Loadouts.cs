@@ -36,7 +36,7 @@ internal sealed partial class MindSystem
         try
         {
             // A challenge grinder picks the award it works toward from the ones its soldier can still earn (MindSystem.Challenges.cs).
-            if (IndividualityOn && a.Tonight.Individual && a.Wants.Agenda == MatchAgenda.ChallengeGrinder && state.Challenges is { Count: > 0 } challenges)
+            if (IndividualityOn && a.Tonight.Individual && a.Wants.After(MatchMotivation.ChallengeGrinder) && state.Challenges is { Count: > 0 } challenges)
                 ChooseChallenge(a, challenges);
             bool grinding = IndividualityOn && a.Tonight.Individual;
             LoadoutUpdateMessage update = LoadoutMind.Plan(rules, state, a.P, a.Team, _tuning.Loadouts,

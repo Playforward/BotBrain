@@ -246,6 +246,7 @@ public sealed partial class World
                 // a grudge or a late collapse runs (so a bot standing still reads as that, not stuck).
                 session = a.Tonight.Individual ? a.Tonight.Session.ToString() : null,
                 agenda = a.Tonight.Individual ? a.Wants.Agenda.ToString() : null,
+                motivation = a.Tonight.Individual && !a.Wants.JobOnly && a.Wants.Job is not null ? a.Wants.Motive.ToString() : null, // what it is there for, under the job
                 session_note = a.Tonight.Note,
                 agenda_note = a.Wants.Note,
                 // What it is set on for now, and how it is fighting (ShooterModule.Plans.cs, ShooterModule.FightStyles.cs).

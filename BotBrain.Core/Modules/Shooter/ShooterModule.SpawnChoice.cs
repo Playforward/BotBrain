@@ -117,9 +117,9 @@ internal sealed partial class ShooterModule
 
         bool rusher = a.Mind.Archetype is PlayArchetype.Rusher or PlayArchetype.Breacher or PlayArchetype.Flanker
             || a.Mind.Cast == CastKind.Rusher;
-        bool cautious = a.Mind.Agenda is MatchAgenda.StatProtector or MatchAgenda.BacklineDuelist
+        bool cautious = a.Mind.After(MatchMotivation.StatProtector) || Does(a, ShooterRole.BacklineDuelist)
             || a.Mind.Archetype == PlayArchetype.Camper || a.Mind.Cast == CastKind.StatPadder;
-        bool vehicleDevotee = a.Mind.Agenda == MatchAgenda.VehicleDevotee
+        bool vehicleDevotee = Does(a, ShooterRole.VehicleDevotee)
             || a.Mind.Archetype == PlayArchetype.Gearhead || a.Mind.DriveLove > 0.65f;
         Vector2? objectiveTarget = SpawnGoalPoint(a);
 
@@ -175,7 +175,7 @@ internal sealed partial class ShooterModule
                 {
                     float dist = Vector2.Distance(at, target);
                     float prox = 1f / (1f + dist / Scaled(120f));
-                    float objScale = a.Mind.Agenda == MatchAgenda.PlayToWin || a.Mind.Obedience > 0.4f || rusher ? 1.3f : 0.8f;
+                    float objScale = a.Mind.After(MatchMotivation.PlayToWin) || a.Mind.Obedience > 0.4f || rusher ? 1.3f : 0.8f;
                     w *= 1f + lt.SpawnObjectiveProximityBoost * prox * objScale;
                 }
 

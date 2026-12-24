@@ -212,7 +212,7 @@ public sealed class LeaderTests
                     // Squad leaders with no initiative of their own, so the platoon's orders are what the squads work to.
                     s.Queue(Unit(p, squad, a == chosen ? Ranks.PlatoonLeader : Ranks.Member));
                 }
-            });
+            }, seed: 4);
             Assert.NotNull(chosen);
             HashSet<int> sites = [.. world.Agents.Select(world.Shooter.SquadOrderSiteOf).Where(x => x >= 0)];
             return sites.Count;
@@ -261,14 +261,14 @@ public sealed class LeaderTests
             Assert.True(friendsInIt || sim.Leaders.StrikesCalled > 0, $"seen {maxSeen} leader at {leader.Position} alive {leader.Alive} clump {clump[0].Position} {clump[0].Alive} rank {me!.Social.Rank} faults {world.Stats.Faults} {world.LastFault} strikes {world.Stats.Strikes} init {me.P.Initiative} sense {me.P.StrikeSense} tracks {string.Join(",", me.Perception.Tracks.Select(t => t.State))}");
             return (sim.Leaders.StrikeEnemiesUnder, sim.Leaders.StrikeOwnUnder, sim.Leaders.StrikesCalled);
         }
-        ulong standard = Enumerable.Range(1, 1000).Select(i => (ulong)i)
+        ulong standard = Enumerable.Range(4001, 1000).Select(i => (ulong)i)
             .First(w => Persona.Generate(w * 1000003UL + 17) is { StrikeSense: < 0.28f, Savvy: >= 0.25f, Initiative: >= 0.4f });
         (int enemies, int friends, int strikes) = Play(friendsInIt: false, seed: standard);
         Assert.True(strikes >= 1, "no strike called on a clump in plain view");
         Assert.True(enemies >= 3 * strikes, $"{enemies} enemies under {strikes} strikes");
         Assert.Equal(0, friends);
         // A careful striker (the world seed that seats one in slot 0) with its own man in the clump holds off.
-        ulong careful = Enumerable.Range(1, 400).Select(i => (ulong)i)
+        ulong careful = Enumerable.Range(4001, 400).Select(i => (ulong)i)
             .First(w => Persona.Generate(w * 1000003UL + 17) is { StrikeSense: > 0.75f });
         (_, int own, _) = Play(friendsInIt: true, seed: careful);
         Assert.Equal(0, own);

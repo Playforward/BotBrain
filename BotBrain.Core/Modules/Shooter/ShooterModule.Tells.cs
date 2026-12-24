@@ -30,5 +30,5 @@ internal sealed partial class ShooterModule
     /// </summary>
     private float FlankLean(Agent a) => !a.Mind.Individual ? 1f
         : (a.Mind.Familiarity < 0.3f ? 0.5f : a.Mind.Familiarity > 0.7f ? 1.3f : 1f)
-        * a.Mind.Agenda switch { MatchAgenda.LostNewbie => 0.3f, MatchAgenda.JustVibing => 1.2f, _ => 1f };
+        * (a.Mind.After(MatchMotivation.LostNewbie) ? 0.3f : a.Mind.After(MatchMotivation.JustVibing) ? 1.2f : 1f);
 }

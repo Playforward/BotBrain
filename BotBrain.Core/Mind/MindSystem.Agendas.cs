@@ -5,11 +5,81 @@ namespace BotBrain.Core;
 
 internal sealed partial class MindSystem
 {
-    /// <summary>[guess] Somebody who would rather fight from further off than this, metres, likes a duel from the back line: a taste, the same in every game.</summary>
-    private const float MarksmanTasteM = 35f;
     internal const int AgendaKinds = 14;
 
+    /// <summary>Asks the kind of game being played for a job for a player whose motive is settled; null, or null back, for none.</summary>
+    internal Func<Agent, JobLean?>? JobFor;
+
+    /// <summary>[guess] How much of a motive's lean is left when there is a job as well: both show, and neither twice over.</summary>
+    private const float BesideJob = 0.5f;
+
+    /// <summary>A motive's multiplier: all of it, some of it beside a job, none of it where the job took its place.</summary>
+    private static float Lean(Agent a, float mult) => a.Wants.Job is null ? mult : a.Wants.JobOnly ? 1f : MathF.Pow(mult, BesideJob);
+
+    /// <summary>
+    /// What a player is there for (<see cref="AgendaSystem"/>), then the job the kind of game gives it. Before V2-C's profile, one
+    /// goal of fourteen (<see cref="DrawOneAgenda"/>).
+    /// </summary>
     private void DrawAgenda(Agent a)
+    {
+        a.Char = Character.Of(a.P);
+        if (a.P.Profile is not { } profile)
+            DrawOneAgenda(a);
+        else
+        {
+            Span<float> w = stackalloc float[AgendaSystem.Motives];
+            AgendaSystem.Weigh(profile, a.P.Archetype, a.P.Cast, a.Tonight.Familiarity, a.Social.LoneWolf, a.Social.Party >= 0, PlansOn ? PlanT.GoalWeights : AgendaT.Weights, w);
+            switch (a.Tonight.Session)
+            {
+                case SessionCondition.LockedIn: w[(int)MatchMotivation.PlayToWin] *= 1.6f; w[(int)MatchMotivation.JustVibing] *= 0.4f; break;
+                case SessionCondition.Chilling: w[(int)MatchMotivation.JustVibing] *= 1.8f; w[(int)MatchMotivation.PlayToWin] *= 0.7f; break;
+                case SessionCondition.AlreadyTilted: w[(int)MatchMotivation.GrudgeHunter] *= 1.8f; break;
+                case SessionCondition.Tired: w[(int)MatchMotivation.StatProtector] *= 1.3f; w[(int)MatchMotivation.JustVibing] *= 1.3f; break;
+            }
+            // A lobby where everyone already grinds or vibes has less room for one more.
+            int mates = 0;
+            Span<int> have = stackalloc int[AgendaSystem.Motives];
+            foreach (Agent m in _agents)
+            {
+                if (m == a || m.Team != a.Team)
+                    continue;
+                mates++;
+                have[(int)m.Wants.Motive]++;
+            }
+            float total = 0;
+            foreach (float x in w)
+                total += x;
+            if (mates >= 4 && total > 0)
+                for (int i = 1; i < w.Length; i++)
+                    if (have[i] / (float)mates > 1.5f * w[i] / total)
+                        w[i] *= 0.4f;
+            // Friends in a party mostly want the same thing out of the match [guess].
+            if (PartyMateOf(a) is { } mate && Ctx.IndivFloat(a) < PartyShareChance)
+                w[(int)mate.Wants.Motive] *= 6f;
+            total = 0;
+            foreach (float x in w)
+                total += x;
+            float roll = Ctx.IndivFloat(a) * total;
+            a.Wants.Motive = MatchMotivation.PlayToWin;
+            for (int i = 0; i < w.Length; i++)
+            {
+                if (roll < w[i])
+                {
+                    a.Wants.Motive = (MatchMotivation)i;
+                    break;
+                }
+                roll -= w[i];
+            }
+            a.Wants.JobOnly = false;
+            a.Wants.Job = null;
+            a.Wants.Job = JobFor?.Invoke(a);
+        }
+        DrawGrind(a);
+        Stats.Agendas[(int)a.Wants.Agenda]++;
+    }
+
+    /// <summary>The older way: one goal of fourteen, motives and a shooter's jobs alike (<see cref="IndividualityTuning.UnifiedProfile"/> off).</summary>
+    private void DrawOneAgenda(Agent a)
     {
         Span<float> w = stackalloc float[AgendaKinds];
         float[] base_ = PlansOn ? PlanT.GoalWeights : AgendaT.Weights;
@@ -20,13 +90,12 @@ internal sealed partial class MindSystem
         w[(int)MatchAgenda.LostNewbie] *= (p.Skill < -0.6f ? 3f : p.Skill < 0f ? 1f : 0.15f) * (a.Tonight.Familiarity < 0.3f ? 2f : a.Tonight.Familiarity > 0.6f ? 0.2f : 1f);
         w[(int)MatchAgenda.GrudgeHunter] *= 0.6f + 1.8f * p.Grudge + (p.Composure < 0 ? 0.5f : 0f)
             + (p.Archetype is PlayArchetype.Duelist or PlayArchetype.Flanker ? 0.6f : 0f);
-        w[(int)MatchAgenda.BacklineDuelist] *= p.Archetype == PlayArchetype.Camper ? 4f : p.PreferredRange > MarksmanTasteM ? 1.4f : 0.35f;
+        w[(int)MatchAgenda.BacklineDuelist] *= p.Archetype == PlayArchetype.Camper ? 4f : p.PreferredRange > MindFrame.MarksmanTasteM ? 1.4f : 0.35f;
         w[(int)MatchAgenda.VehicleDevotee] *= Ctx.VehiclesActive ? (p.Archetype == PlayArchetype.Gearhead ? 2f : 1f) : 0f;
         w[(int)MatchAgenda.StatProtector] *= p.Cast switch { CastKind.StatPadder => 5f, CastKind.Holder => 1.5f, CastKind.Rusher => 0.15f, _ => 1f };
         w[(int)MatchAgenda.JustVibing] *= p.Archetype is PlayArchetype.Casual or PlayArchetype.Wildcard ? 2.5f : 1f;
         w[(int)MatchAgenda.ChallengeGrinder] *= p.Archetype is PlayArchetype.Gearhead or PlayArchetype.Medic ? 1.8f : 1f;
         w[(int)MatchAgenda.PlayToWin] *= (p.Obedience > 0.6f ? 1.3f : 1f) * (p.Archetype is PlayArchetype.Breacher or PlayArchetype.Medic ? 1.3f : 1f);
-        a.Char = Character.Of(p);
         Character c = a.Char;
         w[(int)MatchAgenda.TopScorer] *= 0.3f + 1.4f * c.Greedy;
         w[(int)MatchAgenda.Strategist] *= (0.3f + 1.6f * p.Leadership) * (0.5f + c.Dutiful) * (p.Skill < -0.8f ? 0.3f : 1f);
@@ -82,9 +151,15 @@ internal sealed partial class MindSystem
             }
             roll -= w[i];
         }
+    }
+
+    /// <summary>What someone out for a challenge grinds, until the game's own awards say (MindSystem.Challenges.cs).</summary>
+    private void DrawGrind(Agent a)
+    {
+        Persona p = a.P;
         a.Wants.Grind = GrindFocus.None;
         a.Wants.GrindTag = a.Wants.GrindAward = null;
-        if (a.Wants.Agenda == MatchAgenda.ChallengeGrinder)
+        if (a.Wants.After(MatchMotivation.ChallengeGrinder))
         {
             GearHabits habits = GearHabits.Of(p);
             float medic = 0.4f + habits.Medic + (p.Archetype == PlayArchetype.Medic ? 0.8f : 0f);
@@ -93,7 +168,6 @@ internal sealed partial class MindSystem
             float r = Ctx.IndivFloat(a) * (medic + repair + boom);
             a.Wants.Grind = r < medic ? GrindFocus.Medic : r < medic + repair ? GrindFocus.Repair : GrindFocus.Explosives;
         }
-        Stats.Agendas[(int)a.Wants.Agenda]++;
     }
 
     private LeaderCadence CadenceOf(Agent a)
@@ -119,18 +193,16 @@ internal sealed partial class MindSystem
     /// ratio hears it less; a play-to-win player and a lost newbie (who
     /// wants telling) more.
     /// </summary>
-    internal static float AgendaHeedMult(Agent a) => a.Wants.Agenda switch
+    internal static float AgendaHeedMult(Agent a) => (a.Wants.Job?.Heed ?? 1f) * Lean(a, a.Wants.Motive switch
     {
-        MatchAgenda.PlayToWin => 1.15f,
-        MatchAgenda.LostNewbie => 1.1f,
-        MatchAgenda.JustVibing => 0.5f,
-        MatchAgenda.GrudgeHunter => a.Wants.GrudgeLivesLeft > 0 ? 0.4f : 0.9f,
-        MatchAgenda.StatProtector => 0.8f,
-        MatchAgenda.BacklineDuelist => 0.7f,
-        MatchAgenda.Strategist => 1.25f,
-        MatchAgenda.TopScorer or MatchAgenda.Raider => 0.65f,
+        MatchMotivation.PlayToWin => 1.15f,
+        MatchMotivation.LostNewbie => 1.1f,
+        MatchMotivation.JustVibing => 0.5f,
+        MatchMotivation.GrudgeHunter => a.Wants.GrudgeLivesLeft > 0 ? 0.4f : 0.9f,
+        MatchMotivation.StatProtector => 0.8f,
+        MatchMotivation.TopScorer => 0.65f,
         _ => 1f,
-    };
+    });
 
     /// <summary>The agenda's and the night's lean on the options Decide weighs (after DecisionEngine.ComputeBias).</summary>
     public void ApplyIndividualityBias(Agent a, ref AgentBias bias)
@@ -144,54 +216,26 @@ internal sealed partial class MindSystem
         bias.HuntMult *= Taste(a, "taste_hunt", taste);
         bias.CampMult *= Taste(a, "taste_camp", taste) * FeelCampMult(a);
         bias.ObjectiveMult *= Taste(a, "taste_objective", 0.4f * taste);
-        switch (a.Wants.Agenda)
+        (float objective, float chase, float hunt, float camp) = a.Wants.Motive switch
         {
-            case MatchAgenda.PlayToWin:
-                bias.ObjectiveMult *= 1.1f;
-                break;
-            case MatchAgenda.LostNewbie:
-                bias.HuntMult *= 0.5f;
-                bias.ChaseMult *= 0.8f;
-                bias.CampMult *= 0.6f;
-                break;
-            case MatchAgenda.GrudgeHunter when a.Wants.GrudgeLivesLeft > 0:
-                bias.HuntMult *= 1.9f;
-                bias.ObjectiveMult *= 0.7f;
-                break;
-            case MatchAgenda.BacklineDuelist:
-                bias.CampMult *= 1.8f;
-                bias.ChaseMult *= 0.5f;
-                bias.HuntMult *= 0.5f;
-                bias.ObjectiveMult *= 0.75f;
-                break;
-            case MatchAgenda.StatProtector:
-                bias.ObjectiveMult *= 0.7f;
-                bias.CampMult *= 1.3f;
-                bias.ChaseMult *= 0.7f;
-                break;
-            case MatchAgenda.JustVibing:
-                bias.ObjectiveMult *= 0.75f;
-                bias.ChaseMult *= 1.15f;
-                bias.HuntMult *= 1.1f;
-                break;
-            case MatchAgenda.TopScorer:
-                bias.ChaseMult *= 1.35f;
-                bias.HuntMult *= 1.3f;
-                bias.ObjectiveMult *= 0.8f;
-                break;
-            case MatchAgenda.Strategist:
-                bias.ObjectiveMult *= 1.25f;
-                bias.ChaseMult *= 0.7f;
-                break;
-            case MatchAgenda.Raider:
-                bias.HuntMult *= 1.25f;
-                bias.CampMult *= 0.4f;
-                bias.ObjectiveMult *= 0.9f;
-                break;
-            case MatchAgenda.Watchdog:
-                bias.ChaseMult *= 1.25f;
-                bias.CampMult *= 0.6f;
-                break;
+            MatchMotivation.PlayToWin => (1.1f, 1f, 1f, 1f),
+            MatchMotivation.LostNewbie => (1f, 0.8f, 0.5f, 0.6f),
+            MatchMotivation.GrudgeHunter when a.Wants.GrudgeLivesLeft > 0 => (0.7f, 1f, 1.9f, 1f),
+            MatchMotivation.StatProtector => (0.7f, 0.7f, 1f, 1.3f),
+            MatchMotivation.JustVibing => (0.75f, 1.15f, 1.1f, 1f),
+            MatchMotivation.TopScorer => (0.8f, 1.35f, 1.3f, 1f),
+            _ => (1f, 1f, 1f, 1f),
+        };
+        bias.ObjectiveMult *= Lean(a, objective);
+        bias.ChaseMult *= Lean(a, chase);
+        bias.HuntMult *= Lean(a, hunt);
+        bias.CampMult *= Lean(a, camp);
+        if (a.Wants.Job is { } job)
+        {
+            bias.ObjectiveMult *= job.Objective;
+            bias.ChaseMult *= job.Chase;
+            bias.HuntMult *= job.Hunt;
+            bias.CampMult *= job.Camp;
         }
         if (a.Tonight.Familiarity > 0.7f)
             bias.CampMult *= 1.15f; // knows the good spots
@@ -223,18 +267,18 @@ internal sealed partial class MindSystem
         : (a.Wants.GrudgeLivesLeft > 0 && a.Hunting.Reason == HuntReason.Revenge ? 1.5f : 1f) * (a.Tonight.Session == SessionCondition.Tired ? 0.9f : 1f);
 
     private float IndivHoldMult(Agent a) => !IndividualityOn ? 1f : SessionHoldMult(a)
-        * (a.Wants.Agenda == MatchAgenda.StatProtector ? 0.85f : 1f)
+        * (a.Wants.After(MatchMotivation.StatProtector) ? 0.85f : 1f)
         * (a.Wants.Collapse == CollapseResponse.DesperatePush ? 1.2f : 1f);
 
     internal float IndivPushMult(Agent a) => !IndividualityOn ? 1f
-        : (a.Wants.Grind is GrindFocus.Objective or GrindFocus.Fighting ? 1.25f : 1f) * (a.Wants.Agenda switch { MatchAgenda.BacklineDuelist => 0.6f, MatchAgenda.StatProtector => 0.7f, MatchAgenda.LostNewbie => 0.85f, _ => 1f })
+        : (a.Wants.Grind is GrindFocus.Objective or GrindFocus.Fighting ? 1.25f : 1f) * ((a.Wants.Job?.Push ?? 1f) * Lean(a, a.Wants.Motive switch { MatchMotivation.StatProtector => 0.7f, MatchMotivation.LostNewbie => 0.85f, _ => 1f }))
         * a.Wants.Collapse switch { CollapseResponse.DesperatePush => 1.3f, CollapseResponse.PullBack => 0.6f, CollapseResponse.Chaos => 1.2f, _ => 1f };
 
     private float IndivPauseMult(Agent a) => !IndividualityOn ? 1f : SessionPauseMult(a)
-        * (a.Wants.Agenda == MatchAgenda.JustVibing ? 1.2f : 1f) * (a.Wants.Collapse == CollapseResponse.DesperatePush ? 0.6f : 1f);
+        * (a.Wants.After(MatchMotivation.JustVibing) ? 1.2f : 1f) * (a.Wants.Collapse == CollapseResponse.DesperatePush ? 0.6f : 1f);
 
     private float IndivCampPatienceMult(Agent a) => !IndividualityOn ? 1f
-        : a.Wants.Agenda == MatchAgenda.BacklineDuelist ? 1.5f : a.Tonight.Session == SessionCondition.Chilling ? 0.85f : 1f;
+        : a.Wants.Job is { CampPatience: not 1f and var patience } ? patience : a.Tonight.Session == SessionCondition.Chilling ? 0.85f : 1f;
 
     /// <summary>Gear's throw chance (ShooterModule.Gear.Throw.cs): an explosives grinder and a collapsing wild side throw more.</summary>
     internal float IndivThrowMult(Agent a) => !IndividualityOn ? 1f
@@ -249,7 +293,8 @@ internal sealed partial class MindSystem
     internal float GrindRepairMult(Agent a) => IndividualityOn && a.Wants.Grind == GrindFocus.Repair ? 1.6f : 1f;
 
     /// <summary>Walking to a vehicle (VehicleRacingModule.Guns.cs): a devotee goes further for one and keeps it.</summary>
-    internal float VehicleDevoteeMult(Agent a) => IndividualityOn && (a.Wants.Agenda == MatchAgenda.VehicleDevotee || a.Wants.Grind == GrindFocus.Vehicles) ? 2.2f : 1f;
+    internal float VehicleDevoteeMult(Agent a) => !IndividualityOn ? 1f
+        : a.Wants.Job is { Vehicles: not 1f and var keen } ? keen : a.Wants.Grind == GrindFocus.Vehicles ? 2.2f : 1f;
 
     /// <summary>
     /// A stat protector backs off a fight early when hurt (Decide's
@@ -257,7 +302,7 @@ internal sealed partial class MindSystem
     /// </summary>
     public bool StatProtectorBreakOff(Agent a, float nearest)
     {
-        if (!IndividualityOn || a.Wants.Agenda != MatchAgenda.StatProtector || a.EntityIndex < 0 || nearest < 12f)
+        if (!IndividualityOn || !a.Wants.After(MatchMotivation.StatProtector) || a.EntityIndex < 0 || nearest < 12f)
             return false;
         ref EntityRecord me = ref _entities[a.EntityIndex];
         if (me.Health == 255 || me.Health > 0.4f * 254)
@@ -279,7 +324,7 @@ internal sealed partial class MindSystem
     /// </summary>
     public void AgendaDeath(Agent a, int killer, Vector2 at)
     {
-        if (!IndividualityOn || a.Wants.Agenda != MatchAgenda.GrudgeHunter)
+        if (!IndividualityOn || !a.Wants.After(MatchMotivation.GrudgeHunter))
             return;
         uint killerId = _entities[killer].Id;
         if (a.Wants.GrudgeLivesLeft <= 0 || a.Wants.GrudgeEntity == killerId)
@@ -380,12 +425,12 @@ internal sealed partial class MindSystem
 
     private static CollapseResponse CollapseOf(Agent a)
     {
-        if (a.Wants.Agenda == MatchAgenda.StatProtector || a.P.Cast == CastKind.StatPadder)
+        if (a.Wants.After(MatchMotivation.StatProtector) || a.P.Cast == CastKind.StatPadder)
             return CollapseResponse.PullBack;
-        if (a.Tonight.Session == SessionCondition.Chilling || a.Wants.Agenda == MatchAgenda.JustVibing
+        if (a.Tonight.Session == SessionCondition.Chilling || a.Wants.After(MatchMotivation.JustVibing)
             || a.P.Archetype is PlayArchetype.Wildcard or PlayArchetype.Menace)
             return CollapseResponse.Chaos;
-        if ((a.Wants.Agenda == MatchAgenda.PlayToWin && a.P.Composure > 0) || a.Tonight.Session == SessionCondition.LockedIn)
+        if ((a.Wants.After(MatchMotivation.PlayToWin) && a.P.Composure > 0) || a.Tonight.Session == SessionCondition.LockedIn)
             return CollapseResponse.DesperatePush;
         return CollapseResponse.None;
     }

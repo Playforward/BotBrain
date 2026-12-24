@@ -208,6 +208,9 @@ internal readonly partial struct MindFrame
     /// </summary>
     public float Wander => _p.Wander;
 
+    /// <summary>[guess] Somebody who would rather fight from further off than this, metres, likes a duel from the back line: a taste, the same in every game.</summary>
+    public const float MarksmanTasteM = 35f;
+
     /// <summary>Whether it has a quirk.</summary>
     public bool Has(string quirk) => _p.Has(quirk);
     /// <summary>Whether it has a habit that marks its kind of player.</summary>

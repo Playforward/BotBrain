@@ -230,14 +230,14 @@ internal sealed partial class MindSystem
             move.Submit(MovePriority.PauseBeat, MoveSource.Orienting, default, 0f, false, cancelInteract: true, resetStuck: true);
             return;
         }
-        if (a.Tonight.Familiarity >= 0.3f && a.Wants.Agenda != MatchAgenda.LostNewbie)
+        if (a.Tonight.Familiarity >= 0.3f && !a.Wants.After(MatchMotivation.LostNewbie))
             return;
         if (a.Goal != Goal.Objective || (uint)a.Objectives.Site >= (uint)_sites.Length || a.Objectives.Site == a.Tells.OrientSite || SeesAnyone(a))
             return;
         if (Vector2.DistanceSquared(position, _sites[a.Objectives.Site].Stand) > 12f * 12f)
             return;
         a.Tells.OrientSite = a.Objectives.Site;
-        float beat = 0.8f * (1.2f - a.Tonight.Familiarity) * (a.Wants.Agenda == MatchAgenda.LostNewbie ? 1.3f : 1f);
+        float beat = 0.8f * (1.2f - a.Tonight.Familiarity) * (a.Wants.After(MatchMotivation.LostNewbie) ? 1.3f : 1f);
         a.Tells.OrientUntil = _now + Math.Clamp(beat, 0.3f, 1.4f);
         Stats.OrientBeats++;
     }
@@ -249,7 +249,7 @@ internal sealed partial class MindSystem
     /// </summary>
     private void FollowCrowd(Agent a, ref EntityRecord me, Vector2 position)
     {
-        float pull = a.Wants.Agenda == MatchAgenda.LostNewbie ? 0.45f : a.Tonight.Familiarity < 0.3f ? 0.2f : 0f;
+        float pull = a.Wants.After(MatchMotivation.LostNewbie) ? 0.45f : a.Tonight.Familiarity < 0.3f ? 0.2f : 0f;
         if (pull <= 0 || a.Intent.Speed <= 0 || a.Intent.Move.LengthSquared() < 0.01f
             || a.Goal is not (Goal.Roam or Goal.GoZone or Goal.Hunt or Goal.Objective) || a.Objectives.Interacting)
             return;

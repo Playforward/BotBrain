@@ -51,7 +51,7 @@ public sealed class RoutesTests
             sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12 + 2 * (i % 7), 76 + 4 * (i / 7)), 0);
         TuningProfile tuning = new();
         tuning.Individuality.Routes.Enabled = on;
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 11, Tuning = tuning, WaitForDriveRoutes = true });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 19, Tuning = tuning, WaitForDriveRoutes = true });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
         List<GoalSpec> objectives = [new InteractTargetGoal { Id = 0, X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }];

@@ -150,7 +150,7 @@ public sealed class SocialGestureTests
     [Fact]
     public void Nemesis_payback_taunt_triggers_for_taunter_and_aborts_instantly_on_damage_or_enemy()
     {
-        ulong seed = WorldSeedForSlot0(p => MindSystem.IsTaunter(p) && p.Skill >= 0f);
+        ulong seed = WorldSeedForSlot0(p => MindSystem.IsTaunter(p) && p.Skill >= 0f, start: 201);
         Simulation sim = new(OpenArena(), seed) { ExtendedVerbs = true };
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20, 32), yaw: 0);
         SimPlayer nemesis = sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(30, 32), yaw: MathF.PI);

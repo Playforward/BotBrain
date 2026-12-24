@@ -1434,7 +1434,8 @@ individuality layers, 14.10): `session`, how it feels tonight
 (`MatchAgenda`: `PlayToWin`, `ChallengeGrinder`, `LostNewbie`,
 `GrudgeHunter`, `BacklineDuelist`, `VehicleDevotee`, `StatProtector`,
 `JustVibing`, and since 2026-12-21 `TopScorer`, `Strategist`, `Raider`,
-`Watchdog`, `Fixer`, `Sidekick`); `plan` and `plan_note`, what it is set on
+`Watchdog`, `Fixer`, `Sidekick`); since 2026-12-24 `motivation`
+(`MatchMotivation`), what it is there for where `agenda` names a job; `plan` and `plan_note`, what it is set on
 for the next minute or two (`PlanKind`), and `fight` while it fights
 (`FightStyle`); `hand` (`AimHandStyle`); since 2026-12-21 `feelings`
 (`anger`, `fear` and `pride`, 0 to 1; `shift`, -1 back, 1 forward; and
@@ -1455,7 +1456,10 @@ teammate's entity), `panic`, `grudge` / `grudge_end`, `collapse` (value the
 response), `plan` / `plan_end` (value the `PlanKind`; note what, or why it
 ended), `left` (value the reason: `logged_off_tired`, `rage_quit`). The
 agent block (1) also carries `session`, `session_matches`, `agenda`,
-`grind`, `hand`, `familiarity`, `cadence` and `clan_stack` as seated.
+`grind`, `hand`, `familiarity`, `cadence` and `clan_stack` as seated, and since
+2026-12-24 `motivation`, `role` (the job, absent for none) and, in `persona`,
+`Profile`: the twelve traits and the way of thinking. All three are absent with
+`individuality.unified_profile` off.
 
 **Block 19, flow** (since 2026-12-15; written every `FlowTuning.RecordIntervalS = 5 s` when any team flow cell has heat >= `0.05` and streamed to live viewers via `LiveInspector`): JSON `{tick, cell_m, teams: [{team, cells: [[x, y, heat], ...]}]}` (top 80 hottest cells per team). Drawn by `#tFlow` in `viewer/index.html` and summarized by `ShooterModule.Flow.cs` / `BrainStats`.
 

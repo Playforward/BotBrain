@@ -54,7 +54,7 @@ internal sealed partial class ShooterModule
     private bool IsOverwatchOnly(Agent a) =>
         a.Mind.Archetype == PlayArchetype.Camper
         || a.Mind.Cast == CastKind.StatPadder
-        || (IndividualityOn && a.Mind.Agenda is MatchAgenda.BacklineDuelist or MatchAgenda.StatProtector)
+        || (IndividualityOn && (Does(a, ShooterRole.BacklineDuelist) || a.Mind.After(MatchMotivation.StatProtector)))
         || (a.Gear is { } g && g.Kit.Role == KitRole.Marksman);
 
     private float PushAnswerChance(Agent a, PushTrigger trigger, bool isThrower)
@@ -65,7 +65,7 @@ internal sealed partial class ShooterModule
         if (isThrower)
             return Math.Clamp(ct.SelfThrowFollowBase + ct.SelfThrowFollowBold * a.Mind.BoldnessTrait, 0.35f, 0.98f);
         float chance = 0.45f + 0.35f * a.Mind.Rush + 0.15f * a.Mind.BoldnessTrait + 0.30f * (a.Mind.Aggression - 0.55f);
-        if (a.Mind.Archetype is PlayArchetype.Breacher or PlayArchetype.Rusher || (IndividualityOn && a.Mind.Agenda == MatchAgenda.PlayToWin))
+        if (a.Mind.Archetype is PlayArchetype.Breacher or PlayArchetype.Rusher || (IndividualityOn && a.Mind.After(MatchMotivation.PlayToWin)))
             chance += 0.10f;
         if (a.Mind.Skill <= -0.5f)
             chance += ct.LowSkillPushBonus;
@@ -290,7 +290,7 @@ internal sealed partial class ShooterModule
                     AttackManner manner = a.Mind.MannerNow;
                     float score = (manner == AttackManner.Rush ? 1.5f : manner == AttackManner.Middle ? 0.8f : 0f)
                         + (a.Mind.Archetype == PlayArchetype.Breacher ? 0.6f : 0f)
-                        + (IndividualityOn && a.Mind.Agenda == MatchAgenda.PlayToWin ? 0.5f : 0f)
+                        + (IndividualityOn && a.Mind.After(MatchMotivation.PlayToWin) ? 0.5f : 0f)
                         + 0.5f * a.Mind.BoldnessTrait
                         + (a.Mind.Skill <= -0.5f ? 0.4f : 0f)
                         - dist / MathF.Max(1f, ct.WaveStagedMaxM);

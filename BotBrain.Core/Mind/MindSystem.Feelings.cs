@@ -189,12 +189,12 @@ internal sealed partial class MindSystem
             PlayArchetype.Camper or PlayArchetype.Gearhead => 0.05f,
             _ => -0.1f,
         };
-        own += a.Wants.Agenda switch
+        own += a.Wants.JobOnly ? 0f : a.Wants.Motive switch
         {
-            MatchAgenda.JustVibing => 0.25f,
-            MatchAgenda.LostNewbie => 0.2f,
-            MatchAgenda.GrudgeHunter => 0.1f,
-            MatchAgenda.PlayToWin => -0.15f,
+            MatchMotivation.JustVibing => 0.25f,
+            MatchMotivation.LostNewbie => 0.2f,
+            MatchMotivation.GrudgeHunter => 0.1f,
+            MatchMotivation.PlayToWin => -0.15f,
             _ => 0f,
         };
         own += (a.Social.LoneWolf ? 0.3f : 0f) + (a.Social.Mood == Mood.Bored ? 0.25f : 0f) + (a.P.Cast == CastKind.Holder ? -0.4f : 0f)
