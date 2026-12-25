@@ -14,9 +14,10 @@ internal sealed partial class WorldContext
     internal readonly Manifest Game;
     /// <summary>To tell a player's mind what happened to it, for modules the brain did not make itself.</summary>
     internal IPlayerMind Mind = null!; // the world makes it, and says so itself
-    /// <summary>The ground of a map package; and that of a course seen from the side, where the game has one.</summary>
+    /// <summary>The ground of a map package; and that of a course seen from the side, or of a track, where that is all the game has.</summary>
     internal ISpatialNavigator Ground = null!;
     internal readonly SideScroll25DNavigator? Course;
+    internal readonly TrackNavigator? Track;
 
     private readonly Dictionary<ulong, (float Now, float Most)> _resources = [];
     private readonly Dictionary<ulong, (float Until, float Intensity, uint Tick)> _statuses = [];

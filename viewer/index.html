@@ -328,7 +328,7 @@ function parse(bytes, cut, name) {
     for (const o of objectives) if (o.y !== undefined) o.y += o.z || 0;
   }
   return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, travs, travLinks, conceal, playAreas, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
-    players: ents.filter(e => e.kind === 0), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
+    players: ents.filter(e => e.kind === 0 || header.track && (e.bot || e.human)), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
 // ---------- measures ----------
@@ -712,6 +712,28 @@ function drawCourse(f, a) {
   vx.globalAlpha = 1; vx.lineWidth = 1; vx.setLineDash([]);
 }
 
+/** A track that is all the ground there is: the road, its middle, the quick way round, and where a lap begins. */
+function drawTrack() {
+  const k = R.header.track, c = k.centre, n = c.length;
+  const edge = (i, s) => { const p = c[k.closed ? (i + n - 1) % n : Math.max(0, i - 1)], q = c[k.closed ? (i + 1) % n : Math.min(n - 1, i + 1)], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1; return [c[i][0] - dy / l * c[i][3] * s, c[i][1] + dx / l * c[i][3] * s]; };
+  const run = (points, close) => { points.forEach((p, i) => i ? vx.lineTo(SX(p[0]), SY(p[1])) : vx.moveTo(SX(p[0]), SY(p[1]))); if (close) vx.closePath(); };
+  const left = c.map((_, i) => edge(i, 1)), right = c.map((_, i) => edge(i, -1));
+  vx.fillStyle = '#252b36'; vx.beginPath();
+  if (k.closed) { run(left, true); run(right, true); vx.fill('evenodd'); } else { run(left.concat(right.slice().reverse()), true); vx.fill(); }
+  vx.lineWidth = 1.5; vx.strokeStyle = '#64748b';
+  for (const side of [left, right]) { vx.beginPath(); run(side, k.closed); vx.stroke(); }
+  vx.globalAlpha = 0.5; vx.lineWidth = 1; vx.setLineDash([6, 8]); vx.beginPath(); run(c, k.closed); vx.stroke();
+  vx.setLineDash([]); vx.globalAlpha = 0.8; vx.strokeStyle = '#34d399'; vx.lineWidth = 1.5; vx.beginPath(); run(k.line || [], k.closed); vx.stroke();
+  // The checkpoints, across the road where they stand.
+  vx.globalAlpha = 0.6; vx.strokeStyle = '#fbbf24'; vx.lineWidth = 1.5;
+  for (const o of R.objectives) for (const g of o.points || []) {
+    let i = 0; for (let q = 1; q < n; q++) if (Math.hypot(c[q][0] - g[0], c[q][1] - g[1]) < Math.hypot(c[i][0] - g[0], c[i][1] - g[1])) i = q;
+    vx.beginPath(); run([left[i], right[i]]); vx.stroke();
+  }
+  if (k.closed) { vx.globalAlpha = 1; vx.strokeStyle = '#f8fafc'; vx.lineWidth = 3; vx.beginPath(); run([left[0], right[0]]); vx.stroke(); }
+  vx.globalAlpha = 1; vx.lineWidth = 1;
+}
+
 function drawMap() {
   vx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   vx.fillStyle = '#0e1116'; vx.fillRect(0, 0, vw, vh);
@@ -721,6 +743,7 @@ function drawMap() {
   if (opts.follow && sel) { const p = at(sel, f, a); if (p) { cam.x = p.x; cam.y = p.y; } }
   vx.imageSmoothingEnabled = z < 2;
   if (R.header.course) drawCourse(f, a);
+  else if (R.header.track) drawTrack();
   else vx.drawImage(mapImage, SX(m.origin_x), SY(m.origin_y + m.height * m.cell), m.width * m.cell * z, m.height * m.cell * z);
   vx.font = '11px system-ui, sans-serif'; vx.textBaseline = 'middle';
 
@@ -1025,6 +1048,16 @@ function drawMap() {
     // Gear: a thrown item in flight (kind 4) is a small white dot; a cloud or a laid mine (kind 5) a faint ring in its side's colour.
     if (e.kind === 4) { vx.fillStyle = '#f5f5f4'; vx.beginPath(); vx.arc(x, y, 2.5, 0, 7); vx.fill(); continue; }
     if (e.kind === 5) { vx.strokeStyle = colour; vx.globalAlpha = 0.5; vx.beginPath(); vx.arc(x, y, Math.max(3, 4 * z), 0, 7); vx.stroke(); vx.globalAlpha = 1; vx.fillStyle = colour; vx.fillRect(x - 1.5, y - 1.5, 3, 3); continue; }
+    // On a track the car is the player: its outline, pointing where its nose does.
+    if (e.kind === 2 && R.header.track) {
+      const long = Math.max(12, 4.4 * z), wide = Math.max(6, 2 * z);
+      vx.save(); vx.translate(x, y); vx.rotate(-p.yaw); vx.fillStyle = colour; vx.fillRect(-long / 2, -wide / 2, long, wide);
+      vx.fillStyle = '#0e1116'; vx.fillRect(long * 0.08, -wide * 0.35, long * 0.16, wide * 0.7);
+      if (e === sel || e.human) { vx.strokeStyle = '#fff'; vx.lineWidth = 1.5; vx.strokeRect(-long / 2 - 1.5, -wide / 2 - 1.5, long + 3, wide + 3); vx.lineWidth = 1; }
+      vx.restore();
+      if (opts.names || e === sel) { vx.fillStyle = '#e5e7eb'; vx.fillText(e.name, x + long / 2 + 6, y); }
+      continue;
+    }
     // A vehicle or fixed gun (kind 2): a square in its side's colour, faint once destroyed.
     if (e.kind === 2) { const r = Math.max(5, 2.5 * z); vx.strokeStyle = colour; vx.globalAlpha = (e.flags[f] & 1) ? 0.9 : 0.3; vx.lineWidth = 2; vx.strokeRect(x - r, y - r, 2 * r, 2 * r); if (e.yaw) { const a = e.yaw[f]; vx.beginPath(); vx.moveTo(x, y); vx.lineTo(x + Math.cos(a) * 2 * r, y - Math.sin(a) * 2 * r); vx.stroke(); } vx.lineWidth = 1; vx.globalAlpha = 1; continue; }
     // Minions small in their side's colour; what hurts red, what is stood on or picked up yellow, gone once it is taken.

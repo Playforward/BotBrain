@@ -91,7 +91,7 @@ public sealed class BrainOptions
     internal SessionDirector? Sessions { get; set; }
 
     /// <summary>Kinds of game besides the brain's own (<see cref="IGenreModule"/>), made anew for each match.</summary>
-    internal List<Func<IGenreModule>> Modules { get; } = [() => new MobaModule(), () => new Platformer25DModule()];
+    internal List<Func<IGenreModule>> Modules { get; } = [() => new MobaModule(), () => new Platformer25DModule(), () => new SplineRacingModule()];
 
     /// <summary>Those of <see cref="Modules"/> that a game is for: HELLO is answered by them and the match is played by them, so neither may ask its own way.</summary>
     internal IGenreModule[] ModulesFor(Manifest manifest) => [.. Modules.Select(make => make()).Where(m => m.Matches(manifest))];

@@ -148,7 +148,7 @@ in `HELLO`.
 | Field | Content |
 |---|---|
 | `kinds` | What it is made of: `navmesh_3d`, `spline_track_2d`, `air_volume_3d`, `water_surface`, `sidescroll_25d`. |
-| `map` | Map id and content hash. The brain loads the matching map package (section 9) or says it has none. Null for a game that gives its ground right here (`course`, `track`); today's brain plays only on a map package. |
+| `map` | Map id and content hash. The brain loads the matching map package (section 9) or says it has none. Null for a game that gives its ground right here (`course`, `track`). |
 | `course` | A course seen from the side, whole: `planes_y` (the depths players can be at), `platforms` (`id`, `plane`, `top` as `[x, z]` points from left to right, `one_way`, `entity` for one that moves), `starts` as `[x, plane, z]`, `fall_z`. |
 | `track` | A track to go round, whole: `centre`, each `[x, y, z, half the width]` in driving order, and `closed`. |
 | `gravity_ms2` | How hard things fall (0: 9.81). |
@@ -1254,9 +1254,10 @@ second, for sight and for steering.
 
 | Area | State |
 |---|---|
-| Version 1 (2026-12-24) | Spoken by the brain, the sandbox, MAG's body and the GCI bridge. The brain reads the manifest and the goals once, in `BotBrain.Core/ManifestIntake.cs`, into the flat rows its behaviour has always used. Read but not played: `track_radar`, `space.track`, most of `things`. |
+| Version 1 (2026-12-24) | Spoken by the brain, the sandbox, MAG's body and the GCI bridge. The brain reads the manifest and the goals once, in `BotBrain.Core/ManifestIntake.cs`, into the flat rows its behaviour has always used. Read but not played: most of `things`. |
 | Lanes (V2-H, 2026-12-25) | Sandbox only: `lane_push`, `ground_cursor_2d`, `third_person_los`, abilities by delivery and effect, mana, statuses, cooldowns, `in_match_shop` (`Modules/Moba/`, `--moba-arena`). **Fog of war is the body's:** leave out of a side's OBSERVE what that side does not see, which takes one link a side. Tell what each hero can cast with `Carries`; without it everybody can cast the whole catalog. |
 | Side-scrolling courses (V2-I, 2026-12-25) | Sandbox only: `sidescroll`, `screen_25d`, `space.course` in place of a map package, `traversal_finish`, leaps and hooks by `MoveVerb`, `hazard_active`/`hazard_telegraph`, switches, collectables, `grab_hold` (`Modules/Platformer/`, `--platformer-arena`). Which switches open which door is not told: the brain takes the nearest [guess]. |
+| Racing on a track (V2-K, 2026-12-25) | Sandbox only: `space.track` in place of a map package, `track_radar`, cars as entities of their own (`wheeled`, kind `Vehicle`), `course_race` with laps, `drive` with grip and drift, the moves `drift` and `burst`, nitro, heat, `reset` (`Modules/Race/`, `--racing-arena`). **Only where the track is all the ground there is:** with a `map` beside it, driving is what it is in any other game (`Modules/Racing/`). Pedals go out on their axis and, where the game lists them, as the buttons `throttle` and `brake`. A missed checkpoint is not gone back for. |
 | Framing, `HELLO`, `WELCOME`, `SEATS`, `SEAT_TAKE`, `OBJECTIVES`, `PLAYERS`, `OBSERVE`, `ACT`, `EVENT`, `BYE` | Implemented (including `SEAT_TAKE.party_id`/`lone_wolf`/`archetype`/`skill`/`affinities`, `PLAYERS` human metadata -> recording block 14, explicit `CommandKind` + `ushort Id` on 21-byte `CommandRecord`, and strict binary framing/trailer checks; `ProtocolVersion` remains `0` pre-alpha). |
 | `SEAT_LEAVE` | Body → brain acted on (`World.RemoveAgent`). Brain → body (with optional `reason`, e.g. `"rage_quit"`) sent when body advertises `"brain_seat_leave"` capability (wired in MAG `BotGame.cs`). |
 | `CHOICE` kind `loadout`, `CHOICE_REPLY`, the "use item" targeted command | Implemented 2026-11-22: loadout picks at every spawn; item uses: heals, revives, repair, throws and mines (section 6.4). |

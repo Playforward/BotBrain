@@ -93,6 +93,22 @@ public sealed partial class World
     /// <summary>Why recording stopped or never started, or null.</summary>
     public string? RecordingError => Ctx.Recorder.RecordingError;
 
+    /// <summary>What a bot is doing, in the words of the kind of game it plays; for a sandbox's own log.</summary>
+    public string DoingOf(int slot) => Ctx.AgentBySlot[slot] is { } a && a.Doing.ModuleId is { Length: > 0 } kind && ModuleCalled(kind)?.Says(Ctx, a) is { } says ? says : "";
+
+    /// <summary>A track as the viewer draws it: the middle of the road and how wide it is, and the quick way round for the first kind of car there is.</summary>
+    private static object TrackForTheViewer(TrackNavigator track, Manifest manifest)
+    {
+        RacingLine line = track.For(manifest.Controls.Find(ControlIntake.Drives)?.Drive ?? new DriveSpec()).Line;
+        static float[] Round(params float[] v) => [.. v.Select(f => MathF.Round(f, 2))];
+        return new
+        {
+            closed = track.Closed,
+            centre = track.Middle.Select((m, i) => Round(m.X, m.Y, m.Z, track.Half[i])),
+            line = track.Middle.Select((_, i) => line.At(i, line.Offset[i])).Select(p => Round(p.X, p.Y)),
+        };
+    }
+
     private void StartRecording(Manifest manifest)
     {
         if (string.IsNullOrEmpty(Ctx.Options.RecordDirectory) && Ctx.Options.Live is null)
@@ -115,6 +131,7 @@ public sealed partial class World
             kit_catalog = manifest.KitCatalog,
             goal_kinds = manifest.GoalKinds,
             course = Ctx.Course is null ? null : manifest.Space.Course,
+            track = Ctx.Track is null ? null : TrackForTheViewer(Ctx.Track, manifest),
             look = mode?.Look,
             move = mode?.Move,
             goals = Enum.GetNames<Goal>(),

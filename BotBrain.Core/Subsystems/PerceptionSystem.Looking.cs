@@ -31,6 +31,7 @@ internal sealed partial class PerceptionSystem
         // as through the player's own eyes, and WELCOME says so (ControlIntake.OtherEyes).
         PerceptionModes.ThirdPersonLos => LookOverTheShoulder(a, ref into),
         PerceptionModes.Screen25D => LookAtTheScreen(a, ref into),
+        PerceptionModes.TrackRadar => LookAtTheRadar(a, ref into),
         PerceptionModes.Fov3DLos or _ => LookThroughOwnEyes(a, ref into),
     };
 

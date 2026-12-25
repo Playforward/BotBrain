@@ -288,11 +288,11 @@ Another way of playing altogether (lanes and towers, a side-scrolling course) is
 - **The player's character** comes in as `MindFrame` (what it wants) and `PlayerHands` (how well it does it). Use them, or every bot of the new kind plays alike.
 - **Hand it over** in `BrainOptions.Modules`, and nowhere else: the server answers HELLO from that list (`BrainOptions.ModulesFor`) and the
   match is played from it, so a body whose modes and goals only this module plays is let in, and told so in `WELCOME`.
-- **Whole examples:** `Modules/Moba/` and `Modules/Platformer/`, with an arena each in `BotBrain.Sandbox` that has the game's rules.
+- **Whole examples:** `Modules/Moba/`, `Modules/Platformer/` and `Modules/Race/`, with an arena each in `BotBrain.Sandbox` that has the game's rules.
 - **What the game counts** (mana, gold, stunned, cooldowns) is on `ctx`: `ResourceOf`, `ResourceShare`, `Has`, `StatusLeft`, `CooldownLeft`. A number the game never told is NaN.
 - **`EveryTick`** for a kind of game where a leap is missed at a lower rate; **`Says`** for a few words on what a player is doing, for the recording and the viewer.
-- **Finding the way:** `ctx.Ground`, the walking map; or, for a game that tells of its course (`space.course`), `ctx.Course`, and no map package is needed.
-- **Not free yet:** `track_radar` is seen as through a player's own eyes (`WELCOME` lists it), and of a goal kind the protocol does not have, only its id and kind arrive.
+- **Finding the way:** `ctx.Ground`, the walking map; or, for a game that tells of its course (`space.course`), `ctx.Course`, or of its track (`space.track`), `ctx.Track` with the quick way round for each kind of car (`Track.For`); then no map package is needed.
+- **Not free yet:** a `perception_mode` the protocol does not have is seen as through a player's own eyes (`WELCOME` lists it), and of a goal kind the protocol does not have, only its id and kind arrive.
 
 ## 7. Checklist for any addition
 

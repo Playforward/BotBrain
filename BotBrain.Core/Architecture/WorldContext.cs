@@ -143,6 +143,7 @@ internal sealed partial class WorldContext
         Id = id;
         Game = manifest;
         Course = CourseIntake.Of(manifest.Space) is { } course ? new SideScroll25DNavigator(course) : null;
+        Track = TrackIntake.Of(manifest.Space) is { } track ? new TrackNavigator(track) : null;
         Title = string.IsNullOrWhiteSpace(manifest.Title) ? "unknown" : manifest.Title;
         ManifestItems = kit.Items;
         OwnGravity = manifest.Space.GravityMS2;

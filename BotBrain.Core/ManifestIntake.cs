@@ -135,7 +135,7 @@ internal sealed class ControlIntake
         void Play(ControlContract c)
         {
             Played.Add(c.Name);
-            if (c.PerceptionMode is not (PerceptionModes.Fov3DLos or PerceptionModes.ThirdPersonLos or PerceptionModes.Screen25D))
+            if (c.PerceptionMode is not (PerceptionModes.Fov3DLos or PerceptionModes.ThirdPersonLos or PerceptionModes.Screen25D or PerceptionModes.TrackRadar))
                 OtherEyes.Add($"{c.Name}:{c.PerceptionMode}");
         }
     }
@@ -144,7 +144,11 @@ internal sealed class ControlIntake
     public bool Any => _contracts.Count > 0 || _playedElsewhere;
 
     /// <summary>Whether the brain's own kinds of game play any mode of this one, or one of the kind given.</summary>
-    public static bool PlaysAny(Manifest manifest, ControlMode? kind = null) => manifest.Controls.Any(c => KindOf(c) is var k && k != Unplayable && (kind is null || k == kind));
+    public static bool PlaysAny(Manifest manifest, ControlMode? kind = null) => manifest.Controls.Any(c => KindOf(c) is var k && k != Unplayable && (kind is null || k == kind)
+        && !(k == ControlMode.Drive && TrackIntake.IsAll(manifest.Space)));
+
+    /// <summary>Whether a mode is something with a wheel and pedals.</summary>
+    public static bool Drives(ControlContract c) => KindOf(c) == ControlMode.Drive;
 
     public ControlContract? Contract(ControlMode kind) => _contracts.GetValueOrDefault(kind);
 
@@ -177,6 +181,18 @@ internal static class CourseIntake
     public static SideScroll25DMap? Of(SpaceSpec space) => space.Course is not { PlanesY.Count: > 0, Platforms.Count: > 0 } c ? null : new SideScroll25DMap(
         c.PlanesY, c.Platforms.Select(p => new SideScroll25DMap.Platform(p.Id, p.Plane, [.. p.Top.Select(t => new Vector2(t[0], t[1]))], p.OneWay, p.Entity)),
         c.Starts.Select(s => new Vector3(s[0], c.PlanesY[Math.Clamp((int)s[1], 0, c.PlanesY.Count - 1)], s[2])), c.FallZ);
+}
+
+/// <summary>A track as the brain keeps it (<see cref="TrackSpec"/>).</summary>
+internal static class TrackIntake
+{
+    /// <summary>
+    /// The track is all the ground there is: whoever has a wheel is a racer and nothing else (V2-K). With a map package beside it the game
+    /// has more to it than the track, and driving is what it is anywhere (Modules/Racing/).
+    /// </summary>
+    public static bool IsAll(SpaceSpec space) => space.Map is null && space.Track is { } t && t.Centre.Count(c => c is { Length: >= 2 }) >= (t.Closed ? 3 : 2);
+
+    public static SplineTrackMap? Of(SpaceSpec space) => IsAll(space) ? new SplineTrackMap([.. space.Track!.Centre.Where(c => c is { Length: >= 2 })], space.Track.Closed) : null;
 }
 
 /// <summary>A goal as the brain keeps it: one row for all kinds.</summary>

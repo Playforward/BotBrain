@@ -208,7 +208,7 @@ public sealed class MobaModuleTests(ITestOutputHelper output)
         }
     }
 
-    private sealed class TestWorld
+    internal sealed class TestWorld
     {
         public readonly World World;
 

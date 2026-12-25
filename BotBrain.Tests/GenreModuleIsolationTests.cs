@@ -200,14 +200,14 @@ public sealed class GenreModuleIsolationTests
         options.Modules.Add(() => toy = new ToyModule());
         using WireLink link = new(map, options);
         Manifest manifest = Moths(map, ToyModule.HoverMode);
-        manifest.Controls[0].PerceptionMode = PerceptionModes.TrackRadar;
+        manifest.Controls[0].PerceptionMode = "sonar";
         manifest.GoalKinds.Add("toy_nobodys");
         Welcome welcome = link.Hello(manifest);
         Assert.True(welcome.MapLoaded, string.Join("; ", welcome.Errors ?? []));
         Assert.Contains("control_mode:hover", welcome.Accepted);
         Assert.Contains("goal:" + ToyModule.LampKind, welcome.Accepted);
         Assert.Contains("goal:toy_nobodys", welcome.Rejected);
-        Assert.Contains("perception:hover:" + PerceptionModes.TrackRadar, welcome.Rejected); // seen as through its own eyes until there is such a way of seeing
+        Assert.Contains("perception:hover:sonar", welcome.Rejected); // no such way of seeing: as through its own eyes
 
         link.Frames.WriteJson(MessageType.Seats, new SeatsMessage { Slots = [new SeatInfo { Slot = 0, Team = 0 }, new SeatInfo { Slot = 1, Team = 1 }] });
         link.Frames.WriteJson(MessageType.Objectives, new GoalsMessage { Goals = [new UnknownGoal(11, ToyModule.LampKind), new UnknownGoal(12, ToyModule.LampKind)] });

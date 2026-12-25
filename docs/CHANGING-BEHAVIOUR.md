@@ -63,7 +63,7 @@ every kind of game what each player could do, and sends the hands' movements. Th
 | `Architecture/` | What the parts share: `WorldContext` (the facts of the match, and the measures behaviour is scaled by), `BrainPart` (how a part reaches the others), and the contracts `IGenreModule`, `MindFrame`, `PlayerHands`, `IPlayerMind` |
 | `Subsystems/` | What any game needs: `EntityStore`, `PerceptionSystem` (seeing, awareness), `NavigationSystem` (routes, moves, barriers, play areas), `CalloutSystem`, `HumanMotor` (thumbs and triggers), `MatchRecorder` |
 | `Mind/` | Who a player is and what it wants: `Persona`, `Character`, `MindSystem` (moods, feelings, parties, relations, agendas, sessions, gestures), `SocialSystem`, `RosterStore`, `PopulationDirector` |
-| `Modules/` | The kinds of game: `Shooter/`, `Racing/` (all vehicles and mounted guns), `Flight/`, `Moba/` (lanes, towers, abilities), `Platformer/` (courses from the side) |
+| `Modules/` | The kinds of game: `Shooter/`, `Racing/` (all vehicles and mounted guns), `Flight/`, `Moba/` (lanes, towers, abilities), `Platformer/` (courses from the side), `Race/` (a track that is all the ground there is: the line, passing, nitro, heat, mishaps) |
 
 Files keep their old last names: what was `World.Roaming.cs` is `Modules/Shooter/ShooterModule.Roaming.cs`, with the pieces other parts
 need in `Subsystems/NavigationSystem.Roaming.cs` and `Architecture/WorldContext.Roaming.cs`.

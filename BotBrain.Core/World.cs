@@ -69,9 +69,9 @@ public sealed partial class World : BrainPart
 
     private readonly Candidate[] _candidates = new Candidate[32];
 
-    /// <summary>A match on ground the game tells of in full (<see cref="SpaceSpec.Course"/>), with no map package.</summary>
+    /// <summary>A match on ground the game tells of in full (<see cref="SpaceSpec.Course"/>, <see cref="SpaceSpec.Track"/>), with no map package.</summary>
     public World(int id, Manifest manifest, BrainOptions options)
-        : this(id, manifest, CourseIntake.Of(manifest.Space)?.Ground ?? throw new ArgumentException("the game tells of no course: it needs a map package"), options)
+        : this(id, manifest, CourseIntake.Of(manifest.Space)?.Ground ?? TrackIntake.Of(manifest.Space)?.Ground ?? throw new ArgumentException("the game tells of no course and no track: it needs a map package"), options)
     {
     }
 
