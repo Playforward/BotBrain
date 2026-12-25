@@ -25,10 +25,12 @@ internal sealed partial class PerceptionSystem
     /// and the map only (no randomness, no state written but the buffer), so
     /// it may run on any thread.
     /// </summary>
-    internal int Look(Agent a, ref Sighting[]? into) => Ctx.Controls.EyesOf(a.Vehicle.Mode) switch
+    internal int Look(Agent a, ref Sighting[]? into) => Ctx.Controls.EyesOf(a.ModeId) switch
     {
-        // What each kind of game shows its players (PerceptionModes). The others come with their games; until
-        // then such a mode is seen as through the player's own eyes, and WELCOME says so (ControlIntake.OtherEyes).
+        // What each kind of game shows its players (PerceptionModes; PerceptionSystem.Screens.cs). One that is not here is seen
+        // as through the player's own eyes, and WELCOME says so (ControlIntake.OtherEyes).
+        PerceptionModes.ThirdPersonLos => LookOverTheShoulder(a, ref into),
+        PerceptionModes.Screen25D => LookAtTheScreen(a, ref into),
         PerceptionModes.Fov3DLos or _ => LookThroughOwnEyes(a, ref into),
     };
 

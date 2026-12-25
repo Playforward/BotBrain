@@ -105,13 +105,14 @@ public sealed class ProtocolV1Tests
         {
             m.Controls.AddRange([
                 new() { ModeId = 12, Name = "god", Locomotion = Locomotions.Foot, Aiming = AimingKinds.GroundCursor2D, PerceptionMode = PerceptionModes.ThirdPersonLos },
+                new() { ModeId = 14, Name = "ghost", Locomotion = "hover" },
                 new() { ModeId = 13, Name = "cart", Locomotion = Locomotions.Wheeled, PerceptionMode = PerceptionModes.TrackRadar }]);
             m.GoalKinds = [GoalKinds.CaptureZone, GoalKinds.LanePush, "sing"];
             m.Capabilities = ["los_hint", "staggered_joins"];
         }));
         Assert.True(w.MapLoaded);
-        Assert.Equal(["control_mode:on_foot", "control_mode:cart", "goal:capture_zone", "capability:staggered_joins"], w.Accepted);
-        Assert.Equal(["control_mode:god", "perception:cart:track_radar", "goal:lane_push", "goal:sing", "capability:los_hint"], w.Rejected);
+        Assert.Equal(["control_mode:on_foot", "control_mode:god", "control_mode:cart", "goal:capture_zone", "goal:lane_push", "capability:staggered_joins"], w.Accepted);
+        Assert.Equal(["control_mode:ghost", "perception:cart:track_radar", "goal:sing", "capability:los_hint"], w.Rejected);
     }
 
     /// <summary>The example of ATTACH-PROTOCOL.md is what it says: no field in it is unknown, and a brain would take it.</summary>

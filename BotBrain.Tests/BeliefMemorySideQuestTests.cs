@@ -32,7 +32,7 @@ public sealed class BeliefMemorySideQuestTests
         return blocked;
     }
 
-    private static Manifest Game() => new()
+    internal static Manifest Game() => new()
     {
         Title = "own-knowledge", Build = "1", TickHz = Hz, LookOutput = "stick",
         Space = new SpaceSpec { Map = new MapRef { Id = Map.Id, Hash = Map.Hash() } },

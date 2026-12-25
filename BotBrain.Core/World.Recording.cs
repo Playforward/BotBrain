@@ -114,6 +114,7 @@ public sealed partial class World
             controls = manifest.Controls,
             kit_catalog = manifest.KitCatalog,
             goal_kinds = manifest.GoalKinds,
+            course = Ctx.Course is null ? null : manifest.Space.Course,
             look = mode?.Look,
             move = mode?.Move,
             goals = Enum.GetNames<Goal>(),
@@ -230,6 +231,11 @@ public sealed partial class World
         }
         w.WriteString("goal"u8, Names.Of(a.Goal));
         Text("why"u8, a.Trace.Why);
+        if (a.Doing.ModuleId is { Length: > 0 } kind && ModuleCalled(kind)?.Says(Ctx, a) is { } says) // a kind of game with goals of its own (V2-H)
+        {
+            w.WriteString("module"u8, kind);
+            w.WriteString("doing"u8, says);
+        }
         w.WriteNumber("decided_s"u8, R2((float)(_now - a.Trace.DecidedAt)));
         if (a.Trace.ScoreCount > 0)
             RecordScores(w, a.Trace);

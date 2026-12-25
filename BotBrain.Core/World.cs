@@ -69,10 +69,17 @@ public sealed partial class World : BrainPart
 
     private readonly Candidate[] _candidates = new Candidate[32];
 
+    /// <summary>A match on ground the game tells of in full (<see cref="SpaceSpec.Course"/>), with no map package.</summary>
+    public World(int id, Manifest manifest, BrainOptions options)
+        : this(id, manifest, CourseIntake.Of(manifest.Space)?.Ground ?? throw new ArgumentException("the game tells of no course: it needs a map package"), options)
+    {
+    }
+
     public World(int id, Manifest manifest, GridMap map, BrainOptions options)
         : base(new BrainParts(new WorldContext(id, manifest, map, options)))
     {
         ControlContract? mode = Ctx.Controls.Contract(ControlMode.FootShooter);
+        (Ctx.Mind, Ctx.Ground) = (Mind, Nav);
         Mind.LoadoutRules = manifest.Progression;
         // Parties (SocialGroupSystem.cs): their own seeded stream, in
         // the _roleRng pattern (ShooterModule.Objectives.cs) — a seed seats the
@@ -470,6 +477,8 @@ public sealed partial class World : BrainPart
     private void Ingest(ObserveFrame frame)
     {
         Ctx.EntityStore.IngestEntities(frame, _now);
+        Ctx.TakePools(frame);
+        Ctx.Course?.Follow(Ctx);
         Ctx.EntityStore.EvictIfDue(this, _tick, _now, _tuning.Social.EntityEvictInterval, _tuning.Social.EntityEvictSeconds);
         Vehicles.IngestVehicles();
         Vehicles.UpdateCourse(); // who is where in a race (VehicleRacingModule.Racing.cs)
@@ -567,7 +576,7 @@ public sealed partial class World : BrainPart
             Agent a = _agents[i];
             if (a.EntityIndex < 0)
                 continue;
-            bool full = Ctx.Options.ForceFullFidelity || SteersEveryTick(a) || i < n && _watched[i];
+            bool full = Ctx.Options.ForceFullFidelity || SteersEveryTick(a) || Ctx.ModuleOfMode[a.ModeId] is { EveryTick: true } || i < n && _watched[i];
             if (!full && a.Goal == Goal.Engage && _entityIndex.TryGetValue(a.TargetEntity, out int target))
                 full = (_entities[target].Flags & EntityFlags.Human) != 0;
             if (full)

@@ -1,3 +1,5 @@
+using System.Numerics;
+using BotBrain.Maps;
 using BotBrain.Protocol;
 
 namespace BotBrain.Core;
@@ -98,6 +100,8 @@ internal sealed class ControlIntake
     private readonly ControlMode[] _kindOf = new ControlMode[256];
     private readonly Dictionary<string, ControlMode> _byName = [];
     private readonly Dictionary<ControlMode, ControlContract> _contracts = [];
+    /// <summary>Every mode the game has, played or not, by its number.</summary>
+    private readonly ControlContract?[] _byMode = new ControlContract?[256];
     /// <summary>The names of the modes it plays and of those it does not, for WELCOME.</summary>
     public readonly List<string> Played = [], NotPlayed = [];
     /// <summary>Modes played though their way of seeing is not one this brain has (it sees as through the player's own eyes), for WELCOME.</summary>
@@ -109,6 +113,7 @@ internal sealed class ControlIntake
         Array.Fill(_kindOf, Unplayable);
         foreach (ControlContract c in manifest.Controls)
         {
+            _byMode[c.ModeId] = c;
             if (others is not null && others.Any(m => m.OwnsControlMode(c.ModeId, c)))
             {
                 Play(c);
@@ -130,7 +135,7 @@ internal sealed class ControlIntake
         void Play(ControlContract c)
         {
             Played.Add(c.Name);
-            if (c.PerceptionMode != PerceptionModes.Fov3DLos)
+            if (c.PerceptionMode is not (PerceptionModes.Fov3DLos or PerceptionModes.ThirdPersonLos or PerceptionModes.Screen25D))
                 OtherEyes.Add($"{c.Name}:{c.PerceptionMode}");
         }
     }
@@ -144,7 +149,10 @@ internal sealed class ControlIntake
     public ControlContract? Contract(ControlMode kind) => _contracts.GetValueOrDefault(kind);
 
     /// <summary>What a player sees of the world in a mode: one of <see cref="PerceptionModes"/>.</summary>
-    public string EyesOf(ControlMode kind) => _contracts.TryGetValue(kind, out ControlContract? c) ? c.PerceptionMode : PerceptionModes.Fov3DLos;
+    public string EyesOf(byte modeId) => _byMode[modeId]?.PerceptionMode ?? PerceptionModes.Fov3DLos;
+
+    /// <summary>A mode by the number an agent's record gives it; null for one the game never told of.</summary>
+    public ControlContract? ContractOf(byte modeId) => _byMode[modeId];
 
     /// <summary>The kind of a mode as an agent's record gives it.</summary>
     public ControlMode KindOf(ControlMode wire) => _kindOf[(byte)wire];
@@ -161,6 +169,14 @@ internal sealed class ControlIntake
         Locomotions.Ride => ControlMode.Ride,
         _ => Unplayable,
     };
+}
+
+/// <summary>A course seen from the side as the brain keeps it (<see cref="CourseSpec"/>).</summary>
+internal static class CourseIntake
+{
+    public static SideScroll25DMap? Of(SpaceSpec space) => space.Course is not { PlanesY.Count: > 0, Platforms.Count: > 0 } c ? null : new SideScroll25DMap(
+        c.PlanesY, c.Platforms.Select(p => new SideScroll25DMap.Platform(p.Id, p.Plane, [.. p.Top.Select(t => new Vector2(t[0], t[1]))], p.OneWay, p.Entity)),
+        c.Starts.Select(s => new Vector3(s[0], c.PlanesY[Math.Clamp((int)s[1], 0, c.PlanesY.Count - 1)], s[2])), c.FallZ);
 }
 
 /// <summary>A goal as the brain keeps it: one row for all kinds.</summary>

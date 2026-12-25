@@ -419,7 +419,11 @@ public sealed class BrainServer : IDisposable
             foreach (string capability in manifest.Capabilities)
                 (capability is "brain_seat_leave" or "staggered_joins" ? welcome.Accepted : welcome.Rejected).Add("capability:" + capability);
             if (manifest.Space.Map is not { } wanted)
-                wrong.Add("space has no map: this brain finds its way by a map package only");
+            {
+                map = CourseIntake.Of(manifest.Space)?.Ground; // a course is told in full: it needs no package
+                if (map is null)
+                    wrong.Add("space has no map and no course: this brain finds its way by one of them");
+            }
             else if ((map = _maps.Find(wanted.Id, wanted.Hash)) is null)
                 wrong.Add($"no map package for {wanted.Id} ({wanted.Hash})");
             if (!controls.Any)

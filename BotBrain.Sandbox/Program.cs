@@ -75,7 +75,7 @@ internal static class Program
         List<BotBrain.Protocol.MoveVerb> moves = [];
         int agents = 255, humans = 1, seconds = 60, mapSize = 512, matches = 1;
         ulong seed = 1;
-        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false, traversal = false, foliageArena = false, areasUntold = false;
+        bool allFull = false, realtime = false, humansSit = false, leaders = false, extendedVerbs = false, supply = false, spawnChoice = false, traversal = false, foliageArena = false, platformerArena = false, mobaArena = false, areasUntold = false;
         bool barriers = true;
         int humanTeam = -1;
         SmallMode mode = SmallMode.None;
@@ -124,6 +124,8 @@ internal static class Program
                 case "--moves": moves = MovesOf(args[++i]); break;
                 case "--no-barriers": barriers = false; break;
                 case "--foliage-arena": foliageArena = true; break;
+                case "--platformer-arena": platformerArena = true; break;
+                case "--moba-arena": mobaArena = true; break;
                 case "--loadout-demo": loadoutDemo = args[++i]; break;
                 case "--inspect":
                     inspect = 24801;
@@ -145,6 +147,10 @@ internal static class Program
         }
         if (loadoutDemo is not null)
             return SandboxLoadouts.Demo(loadoutDemo, matches, seed);
+        if (mobaArena)
+            return MobaArena.Demo(seed, matches, args.Contains("--seconds") ? seconds : 300, record);
+        if (platformerArena)
+            return Platformer25DArena.Demo(args.Contains("--agents") ? agents : 4, seed, matches, args.Contains("--seconds") ? seconds : 90, record);
         if (gear is not null && profile is not null)
         {
             Console.Error.WriteLine("--profile and --gear cannot be used together yet");

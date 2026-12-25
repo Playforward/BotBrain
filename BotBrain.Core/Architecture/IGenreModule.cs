@@ -37,6 +37,12 @@ internal interface IGenreModule
     /// <summary>Whether it moves the hands in this control mode of the game's.</summary>
     bool OwnsControlMode(byte modeId, in ControlContract contract);
 
+    /// <summary>Its players' hands cannot wait for a reduced step (a jump is a matter of one frame).</summary>
+    bool EveryTick => false;
+
+    /// <summary>What a player is doing, in a few words, for the recording and the live viewer; null for nothing to say.</summary>
+    string? Says(WorldContext ctx, Agent a) => null;
+
     /// <summary>
     /// Does what was settled on for one step (<see cref="WorldContext.StepS"/> long): fills in the sticks and buttons, and
     /// gives any command to <see cref="WorldContext.Out"/>. <paramref name="winner"/> is its own proposal; a default one when

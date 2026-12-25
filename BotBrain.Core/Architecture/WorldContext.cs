@@ -141,6 +141,8 @@ internal sealed partial class WorldContext
         ControlContract? mode = Controls.Contract(ControlMode.FootShooter);
         KitIntake kit = KitIntake.Of(manifest);
         Id = id;
+        Game = manifest;
+        Course = CourseIntake.Of(manifest.Space) is { } course ? new SideScroll25DNavigator(course) : null;
         Title = string.IsNullOrWhiteSpace(manifest.Title) ? "unknown" : manifest.Title;
         ManifestItems = kit.Items;
         OwnGravity = manifest.Space.GravityMS2;
