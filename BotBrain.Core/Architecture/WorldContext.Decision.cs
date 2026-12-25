@@ -22,6 +22,8 @@ internal sealed partial class WorldContext
         public readonly int Index = index;
         public readonly List<Agent> Members = [];
         public int Zone = -1;
+        /// <summary>What its side has asked of it as a whole, where squads are told off as one (TeamPlanner.cs).</summary>
+        public TeamTaskState Task = new();
         public int RoamTarget = -1;
         public double RoamSince, RoamUntil;
         /// <summary>The body's number for this squad (-1: the brain's own grouping), and its platoon (-1 none). From unit events (ShooterModule.Leaders.cs).</summary>

@@ -1,3 +1,4 @@
+using System.Numerics;
 using BotBrain.Protocol;
 
 namespace BotBrain.Core;
@@ -42,6 +43,30 @@ internal interface IGenreModule
     /// it has the hands and proposed nothing.
     /// </summary>
     void Execute(WorldContext ctx, Agent a, in MindFrame mind, in PlayerHands hands, in Candidate winner, ref ActRecord act);
+
+    // ---- What its side wants (V2-J, Mind/TeamPlanner.cs): all optional, once a second ----
+
+    /// <summary>Adds what a side wants people at now. Nothing for a kind of game that has nothing to share out.</summary>
+    void UpdateTeamPlan(WorldContext ctx, byte team, List<TeamObjectiveSlot> slots) { }
+
+    /// <summary>
+    /// How a player suits each of the slots this module just gave for its side, in the same order. Everybody suits everything by how near
+    /// it is, unless a module knows better.
+    /// </summary>
+    void FitTeamSlots(WorldContext ctx, Agent a, ReadOnlySpan<TeamObjectiveSlot> slots, Span<TeamFit> fits)
+    {
+        for (int i = 0; i < slots.Length; i++)
+            fits[i] = new TeamFit(1f, Vector2.Distance(ctx.PositionOf(a.EntityIndex), new Vector2(slots[i].Anchor.X, slots[i].Anchor.Y)));
+    }
+
+    /// <summary>Whether squads are sent as one here, each member then heeding it or not; otherwise it is friends together and the rest one by one.</summary>
+    bool TeamsBySquad(WorldContext ctx) => false;
+
+    /// <summary>Which slot a player is at or on its way to, whoever sent it; null when the module cannot say.</summary>
+    int? TeamGoalOf(WorldContext ctx, Agent a) => null;
+
+    /// <summary>Which slot a leader's order that this player heeds is about; null for no order.</summary>
+    int? TeamOrderOf(WorldContext ctx, Agent a) => null;
 }
 
 /// <summary>How pressing a proposal is; a higher one goes before any score of a lower.</summary>

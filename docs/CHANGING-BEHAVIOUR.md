@@ -1242,6 +1242,51 @@ frame). Every number is a [guess].
   moment, by how a player thinks", and "Who it is" and "Its way" in the
   viewer.
 
+## What a side wants, and who goes (V2-J, 2026-12-24)
+
+Once a second each side shares its players out over what it wants done
+(`Mind/TeamPlanner.cs`), so that nobody swarms one place while another stands
+empty. Switch: `team_planner.enabled` (on; off plays V2-F frame for frame).
+Every number is a [guess].
+
+- **The planner knows no kind of game.** Each module says what its side wants
+  as slots (`TeamObjectiveSlot`: goal id, place, priority, how many, whether it
+  can wait) and how each player suits them (`TeamFit`). Never put a rule for one
+  kind of game in the planner: put it in that module's slots and fits.
+- **Who goes together:** a party, else one player at a time, with a lean toward
+  where the rest of the squad goes (`squad_together`). With several zones to
+  hold, whole squads, each member heeding it by its obedience.
+- **It asks, it does not command.** A leader's order comes first. A player
+  notices after its own `HudAttentionDelayS`, and some do as they like for
+  about a minute (`ignore_loner`, `ignore_vibing`, `ignore_most`). Those are
+  counted where they are and the rest are shared out round them.
+- **Nobody is sent to and fro:** a place must be `slack` over its share, only
+  `moves_at_once` parties go a second, and nobody within `stay_s` of being sent.
+  What cannot wait (`Urgent`) skips all three.
+- **In a shooter nobody is called off an objective halfway** for one no more
+  urgent (`FitTeamSlots`): the side sends people elsewhere between lives.
+  Without this, attackers on Cosmodrome worked at objectives about a quarter less.
+- **An attacker on its way turns round for a claim only if that is nearer** than
+  where it is going (`FitTeamSlots`). Without this every claim took attackers off
+  theirs twice as often, and 9% fewer objectives changed hands. Respawning
+  players and defenders answer a claim anywhere.
+- **While the one a party goes by is dead, a friend who is out there decides**
+  (`TeamPlanner.Gather`), so nobody is called off what they are busy with.
+- **Two kinds of game in one match:** a player is planned for by the module that
+  has its hands, if that wants anything done. A car in a race is not sent to a
+  zone on foot.
+
+| Module | Its slots | Where |
+|---|---|---|
+| Shooter | objectives by how they stand (one being lost counts most and cannot wait), zones, structures worth holding | `ShooterModule.TeamPlan.cs` |
+| Racing | the side's first car, for one teammate within 3 s behind it | `VehicleRacingModule.TeamRacing.cs` |
+
+- **In a race** that teammate stays behind the first car instead of passing it, and leans to the
+  side a rival would come by. It gives up when the first car is slow.
+- **See it:** `team plan` in the match report; "Its side wants" in the viewer.
+
+Tests: `TeamPlannerTests.cs`. Measured: `iteration/sims/v2j-2026-12-24/FINDINGS.md`.
+
 ## What a player knows, remembers and is up to (V2-F, 2026-12-24)
 
 Two of one side thirty metres apart have seen different things and lived

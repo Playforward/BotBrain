@@ -10,6 +10,8 @@ namespace BotBrain.Core;
 /// </summary>
 internal interface IPlayerMind
 {
+    /// <summary>It looks at what its side wants now, rather than when it would have next (TeamPlanner.cs).</summary>
+    void NoticeTeam(Agent a);
     /// <summary>Its mood's lean on what it weighs, kept on the agent for the decision (<see cref="Agent.SocialBias"/>).</summary>
     void WeighMood(Agent a);
 

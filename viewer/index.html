@@ -1555,6 +1555,7 @@ function drawThought(alive) {
     + (th.archetype ? `<div style="grid-column:span 2"><span>Who it is</span><b title="The kind of player, how it likes to fight first and second, and how it thinks">${[th.archetype, th.primary_style && `fights by ${th.primary_style}, then ${th.second_style}`, th.cognitive_style].filter(Boolean).map(esc).join(' · ')}</b></div>` : '')
     + (th.ways_note ? `<div style="grid-column:span 2"><span>Its way</span><b style="color:#fbbf24" title="What it just did about a moment others would have taken otherwise">${esc(th.ways_note)}</b></div>` : '')
     + (th.quest || th.quest_note ? `<div style="grid-column:span 2"><span>On the side</span><b style="color:#c084fc" title="Something of its own it is up to for a minute, step by step">${[th.quest, th.quest_note].filter(Boolean).map(esc).join(' · ')}</b></div>` : '')
+    + (th.team_role ? `<div style="grid-column:span 2"><span>Its side wants</span><b title="What its side has asked of it, as far as it has noticed, or that it goes its own way">${esc(th.team_role)}${th.team_goal != null ? ' · objective ' + esc(String(th.team_goal)) : ''}</b></div>` : '')
     + (th.part ? `<div><span>With friends</span><b title="Its part among its friends at this fight">${esc(th.part)}</b></div>` : '')
     + (th.fight ? `<div><span>Fighting</span><b title="How it is going about this fight">${esc(th.fight)}</b></div>` : '')
     + (th.hand ? `<div><span>Hands</span><b title="How its thumbs work the pad">${esc(th.hand)}</b></div>` : '')

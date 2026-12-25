@@ -67,8 +67,6 @@ public sealed partial class World : BrainPart
         }
     }
 
-    /// <summary>The module that plays each of the game's control modes, by its number; null where none does.</summary>
-    private readonly IGenreModule?[] _ownerOf = new IGenreModule?[256];
     private readonly Candidate[] _candidates = new Candidate[32];
 
     public World(int id, Manifest manifest, GridMap map, BrainOptions options)
@@ -94,7 +92,7 @@ public sealed partial class World : BrainPart
         if (Array.IndexOf(Ctx.Modules, Shooter) >= 0)
             Mind.JobFor = Shooter.JobFor; // the jobs a shooter has (ShooterModule.Roles.cs): in any other game a player has its motive alone
         foreach (ControlContract c in manifest.Controls) // one the host brought goes before the brain's own
-            _ownerOf[c.ModeId] = Array.FindLast(Ctx.Modules, m => m.OwnsControlMode(c.ModeId, c));
+            Ctx.ModuleOfMode[c.ModeId] = Array.FindLast(Ctx.Modules, m => m.OwnsControlMode(c.ModeId, c));
     }
 
     /// <summary>Seats a new persona in a slot and returns it.</summary>
@@ -302,6 +300,7 @@ public sealed partial class World : BrainPart
         {
             if (Ctx.LeadershipActive)
                 Shooter.UpdateLeaders();
+            Mind.Teams.Update(); // what each side wants, and who goes (TeamPlanner.cs)
             Shooter.UpdateSquads();
             Shooter.UpdateContacts();
             Shooter.UpdateFlow();
@@ -413,7 +412,7 @@ public sealed partial class World : BrainPart
     }
 
     /// <summary>The module that has an agent's hands: the one whose control mode it is in. A mode nobody plays is a seat to sit in.</summary>
-    private IGenreModule OwnerOf(Agent a) => _ownerOf[a.ModeId] ?? Vehicles;
+    private IGenreModule OwnerOf(Agent a) => Ctx.ModuleOfMode[a.ModeId] ?? Vehicles;
 
     /// <summary>
     /// One agent's decision: its mind catches up with the time that has passed, every kind of game being played says what it

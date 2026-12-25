@@ -330,6 +330,8 @@ internal struct ObjectiveState
     public double FunnelStandUntil;
     public byte HoldDuty;
     public int HoldSite = -1;
+    /// <summary>When its side last asked something of it that it has acted on; and when it next thinks for itself which zone to play.</summary>
+    public double PlanSeenAt = double.NaN, OwnZoneAt;
     public double HoldReviewAt;
     public int HoldRouteFails;
     public int RepairSite = -1;

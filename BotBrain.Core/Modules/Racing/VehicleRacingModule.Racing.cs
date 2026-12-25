@@ -301,6 +301,11 @@ internal sealed partial class VehicleRacingModule
             racer.PassSide = 0;
         if (front is null)
             return;
+        if (CoverIt(a, v, front, gap, length, speed, ref want, ref target))
+        {
+            racer.PassSide = 0; // its side's first car: not past it (VehicleRacingModule.TeamRacing.cs)
+            return;
+        }
         float theirs = Ctx.VehicleSpeed(front), clear = half + 0.5f * WidthOf(front) + spare;
         if (target < theirs + 0.5f || MathF.Abs(want - front.CourseSide) >= clear)
             return; // no quicker than they are, or already going by

@@ -277,9 +277,14 @@ Another way of playing altogether (lanes and towers, a side-scrolling course) is
 | what it keeps for each player | `CreateAgentState`, read back with `ctx.StateOf(a, this)` |
 | what a player could do now | `Propose`: goal ids of its own, scores 0 to 1, a priority tier |
 | how that is done with the sticks | `Execute`, for the proposal that won |
+| what its side wants done, if anything (optional) | `UpdateTeamPlan`: one `TeamObjectiveSlot` for each thing, once a second |
+| who suits which of those (optional) | `FitTeamSlots`: a weight (0: not for it), how far, what for |
+| where a player is already, and what a leader ordered it (optional) | `TeamGoalOf`, `TeamOrderOf` |
+| that whole squads are sent, not players (optional) | `TeamsBySquad` |
 
 - **Several at once.** Every active module proposes for every player. The one that owns the player's control mode wins unless another's
   proposal has `OverrideControlMode`; then the higher tier goes first, then the score, with a little in hand for what is under way (`Arbiter`).
+- **What its side asks of a player** comes back as `mind.TeamAssignment` (null: nothing, or it goes its own way). Give it weight in `Propose`; the planner moves nobody by itself.
 - **The player's character** comes in as `MindFrame` (what it wants) and `PlayerHands` (how well it does it). Use them, or every bot of the new kind plays alike.
 - **Hand it over** in `BrainOptions.Modules`, and nowhere else: the server answers HELLO from that list (`BrainOptions.ModulesFor`) and the
   match is played from it, so a body whose modes and goals only this module plays is let in, and told so in `WELCOME`.

@@ -118,6 +118,8 @@ internal sealed partial class WorldContext
 
     /// <summary>The kinds of game being played, in the order they are asked; the ones the host brought are last.</summary>
     internal IGenreModule[] Modules = [];
+    /// <summary>Which of them has a player's hands in each control mode, by the mode's number; null where none says so.</summary>
+    internal readonly IGenreModule?[] ModuleOfMode = new IGenreModule?[256];
     internal readonly IGenreModule[] OtherModules;
     /// <summary>How long the step an agent is being moved for is, s, and where its commands go.</summary>
     internal float StepS;

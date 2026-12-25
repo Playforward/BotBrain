@@ -187,9 +187,6 @@ public enum PartyRole : byte
     Support,
 }
 
-/// <summary>What its side has asked of it. Nobody asks yet (a later order).</summary>
-public readonly record struct TeamAssignment(int GoalId, Vector3 At, float Weight);
-
 /// <summary>Something of its own it has set itself to. Nothing does yet (a later order).</summary>
 public readonly record struct SideQuestView(string Kind, Vector3? At, float Drive);
 

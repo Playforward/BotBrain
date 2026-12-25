@@ -35,6 +35,8 @@ public sealed class TuningProfile
     public LoadoutTuning Loadouts { get; set; } = new();
     /// <summary>The four individuality layers: sessions, agendas, hands, startles.</summary>
     public IndividualityTuning Individuality { get; set; } = new();
+    /// <summary>What a side wants done, and who goes. All [guess].</summary>
+    public TeamPlannerTuning TeamPlanner { get; set; } = new();
     /// <summary>Runtime dynamic nav barriers and obstacles. All [guess].</summary>
     public NavigationTuning Navigation { get; set; } = new();
     /// <summary>Full human match-lifecycle choices and phase transitions. All [guess].</summary>
@@ -397,6 +399,29 @@ public sealed class FlyingTuning
     public float BreakS { get; set; } = 1.8f;
     /// <summary>Under this share of its health it leaves the fight.</summary>
     public float RetreatBelow { get; set; } = 0.3f;
+}
+
+public sealed class TeamPlannerTuning
+{
+    /// <summary>A side shares its players out over what it wants done (Mind/TeamPlanner.cs, V2-J). Off: each picks for itself, as before.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>How many of those asked do as they like: loners, those here for the fun of it, and the least dutiful of the rest (the most dutiful never).</summary>
+    public float IgnoreLoner { get; set; } = 0.6f;
+    public float IgnoreVibing { get; set; } = 0.6f;
+    public float IgnoreMost { get; set; } = 0.45f;
+    /// <summary>How long somebody goes along before it is asked again, and does as it likes before it is, seconds (0.7 to 1.3 of it, by player).</summary>
+    public float AlongS { get; set; } = 90f;
+    public float OwnWayS { get; set; } = 60f;
+    /// <summary>Nobody is called away from what it was sent to for this long, but for what cannot wait.</summary>
+    public float StayS { get; set; } = 30f;
+    /// <summary>How far over or under its share a place may be before anybody is moved, and how many parties are moved a second to one place.</summary>
+    public float Slack { get; set; } = 0.25f;
+    public int MovesAtOnce { get; set; } = 1;
+    /// <summary>A place this far off counts half as much as one at its feet.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float NearM { get; set; } = 150f;
+    /// <summary>How much more a place counts with all its squad sent there.</summary>
+    public float SquadTogether { get; set; } = 0.5f;
 }
 
 public sealed class SocialTuning

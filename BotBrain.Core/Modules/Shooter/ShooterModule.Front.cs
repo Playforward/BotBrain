@@ -146,10 +146,11 @@ internal sealed partial class ShooterModule
             return false;
         bool valid = (uint)a.Objectives.HoldSite < (uint)_repairs.Length && Holdable(a.Objectives.HoldSite, a.Team)
             && (a.Objectives.HoldDuty != DutyFront || front[a.Objectives.HoldSite]);
-        if (!valid || _now >= a.Objectives.HoldReviewAt)
+        if (!valid || _now >= a.Objectives.HoldReviewAt || PlanIsNews(a))
         {
             int before = a.Objectives.HoldSite;
-            a.Objectives.HoldSite = PickHold(a, front);
+            NoticePlan(a);
+            a.Objectives.HoldSite = PlannedHold(a, front) is var planned and >= 0 ? planned : PickHold(a, front);
             a.Objectives.HoldReviewAt = _now + (a.Objectives.HoldSite >= 0 ? a.SimRng.Range(25f, 50f) : 10f);
             if (a.Objectives.HoldSite != before)
             {

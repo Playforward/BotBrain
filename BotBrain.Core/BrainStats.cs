@@ -129,6 +129,8 @@ public sealed class BrainStats
     /// by kind: begun, got to the second step, done; places known from other nights, and nods at a spawn.</summary>
     public readonly long[] Beliefs = new long[3], Quests = new long[5], QuestsExecuted = new long[5], QuestsDone = new long[5];
     public long BeliefsDropped, Episodes, EpisodesLost, FavoritesKnown, SpawnNods;
+    /// <summary>V2-J: players or parties asked by their side who went along and who did not, requests given, calls from one place to another; ticks behind a teammate's car (TeamPlanner.cs, VehicleRacingModule.TeamRacing.cs).</summary>
+    public long TeamAsked, TeamIgnored, TeamAssignments, TeamMoves, RaceEscortTicks;
     public long PlansDone, PlansGivenUp, PatrolLegs, LetBe;
     public readonly long[] Sessions = new long[6], Agendas = new long[MindSystem.AgendaKinds], Hands = new long[4], CollapseResponses = new long[4];
     /// <summary>Friendly fire (ShooterModule.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
@@ -286,6 +288,8 @@ public sealed class BrainStats
             s.AppendLine($"  knows      {Beliefs[0]} times met the enemy, {Beliefs[1]} told of it, {Beliefs[2]} off the map, {BeliefsDropped} pushed out; {Episodes} episodes, {EpisodesLost} not kept; {FavoritesKnown} places from other nights, {SpawnNods} nods at a spawn");
         if (Quests.Sum() > 0)
             s.AppendLine("  on the side " + string.Join(", ", Quests.Select((c, i) => c == 0 ? null : $"{c} {(SideQuestKind)i} ({QuestsExecuted[i]} got to it, {QuestsDone[i]} done)").Where(x => x is not null)) + $"; {Hunts[9]} legs");
+        if (TeamAsked + TeamIgnored > 0)
+            s.AppendLine($"  team plan  {TeamAsked} went along, {TeamIgnored} did as they liked; {TeamAssignments} requests, {TeamMoves} called away" + (RaceEscortTicks > 0 ? $"; {RaceEscortTicks} ticks covering a teammate's car" : ""));
         if (FriendParts.Sum() > 0 || FriendsGoneOff > 0)
             s.AppendLine($"  friends    at a fight {FriendParts[0]} went in, {FriendParts[1]} round ({FriendWraps} ways round), {FriendParts[2]} covered, {FriendParts[3]} stayed by; {FriendsGoneOff} went off on their own");
         if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)

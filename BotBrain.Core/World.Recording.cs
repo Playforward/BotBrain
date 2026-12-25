@@ -270,6 +270,9 @@ public sealed partial class World
                 quest = a.Quest.Active ? a.Quest.Now.Kind + " " + a.Quest.Now.Stage : null,
                 quest_note = _now < a.Quest.NoteUntil ? a.Quest.Note : null,
                 quest_at = a.Quest.Active ? new[] { R2(a.Quest.Now.Waypoint.X), R2(a.Quest.Now.Waypoint.Y) } : null,
+                // What its side has asked of it (Mind/TeamPlanner.cs): the goal's number and what for; or that it does as it likes.
+                team_goal = new MindFrame(a).TeamAssignment is { } asked ? asked.GoalId : (int?)null,
+                team_role = new MindFrame(a).TeamAssignment is { } wanted ? (wanted.IsFormalOrder ? "ordered: " : "") + wanted.RoleHint : a.Task.Asked > 0 && new MindFrame(a).GoesItsOwnWay ? "does as it likes" : null,
                 beliefs = knows && who.PrivateBeliefs ? BeliefRows(a) : null,
                 spots = knows && who.EpisodicMemory ? SpotRows(a) : null,
                 part = a.Social.PlaysPart == PartyRole.Solo ? null : a.Social.PlaysPart.ToString(), // among its friends at a fight (ShooterModule.FriendRoles.cs)

@@ -127,13 +127,18 @@ internal sealed partial class ShooterModule
                 if (s.Team != team)
                     continue;
                 squads++;
+                int planned = _tuning.TeamPlanner.Enabled ? PlannedZone(s) : -1; // its members hear of it one by one (ShooterModule.TeamPlan.cs)
                 if (s.Zone < 0)
-                    SetSquadZone(s, s.Index % _zones.Length);
+                    SetSquadZone(s, planned >= 0 ? planned : s.Index % _zones.Length);
+                else if (planned >= 0)
+                    s.Zone = planned;
                 have[s.Zone]++;
             }
             if (squads == 0)
                 continue;
             float total = 0;
+            if (_tuning.TeamPlanner.Enabled)
+                continue; // the squads were shared out already (TeamPlanner.cs)
             for (int z = 0; z < _zones.Length; z++)
                 total += _zones[z].Owner == team ? 1 : 2;
             for (int z = 0; z < _zones.Length; z++)
@@ -410,9 +415,11 @@ internal sealed partial class ShooterModule
                     AlignPartyRoles(); // ShooterModule.Company.cs
                 }
             }
-            if (_now >= a.Objectives.SiteReviewAt || _now >= a.Objectives.SiteRecheckAt || CompanySite(a) is var with && with >= 0 && with != a.Objectives.Site)
+            if (_now >= a.Objectives.SiteReviewAt || _now >= a.Objectives.SiteRecheckAt || CompanySite(a) is var with && with >= 0 && with != a.Objectives.Site || PlanIsNews(a))
                 ReviewSite(a, position);
         }
+        if (_zones.Length > 1)
+            ConsiderZone(a); // the one its side wants it at (ShooterModule.TeamPlan.cs)
         ConsiderPart(a, position); // at a fight with its friends (ShooterModule.FriendRoles.cs)
         ConsiderCompany(a, position); // its friends (ShooterModule.Company.cs)
         ReviewQuest(a, position); // something of its own (ShooterModule.SideQuests.cs)

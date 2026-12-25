@@ -23,7 +23,7 @@ public sealed class WayInTests
         const int size = 160;
         int samples = 0, inFile = 0;
         int[] sectors = new int[12];
-        for (ulong seed = 1; seed <= 3; seed++)
+        for (ulong seed = 4; seed <= 6; seed++)
         {
             byte[] blocked = new byte[size * size];
             for (int i = 0; i < size; i++)

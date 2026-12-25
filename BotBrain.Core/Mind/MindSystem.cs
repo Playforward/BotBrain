@@ -8,6 +8,15 @@ namespace BotBrain.Core;
 internal sealed partial class MindSystem(BrainParts parts) : BrainPart(parts), IPlayerMind
 {
     internal readonly SocialSystem Social = new();
+    /// <summary>What each side wants, and who goes (TeamPlanner.cs).</summary>
+    internal readonly TeamPlanner Teams = new(parts);
+    internal double Now => _now;
+
+    public void NoticeTeam(Agent a)
+    {
+        if (a.Task.Coming is { } c)
+            (a.Task.Taken, a.Task.Coming) = (c, null);
+    }
 
     public void WeighMood(Agent a) => a.SocialBias = Social.ComputeBias(World, a);
 

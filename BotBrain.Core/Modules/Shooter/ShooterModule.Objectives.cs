@@ -685,38 +685,7 @@ internal sealed partial class ShooterModule
             avoid = -1;
         Span<float> own = stackalloc float[n];
         Span<float> other = stackalloc float[n];
-        bool anyOwn = false, anyOther = false;
-        // Chain guard: a hold an attacker can still take
-        // something through is worth guarding — otherwise the whole team
-        // walks off the uplink it just armed and the other side undoes it
-        // before the data-center claim can run (measured: A taken 5 times,
-        // undone 4, C never open long enough to arm).
-        Span<bool> chainNeeded = stackalloc bool[n];
-        for (int i = 0; i < n; i++)
-        {
-            if (StanceOf(i, a.Team) != Stance.Take)
-                continue;
-            foreach (int r in _sites[i].Requires)
-                chainNeeded[r] = true;
-        }
-        for (int i = 0; i < n; i++)
-        {
-            if (i == avoid || (i == a.Objectives.NoRouteObjectiveSite && _now < a.Objectives.NoRouteObjectiveUntil))
-                continue;
-            Stance stance = StanceOf(i, a.Team);
-            // The end of a chain (what the others were taken for) counts double once it is in play.
-            float chain = _sites[i].Requires.Length > 0 && stance is Stance.Take or Stance.Hold ? 2f : 1f;
-            own[i] = RoleWeight(a.Objectives.Role, stance) * chain;
-            // 2026-12-02: a lost chain end is the defence's own business, not a last resort: a held station
-            // bleeds the side that lost it (MAG's Domination), and its defenders go back for it [guess: 0.6].
-            if (a.Objectives.Role == Role.Defender && stance == Stance.Take && _sites[i].Requires.Length > 0 && _sites[i].FirstOwner == a.Team)
-                own[i] = MathF.Max(own[i], RetakeEndWeight * chain);
-            if (a.Objectives.Role == Role.Attacker && stance == Stance.Hold && chainNeeded[i])
-                own[i] = MathF.Max(own[i], 0.25f * chain);
-            other[i] = FallbackWeight(a.Objectives.Role, stance) * chain;
-            anyOwn |= own[i] > 0;
-            anyOther |= other[i] > 0;
-        }
+        SiteWants(a, avoid, own, other, out bool anyOwn, out bool anyOther);
         // A heeded order (ShooterModule.Leaders.cs) is where it goes, whatever its role:
         // whether to heed it was the follower's choice, made once per order.
         int ordered = OrderedSiteFor(a);
@@ -821,6 +790,44 @@ internal sealed partial class ShooterModule
         return last;
     }
 
+    /// <summary>How much each objective is a player's kind of business, and the other role's kind, for when it has none of its own.</summary>
+    private void SiteWants(Agent a, int avoid, Span<float> own, Span<float> other, out bool anyOwn, out bool anyOther)
+    {
+        int n = _sites.Length;
+        anyOwn = anyOther = false;
+        // Chain guard: a hold an attacker can still take
+        // something through is worth guarding — otherwise the whole team
+        // walks off the uplink it just armed and the other side undoes it
+        // before the data-center claim can run (measured: A taken 5 times,
+        // undone 4, C never open long enough to arm).
+        Span<bool> chainNeeded = stackalloc bool[n];
+        for (int i = 0; i < n; i++)
+        {
+            if (StanceOf(i, a.Team) != Stance.Take)
+                continue;
+            foreach (int r in _sites[i].Requires)
+                chainNeeded[r] = true;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            if (i == avoid || (i == a.Objectives.NoRouteObjectiveSite && _now < a.Objectives.NoRouteObjectiveUntil))
+                continue;
+            Stance stance = StanceOf(i, a.Team);
+            // The end of a chain (what the others were taken for) counts double once it is in play.
+            float chain = _sites[i].Requires.Length > 0 && stance is Stance.Take or Stance.Hold ? 2f : 1f;
+            own[i] = RoleWeight(a.Objectives.Role, stance) * chain;
+            // 2026-12-02: a lost chain end is the defence's own business, not a last resort: a held station
+            // bleeds the side that lost it (MAG's Domination), and its defenders go back for it [guess: 0.6].
+            if (a.Objectives.Role == Role.Defender && stance == Stance.Take && _sites[i].Requires.Length > 0 && _sites[i].FirstOwner == a.Team)
+                own[i] = MathF.Max(own[i], RetakeEndWeight * chain);
+            if (a.Objectives.Role == Role.Attacker && stance == Stance.Hold && chainNeeded[i])
+                own[i] = MathF.Max(own[i], 0.25f * chain);
+            other[i] = FallbackWeight(a.Objectives.Role, stance) * chain;
+            anyOwn |= own[i] > 0;
+            anyOther |= other[i] > 0;
+        }
+    }
+
     /// <summary>
     /// Thinks again about which objective to play: after a change in the
     /// match (noticed a moment later), and every half minute or so anyway.
@@ -838,9 +845,12 @@ internal sealed partial class ShooterModule
         bool periodic = _now >= a.Objectives.SiteRecheckAt;
         if (periodic)
             a.Objectives.SiteRecheckAt = _now + a.SimRng.Range(35f, 70f);
+        NoticePlan(a);
         int before = a.Objectives.Site;
         if (CompanySite(a) is var with and >= 0)
             a.Objectives.Site = with; // what its friend plays, it plays (ShooterModule.Company.cs)
+        else if (PlannedSite(a) is var planned and >= 0)
+            a.Objectives.Site = planned; // what its side wants of it (ShooterModule.TeamPlan.cs)
         else if ((uint)a.Objectives.Site >= (uint)_sites.Length)
             a.Objectives.Site = ChooseSite(a, position, nearest: false, avoid: -1);
         else if (!StillItsBusiness(a))

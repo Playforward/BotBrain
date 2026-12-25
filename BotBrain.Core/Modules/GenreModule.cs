@@ -19,6 +19,11 @@ internal abstract class GenreModule(BrainParts parts) : BrainPart(parts), IGenre
     public abstract void Propose(WorldContext ctx, Agent a, in MindFrame mind, in PlayerHands hands, ref CandidateBuffer candidates);
     public abstract bool OwnsControlMode(byte modeId, in ControlContract contract);
     public abstract void Execute(WorldContext ctx, Agent a, in MindFrame mind, in PlayerHands hands, in Candidate winner, ref ActRecord act);
+    public virtual void UpdateTeamPlan(WorldContext ctx, byte team, List<TeamObjectiveSlot> slots) { }
+    public virtual void FitTeamSlots(WorldContext ctx, Agent a, ReadOnlySpan<TeamObjectiveSlot> slots, Span<TeamFit> fits) { }
+    public virtual bool TeamsBySquad(WorldContext ctx) => false;
+    public virtual int? TeamGoalOf(WorldContext ctx, Agent a) => null;
+    public virtual int? TeamOrderOf(WorldContext ctx, Agent a) => null;
 
     /// <summary>
     /// Turns what the agent means to do (<see cref="Agent.Intent"/>) into sticks and buttons, and sends what it asked of the

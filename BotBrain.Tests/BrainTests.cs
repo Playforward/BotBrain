@@ -1178,6 +1178,7 @@ public class BrainTests
                 // the approach geometry this fixture was calibrated on. The
                 // subject here is footstep hearing, not wolfhood.
                 world.Agents[0].Social.LoneWolf = false;
+                world.Tuning.TeamPlanner.Enabled = false; // and so does being sent to the zone nearest it
                 ObserveFrame observe = new();
                 ActFrame act = new();
                 EventBatch events = new();
@@ -4055,7 +4056,7 @@ public class BrainTests
         // target the closing push shrinks, so the approach towards a standing
         // enemy beyond preferred range is measurably slower. Same seed, same
         // fight, only the respect edge apart.
-        List<ulong> seeds = PersonaSeeds(p => p.PreferredRange <= 12f && p.Aggression is > 0.3f and < 0.7f, 0, 40);
+        List<ulong> seeds = PersonaSeeds(p => p.PreferredRange <= 12f && p.Aggression is > 0.3f and < 0.7f, 0, 80);
         Assert.True(seeds.Count >= 20, $"only {seeds.Count} close-range seeds");
         float Gap(ulong seed, bool respect, List<string> notes)
         {

@@ -87,8 +87,10 @@ internal readonly partial struct MindFrame
     public PartyRole PartyRole => _a!.Social.Party < 0 ? PartyRole.Solo : _a!.Social.PlaysPart != PartyRole.Solo ? _a!.Social.PlaysPart : CompanyLead is null ? PartyRole.Member : PartyRole.Follower;
     /// <summary>Where a friend wants it; null for nowhere (nobody says yet).</summary>
     public Vector3? FriendSectorTarget => null;
-    /// <summary>What its side has asked of it; null for nothing (nobody asks yet).</summary>
-    public TeamAssignment? TeamPlan => null;
+    /// <summary>What its side has asked of it, once it has noticed; null for nothing, and for whoever does as it likes (TeamPlanner.cs).</summary>
+    public TeamAssignment? TeamAssignment => Self.Teams.AssignmentOf(_a!);
+    /// <summary>It was asked for something and does as it likes for now.</summary>
+    public bool GoesItsOwnWay => Self.Now < _a!.Task.OwnWayUntil;
     /// <summary>Something of its own it is up to; null for nothing (SideQuestSystem.cs).</summary>
     public SideQuestView? SideQuest => _a!.Quest.Active ? new(_a.Quest.Now.Kind.ToString(), _a.Quest.Now.Waypoint, 1f) : null;
     /// <summary>How dangerous it believes a place to be, 0 to 1 (PrivateBeliefSystem.cs).</summary>

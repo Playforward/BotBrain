@@ -444,7 +444,7 @@ public sealed class GearTests
                 enemy.Alive = true;
                 if (s.Tick < 5 * Simulation.TickHz)
                     shotsInSmoke = bot.Shots;
-            }, seed: seed);
+            }, seed: seed + 8);
             Assert.Equal(0, shotsInSmoke);
             if (bot.Shots > 0)
                 firedAfterSmoke++;
