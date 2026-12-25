@@ -1,6 +1,10 @@
+using System.Diagnostics;
 using System.Text;
 
 namespace BotBrain.Core;
+
+/// <summary>What the tick's own thread is busy with (<see cref="BrainStats.Turn"/>).</summary>
+public enum TickPart : byte { Ingest, Perception, Mind, Navigation, Modules, Motor, CalloutRecord }
 
 /// <summary>Where the brain's time goes, per world.</summary>
 public sealed class BrainStats
@@ -153,6 +157,59 @@ public sealed class BrainStats
     public long Strikes, StrikesLanded, StrikeEnemies, StrikeFriends, StrikesEmpty, StrikesOnOwn, StrikesOnObjectives, StrikeEscapeTicks;
 
     /// <summary>Frag aims (2026-11-26): at a seen clump or a covered enemy (and of those, in an objective's area), at our own objective's area, at an objective the bot was taking.</summary>
+
+    /// <summary>
+    /// The tick by what it is busy with (V2-G), ms, each on its own: a route asked for by a skill counts as navigation, not as
+    /// the skill. <see cref="Turn"/> says what comes next and gives back what was on, to be handed in again after. Only on the
+    /// tick's own thread.
+    /// </summary>
+    private readonly long[] _partTicks = new long[Enum.GetValues<TickPart>().Length];
+    private TickPart _part;
+    private long _partSince;
+    private bool _inTick;
+
+    internal TickPart Turn(TickPart to)
+    {
+        if (!_inTick)
+            return to; // set up before the match, or between two ticks
+        long now = Stopwatch.GetTimestamp();
+        _partTicks[(int)_part] += now - _partSince;
+        _partSince = now;
+        TickPart was = _part;
+        _part = to;
+        return was;
+    }
+
+    public double PartMs(TickPart part) => _partTicks[(int)part] * 1000.0 / Stopwatch.Frequency;
+
+    /// <summary>Bytes the ticks left for the garbage collector: on the tick's own thread, and in the whole process while they ran; and the collections meanwhile.</summary>
+    public long TickBytes, ProcessBytes;
+    public long Gen0, Gen1, Gen2;
+    public double BytesPerTick => Ticks == 0 ? 0 : (double)TickBytes / Ticks;
+    private long _bytes0, _processBytes0 = -1;
+    private int _gen0, _gen1, _gen2;
+
+    internal void TickStarts()
+    {
+        _inTick = true;
+        _part = TickPart.Ingest;
+        _partSince = Stopwatch.GetTimestamp();
+        _bytes0 = GC.GetAllocatedBytesForCurrentThread();
+        if (_processBytes0 >= 0)
+            return;
+        (_processBytes0, _gen0, _gen1, _gen2) = (GC.GetTotalAllocatedBytes(false), GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
+    }
+
+    internal void TickEnds()
+    {
+        Turn(TickPart.Ingest);
+        _inTick = false;
+        TickBytes += GC.GetAllocatedBytesForCurrentThread() - _bytes0;
+        // From the first tick to this one, the body's share too where it lives in the same process.
+        ProcessBytes = GC.GetTotalAllocatedBytes(false) - _processBytes0;
+        (Gen0, Gen1, Gen2) = (GC.CollectionCount(0) - _gen0, GC.CollectionCount(1) - _gen1, GC.CollectionCount(2) - _gen2);
+    }
+
     public long FragsAtClump, FragsAtClumpNearObjective, FragsAtOurObjective, FragsAtPushObjective;
 
     /// <summary>
@@ -272,6 +329,9 @@ public sealed class BrainStats
             s.AppendLine($"  late       {DroppedObserveFrames} OBSERVE frames dropped for a newer one ({100.0 * DroppedObserveFrames / (DroppedObserveFrames + n):F1}% of those sent); {TicksOver33Ms} ticks over 33 ms, slowest {TickMaxMs:F0} ms");
         s.AppendLine($"  one core   {CoreShare(tickHz) * 100:F1}% at {tickHz} Hz (tick budget {1000.0 / tickHz:F1} ms)");
         s.AppendLine($"  phases     ingest {IngestMs / n:F3}  perception {PerceptionMs / n:F3}  decision {DecisionMs / n:F3}  skills+motor {MotorMs / n:F3}  codec {CodecMs / n:F3}  events {EventsMs / n:F3}  (ms per tick)");
+        s.AppendLine($"  parts      ingest {PartMs(TickPart.Ingest) / n:F3}  perception {PartMs(TickPart.Perception) / n:F3}  mind {PartMs(TickPart.Mind) / n:F3}  navigation {PartMs(TickPart.Navigation) / n:F3}  "
+            + $"modules {PartMs(TickPart.Modules) / n:F3}  motor {PartMs(TickPart.Motor) / n:F3}  callouts+recording {PartMs(TickPart.CalloutRecord) / n:F3}  (ms per tick, on the tick's own thread)");
+        s.AppendLine($"  memory     {BytesPerTick / 1024:F1} KB a tick on the tick's own thread, {ProcessBytes / n / 1024:F1} KB in the whole process; collections {Gen0} small, {Gen1} middle, {Gen2} full");
         if (RecordMs > 0)
             s.AppendLine($"  recording  {RecordMs / n:F3} ms per tick, not counted above");
         s.AppendLine($"  fidelity   full {FullAgentTicks / n:F1}  reduced {ReducedAgentTicks / n:F1}  (agent updates per tick)");

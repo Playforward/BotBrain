@@ -251,6 +251,7 @@ public sealed partial class World : BrainPart
     public void Tick(ObserveFrame frame, ActFrame act)
     {
         long t0 = Stopwatch.GetTimestamp();
+        Stats.TickStarts();
         double gc0 = ProcessStalls.GcPauseMs;
         double jit0 = ProcessStalls.JitMs;
         long faults0 = ProcessStalls.MajorFaults();
@@ -283,6 +284,7 @@ public sealed partial class World : BrainPart
                 a.Motor.SentNeutral = true;
             }
             long tRec = Stopwatch.GetTimestamp();
+            Stats.Turn(TickPart.CalloutRecord);
             RecordFrame(frame);
             RecordThoughts();
             Stats.RecordMs += Stopwatch.GetElapsedTime(tRec).TotalMilliseconds;
@@ -293,14 +295,19 @@ public sealed partial class World : BrainPart
                 ProcessStalls.GcPauseMs - gc0,
                 faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0,
                 ProcessStalls.JitMs - jit0);
+            Stats.TickEnds();
             return;
         }
+        Stats.Turn(TickPart.Navigation);
         Nav.TakeNewWays(); // after a structure fell or shut (NavigationSystem.Barriers.cs)
+        Stats.Turn(TickPart.Modules);
         if (Ctx.Due((uint)Ctx.TickHz))
         {
             if (Ctx.LeadershipActive)
                 Shooter.UpdateLeaders();
+            Stats.Turn(TickPart.Mind);
             Mind.Teams.Update(); // what each side wants, and who goes (TeamPlanner.cs)
+            Stats.Turn(TickPart.Modules);
             Shooter.UpdateSquads();
             Shooter.UpdateContacts();
             Shooter.UpdateFlow();
@@ -309,18 +316,24 @@ public sealed partial class World : BrainPart
             Shooter.SweepSensors(); // passive gear (ShooterModule.Gear.Passive.cs)
             Ctx.UpdateRulers(); // how long people live and how many they are (WorldContext.Rulers.cs)
             Shooter.UpdateRace(); // who is in front (ShooterModule.Race.cs)
+            Stats.Turn(TickPart.Mind);
             Mind.RefreshParties(); // who leads, who does what (SocialGroupSystem.cs)
             Mind.UpdateScoreboard(); // the late-match collapse (MindSystem.Agendas.cs)
         }
         if (Ctx.Due(15))
         {
+            Stats.Turn(TickPart.Perception);
             UpdateFidelity();
+            Stats.Turn(TickPart.Mind);
             Mind.SnapshotPositions(); // where everyone stood, for the startle (MindSystem.Tells.cs)
         }
         long t1 = Stopwatch.GetTimestamp();
 
+        Stats.Turn(TickPart.Perception);
         Senses.RunTick();
+        Stats.Turn(TickPart.CalloutRecord);
         Callouts.UpdateCallouts();
+        Stats.Turn(TickPart.Modules);
         long t2 = Stopwatch.GetTimestamp();
 
         foreach (Agent a in _agents)
@@ -334,6 +347,7 @@ public sealed partial class World : BrainPart
                 catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     Ctx.Fault(a, "decide", e);
+                    Stats.Turn(TickPart.Modules);
                 }
             }
         }
@@ -381,7 +395,7 @@ public sealed partial class World : BrainPart
                 a.Intent = default;
                 a.Perception.WatchingHotLane = false;
                 ActRecord record = new() { Slot = (ushort)a.Slot, FromTick = frame.Tick };
-                IGenreModule owner = OwnerOf(a), does = a.Doing.OverrideControlMode && Array.Find(Ctx.Modules, m => m.Id == a.Doing.ModuleId) is { } other ? other : owner;
+                IGenreModule owner = OwnerOf(a), does = a.Doing.OverrideControlMode ? ModuleCalled(a.Doing.ModuleId) ?? owner : owner;
                 does.Execute(Ctx, a, a.Mind, a.Hands, does.Id == a.Doing.ModuleId ? a.Doing : default, ref record);
                 a.Motor.Sent = record;
                 act.Add(record);
@@ -389,10 +403,12 @@ public sealed partial class World : BrainPart
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 Ctx.Fault(a, "skill", e);
+                Stats.Turn(TickPart.Modules);
             }
         }
         if (Ctx.LeadershipActive)
             Shooter.EmitLeadCommands(act);
+        Stats.Turn(TickPart.CalloutRecord);
         Callouts.EmitCalloutCommands(act);
         long t4 = Stopwatch.GetTimestamp();
         RecordFrame(frame);
@@ -409,6 +425,16 @@ public sealed partial class World : BrainPart
             ProcessStalls.GcPauseMs - gc0,
             faults0 < 0 ? -1 : ProcessStalls.MajorFaults() - faults0,
             ProcessStalls.JitMs - jit0);
+        Stats.TickEnds();
+    }
+
+    /// <summary>The module of that name, if it is part of this match.</summary>
+    private IGenreModule? ModuleCalled(string id)
+    {
+        foreach (IGenreModule m in Ctx.Modules)
+            if (m.Id == id)
+                return m;
+        return null;
     }
 
     /// <summary>The module that has an agent's hands: the one whose control mode it is in. A mode nobody plays is a seat to sit in.</summary>
@@ -428,11 +454,13 @@ public sealed partial class World : BrainPart
         a.Trace.DecidedAt = _now;
         a.Trace.ScoreCount = 0;
         a.Trace.Why = "";
+        TickPart was = Stats.Turn(TickPart.Mind);
         Mind.MoodExpire(a); // an expiry only ends what an event began
         Mind.RelateDecay(a); // edges fade with time apart, on this cadence, never per tick
         // The quiet clock is checked whatever a bot is doing, so long quiet holds and campers get bored too; the SPEND
         // still needs the next roam pick (ShooterModule.Roaming.cs).
         Mind.MoodBoredom(a, PositionOf(a.EntityIndex));
+        Stats.Turn(was);
         CandidateBuffer candidates = new(_candidates);
         foreach (IGenreModule m in Ctx.Modules)
             m.Propose(Ctx, a, a.Mind, a.Hands, ref candidates);
@@ -524,21 +552,22 @@ public sealed partial class World : BrainPart
     /// </summary>
     private void UpdateFidelity()
     {
-        foreach (Agent a in _agents)
+        // Who a person has in sight is a line of sight for every bot and person, twice a second (V2-G: 8 ms of one tick with 255
+        // bots): worked out on every core first. It only reads.
+        int n = Ctx.Options.ForceFullFidelity || Ctx.ObserverCount == 0 ? 0 : _agents.Count;
+        if (_watched.Length < n)
+            _watched = new bool[Math.Max(n, 2 * _watched.Length)];
+        if (n < 32)
+            for (int i = 0; i < n; i++)
+                _watched[i] = IsWatched(_agents[i]);
+        else
+            Parallel.For(0, n, _watchOne ??= i => _watched[i] = IsWatched(_agents[i]));
+        for (int i = 0; i < _agents.Count; i++)
         {
+            Agent a = _agents[i];
             if (a.EntityIndex < 0)
                 continue;
-            bool full = Ctx.Options.ForceFullFidelity || a.Vehicle.Mode is ControlMode.Drive or ControlMode.Fly; // a driver steers every tick
-            Vector2 position = PositionOf(a.EntityIndex);
-            Vector3 head = new(position, _entities[a.EntityIndex].Z + EyeHeight);
-            for (int i = 0; i < Ctx.ObserverCount && !full; i++)
-            {
-                Vector3 eye = new(Ctx.Observers[i].X, Ctx.Observers[i].Y, Ctx.Observers[i].Z);
-                float d2 = Vector2.DistanceSquared(new Vector2(eye.X, eye.Y), position);
-                full = Ctx.Observers[i].Spectating == a.EntityId
-                    || d2 < 30f * 30f
-                    || (d2 < 150f * 150f && Nav.MapLineOfSight(eye, head));
-            }
+            bool full = Ctx.Options.ForceFullFidelity || SteersEveryTick(a) || i < n && _watched[i];
             if (!full && a.Goal == Goal.Engage && _entityIndex.TryGetValue(a.TargetEntity, out int target))
                 full = (_entities[target].Flags & EntityFlags.Human) != 0;
             if (full)
@@ -551,5 +580,27 @@ public sealed partial class World : BrainPart
                 a.Tier = Tier.Reduced;
             }
         }
+    }
+
+    private bool[] _watched = [];
+    private Action<int>? _watchOne;
+
+    private static bool SteersEveryTick(Agent a) => a.Vehicle.Mode is ControlMode.Drive or ControlMode.Fly;
+
+    /// <summary>Whether a person watches it, has it close by, or has it in sight. Runs on any thread.</summary>
+    private bool IsWatched(Agent a)
+    {
+        if (a.EntityIndex < 0 || SteersEveryTick(a))
+            return false;
+        Vector2 position = PositionOf(a.EntityIndex);
+        Vector3 head = new(position, _entities[a.EntityIndex].Z + EyeHeight);
+        for (int i = 0; i < Ctx.ObserverCount; i++)
+        {
+            Vector3 eye = new(Ctx.Observers[i].X, Ctx.Observers[i].Y, Ctx.Observers[i].Z);
+            float d2 = Vector2.DistanceSquared(new Vector2(eye.X, eye.Y), position);
+            if (Ctx.Observers[i].Spectating == a.EntityId || d2 < 30f * 30f || (d2 < 150f * 150f && Nav.MapLineOfSight(eye, head)))
+                return true;
+        }
+        return false;
     }
 }

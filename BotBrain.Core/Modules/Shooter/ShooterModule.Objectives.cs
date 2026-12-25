@@ -669,6 +669,15 @@ internal sealed partial class ShooterModule
         _ => 0f,
     };
 
+    /// <summary>Whether a squad's area has an objective besides this one.</summary>
+    private bool OtherSiteInLane(int lane, int site)
+    {
+        for (int i = 0; i < _sites.Length; i++)
+            if (i != site && _sites[i].Squads is not null && InLane(lane, _sites[i].Squads))
+                return true;
+        return false;
+    }
+
     /// <summary>
     /// Picks an objective for an agent. By need: its own kind of business
     /// (the other kind if there is none), the urgent first, spread so a team
@@ -681,7 +690,7 @@ internal sealed partial class ShooterModule
         int n = _sites.Length;
         // Moving on from the only objective in its squad's area is not a reason to leave the area (ShooterModule.Lanes.cs).
         if ((uint)avoid < (uint)n && LaneOf(a) is int lane and >= 0 && InLane(lane, _sites[avoid].Squads)
-            && !Enumerable.Range(0, n).Any(i => i != avoid && _sites[i].Squads is not null && InLane(lane, _sites[i].Squads)))
+            && !OtherSiteInLane(lane, avoid))
             avoid = -1;
         Span<float> own = stackalloc float[n];
         Span<float> other = stackalloc float[n];

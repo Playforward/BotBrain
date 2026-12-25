@@ -182,137 +182,237 @@ public sealed partial class World
         if (!Ctx.Recorder.WantsThoughts || _now < _thoughtsAt)
             return;
         _thoughtsAt = _now + 0.5;
-        static float R2(float v) => float.IsFinite(v) ? MathF.Round(v, 2) : 0;
-        List<object> agents = new(_agents.Count);
+        Utf8JsonWriter w = Ctx.Recorder.StartJson();
+        w.WriteStartObject();
+        w.WriteNumber("tick"u8, _tick);
+        // The suppression scale (tuning): a bot at or over "pinned" stays in cover.
+        w.WriteNumber("suppression_max"u8, _tuning.Combat.SuppressionMax);
+        w.WriteNumber("suppression_pinned"u8, _tuning.Combat.SuppressionPinned);
+        w.WriteStartArray("agents"u8);
         foreach (Agent a in _agents)
-        {
-            if (!a.Alive || a.EntityIndex < 0)
-                continue;
-            Dictionary<string, float>? scores = null;
-            if (a.Trace.ScoreCount > 0)
-            {
-                scores = new Dictionary<string, float>(a.Trace.ScoreCount);
-                for (int i = 0; i < a.Trace.ScoreCount; i++)
-                {
-                    string g = a.Trace.ScoreGoals[i].ToString();
-                    scores[g] = MathF.Max(scores.GetValueOrDefault(g), R2(a.Trace.Scores[i]));
-                }
-            }
-            List<object> tracks = new(MaxTracks);
-            for (int t = 0; t < a.Perception.Tracks.Length; t++)
-            {
-                ref Track track = ref a.Perception.Tracks[t];
-                if (track.State == TrackState.Free)
-                    continue;
-                tracks.Add(new
-                {
-                    entity = track.Entity,
-                    state = track.State.ToString(),
-                    awareness = R2(track.State == TrackState.Noticing ? track.Awareness : track.State == TrackState.Visible ? 1f : 0f),
-                    seen_s = R2((float)(_now - track.SeenAt)),
-                });
-            }
-            bool ownWay = a.Way.Points.Count > 0;
-            List<Vector3> route = a.Vehicle.Mode != ControlMode.FootShooter ? a.Vehicle.DrivePath : ownWay ? a.Way.Points : a.Nav.Path;
-            int from = a.Vehicle.Mode == ControlMode.FootShooter ? Math.Clamp(ownWay ? a.Way.Index : a.Nav.PathIndex, 0, route.Count) : 0;
-            float[][] path = route.Skip(from).Take(40).Select(p => new[] { R2(p.X), R2(p.Y), R2(p.Z) }).ToArray();
-            string via = path.Length > 0 ? "path" : (a.Nav.HuntFlow ?? a.Nav.Flow) is not null ? "flow" : "none";
-            bool site = (uint)a.Objectives.Site < (uint)_sites.Length;
-            // Who it is, as it plays (V2-E): only where one of the four parts is on.
-            IndividualityTuning who = _tuning.Individuality;
-            bool ways = a.Tonight.Individual && (who.StickySignatures || who.SkillTierHabits || who.CognitiveExecution || who.DesyncedTiming);
-            bool knows = a.Tonight.Individual && ((long)(_now * 2) + a.Slot) % 10 == 0;
-            (FightStyle first, FightStyle second) = ways ? Shooter.OwnStyles(a) : default;
-            agents.Add(new
-            {
-                slot = a.Slot,
-                archetype = ways ? a.P.Archetype.ToString() : null,
-                primary_style = ways && who.StickySignatures ? first.ToString() : null,
-                second_style = ways && who.StickySignatures ? second.ToString() : null,
-                cognitive_style = ways ? a.Mind.ThinksLike : null,
-                party_role = ways ? a.Mind.PartyRole.ToString() : null,
-                ways_note = ways && _now < a.Ways.NoteUntil ? a.Ways.Note : null,
-                goal = a.Goal.ToString(),
-                why = a.Trace.Why,
-                decided_s = R2((float)(_now - a.Trace.DecidedAt)),
-                scores,
-                target = a.TargetEntity,
-                tracks,
-                path,
-                via,
-                stuck = a.Nav.StuckRun,
-                suppression = R2(a.Combat.Suppression),
-                mood = a.Social.Mood.ToString(),
-                role = a.Objectives.Role.ToString(),
-                site = site ? _sites[a.Objectives.Site].Id : -1,
-                hunt = a.Hunting.Reason.ToString(),
-                gaze = a.Trace.LastGazeSource.ToString(),
-                move = a.Trace.LastMoveSource.ToString(),
-                ammo = a.Ammo,
-                reserve = a.Reserve,
-                seat = a.Vehicle.Mode.ToString(),
-                tier = a.Tier.ToString(),
-                // The individuality layers: tonight's condition and this
-                // match's agenda, with a note while a distracted pause, a scoreboard look,
-                // a grudge or a late collapse runs (so a bot standing still reads as that, not stuck).
-                session = a.Tonight.Individual ? a.Tonight.Session.ToString() : null,
-                agenda = a.Tonight.Individual ? a.Wants.Agenda.ToString() : null,
-                motivation = a.Tonight.Individual && !a.Wants.JobOnly && a.Wants.Job is not null ? a.Wants.Motive.ToString() : null, // what it is there for, under the job
-                session_note = a.Tonight.Note,
-                agenda_note = a.Wants.Note,
-                // What it is set on for now, and how it is fighting (ShooterModule.Plans.cs, ShooterModule.FightStyles.cs).
-                plan = a.Plan.Kind == PlanKind.None ? null : a.Plan.Kind.ToString(),
-                plan_note = a.Plan.Note,
-                fight = Mind.PlansOn && a.Goal == Goal.Engage ? a.Style.Kind.ToString() : null,
-                callout_note = a.Callout.Note,
-                // Something of its own it is up to (Mind/SideQuestSystem.cs), and, every five seconds, what it knows for itself: places it believes the enemy at
-                // (x, y, danger now, how it learned: 0 itself, 1 told, 2 off the map) and places it remembers (x, y, how it went, kills, deaths).
-                quest = a.Quest.Active ? a.Quest.Now.Kind + " " + a.Quest.Now.Stage : null,
-                quest_note = _now < a.Quest.NoteUntil ? a.Quest.Note : null,
-                quest_at = a.Quest.Active ? new[] { R2(a.Quest.Now.Waypoint.X), R2(a.Quest.Now.Waypoint.Y) } : null,
-                // What its side has asked of it (Mind/TeamPlanner.cs): the goal's number and what for; or that it does as it likes.
-                team_goal = new MindFrame(a).TeamAssignment is { } asked ? asked.GoalId : (int?)null,
-                team_role = new MindFrame(a).TeamAssignment is { } wanted ? (wanted.IsFormalOrder ? "ordered: " : "") + wanted.RoleHint : a.Task.Asked > 0 && new MindFrame(a).GoesItsOwnWay ? "does as it likes" : null,
-                beliefs = knows && who.PrivateBeliefs ? BeliefRows(a) : null,
-                spots = knows && who.EpisodicMemory ? SpotRows(a) : null,
-                part = a.Social.PlaysPart == PartyRole.Solo ? null : a.Social.PlaysPart.ToString(), // among its friends at a fight (ShooterModule.FriendRoles.cs)
-                hand = a.Tonight.Individual ? a.Tonight.Hand.ToString() : null,
-                // Feelings (MindSystem.Feelings.cs): how angry, scared and pleased with itself it is, and how it attacks because of it.
-                feelings = a.Tonight.Individual && Mind.FeelingsOn ? new { anger = R2(a.Felt.Anger), fear = R2(a.Felt.Fear), pride = R2(a.Felt.Pride), restless = Mind.EmotionsOn ? R2(a.Felt.Restlessness) : (float?)null, shift = a.Felt.Shift, manner = Mind.MannerNow(a).ToString() } : null,
-            });
-        }
-        Ctx.RecordJson(MatchRecorder.BlockThought, new
-        {
-            tick = _tick,
-            // The suppression scale (tuning): a bot at or over "pinned" stays in cover.
-            suppression_max = _tuning.Combat.SuppressionMax,
-            suppression_pinned = _tuning.Combat.SuppressionPinned,
-            agents,
-        });
+            if (a.Alive && a.EntityIndex >= 0)
+                RecordThought(w, a);
+        w.WriteEndArray();
+        w.WriteEndObject();
+        Ctx.Recorder.EndJson(MatchRecorder.BlockThought);
     }
 
-    private float[][] BeliefRows(Agent a)
+    /// <summary>A number as the recording has them: two places, 0 for one that is none.</summary>
+    private static float R2(float v) => float.IsFinite(v) ? MathF.Round(v, 2) : 0;
+
+    /// <summary>One bot's thoughts, written straight into the block (V2-G): the names and their order are the format. What is null is left out.</summary>
+    private void RecordThought(Utf8JsonWriter w, Agent a)
     {
-        List<float[]> rows = [];
+        void Text(ReadOnlySpan<byte> name, string? value)
+        {
+            if (value is not null)
+                w.WriteString(name, value);
+        }
+        // Who it is, as it plays (V2-E): only where one of the four parts is on.
+        IndividualityTuning who = _tuning.Individuality;
+        bool ways = a.Tonight.Individual && (who.StickySignatures || who.SkillTierHabits || who.CognitiveExecution || who.DesyncedTiming);
+        bool knows = a.Tonight.Individual && ((long)(_now * 2) + a.Slot) % 10 == 0;
+        w.WriteStartObject();
+        w.WriteNumber("slot"u8, a.Slot);
+        if (ways)
+        {
+            w.WriteString("archetype"u8, Names.Of(a.P.Archetype));
+            if (who.StickySignatures)
+            {
+                (FightStyle first, FightStyle second) = Shooter.OwnStyles(a);
+                w.WriteString("primary_style"u8, Names.Of(first));
+                w.WriteString("second_style"u8, Names.Of(second));
+            }
+            Text("cognitive_style"u8, a.Mind.ThinksLike);
+            w.WriteString("party_role"u8, Names.Of(a.Mind.PartyRole));
+            if (_now < a.Ways.NoteUntil)
+                Text("ways_note"u8, a.Ways.Note);
+        }
+        w.WriteString("goal"u8, Names.Of(a.Goal));
+        Text("why"u8, a.Trace.Why);
+        w.WriteNumber("decided_s"u8, R2((float)(_now - a.Trace.DecidedAt)));
+        if (a.Trace.ScoreCount > 0)
+            RecordScores(w, a.Trace);
+        w.WriteNumber("target"u8, a.TargetEntity);
+        w.WriteStartArray("tracks"u8);
+        for (int t = 0; t < a.Perception.Tracks.Length; t++)
+        {
+            ref Track track = ref a.Perception.Tracks[t];
+            if (track.State == TrackState.Free)
+                continue;
+            w.WriteStartObject();
+            w.WriteNumber("entity"u8, track.Entity);
+            w.WriteString("state"u8, Names.Of(track.State));
+            w.WriteNumber("awareness"u8, R2(track.State == TrackState.Noticing ? track.Awareness : track.State == TrackState.Visible ? 1f : 0f));
+            w.WriteNumber("seen_s"u8, R2((float)(_now - track.SeenAt)));
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        bool ownWay = a.Way.Points.Count > 0;
+        List<Vector3> route = a.Vehicle.Mode != ControlMode.FootShooter ? a.Vehicle.DrivePath : ownWay ? a.Way.Points : a.Nav.Path;
+        int from = a.Vehicle.Mode == ControlMode.FootShooter ? Math.Clamp(ownWay ? a.Way.Index : a.Nav.PathIndex, 0, route.Count) : 0;
+        w.WriteStartArray("path"u8);
+        for (int i = from; i < route.Count && i < from + 40; i++)
+        {
+            w.WriteStartArray();
+            w.WriteNumberValue(R2(route[i].X));
+            w.WriteNumberValue(R2(route[i].Y));
+            w.WriteNumberValue(R2(route[i].Z));
+            w.WriteEndArray();
+        }
+        w.WriteEndArray();
+        w.WriteString("via"u8, from < route.Count ? "path" : (a.Nav.HuntFlow ?? a.Nav.Flow) is not null ? "flow" : "none");
+        w.WriteNumber("stuck"u8, a.Nav.StuckRun);
+        w.WriteNumber("suppression"u8, R2(a.Combat.Suppression));
+        w.WriteString("mood"u8, Names.Of(a.Social.Mood));
+        w.WriteString("role"u8, Names.Of(a.Objectives.Role));
+        w.WriteNumber("site"u8, (uint)a.Objectives.Site < (uint)_sites.Length ? _sites[a.Objectives.Site].Id : -1);
+        w.WriteString("hunt"u8, Names.Of(a.Hunting.Reason));
+        w.WriteString("gaze"u8, Names.Of(a.Trace.LastGazeSource));
+        w.WriteString("move"u8, Names.Of(a.Trace.LastMoveSource));
+        w.WriteNumber("ammo"u8, a.Ammo);
+        w.WriteNumber("reserve"u8, a.Reserve);
+        w.WriteString("seat"u8, Names.Of(a.Vehicle.Mode));
+        w.WriteString("tier"u8, Names.Of(a.Tier));
+        // The individuality layers: tonight's condition and this
+        // match's agenda, with a note while a distracted pause, a scoreboard look,
+        // a grudge or a late collapse runs (so a bot standing still reads as that, not stuck).
+        if (a.Tonight.Individual)
+        {
+            w.WriteString("session"u8, Names.Of(a.Tonight.Session));
+            w.WriteString("agenda"u8, Names.Of(a.Wants.Agenda));
+            if (!a.Wants.JobOnly && a.Wants.Job is not null)
+                w.WriteString("motivation"u8, Names.Of(a.Wants.Motive)); // what it is there for, under the job
+        }
+        Text("session_note"u8, a.Tonight.Note);
+        Text("agenda_note"u8, a.Wants.Note);
+        // What it is set on for now, and how it is fighting (ShooterModule.Plans.cs, ShooterModule.FightStyles.cs).
+        if (a.Plan.Kind != PlanKind.None)
+            w.WriteString("plan"u8, Names.Of(a.Plan.Kind));
+        Text("plan_note"u8, a.Plan.Note);
+        if (Mind.PlansOn && a.Goal == Goal.Engage)
+            w.WriteString("fight"u8, Names.Of(a.Style.Kind));
+        Text("callout_note"u8, a.Callout.Note);
+        // Something of its own it is up to (Mind/SideQuestSystem.cs), and, every five seconds, what it knows for itself: places it believes the enemy at
+        // (x, y, danger now, how it learned: 0 itself, 1 told, 2 off the map) and places it remembers (x, y, how it went, kills, deaths).
+        if (a.Quest.Active)
+            w.WriteString("quest"u8, Names.Of(a.Quest.Now.Kind) + " " + Names.Of(a.Quest.Now.Stage));
+        if (_now < a.Quest.NoteUntil)
+            Text("quest_note"u8, a.Quest.Note);
+        if (a.Quest.Active)
+        {
+            w.WriteStartArray("quest_at"u8);
+            w.WriteNumberValue(R2(a.Quest.Now.Waypoint.X));
+            w.WriteNumberValue(R2(a.Quest.Now.Waypoint.Y));
+            w.WriteEndArray();
+        }
+        // What its side has asked of it (Mind/TeamPlanner.cs): the goal's number and what for; or that it does as it likes.
+        MindFrame mind = new(a);
+        if (mind.TeamAssignment is { } asked)
+        {
+            w.WriteNumber("team_goal"u8, asked.GoalId);
+            w.WriteString("team_role"u8, asked.IsFormalOrder ? "ordered: " + Names.Of(asked.RoleHint) : Names.Of(asked.RoleHint));
+        }
+        else if (a.Task.Asked > 0 && mind.GoesItsOwnWay)
+            w.WriteString("team_role"u8, "does as it likes");
+        if (knows && who.PrivateBeliefs)
+            RecordBeliefs(w, a);
+        if (knows && who.EpisodicMemory)
+            RecordSpots(w, a);
+        if (a.Social.PlaysPart != PartyRole.Solo)
+            w.WriteString("part"u8, Names.Of(a.Social.PlaysPart)); // among its friends at a fight (ShooterModule.FriendRoles.cs)
+        if (a.Tonight.Individual)
+            w.WriteString("hand"u8, Names.Of(a.Tonight.Hand));
+        // Feelings (MindSystem.Feelings.cs): how angry, scared and pleased with itself it is, and how it attacks because of it.
+        if (a.Tonight.Individual && Mind.FeelingsOn)
+        {
+            w.WriteStartObject("feelings"u8);
+            w.WriteNumber("anger"u8, R2(a.Felt.Anger));
+            w.WriteNumber("fear"u8, R2(a.Felt.Fear));
+            w.WriteNumber("pride"u8, R2(a.Felt.Pride));
+            if (Mind.EmotionsOn)
+                w.WriteNumber("restless"u8, R2(a.Felt.Restlessness));
+            w.WriteNumber("shift"u8, a.Felt.Shift);
+            w.WriteString("manner"u8, Names.Of(Mind.MannerNow(a)));
+            w.WriteEndObject();
+        }
+        w.WriteEndObject();
+    }
+
+    /// <summary>What it weighed up when it last decided: a goal weighed more than once, once, at its best.</summary>
+    private static void RecordScores(Utf8JsonWriter w, DecisionTrace trace)
+    {
+        w.WriteStartObject("scores"u8);
+        for (int i = 0; i < trace.ScoreCount; i++)
+        {
+            Goal goal = trace.ScoreGoals[i];
+            bool written = false;
+            for (int j = 0; j < i && !written; j++)
+                written = trace.ScoreGoals[j] == goal;
+            if (written)
+                continue;
+            float best = 0;
+            for (int j = i; j < trace.ScoreCount; j++)
+                if (trace.ScoreGoals[j] == goal)
+                    best = MathF.Max(best, R2(trace.Scores[j]));
+            w.WriteNumber(Names.Of(goal), best);
+        }
+        w.WriteEndObject();
+    }
+
+    private void RecordBeliefs(Utf8JsonWriter w, Agent a)
+    {
+        w.WriteStartArray("beliefs"u8);
         for (int i = 0; i < a.Knows.Beliefs.Count; i++)
         {
             PrivateBelief b = a.Knows.Beliefs.Held[i];
             float danger = b.Danger * MathF.Exp(-(float)(_now - b.LearnedAt) / Ctx.ContactFade);
-            if (danger >= 0.05f)
-                rows.Add([MathF.Round(b.At.X, 1), MathF.Round(b.At.Y, 1), MathF.Round(danger, 2), (float)b.Source]);
+            if (!(danger >= 0.05f))
+                continue;
+            w.WriteStartArray();
+            w.WriteNumberValue(MathF.Round(b.At.X, 1));
+            w.WriteNumberValue(MathF.Round(b.At.Y, 1));
+            w.WriteNumberValue(MathF.Round(danger, 2));
+            w.WriteNumberValue((float)b.Source);
+            w.WriteEndArray();
         }
-        return [.. rows];
+        w.WriteEndArray();
     }
 
-    private static float[][] SpotRows(Agent a)
+    private static void RecordSpots(Utf8JsonWriter w, Agent a)
     {
-        float[][] rows = new float[a.Knows.Spots.Count][];
-        for (int i = 0; i < rows.Length; i++)
+        w.WriteStartArray("spots"u8);
+        for (int i = 0; i < a.Knows.Spots.Count; i++)
         {
             MemorySpot s = a.Knows.Spots.Held[i];
-            rows[i] = [MathF.Round(s.At.X, 1), MathF.Round(s.At.Y, 1), MathF.Round(s.Valence, 1), s.Kills, s.Deaths];
+            w.WriteStartArray();
+            w.WriteNumberValue(MathF.Round(s.At.X, 1));
+            w.WriteNumberValue(MathF.Round(s.At.Y, 1));
+            w.WriteNumberValue(MathF.Round(s.Valence, 1));
+            w.WriteNumberValue((float)s.Kills);
+            w.WriteNumberValue((float)s.Deaths);
+            w.WriteEndArray();
         }
-        return rows;
+        w.WriteEndArray();
+    }
+
+    /// <summary>The names of an enumeration's values, looked up without boxing the value.</summary>
+    private static class Names
+    {
+        public static string Of<T>(T value) where T : struct, Enum => Table<T>.All.TryGetValue(value, out string? name) ? name : value.ToString();
+
+        private static class Table<T> where T : struct, Enum
+        {
+            public static readonly Dictionary<T, string> All = Fill();
+
+            private static Dictionary<T, string> Fill()
+            {
+                Dictionary<T, string> names = [];
+                foreach (T value in Enum.GetValues<T>())
+                    names[value] = value.ToString();
+                return names;
+            }
+        }
     }
 
     /// <summary>One byte a cell: 0 where nobody can walk, otherwise the ground height spread over 1..255.</summary>

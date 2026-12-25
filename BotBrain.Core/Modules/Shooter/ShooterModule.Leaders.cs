@@ -661,7 +661,10 @@ internal sealed partial class ShooterModule
     /// </summary>
     private bool OrderPlatoon(Agent a, int platoon, Squad own)
     {
-        List<Squad> squads = [.. _squads.Where(s => s.Team == a.Team && s.Platoon == platoon && s.BodyId >= 0)];
+        List<Squad> squads = [];
+        foreach (Squad s in _squads)
+            if (s.Team == a.Team && s.Platoon == platoon && s.BodyId >= 0)
+                squads.Add(s);
         if (squads.Count == 0)
             return false;
         // The commander's order to this platoon, taken by Obedience: the platoon's main effort.
@@ -707,7 +710,10 @@ internal sealed partial class ShooterModule
     /// <summary>The commander points each platoon of its team (the brain's own; on the wire only where the game has a commander's order).</summary>
     private void CommandPlatoons(Agent a)
     {
-        List<PlatoonState> platoons = [.. Ctx.Platoons.Where(p => p.Team == a.Team)];
+        List<PlatoonState> platoons = [];
+        foreach (PlatoonState p in Ctx.Platoons)
+            if (p.Team == a.Team)
+                platoons.Add(p);
         Span<int> taken = stackalloc int[Math.Max(1, platoons.Count)];
         int count = 0;
         float spread = 3f * a.Mind.ReadsFight;

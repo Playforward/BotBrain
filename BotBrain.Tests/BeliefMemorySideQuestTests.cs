@@ -140,7 +140,7 @@ public sealed class BeliefMemorySideQuestTests
     }
 
     private static NavigationSystem.WayTaste TasteOf(Agent a, double now, float trapCost = 3f) =>
-        new(1, 2, 0f, 0f, 1f, default, false, [], [], 35f, 25f) { Beliefs = a.Knows.Beliefs, Spots = a.Knows.Spots, Now = now, TrapCost = trapCost };
+        new(1, 2, 0f, 0f, 1f, default, false, new(), [], 35f, 25f) { Beliefs = a.Knows.Beliefs, Spots = a.Knows.Spots, Now = now, TrapCost = trapCost };
 
     // ---- F1 ----
 

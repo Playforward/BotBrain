@@ -242,17 +242,19 @@ internal sealed partial class ShooterModule
         {
             if (a.Social.NemesisLongRangeKills >= 2)
             {
-                bool hasCounter = option.Items.Any(id =>
-                    (_gunClass.TryGetValue(id, out string? gcls) && gcls == "sniper")
-                    || (Ctx.Gear.TryGetValue(id, out GearItem? it) && (it.Effects & ~without & GearEffect.Smoke) != 0));
+                bool hasCounter = false;
+                foreach (int id in option.Items)
+                    hasCounter |= (_gunClass.TryGetValue(id, out string? gcls) && gcls == "sniper")
+                        || (Ctx.Gear.TryGetValue(id, out GearItem? it) && (it.Effects & ~without & GearEffect.Smoke) != 0);
                 if (hasCounter)
                     w *= 2.2f;
             }
             if (a.Social.NemesisVehicleKills >= 2)
             {
-                bool hasAv = option.Items.Any(id =>
-                    (_gunClass.TryGetValue(id, out string? gcls) && gcls == "launcher")
-                    || (Ctx.Gear.TryGetValue(id, out GearItem? it) && (it.Effects & ~without & GearEffect.Blast) != 0 && it.Use is GearUse.AimFire or GearUse.Throw));
+                bool hasAv = false;
+                foreach (int id in option.Items)
+                    hasAv |= (_gunClass.TryGetValue(id, out string? gcls) && gcls == "launcher")
+                        || (Ctx.Gear.TryGetValue(id, out GearItem? it) && (it.Effects & ~without & GearEffect.Blast) != 0 && it.Use is GearUse.AimFire or GearUse.Throw);
                 if (hasAv)
                     w *= 2.5f;
             }
@@ -278,7 +280,10 @@ internal sealed partial class ShooterModule
         foreach (ref readonly RepairSiteState r in _repairs.AsSpan())
             if (!Vehicles.IdlePost(r))
                 return true;
-        return Ctx.VehicleClasses.Values.Any(c => c.Spec.Moves);
+        foreach (var c in Ctx.VehicleClasses.Values)
+            if (c.Spec.Moves)
+                return true;
+        return false;
     }
 
     private static GearEffect Without(ChoiceOption option) => GearItem.ParseEffects(option.Without);

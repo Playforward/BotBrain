@@ -122,6 +122,8 @@ internal sealed class EntityStore
         ObserverCount = frame.ObserverCount;
     }
 
+    private int[] _cursor = [];
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void RebuildSpatialHash(World world)
     {
@@ -133,7 +135,9 @@ internal sealed class EntityStore
         }
         for (int b = 1; b < BucketStart.Length; b++)
             BucketStart[b] += BucketStart[b - 1];
-        Span<int> cursor = BucketStart.Length <= 1024 ? stackalloc int[BucketStart.Length] : new int[BucketStart.Length];
+        if (_cursor.Length != BucketStart.Length)
+            _cursor = new int[BucketStart.Length];
+        int[] cursor = _cursor;
         BucketStart.CopyTo(cursor);
         for (int i = 0; i < Count; i++)
         {

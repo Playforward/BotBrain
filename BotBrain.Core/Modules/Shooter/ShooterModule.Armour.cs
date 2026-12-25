@@ -510,6 +510,16 @@ internal sealed partial class ShooterModule
     /// <summary>A structure is armed: a charge set by the other side is running on it (its owner is not its own side, and it stands whole).</summary>
     private static bool Armed(in RepairSiteState r) => r.Owner != r.Home && r.Integrity >= 1f;
 
+    /// <summary>How many of its side besides it are at a charge on each structure (to set one, to pull one off): one look at everybody, for all of them.</summary>
+    private void ChargeCrews(Agent a, Span<int> setting, Span<int> pulling)
+    {
+        setting.Clear();
+        pulling.Clear();
+        foreach (Agent o in _agents)
+            if (o.Goal == Goal.Charge && o != a && o.Alive && o.Team == a.Team && (uint)o.Objectives.ChargeSite < (uint)setting.Length)
+                (o.Objectives.ChargeDefuse ? pulling : setting)[o.Objectives.ChargeSite]++;
+    }
+
     private int ChargeCrewOn(Agent a, int site, bool defuse)
     {
         int n = 0;
@@ -571,6 +581,8 @@ internal sealed partial class ShooterModule
         bool saboteurs = IsScout(a) || a.Plan.Kind == PlanKind.Wreck;
         int marked = MarkedStructureFor(a);
         float chargeReach = ChargeRange * (saboteurs ? ScoutReach : 1f);
+        Span<int> setting = stackalloc int[Math.Min(_repairs.Length, 256)], pulling = stackalloc int[setting.Length];
+        ChargeCrews(a, setting, pulling);
         for (int i = 0; i < _repairs.Length; i++)
         {
             ref RepairSiteState r = ref _repairs[i];
@@ -581,7 +593,7 @@ internal sealed partial class ShooterModule
             if (r.Home == a.Team && Armed(r))
             {
                 float defuseReach = DefuseRange * (saboteurs ? ScoutReach : 1f);
-                if (d > defuseReach && i != marked || !current && ChargeCrewOn(a, i, true) >= DefuseCrew)
+                if (d > defuseReach && i != marked || !current && (i < pulling.Length ? pulling[i] : ChargeCrewOn(a, i, true)) >= DefuseCrew)
                     continue;
                 float s = (1.1f + 0.4f * a.Mind.Nerve) * MathF.Max(0.15f, 1f - MathF.Pow(d / (defuseReach * 1.1f), 1.3f)) * ValueWeight(r.Value);
                 if (i == marked)
@@ -614,7 +626,7 @@ internal sealed partial class ShooterModule
                 bool rebuilt = !double.IsNaN(r.BrokeAt);
                 bool eligible = saboteurs || current || i == marked || (Nav.StaysAtLine(a) && a.Line.Site == i && d <= LineChargeReach) || (_sites.Length > 0 && d <= OpportunisticChargeRange) || barrierInWay || vehicleBlocked
                     || (rebuilt && d <= RebuiltChargeReach);
-                if (!eligible || (d > chargeReach && i != marked && !current) || (!current && ChargeCrewOn(a, i, false) >= ChargeCrew))
+                if (!eligible || (d > chargeReach && i != marked && !current) || (!current && (i < setting.Length ? setting[i] : ChargeCrewOn(a, i, false)) >= ChargeCrew))
                     continue;
                 // What it is worth to them, proximity/blocked-vehicle urgency, and whether it is where the fight is.
                 float s = (0.75f + 0.5f * engineer + 0.2f * a.Mind.Savvy) * MathF.Max(0.15f, 1f - MathF.Pow(d / (chargeReach * 1.1f), 1.5f))

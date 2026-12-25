@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.IO.MemoryMappedFiles;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -370,7 +371,7 @@ internal sealed class LiveFeed
     private readonly double _window;
     private byte[] _preamble = [];
     private readonly List<byte[]> _sticky = [];
-    private readonly Queue<(double At, byte[] Block)> _recent = new();
+    private readonly RecentBlocks _recent = new();
     private readonly List<LiveViewer> _viewers = [];
     private double _lastFrameAt;
     private bool _closed;
@@ -407,7 +408,6 @@ internal sealed class LiveFeed
         if (block.Length < 5)
             return;
         byte kind = block[0];
-        byte[] copy = block.ToArray();
         lock (_gate)
         {
             if (_closed)
@@ -416,12 +416,19 @@ internal sealed class LiveFeed
                 _lastFrameAt = BinaryPrimitives.ReadUInt32LittleEndian(block[9..]) / 1000.0;
             if (kind is KindFrame or KindEvents or KindThought or KindFlow or KindCallout || (kind == KindTraversal && !IsTraversalLinks(block)))
             {
-                _recent.Enqueue((_lastFrameAt, copy));
-                while (_recent.Count > 0 && _recent.Peek().At < _lastFrameAt - _window)
-                    Retire(_recent.Dequeue().Block);
+                _recent.Add(_lastFrameAt, block);
+                while (_recent.Count > 0 && _recent.OldestAt < _lastFrameAt - _window)
+                {
+                    if (_recent.OldestKind == KindEvents)
+                        Retire(_recent.Oldest);
+                    _recent.DropOldest();
+                }
             }
             else
-                _sticky.Add(copy);
+                _sticky.Add(block.ToArray());
+            if (_viewers.Count == 0)
+                return;
+            byte[] copy = block.ToArray(); // one for all of them: it waits in their queues
             foreach (LiveViewer viewer in _viewers)
                 viewer.Send(copy);
         }
@@ -432,11 +439,11 @@ internal sealed class LiveFeed
     /// block of only those), so a viewer that joins late still sees who
     /// holds each objective and how far along it is.
     /// </summary>
-    private void Retire(byte[] block)
+    private void Retire(ReadOnlySpan<byte> block)
     {
         if (block[0] != KindEvents || block.Length < 11)
             return;
-        int n = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(9));
+        int n = BinaryPrimitives.ReadUInt16LittleEndian(block[9..]);
         int keep = 0;
         for (int i = 0; i < n; i++)
             if (11 + (i + 1) * EventSize <= block.Length && block[11 + i * EventSize] == EventObjective)
@@ -446,7 +453,7 @@ internal sealed class LiveFeed
         byte[] kept = new byte[11 + keep * EventSize];
         kept[0] = KindEvents;
         BinaryPrimitives.WriteInt32LittleEndian(kept.AsSpan(1), kept.Length - 5);
-        block.AsSpan(5, 4).CopyTo(kept.AsSpan(5));
+        block.Slice(5, 4).CopyTo(kept.AsSpan(5));
         BinaryPrimitives.WriteUInt16LittleEndian(kept.AsSpan(9), (ushort)keep);
         int o = 11;
         for (int i = 0; i < n; i++)
@@ -454,7 +461,7 @@ internal sealed class LiveFeed
             int at = 11 + i * EventSize;
             if (at + EventSize <= block.Length && block[at] == EventObjective)
             {
-                block.AsSpan(at, EventSize).CopyTo(kept.AsSpan(o));
+                block.Slice(at, EventSize).CopyTo(kept.AsSpan(o));
                 o += EventSize;
             }
         }
@@ -468,7 +475,7 @@ internal sealed class LiveFeed
         {
             if (_closed)
                 return false;
-            int total = _preamble.Length + _sticky.Sum(b => b.Length) + _recent.Sum(r => r.Block.Length);
+            int total = _preamble.Length + _sticky.Sum(b => b.Length) + _recent.Bytes;
             byte[] start = new byte[total];
             int o = 0;
             _preamble.CopyTo(start, o);
@@ -478,11 +485,7 @@ internal sealed class LiveFeed
                 b.CopyTo(start, o);
                 o += b.Length;
             }
-            foreach ((_, byte[] b) in _recent)
-            {
-                b.CopyTo(start, o);
-                o += b.Length;
-            }
+            _recent.CopyTo(start.AsSpan(o));
             viewer.Allowance = start.Length;
             Interlocked.Add(ref viewer.Pending, start.Length);
             viewer.Queue.Writer.TryWrite(start);
@@ -515,5 +518,98 @@ internal sealed class LiveFeed
             _recent.Clear();
         }
         _owner.Closed(this);
+    }
+}
+
+/// <summary>
+/// The blocks of the last minutes, oldest first, one behind the other in pages outside the garbage collector's reach (V2-G): a match
+/// of 256 writes some 25 kB a tick, and a new array for each kept it busy. A page is mapped fresh and given back when its last block
+/// goes, never written over: the oldest page is the first a machine short of memory puts on its disk, and writing over it means
+/// waiting for the disk to bring it back.
+/// </summary>
+internal sealed class RecentBlocks
+{
+    private const int PageSize = 4 << 20;
+
+    private sealed class Page(int size)
+    {
+        private readonly MemoryMappedViewAccessor _view = Map(size);
+        public readonly int Size = size;
+        public int Used, Blocks;
+
+        private static MemoryMappedViewAccessor Map(int size)
+        {
+            using MemoryMappedFile file = MemoryMappedFile.CreateNew(null, size); // the view keeps the memory
+            return file.CreateViewAccessor(0, size);
+        }
+
+        public void Write(int at, ReadOnlySpan<byte> bytes) => _view.SafeMemoryMappedViewHandle.WriteSpan((ulong)at, bytes);
+        public void Read(int at, Span<byte> into) => _view.SafeMemoryMappedViewHandle.ReadSpan((ulong)at, into);
+        public void Free() => _view.Dispose();
+    }
+
+    /// <param name="Kind">The block's first byte, kept here so that a block nobody needs is let go without being read.</param>
+    private readonly record struct Kept(double At, Page Page, int Start, int Length, byte Kind);
+
+    private readonly Queue<Kept> _blocks = new();
+    private Page? _page;
+    private byte[] _read = [];
+
+    public int Count => _blocks.Count;
+    public int Bytes { get; private set; }
+    public double OldestAt => _blocks.Peek().At;
+    public byte OldestKind => _blocks.Peek().Kind;
+
+    /// <summary>The oldest block, good until the next one is asked for.</summary>
+    public ReadOnlySpan<byte> Oldest
+    {
+        get
+        {
+            Kept k = _blocks.Peek();
+            if (_read.Length < k.Length)
+                _read = new byte[Math.Max(k.Length, 2 * _read.Length)];
+            k.Page.Read(k.Start, _read.AsSpan(0, k.Length));
+            return _read.AsSpan(0, k.Length);
+        }
+    }
+
+    public void Add(double at, ReadOnlySpan<byte> block)
+    {
+        if (_page is null || _page.Used + block.Length > _page.Size)
+        {
+            if (_page is { Blocks: 0 })
+                _page.Free();
+            _page = new Page(Math.Max(PageSize, block.Length));
+        }
+        _page.Write(_page.Used, block);
+        _blocks.Enqueue(new Kept(at, _page, _page.Used, block.Length, block[0]));
+        _page.Used += block.Length;
+        _page.Blocks++;
+        Bytes += block.Length;
+    }
+
+    public void DropOldest()
+    {
+        Kept k = _blocks.Dequeue();
+        Bytes -= k.Length;
+        if (--k.Page.Blocks == 0 && k.Page != _page)
+            k.Page.Free();
+    }
+
+    public void CopyTo(Span<byte> to)
+    {
+        foreach (Kept k in _blocks)
+        {
+            k.Page.Read(k.Start, to[..k.Length]);
+            to = to[k.Length..];
+        }
+    }
+
+    public void Clear()
+    {
+        while (_blocks.Count > 0)
+            DropOldest();
+        _page?.Free();
+        _page = null;
     }
 }

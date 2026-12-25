@@ -27,6 +27,7 @@ internal sealed partial class NavigationSystem
 
     internal void InitBarriers(List<BarrierSpec>? barriers)
     {
+        _sight = _map.Mesh is { } mesh ? SightLines.Of(mesh) : null;
         if (barriers is not { Count: > 0 })
             return;
         BarrierOverlay ??= new NavOverlay(_map);
@@ -315,17 +316,45 @@ internal sealed partial class NavigationSystem
 
     public bool MapFindPath(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, bool allowBreachable = false, int team = NoTeam)
     {
+        TickPart was = Stats.Turn(TickPart.Navigation);
         NavOverlaySnapshot? overlay = OverlayOf(team, from);
-        if (!_map.FindPath(from, to, path, maxNodes, CancellationToken.None, overlay, allowBreachable))
-            return false;
-        if (_map.Nav is not null)
+        bool found = _map.FindPath(from, to, path, maxNodes, CancellationToken.None, overlay, allowBreachable);
+        if (found && _map.Nav is not null)
             KeepOffCorners(_map, overlay, path, from); // corners taken wide, off the wall's edge (NavigationSystem.Routes.cs)
-        return true;
+        Stats.Turn(was);
+        return found;
     }
 
     public bool MapClearPath(Vector3 a, Vector3 b, int team = NoTeam) => _map.ClearPath(a, b, OverlayOf(team, a));
 
-    public bool MapLineOfSight(Vector3 a, Vector3 b) => _map.LineOfSight(a, b, NavOverlay);
+    /// <summary>As <see cref="GridMap.LineOfSight(Vector3, Vector3, NavOverlaySnapshot?)"/>, and the same answer: the level by <see cref="SightLines"/>, then the gates that are shut now.</summary>
+    public bool MapLineOfSight(Vector3 a, Vector3 b)
+    {
+        if (_sight is null)
+            return _map.LineOfSight(a, b, NavOverlay);
+        return _sight.Clear(a, b) && (NavOverlay is not { ActiveVolumes: { Count: > 0 } shut } || SeesPast(shut, a, b));
+    }
+
+    private bool SeesPast(IReadOnlyList<BlockedVolume> shut, Vector3 a, Vector3 b)
+    {
+        Vector3 d = b - a;
+        float length = d.Length();
+        if (length < 1e-4f)
+            return true;
+        Vector3 direction = d / length;
+        for (int i = 0; i < shut.Count; i++)
+        {
+            BlockedVolume v = shut[i];
+            if (!v.BlocksSight || v.IsCylinder)
+                continue;
+            float hit = _map.Barriers?.Find(v.BarrierId) is { Mesh.TriangleCount: > 0 } shape ? shape.Raycast(a, direction, length) : v.Raycast(a, direction, length);
+            if (hit < length - 0.02f)
+                return false;
+        }
+        return true;
+    }
+
+    private SightLines? _sight;
 
     public float MapRaycast(Vector3 origin, Vector3 direction, float maxDistance) => _map.Raycast(origin, direction, maxDistance, NavOverlay);
 

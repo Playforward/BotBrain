@@ -69,15 +69,15 @@ internal readonly partial struct MindFrame
     public PressureResponse PressureResponse => _p.Profile?.Pressure ?? PressureResponse.Balanced;
     public ResourceHabit ResourceHabit => _p.Profile?.Resources ?? ResourceHabit.Normal;
     /// <summary>Its marked habits of mind in a few words; null for none.</summary>
-    public string? ThinksLike
+    public string? ThinksLike => Habits.GetOrAdd((FocusStyle, DuelMentality, PushTempo, PressureResponse, ResourceHabit), static h =>
     {
-        get
-        {
-            string all = string.Join(", ", new[] { FocusStyle.ToString(), DuelMentality.ToString(), PushTempo.ToString(), PressureResponse.ToString(), ResourceHabit.ToString() }
-                .Where(x => x is not ("Balanced" or "Normal")));
-            return all.Length > 0 ? all : null;
-        }
-    }
+        string all = string.Join(", ", new[] { h.Item1.ToString(), h.Item2.ToString(), h.Item3.ToString(), h.Item4.ToString(), h.Item5.ToString() }
+            .Where(x => x is not ("Balanced" or "Normal")));
+        return all.Length > 0 ? all : null;
+    });
+
+    /// <summary>Those words for each mixture of habits there is: the recording asks for them twice a second for everybody.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(FocusStyle, DuelMentality, PushTempo, PressureResponse, ResourceHabit), string?> Habits = new();
 
     /// <summary>How late it takes in what its screen says, s.</summary>
     public float HudAttentionDelayS => _p.Profile?.HudAttentionDelayS ?? 0f;

@@ -189,7 +189,15 @@ internal sealed partial class ShooterModule
     /// <summary>An enemy mine is known when close and in sight [guess: 5 m], or when the bot carries something that reveals [guess: 15 m, the device's own reach, not the map's].</summary>
     private bool KnowsMine(Agent a, ref EntityRecord mine, float d) =>
         d < 5f && Nav.MapLineOfSight(Feet(a) + new Vector3(0, 0, EyeHeight), new Vector3(mine.X, mine.Y, mine.Z + 0.2f))
-        || a.Gear is { } g && g.Carried.Any(c => (c.Item.Effects & GearEffect.Reveal) != 0) && d < 15f;
+        || d < 15f && a.Gear is { } g && CarriesReveal(g);
+
+    private static bool CarriesReveal(GearState g)
+    {
+        foreach (var c in g.Carried)
+            if ((c.Item.Effects & GearEffect.Reveal) != 0)
+                return true;
+        return false;
+    }
 
     // ---- Using them: throws and mines ----
 

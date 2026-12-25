@@ -12,6 +12,7 @@ internal sealed partial class PerceptionSystem(BrainParts parts) : BrainPart(par
     private readonly List<Agent> _perceivers = [];
     private Sighting[]?[] _sightings = [];
     private int[] _sightingCounts = [];
+    private Action<int>? _lookOne;
 
     /// <summary>Ticks between one agent's looks about.</summary>
     private static uint LookEvery(Agent a) => a.Tier == Tier.Full ? 3u : 6u;
@@ -40,7 +41,7 @@ internal sealed partial class PerceptionSystem(BrainParts parts) : BrainPart(par
         }
         else
         {
-            Parallel.For(0, n, k => _sightingCounts[k] = Look(_perceivers[k], ref _sightings[k]));
+            Parallel.For(0, n, _lookOne ??= k => _sightingCounts[k] = Look(_perceivers[k], ref _sightings[k]));
         }
 
         for (int k = 0; k < n; k++)

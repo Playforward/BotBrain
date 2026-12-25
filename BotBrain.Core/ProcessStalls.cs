@@ -1,4 +1,5 @@
-using System.Globalization;
+using System.Buffers.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace BotBrain.Core;
 
@@ -13,6 +14,8 @@ namespace BotBrain.Core;
 internal static class ProcessStalls
 {
     private static bool _noProcStat = !OperatingSystem.IsLinux();
+    /// <summary>Kept open: it is read twice a tick, each time from its start, which has the kernel write it anew.</summary>
+    private static SafeFileHandle? _stat;
 
     /// <summary>The runtime's total GC pause so far, milliseconds.</summary>
     public static double GcPauseMs => GC.GetTotalPauseDuration().TotalMilliseconds;
@@ -30,14 +33,17 @@ internal static class ProcessStalls
             return -1;
         try
         {
-            string stat = File.ReadAllText("/proc/self/stat");
+            _stat ??= File.OpenHandle("/proc/self/stat");
+            Span<byte> read = stackalloc byte[1024];
+            ReadOnlySpan<byte> stat = read[..RandomAccess.Read(_stat, read, 0)];
             // Fields after the command name (which may hold spaces, so split after its closing paren):
             // state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt …
-            int close = stat.LastIndexOf(')');
-            string[] fields = stat[(close + 2)..].Split(' ');
-            return long.Parse(fields[9], CultureInfo.InvariantCulture);
+            stat = stat[(stat.LastIndexOf((byte)')') + 2)..];
+            for (int field = 0; field < 9; field++)
+                stat = stat[(stat.IndexOf((byte)' ') + 1)..];
+            return Utf8Parser.TryParse(stat, out long faults, out _) ? faults : throw new FormatException();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException or ArgumentOutOfRangeException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FormatException or ArgumentOutOfRangeException)
         {
             _noProcStat = true;
             return -1;

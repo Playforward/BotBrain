@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
@@ -132,27 +133,63 @@ internal sealed class MatchRecorder : IDisposable
     {
         if (!IsActive)
             return;
-        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(value, Json.Options);
-        byte[] block = new byte[5 + payload.Length];
-        block[0] = kind;
-        BinaryPrimitives.WriteInt32LittleEndian(block.AsSpan(1), payload.Length);
-        payload.CopyTo(block, 5);
-        _live?.Append(block);
-        WriteFile(block);
+        JsonSerializer.Serialize(StartJson(), value, Json.Options);
+        EndJson(kind);
     }
 
-    private void WriteFile(byte[] block)
+    /// <summary>
+    /// A block of JSON written straight into the recorder's own buffer (V2-G): the writer to put it in, then
+    /// <see cref="EndJson"/>. Nothing else may be recorded in between.
+    /// </summary>
+    public Utf8JsonWriter StartJson()
     {
-        if (_recording is null)
-            return;
+        _json.Start();
+        if (_jsonWriter is null)
+            _jsonWriter = new Utf8JsonWriter(_json);
+        else
+            _jsonWriter.Reset();
+        return _jsonWriter;
+    }
+
+    public void EndJson(byte kind)
+    {
+        _jsonWriter!.Flush();
+        Span<byte> block = _json.Block;
+        block[0] = kind;
+        BinaryPrimitives.WriteInt32LittleEndian(block[1..], block.Length - 5);
+        _live?.Append(block);
         try
         {
-            _recording.Write(block);
+            _recording?.Write(block);
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
         {
             StopFile(e.Message);
         }
+    }
+
+    private readonly BlockBuffer _json = new();
+    private Utf8JsonWriter? _jsonWriter;
+
+    /// <summary>One block's bytes, its kind and length in front, used again for the next.</summary>
+    private sealed class BlockBuffer : IBufferWriter<byte>
+    {
+        private byte[] _bytes = new byte[16 * 1024];
+        private int _length;
+
+        public Span<byte> Block => _bytes.AsSpan(0, _length);
+        public void Start() => _length = 5;
+        public void Advance(int count) => _length += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            int need = _length + Math.Max(sizeHint, 256);
+            if (_bytes.Length < need)
+                Array.Resize(ref _bytes, Math.Max(need, 2 * _bytes.Length));
+            return _bytes.AsMemory(_length);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
     }
 
     public void FlushIfDue(double now)

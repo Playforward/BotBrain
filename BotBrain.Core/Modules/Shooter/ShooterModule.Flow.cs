@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using BotBrain.Maps;
 using BotBrain.Protocol;
 
@@ -46,6 +48,19 @@ internal sealed partial class ShooterModule
     private readonly Dictionary<byte, TeamFlowGrid> _flowTeams = [];
     private readonly Dictionary<FlowViewKey, FlowCacheEntry> _flowCache = [];
     private readonly object _flowCacheGate = new();
+
+    /// <summary>How big the enemy-flow tables are: squares of every side together, and views kept.</summary>
+    internal (int Squares, int Views) FlowTableSizes
+    {
+        get
+        {
+            int squares = 0;
+            foreach (TeamFlowGrid grid in _flowTeams.Values)
+                squares += grid.Cells.Count;
+            return (squares, _flowCache.Count);
+        }
+    }
+
     internal int FlowRebuildsThisTick;
     private double _flowRecordNextAt;
 
@@ -158,8 +173,7 @@ internal sealed partial class ShooterModule
         Vector2 friendlyDir = ownCount > 0 && Vector2.DistanceSquared(ownMean / ownCount, sitePos) > 1f
             ? Vector2.Normalize(ownMean / ownCount - sitePos) : Vector2.Zero;
 
-        List<ulong> keys = [.. grid.Cells.Keys];
-        foreach (ulong key in keys)
+        foreach (ulong key in grid.Cells.Keys)
         {
             UnpackFlowKey(key, out int cx, out int cy);
             Vector2 center = FlowCellCenter(cx, cy);
@@ -169,18 +183,17 @@ internal sealed partial class ShooterModule
             bool behindFlip = friendlyDir != Vector2.Zero && Vector2.Dot(delta, friendlyDir) > 0f && d2 <= Scaled(120f) * Scaled(120f);
             if (!nearSite && !behindFlip)
                 continue;
-            FlowCell c = grid.Cells[key];
+            ref FlowCell c = ref CollectionsMarshal.GetValueRefOrNullRef(grid.Cells, key);
             c.Recent *= factor;
             c.Habit *= factor;
-            grid.Cells[key] = c;
         }
         grid.PriorsDirty = true;
         grid.CacheInvalidatedAt = _now;
         lock (_flowCacheGate)
         {
-            List<FlowViewKey> drop = [.. _flowCache.Keys.Where(k => k.Team == newOwner)];
-            foreach (FlowViewKey k in drop)
-                _flowCache.Remove(k);
+            foreach (FlowViewKey k in _flowCache.Keys) // taking out what is being gone through is allowed
+                if (k.Team == newOwner)
+                    _flowCache.Remove(k);
         }
     }
 
@@ -191,15 +204,8 @@ internal sealed partial class ShooterModule
         if (priorW <= 0f)
             return;
 
-        foreach (ulong key in grid.Cells.Keys.ToList())
-        {
-            FlowCell c = grid.Cells[key];
-            if (c.Prior != 0f)
-            {
-                c.Prior = 0f;
-                grid.Cells[key] = c;
-            }
-        }
+        foreach (ulong key in grid.Cells.Keys)
+            CollectionsMarshal.GetValueRefOrNullRef(grid.Cells, key).Prior = 0f;
 
         void SeedPoint(Vector2 p, float z)
         {
@@ -784,10 +790,16 @@ internal sealed partial class ShooterModule
     {
         if (!Ctx.Recorder.IsActive || _flowTeams.Count == 0)
             return;
-        List<object> teams = [];
+        Utf8JsonWriter w = Ctx.Recorder.StartJson();
+        w.WriteStartObject();
+        w.WriteNumber("tick"u8, _tick);
+        w.WriteNumber("cell_m"u8, MathF.Max(1f, FlowT.CellM));
+        w.WriteStartArray("teams"u8);
+        bool any = false;
+        List<(float Heat, int Cx, int Cy)> hot = _hotCells;
         foreach (KeyValuePair<byte, TeamFlowGrid> kv in _flowTeams)
         {
-            List<(float Heat, int Cx, int Cy)> hot = [];
+            hot.Clear();
             foreach (KeyValuePair<ulong, FlowCell> cellKv in kv.Value.Cells)
             {
                 FlowCell c = cellKv.Value;
@@ -803,24 +815,26 @@ internal sealed partial class ShooterModule
             if (hot.Count > 80)
                 hot.RemoveRange(80, hot.Count - 80);
             float cellM = MathF.Max(1f, FlowT.CellM);
-            teams.Add(new
+            any = true;
+            w.WriteStartObject();
+            w.WriteNumber("team"u8, kv.Key);
+            w.WriteStartArray("cells"u8);
+            foreach ((float heat, int cx, int cy) in hot)
             {
-                team = kv.Key,
-                cells = hot.Select(h => new[]
-                {
-                    MathF.Round((h.Cx + 0.5f) * cellM, 1),
-                    MathF.Round((h.Cy + 0.5f) * cellM, 1),
-                    MathF.Round(h.Heat, 2),
-                }).ToArray(),
-            });
+                w.WriteStartArray();
+                w.WriteNumberValue(MathF.Round((cx + 0.5f) * cellM, 1));
+                w.WriteNumberValue(MathF.Round((cy + 0.5f) * cellM, 1));
+                w.WriteNumberValue(MathF.Round(heat, 2));
+                w.WriteEndArray();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
         }
-        if (teams.Count == 0)
-            return;
-        Ctx.RecordJson(MatchRecorder.BlockFlow, new
-        {
-            tick = _tick,
-            cell_m = MathF.Max(1f, FlowT.CellM),
-            teams,
-        });
+        w.WriteEndArray();
+        w.WriteEndObject();
+        if (any)
+            Ctx.Recorder.EndJson(MatchRecorder.BlockFlow);
     }
+
+    private readonly List<(float Heat, int Cx, int Cy)> _hotCells = [];
 }

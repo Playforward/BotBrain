@@ -1537,3 +1537,14 @@ manifest title, so that no other game on the same Host is touched:
   shotgun with six held the reload for good, and a bot that reloads does not sprint.
 
 Tests: `PaceTests.cs`.
+
+## Keeping a tick cheap (V2-G, 2026-12-25)
+
+256 bots have 33 ms a tick, on a machine that also runs the game's server. `ScalePerfTests` counts what a tick leaves for the garbage collector and fails when that grows. If it fails, find what allocates; do not raise the number.
+
+- **See whether two points see each other** with `Nav.MapLineOfSight` only. It goes through `SightLines`, which gives the same answer as the mesh's own look, six times faster or more on the levels tried.
+- **In code that runs in a tick:** no LINQ, no lambda that uses something from round it (the closure is made each time the method is entered, even if that line never runs), no `foreach` over an interface's list, no text built for a note that may not be needed.
+- **Recording:** write a block that comes often straight into `Recorder.StartJson()` and close it with `EndJson(kind)`. The names, their order and what is left out when null are the format: the old recordings must stay readable. `RecordJson` with an anonymous object is fine for rare things.
+- **Never write over old memory to save an allocation** when it has lain untouched for long (the inspector's window): on a machine short of memory it is on the disk by then, and the tick waits for it. Map a fresh page.
+- **Who is near:** `Ctx.QueryNear` leaves out players riding in a vehicle. A loop over all agents does not. Swapping one for the other changes play.
+- **What the report says:** `parts` is each part of the tick on its own (a route asked for by a skill counts as navigation), `memory` the bytes a tick and the collections.

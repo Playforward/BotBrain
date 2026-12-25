@@ -93,7 +93,15 @@ internal sealed partial class ShooterModule
         // are (a side's spawn points include drop zones and forward points deep in the other side's
         // ground, 2026-12-05 Panama: so the enemy's spawns alone picked rear motor pools).
         List<Vector2> anchors = DefendedPlaces(team);
-        float Out(int i) => anchors.Count > 0 ? anchors.Min(p => Vector2.Distance(p, _repairs[i].Position)) : -EnemyDistance(team, _repairs[i].Position);
+        float Out(int i)
+        {
+            if (anchors.Count == 0)
+                return -EnemyDistance(team, _repairs[i].Position);
+            float nearest = float.MaxValue;
+            foreach (Vector2 p in anchors)
+                nearest = MathF.Min(nearest, Vector2.Distance(p, _repairs[i].Position));
+            return nearest;
+        }
         Dictionary<string, float> outermost = [];
         string Lane(int i) => _repairs[i].Squads is { } s ? string.Join(",", s) : "";
         for (int i = 0; i < _repairs.Length; i++)
@@ -349,12 +357,15 @@ internal sealed partial class ShooterModule
         return places;
     }
 
+    private MapPoint[]? _spawnPoints;
+
     /// <summary>The enemy's spawn point nearest a point (every one of every hostile side's).</summary>
     private Vector2 NearestEnemySpawn(byte team, Vector2 at)
     {
         Vector2 best = at;
         float bestDistance = float.MaxValue;
-        foreach (MapPoint p in _map.PointsOf(MapPointKind.Spawn))
+        _spawnPoints ??= [.. _map.PointsOf(MapPointKind.Spawn)];
+        foreach (MapPoint p in _spawnPoints)
         {
             if (p.Team == team || !Ctx.HostileTo(team, p.Team))
                 continue;

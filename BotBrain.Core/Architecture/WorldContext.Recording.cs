@@ -32,12 +32,15 @@ internal sealed partial class WorldContext
         foreach (Agent a in Agents)
             if (a.EntityId == o.Issuer && o.Issuer != 0)
                 leader = a.Slot;
+        int[] members = new int[s.Members.Count];
+        for (int i = 0; i < members.Length; i++)
+            members[i] = s.Members[i].Slot;
         RecordJson(BlockLead, new
         {
             tick = Tick, what = own ? "order" : "platoon_order", team = (int)s.Team, squad = s.BodyId >= 0 ? s.BodyId : s.Index,
             issuer = o.Issuer, slot = leader, kind = o.Kind, site = o.Site >= 0 ? Sites[o.Site].Id : -1,
             structure = o.Structure >= 0 && o.Structure < Repairs.Length ? Repairs[o.Structure].Id : -1, x = o.Point.X, y = o.Point.Y,
-            members = s.Members.Select(m => m.Slot),
+            members,
         });
     }
 
@@ -73,11 +76,22 @@ internal sealed partial class WorldContext
     {
         if (!Recorder.IsActive)
             return;
-        RecordJson(BlockContacts, new
+        System.Text.Json.Utf8JsonWriter w = Recorder.StartJson();
+        w.WriteStartObject();
+        w.WriteNumber("tick"u8, Tick);
+        w.WriteStartArray("contacts"u8);
+        foreach (Contact c in Contacts)
         {
-            tick = Tick,
-            contacts = Contacts.Select(c => new { team = (int)c.Team, x = c.Position.X, y = c.Position.Y, age = MathF.Round((float)(Now - c.At), 1) }),
-        });
+            w.WriteStartObject();
+            w.WriteNumber("team"u8, (int)c.Team);
+            w.WriteNumber("x"u8, c.Position.X);
+            w.WriteNumber("y"u8, c.Position.Y);
+            w.WriteNumber("age"u8, MathF.Round((float)(Now - c.At), 1));
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteEndObject();
+        Recorder.EndJson(BlockContacts);
     }
 
     internal void RecordHunt(Agent a)

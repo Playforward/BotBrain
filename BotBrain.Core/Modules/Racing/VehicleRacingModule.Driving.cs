@@ -577,9 +577,13 @@ internal sealed partial class VehicleRacingModule
             return false;
         order.Sort((x, y) => x.Score.CompareTo(y.Score));
         float want = 40f + 35f * a.Mind.DriveCare - 12f * a.Mind.Aggression;
-        DriveTarget[] targets = [.. order.Take(2).Select(o => new DriveTarget(o.Site, new Vector3(_sites[o.Site].Stand, _sites[o.Site].StandZ),
-            new Vector3(_sites[o.Site].Position, _sites[o.Site].Height + EyeHeight),
-            new ParkingRule(Ctx.BySite(_sites[o.Site], want), Ctx.BySite(_sites[o.Site], 25f), Ctx.BySite(_sites[o.Site], want + 45f), Scaled(25f), Scaled(30f), Scaled(15f))))];
+        DriveTarget[] targets = new DriveTarget[Math.Min(2, order.Count)];
+        for (int k = 0; k < targets.Length; k++)
+        {
+            ref Site to = ref _sites[order[k].Site];
+            targets[k] = new DriveTarget(order[k].Site, new Vector3(to.Stand, to.StandZ), new Vector3(to.Position, to.Height + EyeHeight),
+                new ParkingRule(Ctx.BySite(to, want), Ctx.BySite(to, 25f), Ctx.BySite(to, want + 45f), Scaled(25f), Scaled(30f), Scaled(15f)));
+        }
         List<Vector2> others = [];
         foreach (VehicleState other in _vehicleList)
             if (other != v && Ctx.VehicleAlive(other))

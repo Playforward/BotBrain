@@ -33,7 +33,9 @@ internal abstract class GenreModule(BrainParts parts) : BrainPart(parts), IGenre
     {
         ActionBits bits = new(Ctx.BitFire, Vehicles.GunBitFire, Ctx.BitSprint, Ctx.BitReload, Ctx.BitInteract, Ctx.BitUseItem,
             Ctx.BitAim, Ctx.BitCrouch, Ctx.BitProne, Ctx.BitJump, Ctx.BitMelee, Ctx.BitSwapWeapon, Ctx.BitVault, Ctx.BitClimb, Vehicles.WheelBitsNow.Fire, Vehicles.FlyBits.Fire);
+        TickPart was = Stats.Turn(TickPart.Motor);
         Ctx.Motor.Step(a, ref _entities[a.EntityIndex], Ctx.StepS, _now, _tick, ref act, Vehicles.LookOf(a), bits);
+        Stats.Turn(was);
         ShooterModule.EmitGear(a, Ctx.Out);
         VehicleRacingModule.EmitSeat(a, Ctx.Out);
     }

@@ -13,15 +13,10 @@ internal sealed partial class NavigationSystem
 
     private const float WayCell = 8f;
     /// <summary>Where each side's players have lately set out to walk: a count per cell, fading.</summary>
-    private readonly Dictionary<(byte Team, int X, int Y), (float Count, double At)> _waysTaken = [];
+    private readonly WalkedCells _waysTaken = new();
+    internal int WalkedSquares => _waysTaken.Count;
 
     private static (int, int) WayCellOf(Vector2 p) => ((int)MathF.Floor(p.X / WayCell), (int)MathF.Floor(p.Y / WayCell));
-
-    private float WayTaken(byte team, Vector2 p)
-    {
-        (int x, int y) = WayCellOf(p);
-        return _waysTaken.TryGetValue((team, x, y), out var c) ? c.Count * MathF.Exp(-(float)(_now - c.At) / RouteT.CrowdFadeS) : 0f;
-    }
 
     /// <summary>Smooth noise over the ground, 0 to 1, its own for every seed.</summary>
     internal static float GroundTaste(ulong seed, Vector2 p, float cell)
@@ -70,6 +65,14 @@ internal sealed partial class NavigationSystem
     {
         if (!RoutesOn)
             return false;
+        TickPart was = Stats.Turn(TickPart.Navigation);
+        bool steers = SteerOwnWay(a, position, to, toZ, direct, hurried, breach);
+        Stats.Turn(was);
+        return steers;
+    }
+
+    private bool SteerOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, bool breach)
+    {
         float left = Vector2.Distance(position, to);
         if (a.Way.Points.Count > 0)
         {
@@ -116,7 +119,7 @@ internal sealed partial class NavigationSystem
 
     /// <summary>What one search needs to know, copied when it is asked for: the worker must not look at the world.</summary>
     internal sealed record WayTaste(ulong Habit, ulong Life, float Strays, float Crowd, float Minds, Vector2 KilledFrom, bool Sore,
-        Dictionary<(int, int), float> Taken, (Vector2 At, float Weight)[] Heat, float HeatReach, float SoreReach, float HabitShare = 0.6f)
+        WalkedNow Taken, (Vector2 At, float Weight)[] Heat, float HeatReach, float SoreReach, float HabitShare = 0.6f)
     {
         /// <summary>What it believes and what it remembers, all eight of each as they were when it asked (V2-F), and the time then: a copy, never the player's own.</summary>
         public BeliefRing Beliefs { get; init; }
@@ -164,8 +167,9 @@ internal sealed partial class NavigationSystem
                     return cells[i];
                 Vector2 at = new(x * 4f + 2f, y * 4f + 2f);
                 float taste = HabitShare * GroundTaste(Habit, at, 45f) + (1f - HabitShare) * GroundTaste(Life, at, 28f);
+                (int X, int Y) square = WayCellOf(at);
                 float cost = 1f + Strays * scale * 2f * Math.Clamp((taste - 0.25f) * 2f, 0f, 1f)
-                    + Crowd * MathF.Min(Taken.GetValueOrDefault(WayCellOf(at)), 6f) * 0.35f;
+                    + Crowd * MathF.Min(Taken.At(square.X, square.Y), 6f) * 0.35f;
                 float heat = 0;
                 foreach ((Vector2 h, float w) in known)
                     heat += w * MathF.Exp(-Vector2.DistanceSquared(h, at) / (HeatReach * HeatReach));
@@ -199,10 +203,8 @@ internal sealed partial class NavigationSystem
         bool together = a.Social.Party >= 0 && !a.Social.LoneWolf;
         // Friends share a taste, so they set out the same way; its own is half habit, half this life.
         ulong habit = PersonaHash.Hash(together ? (ulong)a.Social.Party * 7919UL + Ctx.Options.Seed : a.P.Seed, "way_habit");
-        Dictionary<(int, int), float> taken = [];
-        foreach (((byte team, int x, int y), (float count, double at)) in _waysTaken)
-            if (team == a.Team && _now - at < 3 * RouteT.CrowdFadeS)
-                taken[(x, y)] = count * MathF.Exp(-(float)(_now - at) / RouteT.CrowdFadeS);
+        WalkedNow taken = WalkedNow.Rent(a.Team); // given back when the search is done
+        _waysTaken.CopyTo(taken, a.Team, _now, RouteT.CrowdFadeS);
         float minds = hurried ? 0f : MindsDanger(a);
         List<(Vector2, float)> heat = [];
         bool own = Mind.BeliefsOn;
@@ -235,7 +237,17 @@ internal sealed partial class NavigationSystem
         a.Way.To = to;
         a.Way.JobTick = _tick + OwnWayTicks;
         _ownWaysDue.Enqueue(a.Way.JobTick);
-        a.Way.Job = Ctx.InBackground(() => SearchOwnWay(map, overlay, feet, end, breach, taste, longest, swing, wave, phase, ct), ct);
+        a.Way.Job = Ctx.InBackground(() =>
+        {
+            try
+            {
+                return SearchOwnWay(map, overlay, feet, end, breach, taste, longest, swing, wave, phase, ct);
+            }
+            finally
+            {
+                taste.Taken.GiveBack();
+            }
+        }, ct);
     }
 
     /// <summary>On a worker thread: the way by this taste, a tamer one if that is too long, bent.</summary>
@@ -381,7 +393,7 @@ internal sealed partial class NavigationSystem
                 if (cell == last)
                     continue;
                 last = cell;
-                _waysTaken[(a.Team, cell.X, cell.Y)] = (WayTaken(a.Team, on) + 1f, _now);
+                _waysTaken.Walked(a.Team, cell.X, cell.Y, _now, RouteT.CrowdFadeS);
             }
             from = p;
         }

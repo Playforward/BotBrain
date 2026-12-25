@@ -168,9 +168,11 @@ internal sealed partial class ShooterModule
         if (TryGetStrikeEscape(a, position, me.Z, out Vector2 strikeDir))
             move.Submit(MovePriority.StrikeDodge, MoveSource.StrikeDodge, strikeDir, 1f, sprint: true, cancelInteract: true, resetStuck: true);
 
+        TickPart was = Stats.Turn(TickPart.Mind);
         Mind.RunIndividuality(a, ref me, position, ref gaze, ref move); // pauses, startles, glances, panic (MindSystem.Tells.cs)
         Callouts.RunCalloutGaze(a, ref me, position, ref gaze);
         Mind.RunSocialGesture(a, position, ref gaze, ref move);
+        Stats.Turn(was);
 
         move.ApplyTo(ref a.Intent, a, position, now);
         gaze.ApplyTo(ref a.Intent, a);
