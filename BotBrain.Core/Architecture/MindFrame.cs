@@ -89,10 +89,10 @@ internal readonly partial struct MindFrame
     public Vector3? FriendSectorTarget => null;
     /// <summary>What its side has asked of it; null for nothing (nobody asks yet).</summary>
     public TeamAssignment? TeamPlan => null;
-    /// <summary>Something of its own it is up to; null for nothing (nothing is yet).</summary>
-    public SideQuestView? SideQuest => null;
-    /// <summary>How dangerous it believes a place to be, 0 to 1. Nothing is kept yet.</summary>
-    public float PrivateDangerAt(Vector3 at) => 0f;
-    /// <summary>How it remembers a place, -1 badly to +1 well. Nothing is kept yet.</summary>
-    public float EpisodicValenceAt(Vector3 at) => 0f;
+    /// <summary>Something of its own it is up to; null for nothing (SideQuestSystem.cs).</summary>
+    public SideQuestView? SideQuest => _a!.Quest.Active ? new(_a.Quest.Now.Kind.ToString(), _a.Quest.Now.Waypoint, 1f) : null;
+    /// <summary>How dangerous it believes a place to be, 0 to 1 (PrivateBeliefSystem.cs).</summary>
+    public float PrivateDangerAt(Vector3 at) => Self.BeliefsOn ? MathF.Min(1f, Self.DangerAt(_a!, new Vector2(at.X, at.Y), at.Z)) : 0f;
+    /// <summary>How it remembers a place, -1 badly to +1 well (EpisodicMemorySystem.cs).</summary>
+    public float EpisodicValenceAt(Vector3 at) => Self.ValenceAt(_a!, at);
 }

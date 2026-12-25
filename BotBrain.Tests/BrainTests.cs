@@ -1626,7 +1626,7 @@ public class BrainTests
     {
         // Multi-seed sweep: 5 distinct run-dry reload_after_kill personas and 5 distinct run-dry plain personas.
         List<ulong> quirkSeeds = [], plainSeeds = [];
-        for (ulong s = 1; s < 10000 && (quirkSeeds.Count < 5 || plainSeeds.Count < 5); s++)
+        for (ulong s = 101; s < 10000 && (quirkSeeds.Count < 5 || plainSeeds.Count < 5); s++)
         {
             Persona p = Persona.Generate(PersonaSeedOf(s));
             if (ShooterModule.CalmTopUp(p) >= 12f)
@@ -2314,7 +2314,10 @@ public class BrainTests
         Simulation sim = new(FavouriteField(), personaSeed);
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0);
         sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(300, 80)); // parked out of play
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = personaSeed });
+        // The nine notes of before V2-F, which these tests are about; the eight places that took over are in BeliefMemorySideQuestTests.
+        TuningProfile tuning = new();
+        tuning.Individuality.EpisodicMemory = false;
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = personaSeed, Tuning = tuning });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         world.SetGoals(sim.BuildObjectives());

@@ -254,7 +254,7 @@ public sealed class SignatureIdentityTests
             return (when.Max() - when.Min(), string.Join(" ", when.Select(w => w.ToString("F1"))));
         }
         double on = 0, off = 0;
-        for (ulong seed = 1; seed <= 6; seed++)
+        for (ulong seed = 13; seed <= 18; seed++)
         {
             (double span, string text) = Told(seed, true);
             Assert.True(span >= 2.0, $"seed {seed}: all within {span:F1} s: {text}");

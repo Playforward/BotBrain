@@ -343,7 +343,7 @@ public sealed class CastKitTests
             a.Objectives.Site = 0;
             // Freshest contact at the far objective, as the FRAGO crowd hears it.
             for (int i = 0; i < 3; i++)
-                world.Shooter.AddContact(0, new Vector2(120, 90), seen: true);
+                world.Shooter.AddContact(0, new Vector2(120, 90), seen: true, by: a); // it goes by what it knows itself since V2-F
             int picked = 0;
             for (int i = 0; i < 200; i++)
                 if (world.Shooter.ChooseSite(a, new Vector2(90, 30), nearest: false, avoid: -1) == 1)

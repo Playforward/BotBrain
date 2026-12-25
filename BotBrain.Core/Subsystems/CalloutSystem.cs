@@ -399,6 +399,7 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
             float d2 = Vector2.DistanceSquared(PositionOf(mate.EntityIndex), spot2);
             if (!SameCalloutAudience(scope, team, callerSquad, mate, d2, CalloutT.SpotGlanceRangeM))
                 continue;
+            Mind.WasTold(mate, new Vector3(spot2, spotZ)); // Mind/PrivateBeliefSystem.cs
             if (d2 > glanceR2 || !Nav.MapLineOfSight(new Vector3(PositionOf(mate.EntityIndex), _entities[mate.EntityIndex].Z + EyeHeight), lookTarget))
                 continue;
             // Lone wolves sometimes ignore distant spots unless very close or from a friend.
@@ -564,7 +565,7 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
             entry.AddResponder(chosen.EntityId);
             chosen.Callout.ClaimedId = entry.Id;
             double delay = CalloutRange(chosen, CalloutT.ReactionDelayMinS, CalloutT.ReactionDelayMaxS)
-                * (entry.CallerHuman ? 0.85 : 1.0);
+                * (entry.CallerHuman ? 0.85 : 1.0) * (Mind.GoodFriends(chosen, entry.CallerEntity) ? 0.6 : 1.0);
             chosen.Callout.ReadyAt = _now + delay;
             chosen.Callout.Note = label;
             if (entry.Kind is CalloutKind.AttackMark or CalloutKind.DefendMark)

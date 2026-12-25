@@ -24,7 +24,7 @@ public sealed class BrainStats
     /// <summary>Repair trips given up for no way to the site (ShooterModule.Gear.cs NoteRepairNoRoute, 2026-12-21).</summary>
     public long RepairNoRoutes;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
-    public readonly long[] Hunts = new long[9];
+    public readonly long[] Hunts = new long[10];
     /// <summary>Stops of a party's lead for a friend behind it (ShooterModule.Company.cs).</summary>
     public long CompanyWaits;
     /// <summary>Friends who took up a part at a fight, by part (Point, Flanker, Overwatch, Support); ways round taken; and who went off on their own (ShooterModule.FriendRoles.cs).</summary>
@@ -125,6 +125,10 @@ public sealed class BrainStats
 
     public void NoteChoice(string moment, string habit, string what) =>
         Choices[(moment, habit, what)] = Choices.GetValueOrDefault((moment, habit, what)) + 1;
+    /// <summary>V2-F: what players learned for themselves, by how (seen or heard, told, off the map), and beliefs pushed out by others; episodes kept, and lost to eight lasting ones; side-quests
+    /// by kind: begun, got to the second step, done; places known from other nights, and nods at a spawn.</summary>
+    public readonly long[] Beliefs = new long[3], Quests = new long[5], QuestsExecuted = new long[5], QuestsDone = new long[5];
+    public long BeliefsDropped, Episodes, EpisodesLost, FavoritesKnown, SpawnNods;
     public long PlansDone, PlansGivenUp, PatrolLegs, LetBe;
     public readonly long[] Sessions = new long[6], Agendas = new long[MindSystem.AgendaKinds], Hands = new long[4], CollapseResponses = new long[4];
     /// <summary>Friendly fire (ShooterModule.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
@@ -278,6 +282,10 @@ public sealed class BrainStats
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {WallsFelt} walls felt and slid along, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
         s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn, {Hunts[8]} catching up with a friend ({CompanyWaits} waits for one); {Flanks} of them round the side; {Camps} camps");
+        if (Beliefs.Sum() + Episodes + FavoritesKnown + SpawnNods > 0)
+            s.AppendLine($"  knows      {Beliefs[0]} times met the enemy, {Beliefs[1]} told of it, {Beliefs[2]} off the map, {BeliefsDropped} pushed out; {Episodes} episodes, {EpisodesLost} not kept; {FavoritesKnown} places from other nights, {SpawnNods} nods at a spawn");
+        if (Quests.Sum() > 0)
+            s.AppendLine("  on the side " + string.Join(", ", Quests.Select((c, i) => c == 0 ? null : $"{c} {(SideQuestKind)i} ({QuestsExecuted[i]} got to it, {QuestsDone[i]} done)").Where(x => x is not null)) + $"; {Hunts[9]} legs");
         if (FriendParts.Sum() > 0 || FriendsGoneOff > 0)
             s.AppendLine($"  friends    at a fight {FriendParts[0]} went in, {FriendParts[1]} round ({FriendWraps} ways round), {FriendParts[2]} covered, {FriendParts[3]} stayed by; {FriendsGoneOff} went off on their own");
         if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)

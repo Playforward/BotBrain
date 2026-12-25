@@ -804,7 +804,7 @@ internal sealed partial class ShooterModule
             if (i == a.Objectives.Site)
                 weight[i] *= 4f - 2f * a.Mind.Follows; // the loyalist holds, the follower may move
             if (a.Mind.Follows > 0)
-                weight[i] *= 1f + a.Mind.Follows * 3.0f * Ctx.HeatAt(a.Team, _sites[i].Position, _sites[i].StandZ);
+                weight[i] *= 1f + a.Mind.Follows * 3.0f * a.Mind.HeatAt(_sites[i].Position, _sites[i].StandZ);
             total += weight[i];
         }
         float pick = a.SimRng.NextFloat() * total;
@@ -1017,7 +1017,7 @@ internal sealed partial class ShooterModule
         if (recentHit && enemyFiring && clearLof && coveringMates == 0 && enemyDist < bailRange * 1.8f)
             return false;
 
-        AddContact(a.Team, nearestEnemy.Position, seen: true, z: nearestEnemy.Height);
+        AddContact(a.Team, nearestEnemy.Position, seen: true, z: nearestEnemy.Height, by: a);
         a.Combat.StickThreatPoint = enemyChest;
         a.Combat.StickThreatUntil = _now + 1.5;
         Stats.InteractStuck++;

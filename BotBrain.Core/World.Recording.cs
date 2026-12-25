@@ -221,6 +221,7 @@ public sealed partial class World
             // Who it is, as it plays (V2-E): only where one of the four parts is on.
             IndividualityTuning who = _tuning.Individuality;
             bool ways = a.Tonight.Individual && (who.StickySignatures || who.SkillTierHabits || who.CognitiveExecution || who.DesyncedTiming);
+            bool knows = a.Tonight.Individual && ((long)(_now * 2) + a.Slot) % 10 == 0;
             (FightStyle first, FightStyle second) = ways ? Shooter.OwnStyles(a) : default;
             agents.Add(new
             {
@@ -264,6 +265,13 @@ public sealed partial class World
                 plan_note = a.Plan.Note,
                 fight = Mind.PlansOn && a.Goal == Goal.Engage ? a.Style.Kind.ToString() : null,
                 callout_note = a.Callout.Note,
+                // Something of its own it is up to (Mind/SideQuestSystem.cs), and, every five seconds, what it knows for itself: places it believes the enemy at
+                // (x, y, danger now, how it learned: 0 itself, 1 told, 2 off the map) and places it remembers (x, y, how it went, kills, deaths).
+                quest = a.Quest.Active ? a.Quest.Now.Kind + " " + a.Quest.Now.Stage : null,
+                quest_note = _now < a.Quest.NoteUntil ? a.Quest.Note : null,
+                quest_at = a.Quest.Active ? new[] { R2(a.Quest.Now.Waypoint.X), R2(a.Quest.Now.Waypoint.Y) } : null,
+                beliefs = knows && who.PrivateBeliefs ? BeliefRows(a) : null,
+                spots = knows && who.EpisodicMemory ? SpotRows(a) : null,
                 part = a.Social.PlaysPart == PartyRole.Solo ? null : a.Social.PlaysPart.ToString(), // among its friends at a fight (ShooterModule.FriendRoles.cs)
                 hand = a.Tonight.Individual ? a.Tonight.Hand.ToString() : null,
                 // Feelings (MindSystem.Feelings.cs): how angry, scared and pleased with itself it is, and how it attacks because of it.
@@ -278,6 +286,30 @@ public sealed partial class World
             suppression_pinned = _tuning.Combat.SuppressionPinned,
             agents,
         });
+    }
+
+    private float[][] BeliefRows(Agent a)
+    {
+        List<float[]> rows = [];
+        for (int i = 0; i < a.Knows.Beliefs.Count; i++)
+        {
+            PrivateBelief b = a.Knows.Beliefs.Held[i];
+            float danger = b.Danger * MathF.Exp(-(float)(_now - b.LearnedAt) / Ctx.ContactFade);
+            if (danger >= 0.05f)
+                rows.Add([MathF.Round(b.At.X, 1), MathF.Round(b.At.Y, 1), MathF.Round(danger, 2), (float)b.Source]);
+        }
+        return [.. rows];
+    }
+
+    private static float[][] SpotRows(Agent a)
+    {
+        float[][] rows = new float[a.Knows.Spots.Count][];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            MemorySpot s = a.Knows.Spots.Held[i];
+            rows[i] = [MathF.Round(s.At.X, 1), MathF.Round(s.At.Y, 1), MathF.Round(s.Valence, 1), s.Kills, s.Deaths];
+        }
+        return rows;
     }
 
     /// <summary>One byte a cell: 0 where nobody can walk, otherwise the ground height spread over 1..255.</summary>

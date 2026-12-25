@@ -941,6 +941,18 @@ function drawMap() {
         for (const q of th.path) { vx.beginPath(); vx.arc(SX(q[0]), SY(q[1]), 2, 0, 7); vx.fill(); }
         vx.globalAlpha = 1;
       }
+      // What it knows for itself: where it believes the enemy (filled: met, ring: told or seen on the map), and places that went well or badly.
+      const own = R.thoughts.length ? knowsAt(sel, cur) : null;
+      if (own) {
+        for (const [x, y, danger, how] of own.beliefs || []) {
+          vx.globalAlpha = 0.15 + 0.35 * Math.min(1, danger); vx.beginPath(); vx.arc(SX(x), SY(y), Math.max(5, 6 * z), 0, 7);
+          if (how) { vx.strokeStyle = '#f87171'; vx.stroke(); } else { vx.fillStyle = '#f87171'; vx.fill(); }
+        }
+        vx.font = '11px sans-serif'; vx.globalAlpha = 0.9;
+        for (const [x, y, went, kills, deaths] of own.spots || []) { vx.fillStyle = went < 0 ? '#f87171' : '#4ade80'; vx.fillText((went < 0 ? '−' : '+') + (kills || deaths ? ` ${kills}/${deaths}` : ''), SX(x), SY(y)); }
+        vx.globalAlpha = 1;
+      }
+      if (th && th.quest_at) { cross(SX(th.quest_at[0]), SY(th.quest_at[1]), 5, '#c084fc'); vx.strokeStyle = '#c084fc'; vx.beginPath(); vx.arc(SX(th.quest_at[0]), SY(th.quest_at[1]), 7, 0, 7); vx.stroke(); }
       if (!isNaN(d.steer[0])) { vx.fillStyle = '#e6e9ee'; vx.beginPath(); vx.arc(SX(d.steer[0]), SY(d.steer[1]), 2.5, 0, 7); vx.fill(); }
       for (const tr of d.tracks) {
         const state = R.header.track_states[tr.state], x = SX(tr.x), y = SY(tr.y);
@@ -1514,6 +1526,14 @@ function thoughtAt(e, time) {
   return th ? Object.assign({ age: time - b.t, suppMax: b.suppression_max || 1, suppPinned: b.suppression_pinned }, th) : null;
 }
 
+/** What a bot last wrote down of what it knows for itself (every five seconds: beliefs, spots), or null. */
+function knowsAt(e, time) {
+  if (!e || !e.bot || !R.thoughts.length) return null;
+  let i = R.thoughts.indexOf(latestBefore(R.thoughts, time));
+  for (let n = 0; i >= 0 && n < 14; i--, n++) { const th = R.thoughts[i].bySlot.get(e.agent.slot); if (th && (th.beliefs || th.spots)) return th; }
+  return null;
+}
+
 const WHY_GOAL = g => GOAL_TEXT[g] || g;
 function drawThought(alive) {
   const box = $('vThink'), th = alive ? thoughtAt(sel, cur) : null;
@@ -1534,6 +1554,7 @@ function drawThought(alive) {
     + (th.plan ? `<div style="grid-column:span 2"><span>Plan</span><b title="What it is set on for the next minute or two, because of what it wants from the match">${esc(th.plan)}${th.plan_note ? ' · ' + esc(th.plan_note) : ''}</b></div>` : '')
     + (th.archetype ? `<div style="grid-column:span 2"><span>Who it is</span><b title="The kind of player, how it likes to fight first and second, and how it thinks">${[th.archetype, th.primary_style && `fights by ${th.primary_style}, then ${th.second_style}`, th.cognitive_style].filter(Boolean).map(esc).join(' · ')}</b></div>` : '')
     + (th.ways_note ? `<div style="grid-column:span 2"><span>Its way</span><b style="color:#fbbf24" title="What it just did about a moment others would have taken otherwise">${esc(th.ways_note)}</b></div>` : '')
+    + (th.quest || th.quest_note ? `<div style="grid-column:span 2"><span>On the side</span><b style="color:#c084fc" title="Something of its own it is up to for a minute, step by step">${[th.quest, th.quest_note].filter(Boolean).map(esc).join(' · ')}</b></div>` : '')
     + (th.part ? `<div><span>With friends</span><b title="Its part among its friends at this fight">${esc(th.part)}</b></div>` : '')
     + (th.fight ? `<div><span>Fighting</span><b title="How it is going about this fight">${esc(th.fight)}</b></div>` : '')
     + (th.hand ? `<div><span>Hands</span><b title="How its thumbs work the pad">${esc(th.hand)}</b></div>` : '')

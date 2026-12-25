@@ -68,7 +68,10 @@ internal sealed partial class MindSystem
         Vector2 at = new(me.X, me.Y);
         bool open = me.Vx * me.Vx + me.Vy * me.Vy > CrossingSpeed * CrossingSpeed
             && OpenGroundAt(at, me.Z, new Vector2(me.Vx, me.Vy), a.Team);
-        AddDeathNote(a, new PlaceNote { Position = at, At = _now, Open = open, Life = DeathSpotLife });
+        if (EpisodesOn)
+            RememberHere(a, open ? -1.3f : -1f, deaths: 1);
+        else
+            AddDeathNote(a, new PlaceNote { Position = at, At = _now, Open = open, Life = DeathSpotLife });
     }
 
     /// <summary>
@@ -84,7 +87,10 @@ internal sealed partial class MindSystem
     {
         if (!Nav.EnsureRoamFields())
             return;
-        AddGoodNote(a, PositionOf(a.EntityIndex));
+        if (EpisodesOn)
+            RememberHere(a, 1f, kills: 1);
+        else
+            AddGoodNote(a, PositionOf(a.EntityIndex));
     }
 
     /// <summary>
@@ -100,7 +106,10 @@ internal sealed partial class MindSystem
         if (me.Vx * me.Vx + me.Vy * me.Vy < CrossingSpeed * CrossingSpeed
             || !OpenGroundAt(at, me.Z, new Vector2(me.Vx, me.Vy), a.Team))
             return;
-        AddDeathNote(a, new PlaceNote { Position = at, At = _now, Open = true, Life = DeathSpotLife / 2f });
+        if (EpisodesOn)
+            RememberHere(a, -0.5f);
+        else
+            AddDeathNote(a, new PlaceNote { Position = at, At = _now, Open = true, Life = DeathSpotLife / 2f });
     }
 
     /// <summary>
@@ -126,6 +135,8 @@ internal sealed partial class MindSystem
     /// </summary>
     internal float MemoryFactor(Agent a, Vector2 at)
     {
+        if (EpisodesOn)
+            return EpisodeFactor(a, at);
         if (a.Social.DeathNoteCount == 0 && a.Social.GoodNoteCount == 0)
             return 1f;
         float death = 1f, good = 1f;
@@ -199,6 +210,11 @@ internal sealed partial class MindSystem
 
     public void AddGoodNote(Agent a, Vector2 at)
     {
+        if (EpisodesOn)
+        {
+            RememberSpot(a, new Vector3(at, _entities[a.EntityIndex].Z), 1f); // it held out there
+            return;
+        }
         for (int i = 0; i < a.Social.GoodNoteCount; i++)
         {
             ref PlaceNote held = ref a.Social.GoodNotes[i];

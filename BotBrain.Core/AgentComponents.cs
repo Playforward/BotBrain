@@ -1266,3 +1266,39 @@ internal struct DecisionTrace
         LastMoveSource = MoveSource.None;
     }
 }
+
+/// <summary>Something of its own a player is up to for a minute, a step at a time.</summary>
+internal struct SideQuest
+{
+    public SideQuestKind Kind;
+    public SideQuestStage Stage;
+    public uint TargetEntity;
+    public Vector3 Waypoint;
+    public double ExpiresAt;
+}
+
+/// <summary>The one side-quest a player has, and what its steps need to remember. There is never a second.</summary>
+internal struct QuestState
+{
+    public SideQuest Now;
+    /// <summary>Where it waits, and what it watches from there; until when it waits (0: not there yet).</summary>
+    public Vector3 Hide, Watch;
+    public double WaitUntil;
+    /// <summary>When it may think of another, and look for a corner by its spawn or a vehicle.</summary>
+    public double NextAt, ThinkAt;
+    /// <summary>Whose back it last thought about, and when it sat down at a wheel.</summary>
+    public uint BackAsked;
+    public double SeatedAt;
+    public int Legs;
+    public string? Note;
+    /// <summary>Going up behind somebody: the nearest it has been, and when.</summary>
+    public float Nearest;
+    public double NearerAt;
+    public double NoteUntil;
+
+    public QuestState() { }
+
+    public readonly bool Active => Now.Kind != SideQuestKind.None && Now.Stage is SideQuestStage.Setup or SideQuestStage.Execute;
+
+    public readonly bool On(SideQuestKind kind) => Active && Now.Kind == kind;
+}

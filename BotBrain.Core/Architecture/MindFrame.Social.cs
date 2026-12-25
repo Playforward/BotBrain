@@ -112,6 +112,36 @@ internal readonly partial struct MindFrame
     /// rusher-exemption test (a rusher re-takes its death route; a timid bot does
     /// not).
     /// </summary>
+    public float HeatAt(Vector2 at, float z = float.NaN) => Self.BeliefsOn ? Self.DangerAt(_a!, at, z) : Self.Ctx.HeatAt(_a!.Team, at, z);
+
+    /// <summary>Whether it goes by its own beliefs of where the enemy is, and not by its side's reports.</summary>
+    public bool OwnBeliefs => Self.BeliefsOn;
+
+    /// <summary>Whether it knows of an enemy within <paramref name="reach"/> of a place lately: of its own knowledge, or its side's as before.</summary>
+    public bool EnemyKnownNear(Vector2 at, float reach, float z = float.NaN) =>
+        Self.BeliefsOn ? Self.BelievesEnemyBy(_a!, at, reach, Self.Ctx.ContactFade, z) : Self.Ctx.ContactNear(_a!.Team, at, reach, z);
+
+    /// <summary>The place it believes worst between two distances off, nearer ones counting for more, with a throw of the dice; false for none.</summary>
+    public bool WorstBelief(Vector2 from, float least, float most, float falls, out Vector3 at) => Self.WorstBelief(_a!, from, least, most, falls, out at);
+
+    /// <summary>Where it last learned of the enemy between two distances off, within so many seconds; null for nowhere.</summary>
+    public Vector2? FreshestBelief(Vector2 from, float least, float most, float seconds) => Self.FreshestBelief(_a!, from, least, most, seconds);
+
+    /// <summary>Whether it goes by its episodes of the match (EpisodicMemorySystem.cs).</summary>
+    public bool Episodes => Self.EpisodesOn;
+
+    /// <summary>Whether it remembers any place at all.</summary>
+    public bool RemembersPlaces => Self.EpisodesOn ? _a!.Knows.Spots.Count > 0 : _a!.Social.DeathNoteCount > 0 || _a.Social.GoodNoteCount > 0;
+
+    /// <summary>How much it is a player for a side-quest, 0 to 1.</summary>
+    public float QuestAppetite(SideQuestKind kind) => Self.QuestAppetite(_a!, kind);
+
+    /// <summary>Who has killed it most this match and is not paid back: where they last were, and how often.</summary>
+    public bool Nemesis(out uint entity, out Vector3 at, out int times) => Self.NemesisOf(_a!, out entity, out at, out times);
+
+    /// <summary>Whether they are good friends, where that counts for more (MindSystem.Chemistry.cs).</summary>
+    public bool GoodFriends(uint entity) => Self.GoodFriends(_a!, entity);
+
     public float MemoryFactor(Vector2 at) => Self.MemoryFactor(_a!, at);
 
     /// <summary>Camp patience: reckless will not sit, sulky sits it out much longer.</summary>

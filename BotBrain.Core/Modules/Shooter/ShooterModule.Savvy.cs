@@ -34,7 +34,7 @@ internal sealed partial class ShooterModule
     /// </summary>
     private float FireHeatFactor(Agent a, Vector2 at)
     {
-        float heat = Ctx.K3Off ? 0f : FireHeatAt(a.Team, at);
+        float heat = Ctx.K3Off ? 0f : a.Mind.OwnBeliefs ? a.Mind.HeatAt(at) / 3f : FireHeatAt(a.Team, at); // one report of three is what a dot was worth
         if (heat <= 0f)
             return 1f;
         if (a.Mind.Archetype == PlayArchetype.Flanker)
@@ -136,6 +136,8 @@ internal sealed partial class ShooterModule
         Vector2? at = null;
         if (_now - a.Perception.HeardAt < 6.0)
             at = new Vector2(a.Perception.HeardPoint.X, a.Perception.HeardPoint.Y);
+        else if (a.Mind.OwnBeliefs)
+            at = a.Mind.FreshestBelief(position, Scaled(10f), Scaled(70f), 20);
         else
         {
             double freshest = 0;

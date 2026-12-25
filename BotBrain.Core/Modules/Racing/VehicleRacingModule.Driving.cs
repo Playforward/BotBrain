@@ -156,6 +156,8 @@ internal sealed partial class VehicleRacingModule
         float range = carry ? CarryWheelSearchRange : WheelSearchRange;
         if (!WheelFree(v) || !DriveWorth(v))
             return 0;
+        if (a.Quest.On(SideQuestKind.JoyrideImpulse) && a.Quest.Now.TargetEntity == v.Id)
+            return 1f; // ShooterModule.SideQuests.cs
         if (carry && distance > range && CalledToCarry(a, v, distance))
             return 0.9f;
         if (distance > range)
@@ -200,7 +202,25 @@ internal sealed partial class VehicleRacingModule
         a.Vehicle.MountVehicle = 0;
         a.Vehicle.WheelDecided = true;
         a.Vehicle.DrivePhase = DrivePhase.None;
+        if (a.Quest.On(SideQuestKind.JoyrideImpulse) && a.Quest.Now.TargetEntity == vehicle)
+        {
+            a.Quest.SeatedAt = _now;
+            Mind.QuestExecute(a, "off we go");
+        }
     }
+
+    /// <summary>A vehicle of its side standing empty close by, that is worth driving off in and is not there to be brought in; null for none.</summary>
+    internal VehicleState? StandsEmpty(Agent a, Vector2 position, float reach)
+    {
+        foreach (VehicleState v in _vehicleList)
+            if (v.EntityIndex >= 0 && Vector2.DistanceSquared(Flat(VehicleAt(v)), position) < reach * reach && RideStandsFree(a, v.Id))
+                return v;
+        return null;
+    }
+
+    internal bool RideStandsFree(Agent a, uint vehicle) => Ctx.VehicleOf.TryGetValue(vehicle, out int k) && _vehicleList[k] is var v && v.EntityIndex >= 0
+        && _entities[v.EntityIndex].Team == a.Team && DriverSeat(v.Class) >= 0 && (WheelFree(v) || a.Vehicle.MountVehicle == v.Id) && Aboard(v) == 0 && CarrySiteOf(v) < 0
+        && !(v.Id == a.Vehicle.LeftVehicle && _now < a.Vehicle.LeftVehicleUntil) && DriveWorth(v);
 
     /// <summary>
     /// The driver's decision: plan the drive (where to, where to park), wait
@@ -210,6 +230,8 @@ internal sealed partial class VehicleRacingModule
     private void DecideDriving(Agent a, VehicleState v, Vector2 position)
     {
         SetGoal(a, Goal.Drive);
+        if (a.Quest.On(SideQuestKind.JoyrideImpulse) && _now >= a.Quest.Now.ExpiresAt)
+            Mind.EndQuest(a, true, "a good ride");
         if (Racing(a))
             return; // the hands race (VehicleRacingModule.Racing.cs)
         if (_now - a.Vehicle.SeatAskedAt < 1.5)
@@ -249,7 +271,7 @@ internal sealed partial class VehicleRacingModule
                     if (!a.Vehicle.DriveBuddyWaitExtended && Aboard(v) < v.Occupant.Length && HasApproachingBuddy(a, v, 28f))
                     {
                         a.Vehicle.DriveBuddyWaitExtended = true;
-                        a.Vehicle.DriveBoardUntil = _now + a.SimRng.Range(3f, 5f);
+                        a.Vehicle.DriveBoardUntil = _now + a.SimRng.Range(3f, 5f) + (GoodFriendComing(a, v, 28f) ? 2.5f : 0f);
                         return;
                     }
                     a.Vehicle.DrivePhase = DrivePhase.Going;
@@ -457,6 +479,20 @@ internal sealed partial class VehicleRacingModule
             if (o >= 0)
                 n++;
         return n;
+    }
+
+    /// <summary>A good friend on foot close by (MindSystem.Chemistry.cs): the seat is kept for them a little longer.</summary>
+    private bool GoodFriendComing(Agent driver, VehicleState v, float reach)
+    {
+        Vector2 at = Flat(VehicleAt(v));
+        for (int i = 0; i < Ctx.EntityCount; i++)
+        {
+            ref EntityRecord e = ref _entities[i];
+            if (Ctx.EntitySeenTick[i] == _tick && e.Kind == EntityKind.Player && e.Team == driver.Team && e.Parent == 0 && (e.Flags & EntityFlags.Alive) != 0
+                && Vector2.DistanceSquared(new Vector2(e.X, e.Y), at) < reach * reach && driver.Mind.GoodFriends(e.Id))
+                return true;
+        }
+        return false;
     }
 
     private bool HasApproachingBuddy(Agent driver, VehicleState v, float maxRange)

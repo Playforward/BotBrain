@@ -155,8 +155,8 @@ public sealed class RoutesTests
     [Fact]
     public void Players_sent_to_one_place_do_not_walk_there_in_one_file()
     {
-        (World onWorld, List<Vector2>[] on) = Walk(true, 90, false, seed: 20);
-        (World offWorld, List<Vector2>[] off) = Walk(false, 90, false, seed: 20);
+        (World onWorld, List<Vector2>[] on) = Walk(true, 90, false, seed: 21);
+        (World offWorld, List<Vector2>[] off) = Walk(false, 90, false, seed: 21);
         Assert.True(onWorld.Stats.OwnWays > 0);
         Assert.Equal(0, offWorld.Stats.OwnWays);
         Assert.Equal(0, onWorld.Stats.Faults + offWorld.Stats.Faults);

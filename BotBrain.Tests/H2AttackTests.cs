@@ -85,7 +85,9 @@ public sealed class H2AttackTests
     public void A_rushers_death_spot_does_not_deter_it_while_a_timid_bots_does()
     {
         Simulation sim = Field(1, 180, new Vector2(90, 90));
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 1 });
+        TuningProfile tuning = new();
+        tuning.Individuality.EpisodicMemory = false; // the notes of before V2-F; the same of the eight places is in BeliefMemorySideQuestTests
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 1, Tuning = tuning });
         Vector2 spot = new(50, 50);
         float Factor(ulong simSeed)
         {

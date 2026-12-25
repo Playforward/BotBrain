@@ -161,6 +161,37 @@ internal interface IPlayerMind
 
     bool PlansOn { get; }
 
+    // ---- What it knows for itself, and is up to on the side (V2-F) ----
+
+    /// <summary>It saw or heard the enemy there itself, or was killed from there.</summary>
+    void Met(Agent a, Vector3 at, bool seen, bool killed = false);
+
+    /// <summary>A spot called out within its earshot.</summary>
+    void WasTold(Agent a, Vector3 at);
+
+    /// <summary>Its moment to look at the map in the corner, if it has come.</summary>
+    void GlanceAtMap(Agent a, Vector2 position);
+
+    /// <summary>The map before it comes back in.</summary>
+    void LookAtSpawnMap(Agent a);
+
+    /// <summary>Up again: whether somebody it knows well stands by it is looked at in a moment.</summary>
+    void MayNodAtSpawn(Agent a);
+
+    bool QuestsOn { get; }
+
+    /// <summary>It sets out on something of its own; false when it is up to something already.</summary>
+    bool StartQuest(Agent a, SideQuestKind kind, uint target, Vector3 waypoint, float seconds, string note);
+
+    /// <summary>The first step is done: now for the thing itself.</summary>
+    void QuestExecute(Agent a, string note);
+
+    void EndQuest(Agent a, bool done, string why);
+
+    void QuestKill(Agent a, uint victim);
+
+    void QuestDeath(Agent a);
+
     void RecordEntityKill(uint killerEntity, uint victimEntity);
 
     void RecordIndividual(Agent a, string what, string value, string? note = null);

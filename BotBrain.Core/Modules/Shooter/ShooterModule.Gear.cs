@@ -566,6 +566,8 @@ internal sealed partial class ShooterModule
                 friend = MathF.Max(friend, a.Social.ClanStack && IndividualityOn ? _tuning.Individuality.Tells.ClanStackFriend : PartySeedFriend);
             float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * MathF.Max(0.1f, 1f - MathF.Pow(d / Scaled(90f), 1.5f))
                 * g.Kit.Support * (a.Mind.Archetype == PlayArchetype.Medic ? 1.65f : 1f) * (1f + 1.8f * friend) * a.Mind.GrindAssistMult * calloutFactor;
+            if (friend >= 0.45f && a.Mind.GoodFriends(e.Id)) // MindSystem.Chemistry.cs
+                score *= 1.35f;
             if (HelpsSooner(a) is var sooner and not 1f) // ShooterModule.Tiers.cs
                 score *= sooner;
             if (Dangerous(a, new Vector2(e.X, e.Y)))

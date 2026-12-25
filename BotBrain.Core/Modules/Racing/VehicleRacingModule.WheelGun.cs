@@ -124,7 +124,7 @@ internal sealed partial class VehicleRacingModule
         if (best != state.Target)
             state.Since = _now;
         (state.Target, state.At, state.Velocity, state.Wide, state.SeenAt) = (best, at, velocity, wide, _now);
-        Shooter.AddContact(a.Team, Flat(at), height: at.Z);
+        Shooter.AddContact(a.Team, Flat(at), height: at.Z, by: a);
     }
 
     internal static float WidthOf(VehicleState v) => v.Class.Spec.Fly?.WidthM ?? v.Class.Spec.Drive?.WidthM ?? 2f;

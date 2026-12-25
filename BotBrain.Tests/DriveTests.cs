@@ -34,7 +34,7 @@ public sealed class DriveTests
     private static readonly GroundVehicle.Handling Apc = new(15, 5, 3, 6, 8, 50 * MathF.PI / 180, 3.15f, 1.5f);
 
     /// <summary>An APC-like vehicle: driver, one gun, passengers; spawn share for riders.</summary>
-    private static SandboxVehicles Vehicles(Simulation sim, string placed, string runOver = "")
+    internal static SandboxVehicles Vehicles(Simulation sim, string placed, string runOver = "")
     {
         string file = Path.Combine(Path.GetTempPath(), $"bb-drive-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
         File.WriteAllText(file, $$"""
@@ -53,7 +53,7 @@ public sealed class DriveTests
         return vehicles;
     }
 
-    private static World Run(Simulation sim, int ticks, Action<Simulation, World, int>? eachTick = null, ulong seed = 1)
+    internal static World Run(Simulation sim, int ticks, Action<Simulation, World, int>? eachTick = null, ulong seed = 1)
     {
         World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
@@ -113,7 +113,7 @@ public sealed class DriveTests
     }
 
     /// <summary>An open field with one post nobody holds at its east end.</summary>
-    private static Simulation FieldWithPost(out PlaceGoal post)
+    internal static Simulation FieldWithPost(out PlaceGoal post)
     {
         Simulation sim = new(MapGenerator.Generate(5, 256, buildings: false), 7);
         string file = Path.Combine(Path.GetTempPath(), $"bb-drive-post-{Environment.ProcessId}-{Guid.NewGuid():N}.json");

@@ -1242,6 +1242,64 @@ frame). Every number is a [guess].
   moment, by how a player thinks", and "Who it is" and "Its way" in the
   viewer.
 
+## What a player knows, remembers and is up to (V2-F, 2026-12-24)
+
+Two of one side thirty metres apart have seen different things and lived
+through different things, and act on that. Four parts, each with a switch in
+`individuality` (all on; all off plays V2-E frame for frame). Every number is
+a [guess].
+
+| Part | Switch | Where |
+|---|---|---|
+| Where it believes the enemy is | `private_beliefs` | `Mind/PrivateBeliefSystem.cs` |
+| Where things went well or badly for it this match | `episodic_memory` | `Mind/EpisodicMemorySystem.cs` |
+| Things of its own it takes into its head | `side_quests` | `Mind/SideQuestSystem.cs`, `ShooterModule.SideQuests.cs` |
+| What a regular takes from night to night | `roster_memory` | `Mind/MindSystem.Chemistry.cs`, `Mind/RosterStore.cs` |
+
+- **Ask the player, not its side.** For what one player does, use
+  `a.Mind.HeatAt`, `EnemyKnownNear`, `WorstBelief`, `FreshestBelief`. The
+  side's reports (`Ctx.HeatAt`, `Ctx.Contacts`) are for what a side decides
+  as one: squads, the flow picture.
+- **How it learns:** what it sees and hears, and where it was killed from
+  (`AddContact(..., by: a)`); what a friend of its party tells it, at most
+  every 3 s; a spot called out near it; gunfire on its minimap when it looks
+  there, every 2-9 s by player; three places off the map before it comes back
+  in. A new way to learn of the enemy must say `by`, or nobody knows of it.
+- **Eight beliefs.** One within 10 m of a known place renews it. When all
+  eight are taken the one that matters least by now goes: danger, fading to a
+  third in 20 s.
+- **Eight places.** One within 12 m of a known place is counted there. When
+  all eight are taken the one with the least said for or against it goes, the
+  older of two. **A place with two kills or two deaths is never pushed out**: when
+  all eight are such places, the new one is not remembered.
+- **A place it died at twice** costs it four times as much to walk over, unless it is in
+  a hurry; twice as much for the stubborn and the spiteful, who go back.
+- **Route searches** run on worker threads and get a copy of both lists
+  (`WayTaste`), never the player's own.
+- **Side-quests**, one at a time, 25-75 s, then a while without:
+
+| Quest | When | What it does |
+|---|---|---|
+| `SneakyRevenge` | killed twice by the same player, spiteful enough | wide round to their side, creeps in, waits 12-22 s |
+| `CornerAmbush` | killed twice at its spawn | into a corner off that line, waits 20-35 s |
+| `OpportunisticBackstab` | an unseen back at 13-30 m | holds its fire until 8-12 m, or they turn, or it gets no nearer for 2.5 s |
+| `JoyrideImpulse` | an empty vehicle within 25 m on a long walk | takes the wheel |
+
+- **What ends one:** its objective being taken, an order, a push, its death. A
+  fight comes first, and the quest waits. It does not know when somebody else
+  has killed the one it is after, so it still goes there and waits.
+- **A new quest:** a value in `SideQuestKind`, who is given to it in
+  `QuestAppetite`, its occasion and its steps in the kind of game's module. End it with
+  `EndQuest`, always with a reason: the report counts them.
+- **From night to night:** a regular's two best places on each of its last
+  eight levels, in the roster (`map_favorites`, a column added when missing). Two who know
+  each other well nod at a spawn, help each other first and answer each other's
+  calls sooner. Never how somebody plays.
+- **See it:** the match report's `knows` and `on the side` lines and its
+  `quest over` moment; "On the side" in the viewer, and for the selected
+  player red discs (believes the enemy there; a ring: was told) and `+`/`−`
+  with kills/deaths at places it remembers.
+
 ## Own ways and the first line (`RoutesTuning`, 2026-12-22)
 
 `NavigationSystem.Routes.cs`, tuning `individuality.routes`. With `enabled` off the old

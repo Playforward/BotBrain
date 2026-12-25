@@ -192,3 +192,19 @@ public readonly record struct TeamAssignment(int GoalId, Vector3 At, float Weigh
 
 /// <summary>Something of its own it has set itself to. Nothing does yet (a later order).</summary>
 public readonly record struct SideQuestView(string Kind, Vector3? At, float Drive);
+
+/// <summary>What a player may take into its head on the side (Mind/SideQuestSystem.cs).</summary>
+internal enum SideQuestKind : byte
+{
+    None,
+    /// <summary>Killed twice by the same player: wide round to their side, the last of it slowly, and wait for them there.</summary>
+    SneakyRevenge,
+    /// <summary>A vehicle standing empty on a long walk: a ride.</summary>
+    JoyrideImpulse,
+    /// <summary>The back of somebody who has not seen it: nearer, without a shot, until it cannot miss.</summary>
+    OpportunisticBackstab,
+    /// <summary>Killed twice at its own spawn: into a corner by it, and wait for them to do it again.</summary>
+    CornerAmbush,
+}
+
+internal enum SideQuestStage : byte { Setup, Execute, Complete, Abandon }

@@ -64,7 +64,7 @@ internal sealed partial class ShooterModule
         }
         if (a.Plan.Kind == PlanKind.None && _now >= a.Plan.ThinkAt)
             PickPlan(a, position);
-        if (a.Plan.Kind != PlanKind.None && a.Hunting.Reason == HuntReason.None && a.Goal is not (Goal.Engage or Goal.Cover or Goal.Assist or Goal.Repair or Goal.Charge)
+        if (a.Plan.Kind != PlanKind.None && !a.Quest.Active && a.Hunting.Reason == HuntReason.None && a.Goal is not (Goal.Engage or Goal.Cover or Goal.Assist or Goal.Repair or Goal.Charge)
             && _now >= a.Plan.LegAt && !PlanCalledBack(a, position))
             NextPlanLeg(a, position);
     }
@@ -361,6 +361,13 @@ internal sealed partial class ShooterModule
         to = default;
         z = 0;
         float best = 0;
+        if (a.Mind.OwnBeliefs)
+        {
+            if (!a.Mind.WorstBelief(position, Scaled(15f), Scaled(160f), Scaled(60f), out Vector3 worst))
+                return false;
+            (to, z) = (Flat(worst), Ctx.HeightOn && !float.IsNaN(worst.Z) ? worst.Z : _entities[a.EntityIndex].Z);
+            return true;
+        }
         foreach (Contact c in Ctx.Contacts)
         {
             float d = Vector2.Distance(c.Position, position);
@@ -417,6 +424,8 @@ internal sealed partial class ShooterModule
     /// <summary>How much of its objective's pull is left while it is off on a plan of its own; and more of it when the plan is that objective.</summary>
     private float PlanObjectiveMult(Agent a, Vector2 position)
     {
+        if (OnQuestLeg(a))
+            return PlanT.AwayObjective;
         if (!Mind.PlansOn || a.Plan.Kind == PlanKind.None)
             return 1f;
         if (a.Plan.Kind == PlanKind.Take)
@@ -519,7 +528,7 @@ internal sealed partial class ShooterModule
             float away = Vector2.Distance(at, position), walk = Nav.SiteFlow(a.Objectives.Site, a.Team).DistanceFrom(new Vector3(at, atZ));
             if (away < 9f || !float.IsFinite(walk) || walk > 2f * reach || !RoomToStand(at, atZ, a.Team) || PostTaken(a, at))
                 continue;
-            float score = (0.4f + Ctx.IndivFloat(a)) * (1f + 2f * Ctx.HeatAt(a.Team, at)) / (1f + away / Scaled(60f));
+            float score = (0.4f + Ctx.IndivFloat(a)) * (1f + 2f * a.Mind.HeatAt(at)) / (1f + away / Scaled(60f));
             if (score > bestScore)
                 (best, bestZ, bestScore) = (at, atZ, score);
         }

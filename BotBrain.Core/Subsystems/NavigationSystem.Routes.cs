@@ -118,6 +118,30 @@ internal sealed partial class NavigationSystem
     internal sealed record WayTaste(ulong Habit, ulong Life, float Strays, float Crowd, float Minds, Vector2 KilledFrom, bool Sore,
         Dictionary<(int, int), float> Taken, (Vector2 At, float Weight)[] Heat, float HeatReach, float SoreReach, float HabitShare = 0.6f)
     {
+        /// <summary>What it believes and what it remembers, all eight of each as they were when it asked (V2-F), and the time then: a copy, never the player's own.</summary>
+        public BeliefRing Beliefs { get; init; }
+        public MemoryRing Spots { get; init; }
+        public double Now { get; init; }
+        public float BeliefFade { get; init; } = 25f;
+        /// <summary>How much dearer the middle of a place is that it died at twice, and how far that reaches.</summary>
+        public float TrapCost { get; init; }
+        public float TrapReach { get; init; } = 12f;
+
+        /// <summary>The enemy as it knows of them, and the traps, as places with a weight.</summary>
+        private ((Vector2 At, float Weight)[] Heat, Vector2[] Traps) Known()
+        {
+            BeliefRing beliefs = Beliefs;
+            MemoryRing spots = Spots;
+            List<(Vector2, float)> heat = [.. Heat];
+            for (int i = 0; i < beliefs.Count; i++)
+                heat.Add((Flat(beliefs.Held[i].At), beliefs.Held[i].Danger * MathF.Exp(-(float)(Now - beliefs.Held[i].LearnedAt) / BeliefFade)));
+            List<Vector2> traps = [];
+            for (int i = 0; TrapCost > 0 && i < spots.Count; i++)
+                if (spots.Held[i].Trap)
+                    traps.Add(Flat(spots.Held[i].At));
+            return ([.. heat], [.. traps]);
+        }
+
         /// <summary>The level in 4 m squares, row by row, 0 where not worked out yet (a cost is 1 or more). One a thread: a search asks for tens of thousands.</summary>
         [ThreadStatic] private static float[]? _cells;
 
@@ -131,6 +155,7 @@ internal sealed partial class NavigationSystem
             else
                 Array.Clear(_cells, 0, size);
             float[] cells = _cells;
+            ((Vector2 At, float Weight)[] known, Vector2[] traps) = Known();
             return p =>
             {
                 int x = (int)MathF.Floor(p.X / 4f), y = (int)MathF.Floor(p.Y / 4f), column = x - left, i = (y - low) * wide + column;
@@ -142,9 +167,11 @@ internal sealed partial class NavigationSystem
                 float cost = 1f + Strays * scale * 2f * Math.Clamp((taste - 0.25f) * 2f, 0f, 1f)
                     + Crowd * MathF.Min(Taken.GetValueOrDefault(WayCellOf(at)), 6f) * 0.35f;
                 float heat = 0;
-                foreach ((Vector2 h, float w) in Heat)
+                foreach ((Vector2 h, float w) in known)
                     heat += w * MathF.Exp(-Vector2.DistanceSquared(h, at) / (HeatReach * HeatReach));
                 cost += Minds * MathF.Min(heat, 2f);
+                foreach (Vector2 trap in traps)
+                    cost += TrapCost * MathF.Exp(-Vector2.DistanceSquared(trap, at) / (TrapReach * TrapReach));
                 if (Sore)
                     cost += 1.5f * MathF.Exp(-Vector2.DistanceSquared(at, KilledFrom) / (SoreReach * SoreReach));
                 if (kept)
@@ -178,17 +205,23 @@ internal sealed partial class NavigationSystem
                 taken[(x, y)] = count * MathF.Exp(-(float)(_now - at) / RouteT.CrowdFadeS);
         float minds = hurried ? 0f : MindsDanger(a);
         List<(Vector2, float)> heat = [];
-        if (minds > 0.05f)
+        bool own = Mind.BeliefsOn;
+        if (minds > 0.05f && !own)
             foreach (Contact c in Ctx.Contacts)
                 if (c.Team == a.Team && _now - c.At < 3 * Ctx.ContactFade)
                     heat.Add((c.Position, MathF.Exp(-(float)(_now - c.At) / Ctx.ContactFade)));
-        if (minds > 0.05f)
+        if (minds > 0.05f && !own)
             AddFallHeat(a, heat); // PerceptionSystem.UnderFire.cs
         float strays = Strays(a) * (hurried ? 0.25f : 1f);
         WayTaste taste = new(habit, PersonaHash.Hash(habit, "way_life", together ? (int)(_now / 90) : a.Spawn.Lives), strays,
             RouteT.Crowd * (together ? 0.5f : a.Social.LoneWolf ? 1.6f : 1f), minds, a.Plan.KilledFrom,
             a.Plan.KilledFrom != default && !hurried && a.Char.Stubborn < 0.6f && a.Char.Spiteful < 0.7f, taken, [.. heat], Ctx.ContactReach, Scaled(25f),
-            HabitShare: _tuning.Individuality.StickySignatures ? 0.85f : 0.6f);
+            HabitShare: _tuning.Individuality.StickySignatures ? 0.85f : 0.6f)
+        {
+            Beliefs = own && minds > 0.05f ? a.Knows.Beliefs : default, Spots = Mind.EpisodesOn ? a.Knows.Spots : default, Now = _now, BeliefFade = Ctx.ContactFade,
+            // In a hurry it takes its chances; the stubborn and the spiteful mind it a little all the same.
+            TrapCost = !Mind.EpisodesOn || hurried ? 0f : MindSystem.LearnsFromTraps(a) ? 3f : 1f, TrapReach = Scaled(12f),
+        };
         if (!(direct > 0) || !float.IsFinite(direct))
             direct = 1.3f * Vector2.Distance(position, to);
         // Out of the way, not the grand tour.
@@ -501,6 +534,12 @@ internal sealed partial class NavigationSystem
             Vector2 p = Flat(a.Way.Points[i]);
             if (Vector2.DistanceSquared(p, position) < Scaled(30f) * Scaled(30f))
                 continue; // too late to go round
+            if (Mind.BeliefsOn)
+            {
+                if (Mind.BelievesEnemyBy(a, p, Scaled(20f), 8f))
+                    return true;
+                continue;
+            }
             foreach (Contact c in Ctx.Contacts)
                 if (c.Team == a.Team && _now - c.At < 8 && Vector2.DistanceSquared(c.Position, p) < Scaled(20f) * Scaled(20f))
                     return true;

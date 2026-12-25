@@ -130,6 +130,7 @@ internal sealed partial class ShooterModule
         a.Social.RageQuitDeaths = 0;
         a.Social.LastKillOrStartAt = _now;
         Mind.MoodKill(a); // moods (MindSystem.Moods.cs): a kill breaks a tilt, 2 confident, 3+ OnFire
+        Mind.QuestKill(a, _entities[victim].Id); // ShooterModule.SideQuests.cs
         Mind.PlanKill(a, _entities[victim].Id); // the one it was after (ShooterModule.Plans.cs)
         Mind.AgendaKill(a, _entities[victim].Id); // a grudge settled (MindSystem.Agendas.cs)
         float angerBefore = a.Mind.EdgeOf(_entities[victim].Id, RelationKind.Anger);
@@ -253,7 +254,7 @@ internal sealed partial class ShooterModule
         };
         a.NeedsDecision = true;
         a.Social.QuietSince = _now; // moods (MindSystem.Moods.cs): something is believed, the quiet is over
-        AddContact(a.Team, guess, seen: false, height: a.Perception.Tracks[slot].Height);
+        AddContact(a.Team, guess, seen: false, height: a.Perception.Tracks[slot].Height, by: a);
         Stats.Alerts++;
     }
 }

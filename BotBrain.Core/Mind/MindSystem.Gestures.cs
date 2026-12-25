@@ -187,6 +187,7 @@ internal sealed partial class MindSystem
 
     public void RunSocialGesture(Agent a, Vector2 position, ref GazeArbitrator gaze, ref MovementArbitrator move)
     {
+        NodAtSpawn(a, position); // MindSystem.Chemistry.cs
         ObserveNearbyHumanGesture(a, position);
         if (a.Social.Gesture == GestureKind.None)
             return;

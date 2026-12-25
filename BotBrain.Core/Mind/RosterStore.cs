@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace BotBrain.Core;
@@ -11,7 +12,11 @@ public sealed record RosterEntry(
     float SkillOffset,
     int? CliqueId,
     string? ClanTag,
-    long LastSeenUtc);
+    long LastSeenUtc)
+{
+    /// <summary>Where it did well on the levels it played last, newest first (V2-F); null when it has none, as in every roster from before.</summary>
+    public IReadOnlyList<MapFavorite>? MapFavorites { get; init; }
+}
 
 /// <summary>A bot's match, for the slow drift of how well its persona plays (<c>roster_personas.skill_offset</c>).</summary>
 public readonly record struct MatchPlayerDelta(string AccountId, int Kills, int Deaths);
@@ -102,6 +107,11 @@ public sealed class RosterStore : IDisposable
             );
             CREATE INDEX IF NOT EXISTS idx_relation_from ON relation_edges(from_account);
             """);
+        // V2-F: one column more, empty in a roster from before; an older brain does not ask for it and leaves it be.
+        using SqliteCommand has = _db.CreateCommand();
+        has.CommandText = "SELECT COUNT(*) FROM pragma_table_info('roster_personas') WHERE name = 'map_favorites';";
+        if ((long)(has.ExecuteScalar() ?? 0L) == 0)
+            ExecuteNonQuery("ALTER TABLE roster_personas ADD COLUMN map_favorites TEXT NULL;");
     }
 
     private void ExecuteNonQuery(string sql)
@@ -215,7 +225,7 @@ public sealed class RosterStore : IDisposable
         {
             List<RosterEntry> all = [];
             using SqliteCommand cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT persona_id, seed, account_id, name, archetype, skill_offset, clique_id, clan_tag, last_seen_utc FROM roster_personas ORDER BY persona_id;";
+            cmd.CommandText = "SELECT persona_id, seed, account_id, name, archetype, skill_offset, clique_id, clan_tag, last_seen_utc, map_favorites FROM roster_personas ORDER BY persona_id;";
             using SqliteDataReader r = cmd.ExecuteReader();
             while (r.Read())
                 all.Add(ReadEntry(r));
@@ -241,7 +251,7 @@ public sealed class RosterStore : IDisposable
             List<RosterEntry> candidates = [];
             using (SqliteCommand cmd = _db.CreateCommand())
             {
-                cmd.CommandText = "SELECT persona_id, seed, account_id, name, archetype, skill_offset, clique_id, clan_tag, last_seen_utc FROM roster_personas;";
+                cmd.CommandText = "SELECT persona_id, seed, account_id, name, archetype, skill_offset, clique_id, clan_tag, last_seen_utc, map_favorites FROM roster_personas;";
                 using SqliteDataReader r = cmd.ExecuteReader();
                 while (r.Read())
                 {
@@ -322,7 +332,7 @@ public sealed class RosterStore : IDisposable
         lock (_gate)
         {
             using SqliteCommand cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT persona_id, seed, account_id, name, archetype, skill_offset, clique_id, clan_tag, last_seen_utc FROM roster_personas WHERE account_id = $acc;";
+            cmd.CommandText = "SELECT persona_id, seed, account_id, name, archetype, skill_offset, clique_id, clan_tag, last_seen_utc, map_favorites FROM roster_personas WHERE account_id = $acc;";
             cmd.Parameters.AddWithValue("$acc", accountId);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? ReadEntry(r) : null;
@@ -496,7 +506,52 @@ public sealed class RosterStore : IDisposable
         r.GetFloat(5),
         r.IsDBNull(6) ? null : r.GetInt32(6),
         r.IsDBNull(7) ? null : r.GetString(7),
-        r.GetInt64(8));
+        r.GetInt64(8))
+    {
+        MapFavorites = r.IsDBNull(9) ? null : ReadFavorites(r.GetString(9)),
+    };
+
+    /// <summary>What cannot be read is as if it were not there: a favourite place is not worth a match.</summary>
+    private static List<MapFavorite>? ReadFavorites(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<MapFavorite>>(json)?.Where(m => m is { Map: not null, Spots: not null }).ToList();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Each account's best places on a level it has just played, before those of the levels it played earlier; the last <see cref="MindSystem.FavoriteMaps"/> are kept.</summary>
+    public void RecordFavorites(IReadOnlyList<(string Account, MapFavorite Favorite)> favorites)
+    {
+        if (favorites.Count == 0)
+            return;
+        lock (_gate)
+        {
+            using SqliteTransaction tx = _db.BeginTransaction();
+            using SqliteCommand read = _db.CreateCommand();
+            read.Transaction = tx;
+            read.CommandText = "SELECT map_favorites FROM roster_personas WHERE account_id = $acc;";
+            SqliteParameter of = read.Parameters.Add("$acc", SqliteType.Text);
+            using SqliteCommand write = _db.CreateCommand();
+            write.Transaction = tx;
+            write.CommandText = "UPDATE roster_personas SET map_favorites = $json WHERE account_id = $acc;";
+            SqliteParameter json = write.Parameters.Add("$json", SqliteType.Text), to = write.Parameters.Add("$acc", SqliteType.Text);
+            foreach ((string account, MapFavorite favorite) in favorites)
+            {
+                of.Value = to.Value = account;
+                List<MapFavorite> all = read.ExecuteScalar() is string held ? ReadFavorites(held) ?? [] : [];
+                all.RemoveAll(m => m.Map == favorite.Map);
+                all.Insert(0, favorite with { Spots = [.. favorite.Spots.Take(MindSystem.FavoriteSpots)] });
+                json.Value = JsonSerializer.Serialize(all.Take(MindSystem.FavoriteMaps));
+                write.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
 
     public void Dispose()
     {

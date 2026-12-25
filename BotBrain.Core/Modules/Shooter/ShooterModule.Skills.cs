@@ -340,7 +340,8 @@ internal sealed partial class ShooterModule
         bool hold = onGun ? distance > Vehicles.GunReach(Vehicles.GunOf(a)) : _now - a.Combat.LastAttackedAt > 4
             && (distance > Ctx.ByHeldGun(me, a.Mind.HoldFireRange) * (a.Mind.LongRangeGrind ? LongShotReach : 1f) && !camping || Ctx.OutOfGunReach(me, distance))
             && !(ChuteTarget(a.TargetEntity) && TakesChuteShot(a, distance)); // a sniper takes the chute (ShooterModule.Finishing.cs)
-        bool fire = onTarget && a.Ammo > 0 && !hold;
+        bool sneaks = SneaksUp(a, position, track, distance); // ShooterModule.SideQuests.cs
+        bool fire = onTarget && a.Ammo > 0 && !hold && !sneaks;
         if (fire && HoldForMate(a, me.Z + gunHeight, position, aimAt, aimHeight, distance))
             fire = false; // a friend in the way (ShooterModule.FriendlyFire.cs)
         bool seesShot = fire;
@@ -462,6 +463,8 @@ internal sealed partial class ShooterModule
         Vector2 move = SignaturesOn
             ? ComputeFightMove(a, ref me, ref track, new FightGround(position, forward, right, distance, preferred, camping, marksman, knifeReach, assaultAdvance, seesShot), out stylePressure)
             : FightMoveAsBefore(a, ref me, ref track, position, forward, right, distance, preferred, camping, marksman, knifeReach, assaultAdvance, seesShot, ref stylePressure);
+        if (sneaks)
+            (move, stylePressure, assaultAdvance) = (forward, 0.7f, false); // up behind them, not at a run
         if (a.Combat.HasCover && a.Combat.CoverPeeking)
         {
             if (move.LengthSquared() > 0.01f)
@@ -669,6 +672,8 @@ internal sealed partial class ShooterModule
 
     internal void Travel(Agent a, ref EntityRecord me, Vector2 position)
     {
+        if (WaitsInHiding(a, ref me, position)) // ShooterModule.SideQuests.cs
+            return;
         bool investigating = a.Goal == Goal.Investigate;
         // Where it expects an enemy at the end of this stretch: walks the last of it, eyes on that spot.
         Vector2? closingOn = investigating ? a.Nav.PathGoal : a.Goal == Goal.Hunt && !a.Hunting.HasVia && a.Hunting.Reason != HuntReason.Company ? a.Hunting.Point : null;
@@ -1060,7 +1065,7 @@ internal sealed partial class ShooterModule
             ? a.Goal == Goal.Camp || (!Ctx.Pushing(a) && !InSmokeSurge(a, position) && a.Combat.Suppression >= _tuning.Combat.SuppressionPinned)
             : a.Combat.Suppression > PaceT.CarefulSuppression
                 || Ctx.BelievedEnemyNear(a, position, PaceT.CarefulEnemyM, a.Mind.MemorySeconds)
-                || Ctx.ContactNear(a.Team, position, PaceT.CarefulContactM, me.Z)
+                || a.Mind.EnemyKnownNear(position, PaceT.CarefulContactM, me.Z)
                 || a.Goal == Goal.Camp;
         // Slow walkers sprint too, now and then (4–5 bots a
         // match never sprinted): below 0.8 the burst start is a roll (below).
@@ -1121,6 +1126,11 @@ internal sealed partial class ShooterModule
             lookingBack = _now < a.Nav.LookBackUntil;
             if (lookingBack)
                 a.Intent.Sprint = false;
+        }
+        if (Creeps(a, position)) // ShooterModule.SideQuests.cs
+        {
+            a.Intent.Sprint = false;
+            a.Intent.Speed = MathF.Min(a.Intent.Speed, 0.6f);
         }
         NewcomerPace(a, hurried: called || catchingUp); // ShooterModule.Tiers.cs
         // Sprinting in bursts: people let go of the stick now

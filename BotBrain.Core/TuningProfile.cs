@@ -484,6 +484,14 @@ public sealed class IndividualityTuning
     public bool CognitiveExecution { get; set; } = true;
     /// <summary>Each takes in what its screen says in its own time, and reloads by its own habit (ShooterModule.Timing.cs, V2-E). Off: everybody within the same two seconds.</summary>
     public bool DesyncedTiming { get; set; } = true;
+    /// <summary>Each player goes by what it saw, heard and was told of the enemy itself (Mind/PrivateBeliefSystem.cs, V2-F). Off: by all its side knows.</summary>
+    public bool PrivateBeliefs { get; set; } = true;
+    /// <summary>Eight places a player remembers of the match, good and bad (Mind/EpisodicMemorySystem.cs, V2-F). Off: five bad and four good ones, that fade in minutes.</summary>
+    public bool EpisodicMemory { get; set; } = true;
+    /// <summary>Things of its own it takes into its head for a minute (Mind/SideQuestSystem.cs, V2-F). Off: none.</summary>
+    public bool SideQuests { get; set; } = true;
+    /// <summary>What a regular takes from one night to the next: places it liked, and what strong bonds do (Mind/MindSystem.Chemistry.cs, V2-F). Off: bonds as before, no places.</summary>
+    public bool RosterMemory { get; set; } = true;
     public SessionTuning Session { get; set; } = new();
     public AgendaTuning Agenda { get; set; } = new();
     public HandsTuning Hands { get; set; } = new();

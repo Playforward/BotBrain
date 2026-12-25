@@ -260,6 +260,7 @@ internal sealed partial class ShooterModule
     {
         Vector2 position = PositionOf(a.EntityIndex);
         Mind.WeighMood(a);
+        Mind.GlanceAtMap(a, position); // Mind/PrivateBeliefSystem.cs
         a.Bias = DecisionEngine.ComputeBias(a, _tuning, a.SocialBias.HoldMult);
         Mind.ApplyIndividualityBias(a, ref a.Bias); // tonight, this match's agenda, a late collapse (MindSystem.Agendas.cs)
 
@@ -341,7 +342,8 @@ internal sealed partial class ShooterModule
                 SetGoal(a, Goal.Assist);
                 return;
             }
-            AddContact(a.Team, a.Perception.Tracks[visible].Position, seen: true, z: a.Perception.Tracks[visible].Height);
+            AddContact(a.Team, a.Perception.Tracks[visible].Position, seen: true, z: a.Perception.Tracks[visible].Height, by: a);
+            ConsiderBackstab(a, position, ref held); // ShooterModule.SideQuests.cs
             a.Trace.Why = "enemy in sight";
             SetGoal(a, Goal.Engage);
             a.TargetTrack = visible;
@@ -413,6 +415,7 @@ internal sealed partial class ShooterModule
         }
         ConsiderPart(a, position); // at a fight with its friends (ShooterModule.FriendRoles.cs)
         ConsiderCompany(a, position); // its friends (ShooterModule.Company.cs)
+        ReviewQuest(a, position); // something of its own (ShooterModule.SideQuests.cs)
         ReviewPlan(a, position); // what it is set on for the next minute or two (ShooterModule.Plans.cs)
         bool site = PlaysSite(a);
         bool errand = site && OnOwnErrand(a, position); // off on its own for a while (MindSystem.Feelings.cs)
@@ -428,7 +431,7 @@ internal sealed partial class ShooterModule
         Callouts.ApplyCalloutMark(a, position);
         float hunt = HuntScore(a);
         if (site && hunt > 0 && a.Hunting.Reason is not (HuntReason.Vehicle or HuntReason.Company) && Vector2.Distance(a.Hunting.Point, _sites[a.Objectives.Site].Stand) > FarFromSite)
-            hunt *= PlanHunt(a, position) ? 1f : FarHuntShare(a);
+            hunt *= PlanHunt(a, position) || OnQuestLeg(a) ? 1f : FarHuntShare(a);
         if (site)
             objective *= PlanObjectiveMult(a, position);
         else if (_zones.Length > 0)

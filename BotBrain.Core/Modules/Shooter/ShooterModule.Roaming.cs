@@ -106,11 +106,12 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>How far a team member who likes the given front line wants to roam to a point.</summary>
-    private float RoamScore(byte team, int point, float frontLine)
+    private float RoamScore(byte team, int point, float frontLine, Agent? who = null)
     {
         RoamLayout layout = LayoutFor(team);
         float f = (layout.Front[point] - frontLine) / FrontSpread;
-        return layout.Route[point] * (0.15f + 0.85f * MathF.Exp(-f * f)) * (1f + 4f * Ctx.HeatAt(team, _roamPoints[point].Position, Ctx.RoamZ(point)));
+        float heat = who is null ? Ctx.HeatAt(team, _roamPoints[point].Position, Ctx.RoamZ(point)) : who.Mind.HeatAt(_roamPoints[point].Position, Ctx.RoamZ(point));
+        return layout.Route[point] * (0.15f + 0.85f * MathF.Exp(-f * f)) * (1f + 4f * heat);
     }
 
     /// <summary>
@@ -153,7 +154,7 @@ internal sealed partial class ShooterModule
                 if (float.IsInfinity(flowDistance) || flowDistance <= Scaled(12f))
                     continue;
             }
-            weight[i] = RoamScore(team, i, frontLine);
+            weight[i] = RoamScore(team, i, frontLine, memory);
             // Wanderer signature (item E, 2026-11-18): odd routes —
             // the heat pull mostly off (it goes where the fight is not) and
             // a mild bonus for points out of the way of the direct line
@@ -163,7 +164,7 @@ internal sealed partial class ShooterModule
             // the mild version.
             if (oddRoutes > 0)
             {
-                float heat = Ctx.HeatAt(team, _roamPoints[i].Position, Ctx.RoamZ(i));
+                float heat = memory is null ? Ctx.HeatAt(team, _roamPoints[i].Position, Ctx.RoamZ(i)) : memory.Mind.HeatAt(_roamPoints[i].Position, Ctx.RoamZ(i));
                 weight[i] *= (1f + 0.5f * heat * oddRoutes) / (1f + 4f * heat)
                     * (1f + oddRoutes * 1.2f * (1f - LayoutFor(team).Route[i]));
             }
@@ -218,7 +219,7 @@ internal sealed partial class ShooterModule
             // applies), times the quirk's pull. A plain multiplier lost to
             // the front term's own ×6.7 spread in the sandbox.
             if (i == favourite)
-                weight[i] = RoamScore(team, i, LayoutFor(team).Front[i]) * FavouriteWeight;
+                weight[i] = RoamScore(team, i, LayoutFor(team).Front[i], memory) * FavouriteWeight;
             // high_ground: points that stand well above their surroundings.
             if (highGround is not null && highGround[i])
                 weight[i] *= HighGroundWeight;
@@ -232,13 +233,13 @@ internal sealed partial class ShooterModule
             // last-known position (the factor is 1 for everyone else).
             if (memory is not null)
             {
-                if (memory.Social.DeathNoteCount > 0 || memory.Social.GoodNoteCount > 0)
+                if (memory.Mind.RemembersPlaces)
                     {
                         // K3: a rookie learns nothing from where it died, and is drawn back to it a little (the
                         // exponent is 1 at Savvy 0.8) [guess]. Only the avoidance half (factor under 1): the
                         // good places a bot has earned stay as they were.
                         float memoryFactor = memory.Mind.MemoryFactor(_roamPoints[i].Position);
-                        weight[i] *= memoryFactor < 1f && !Ctx.K3Off ? MathF.Pow(memoryFactor, 1.6f * memory.Mind.Savvy - 0.3f) : memoryFactor;
+                        weight[i] *= memoryFactor < 1f && !Ctx.K3Off ? MathF.Pow(memoryFactor, MathF.Max(1.6f * memory.Mind.Savvy - 0.3f, memory.Mind.Episodes ? 0.35f : float.MinValue)) : memoryFactor; // with episodes even a rookie learns a little
                     }
                 weight[i] *= memory.Mind.NemesisFactor(_roamPoints[i].Position);
                 weight[i] *= FireHeatFactor(memory, _roamPoints[i].Position); // K3/N4: veterans stay out of heavy fire, rookies run toward the noise
@@ -570,8 +571,10 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>Remembers, for a team, that an enemy was at a place just now.</summary>
-    internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f, float? z = null, float? flowWeight = null, float height = float.NaN)
+    internal void AddContact(byte team, Vector2 position, bool seen = true, float fire = 0f, float? z = null, float? flowWeight = null, float height = float.NaN, Agent? by = null, bool killed = false)
     {
+        if (by is not null)
+            Mind.Met(by, new Vector3(position, z ?? height), seen, killed); // Mind/PrivateBeliefSystem.cs
         float at = z ?? height; // where it is, for telling floors apart (WorldContext.Height.cs)
         // Enemy flow: every contact sighting, gunshot, or sensor report feeds the per-team flow grid.
         ReportFlow(team, position, z ?? (Ctx.HeightOn && !float.IsNaN(at) ? at : null), flowWeight ?? (seen ? FlowT.SeenWeight : FlowT.HeardWeight));
@@ -715,6 +718,8 @@ internal sealed partial class ShooterModule
         }
         if (a.Hunting.Reason == HuntReason.Company)
             return a.Goal == Goal.Hunt ? 1.1f : 0.95f; // ShooterModule.Company.cs
+        if (a.Hunting.Reason == HuntReason.SideQuest)
+            return a.Goal == Goal.Hunt ? 1.05f : 0.9f; // ShooterModule.SideQuests.cs
         float left = (float)((a.Hunting.Until - _now) / Math.Max(1, a.Hunting.Until - a.Hunting.Started));
         // Avenging (SocialGroupSystem.cs) wants a little more than the
         // plain revenge does [guess]: the friend is gone and the killer is
@@ -751,6 +756,14 @@ internal sealed partial class ShooterModule
     {
         if (a.Hunting.Reason == HuntReason.Company)
             return CompanySteer(a, position); // ShooterModule.Company.cs
+        if (a.Hunting.Reason == HuntReason.SideQuest)
+        {
+            // Its next step comes from ReviewQuest, not from getting there.
+            if (RouteTo(a, position, a.Hunting.Point, a.Hunting.Z))
+                return true;
+            a.Hunting.Reason = HuntReason.None;
+            return false;
+        }
         // The search is done: the hunt is over, roaming picks the next long leg.
         if (a.Hunting.ArsUntil > 0 && _now >= a.Hunting.ArsUntil)
         {
@@ -961,6 +974,7 @@ internal sealed partial class ShooterModule
         // Logging off tired, or quitting a lost cause (MindSystem.Session.cs, MindSystem.Agendas.cs).
         if (!left && !Mind.SessionDeath(a))
             Mind.CollapseDeath(a);
+        Mind.QuestDeath(a); // ShooterModule.SideQuests.cs
         Mind.PlanDeath(a); // its plan (ShooterModule.Plans.cs): again, or something else
         Mind.PartyChanged(a); // who leads now (SocialGroupSystem.cs)
         Mind.FeelDeath(a); // feelings (MindSystem.Feelings.cs): before the grudge below grows, so "again" means an earlier death
@@ -982,7 +996,7 @@ internal sealed partial class ShooterModule
         a.Plan.KilledFrom = at;
         a.Plan.KilledFromZ = _entities[killer].Z;
         Senses.NoteFall(a.Team, PositionOf(a.EntityIndex)); // PerceptionSystem.UnderFire.cs
-        AddContact(a.Team, at, seen: true, z: _entities[killer].Z, flowWeight: FlowT.DeathWeight);
+        AddContact(a.Team, at, seen: true, z: _entities[killer].Z, flowWeight: FlowT.DeathWeight, by: a, killed: true);
         // Avenging (SocialGroupSystem.cs): the death is a callout to
         // the party, and to the strong friends the web knows about. The web
         // (MindSystem.Relations.cs) also takes the grudge from here: the
@@ -1045,6 +1059,8 @@ internal sealed partial class ShooterModule
         a.Tells.OrientSite = -1; // a new life looks about at each objective again (MindSystem.Tells.cs)
         Mind.RelatePartySeed(a); // relationship web (MindSystem.Relations.cs): the party's friendship is seeded once both mates have entity ids
         Mind.SeedPersistedRelationsFor(a);
+        Mind.LookAtSpawnMap(a); // Mind/PrivateBeliefSystem.cs
+        Mind.MayNodAtSpawn(a); // Mind/MindSystem.Chemistry.cs
         Mind.FriendTagAlong(a); // a human friend from past matches (MindSystem.Tells.cs)
         // Regroup after death (SocialGroupSystem.cs): a member that
         // respawns with living mates opens its next roam toward the party —
@@ -1074,6 +1090,11 @@ internal sealed partial class ShooterModule
         {
             a.Combat.SpawnHopsLeft = 2 + a.SimRng.NextInt(2);
             a.Combat.SpawnHopNextAt = _now + a.SimRng.Range(0.7f, 1.3f);
+        }
+        if (QuestAtSpawn(a)) // ShooterModule.SideQuests.cs
+        {
+            a.Social.RevengePending = a.Social.VengeancePending = false;
+            return;
         }
         if (!a.Social.RevengePending && !a.Social.VengeancePending)
         {
@@ -1132,7 +1153,7 @@ internal sealed partial class ShooterModule
                 continue; // close enough that the near-hearing alert handles it
             // Heard, roughly: the further away, the worse the guess of where.
             Vector2 guess = source + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (3f + 0.08f * distance);
-            AddContact(a.Team, guess, seen: false, fire: Ctx.K3Off ? 0f : 0.5f, height: sourceZ);
+            AddContact(a.Team, guess, seen: false, fire: Ctx.K3Off ? 0f : 0.5f, height: sourceZ, by: a);
             a.Perception.HeardPoint = new Vector3(guess, sourceZ + ChestHeight);
             a.Perception.HeardAt = _now;
             // Rookies run toward the noise; veterans mostly do not (x1.8 to x0.3) [guess].

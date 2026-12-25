@@ -95,6 +95,8 @@ internal enum HuntReason : byte
     Plan,
     /// <summary>After the friend it goes about with (ShooterModule.Company.cs).</summary>
     Company,
+    /// <summary>To the next place of a side-quest (ShooterModule.SideQuests.cs).</summary>
+    SideQuest,
 }
 
 /// <summary>

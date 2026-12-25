@@ -35,6 +35,9 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public FirstLineState Line = new();
     public StyleState Style = new();
     public WaysState Ways = new();
+    /// <summary>What it knows for itself: beliefs of the enemy, places it remembers (PrivateBeliefSystem.cs, EpisodicMemorySystem.cs); and what it is up to on the side (SideQuestSystem.cs).</summary>
+    public KnowState Knows = new();
+    public QuestState Quest = new();
     public CarryState Carry = new();
     public TellState Tells = new();
     public SupplyState Supply = new();

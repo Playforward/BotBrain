@@ -153,6 +153,7 @@ public sealed partial class World : BrainPart
         _agents.Add(agent);
         agent.ModuleStates = [.. Ctx.Modules.Select(m => m.CreateAgentState(agent))];
         Shooter.AssignSquad(agent);
+        Mind.SeedFavorites(agent, regular?.MapFavorites); // places it liked here before (MindSystem.Chemistry.cs)
         Mind.SeatIndividuality(agent); // the individuality layers (MindSystem.Session.cs): tonight, this match's agenda, hands, the map
         Mind.RecordAgent(agent);
         return persona;

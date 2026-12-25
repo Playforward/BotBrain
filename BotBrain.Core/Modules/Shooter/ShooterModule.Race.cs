@@ -85,7 +85,7 @@ internal sealed partial class ShooterModule
         {
             RoamLayout layout = LayoutFor(a.Team);
             float middle = 1f - MathF.Abs(layout.Front[i] - 0.5f);
-            return layout.Route[i] * middle * middle * (1f + 2f * Ctx.HeatAt(a.Team, _roamPoints[i].Position, Ctx.RoamZ(i))) * RoomFrom(a, PlanKind.HoldArea, _roamPoints[i].Position);
+            return layout.Route[i] * middle * middle * (1f + 2f * a.Mind.HeatAt(_roamPoints[i].Position, Ctx.RoamZ(i))) * RoomFrom(a, PlanKind.HoldArea, _roamPoints[i].Position);
         }, out at, out z);
 
     /// <summary>A place on the enemy's way back from its spawn: past the middle, short of the spawn itself.</summary>

@@ -861,7 +861,7 @@ internal sealed partial class VehicleRacingModule
         a.Vehicle.GunVehicle = -1;
         if (target >= 0)
         {
-            Shooter.AddContact(a.Team, a.Perception.Tracks[target].Position, height: a.Perception.Tracks[target].Height);
+            Shooter.AddContact(a.Team, a.Perception.Tracks[target].Position, height: a.Perception.Tracks[target].Height, by: a);
             SetGoal(a, Goal.Engage);
             a.TargetTrack = target;
             a.TargetEntity = a.Perception.Tracks[target].Entity;

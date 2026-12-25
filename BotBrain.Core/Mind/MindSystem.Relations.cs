@@ -699,6 +699,7 @@ internal sealed partial class MindSystem
     {
         if (Ctx.Roster is null || string.IsNullOrEmpty(a.Social.AccountId))
             return;
+        KeepFavorites(a);
         _departedDeltas.Add(new MatchPlayerDelta(a.Social.AccountId, a.Social.MatchKills, a.Social.MatchDeaths));
         for (int i = 0; i < a.Social.EdgeCount; i++)
         {
@@ -734,5 +735,11 @@ internal sealed partial class MindSystem
         }
         if (deltas.Count > 0 || rels.Count > 0)
             Ctx.Roster.RecordMatchSummary(Ctx.Title, deltas, rels);
+        if (!RosterMemoryOn)
+            return;
+        foreach (Agent a in _agents)
+            KeepFavorites(a);
+        Ctx.Roster.RecordFavorites(_favorites);
+        _favorites.Clear();
     }
 }
