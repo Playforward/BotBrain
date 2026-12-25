@@ -402,8 +402,15 @@ internal sealed partial class ShooterModule
             if (a.Perception.Tracks[t].State == TrackState.Visible && a.Perception.Tracks[t].Distance < CoverBreakRange)
                 closeEnemy = true;
         }
-        if (closeEnemy || _now >= a.Combat.CoverUntil)
+        if (closeEnemy || _now >= a.Combat.CoverUntil && !StillPatchingUp(a))
             return LeaveCover(a);
+        if (LeavesTheEdge(a)) // ShooterModule.Thinking.cs
+        {
+            a.Combat.CoverPeeking = false;
+            a.Combat.CoverPhaseUntil = _now + a.SimRng.Range(0.8f, 2f);
+            a.NeedsDecision = true;
+            return true;
+        }
         // Got there and it is no cover from someone it can see (another
         // shooter, or the spot was judged from the wrong place): nobody stands
         // in the open waiting to be safe. It fights.
@@ -422,6 +429,8 @@ internal sealed partial class ShooterModule
         bool failing = _now >= a.Combat.CoverMinUntil + 1.5 && _now - a.Combat.ShotAtAt < 1;
         if (!settled && !failing && !a.Combat.CoverPeeking && a.Combat.CoverPhaseUntil == 0)
             return true; // still hiding
+        if (StillPatchingUp(a))
+            return true;
         if (_now < a.Combat.CoverPhaseUntil)
             return true; // out on a peek, or ducked back between peeks
         if (a.Combat.CoverPeeking)

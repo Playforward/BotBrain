@@ -312,7 +312,7 @@ internal sealed partial class MindSystem
     // ---- The events that move edges. ----
 
     /// <summary>
-    /// A party is seeded high at the match's start (MindSystem.Parties.cs
+    /// A party is seeded high at the match's start (SocialGroupSystem.cs
     /// <c>DrawParty</c>): every pair of mates opens with a strong friendship.
     /// Drawn at the pair's first spawn after both have entity ids — edges are
     /// keyed by entity id, which a seating agent does not have yet — and

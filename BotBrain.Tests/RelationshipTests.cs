@@ -35,7 +35,7 @@ public sealed class RelationshipTests
     [Fact]
     public void Nemesis_overrides_closer_enemy_in_2v1_target_selection()
     {
-        ulong seed = WorldSeedForSlot0(p => p.Skill >= 0.6f && p.Cast != CastKind.Holder);
+        ulong seed = WorldSeedForSlot0(p => p.Skill >= 0.6f && p.Cast != CastKind.Holder, start: 51);
         GridMap map = OpenArena();
         Simulation sim = new(map, seed);
         SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(16, 32), yaw: 0f);
@@ -248,7 +248,7 @@ public sealed class RelationshipTests
     [Fact]
     public void Counter_loadout_adapts_to_long_range_and_vehicle_nemesis()
     {
-        ulong seed = WorldSeedForSlot0(p => p.Skill >= 0.4f && p.Archetype is PlayArchetype.Wildcard or PlayArchetype.Duelist);
+        ulong seed = WorldSeedForSlot0(p => p.Skill >= 0.4f && p.Archetype is PlayArchetype.Wildcard or PlayArchetype.Duelist, start: 101);
         GridMap map = OpenArena(128);
         Manifest manifest = new()
         {

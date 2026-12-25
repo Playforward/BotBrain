@@ -149,7 +149,7 @@ lowercase name is on `Persona.Style` and enum on `Persona.Archetype`:
 **Play-Persona fields on `Persona`:**
 - **Combat & movement signatures** (`DrawSignatures`): 1–2 habits weighted by archetype (`spawn_hopper`, `drop_shotter`, `jump_peeker`, `corner_suppressor`, `nade_opener`, `pistol_swapper`, `wingman_waiter`), driving real verb choices when advertised by the body.
 - **Causal rookie mistakes:** low-skill bots exhibit concrete mistakes (panicked hipfire / hesitation on aim settle, over-peeking, forgetting gear or open-healing) rather than pure artificial noise.
-- **2010 global gamertags & party `ClanTag`:** `Persona.Name` draws across 2010 PSN/Xbox-era gamertag patterns; `MindSystem.Parties.cs` assigns each multi-member party an optional short `ClanTag` emitted on `SeatTake.ClanTag` (`clan_tag` JSON, omitted when null; `Manifest.ProtocolVersion = 0`).
+- **2010 global gamertags & party `ClanTag`:** `Persona.Name` draws across 2010 PSN/Xbox-era gamertag patterns; `SocialGroupSystem.cs` assigns each multi-member party an optional short `ClanTag` emitted on `SeatTake.ClanTag` (`clan_tag` JSON, omitted when null; `Manifest.ProtocolVersion = 0`).
 - **MAG kit alignment:** `BotPersona.KitOf` maps `PlayArchetype.Camper` → marksman kit (1), `Menace`/`Gearhead` → machine-gunner kit (2), all others → rifleman (0).
 
 | Value | Today | What it does |
@@ -319,10 +319,26 @@ roams, repaired 2026-11-18), `follows_mate` lands most picks 8–15 m
 off the nearest living teammate, and `high_ground` fancies points that
 stand above their surroundings.
 
+**Friends walk together and fight in parts** (V2-D, 2026-12-24,
+`ShooterModule.FriendRoles.cs`, who gets which part in `SocialGroupSystem.cs`
+`FriendRoles`; tuning `social.asymmetric_roles`, `false` leaves only the
+company described next). Further than `Scaled(45 m)` from an objective that is
+fought over they are company, as below. Nearer, each has a part (`PartyRole`),
+by its traits: `Point` goes in, `Flanker` goes round (18-32 m to the side),
+`Overwatch` holds back with a view (22-40 m), `Support` stays by the lead. Of
+three friends at most one covers and one goes round; somebody always goes in.
+Only at objectives: not at structures, in transports, zones or fights met on
+the way. Now and then a friend goes off by itself for the rest of a life
+(`MayGoOff`): the reckless, the bored, the very stubborn. **Never pull friends
+apart on the way to make the parts show**: walking together is what the owner
+asked for. Measure with
+`python3 iteration/sims/v2d-2026-12-24/apart.py <recordings>`.
+
 **Friends go about together** (2026-12-23, `ShooterModule.Company.cs`, tuning
 `social.company`; `enabled: false` leaves only the leans described next).
-One friend of a party leads (`CompanyLead`): the living member on foot who
-has been out longest, so those who come back join those who are there. The
+One friend of a party leads (`Party.CurrentLead`, settled at a spawn, a death
+and once a second): the living member on foot from the earliest spawn wave,
+then the best leader, so those who come back join those who are there. The
 others:
 
 - play the lead's objective (`CompanySite`) or hold its structure
@@ -343,13 +359,13 @@ of role when seats are dealt or moved (`AlignPartyRoles`), never on mere
 news. Nothing here draws from `SimRng`. All numbers [guess]. Measure with
 `python3 iteration/tools/friends.py <recordings>`.
 
-**Parties and lone wolves** (2026-11-19, `MindSystem.Parties.cs`). Drawn once at seating, from a world-level
+**Parties and lone wolves** (2026-11-19, `SocialGroupSystem.cs`). Drawn once at seating, from a world-level
 seeded stream in the `_roleRng` pattern: a free seat opens a party on an
 18% roll [guess] and takes the next 2–4 seats of its team for sure, so
 about 30–40% of bots play in parties (a single match lands anywhere from
 about 16% to 40% by luck of the rolls); a party is real once a second
 member joins it, and its opener seats as a solo until then. Parties keep
-loose company: each party holds a roam anchor of its own, drawn like a
+loose company (the anchor and the lean below act only with `asymmetric_roles` off): each party holds a roam anchor of its own, drawn like a
 squad's, that stands until the whole living party has gathered at it and
 lingered ~40 s [guess] (or 120 s at the outside, or when a member's fight
 pulls it); members follow the anchor on ~85% of their roam picks [guess],
@@ -509,7 +525,12 @@ or more and the squad's has under a fifth of that). Obedient members follow
 the squad's point; each bot picks its own when it arrives
 (`PickRoamTarget`).
 
-- **Qualitative mood arcs (`MindSystem.Moods.cs`).** Event-driven `Mood` states (`Steady`, `WarmUp`, `Confident`, `Reckless`, `Sulky`, `Bored`, `OnFire`) shape decision biases, risk appetite, loadout loyalty, and throw frequency over a match.
+- **Feelings and moods are one thing since V2-D** (`EmotionEngine.cs`, tuning `individuality.unified_emotions`). Four levels, 0 to 1: `Anger`, `Fear`, `Pride`, `Restlessness`. What happens adds to them by temperament, and time takes it off.
+  - *The mood is read off the levels* (`EmotionEngine.MoodOf`), first match first: tilted (`Reckless` for the hot, `Sulky` for the cold), `OnFire`, `Shaken`, `Confident`, `Bored`, `WarmUp`, `Steady`. Each has a level to get in at and a lower one to get out at (`MoodBand`), so a mood does not flicker.
+  - *What it changes* goes through one number, `Drive` (forward above 0, back below), and one function a decision (`EmotionEngine.Chase`, `Hunt`, `Push`...). To change how much a feeling matters, change those; do not add a multiplier by mood beside them.
+  - *A sulk takes away the wish, not the style:* `Unwilling` lowers what a cold angry player wants; `ColdLean` is how far it changes how it plays. Above about 0.35 a sulking rusher gives up its way in.
+  - *Fewer players sulk* than before: two deaths used to tilt anyone, now only those who take it that hard.
+  - *Off* (`false`): the older moods (`MindSystem.Moods.cs`) and feelings (`MindSystem.Feelings.cs`), each by itself.
 - **Living relationships & community persistence (`MindSystem.Relations.cs`, `RosterStore.cs`, `PopulationDirector.cs`).** `Friend`, `Anger`, and `Respect` edges feed directly into nemesis target priority, counter-loadouts, cover frags, smoke/flash caution, flanking, buddy medic rescue priority, buddy/party site cohesion, shared vehicle boarding waits, and payback closure. Pass `--roster <path>` to persist regulars, friend cliques, each regular's skill drift and decayed relationships across matches via SQLite (minds only since 2026-12-15, the body owns player records: no careers, levels or stats; map familiarity comes from the game's LOADOUT_STATE `map_matches`), with opt-in `brain_seat_leave` rage-quits and solo-first human seat yielding.
 - **Habits added 2026-12-10 (all [guess] unless marked; every draw is a keyed hash of the persona and a per-bot count, `World.HabitFloat`, so no older random stream moves).**
   - *Finishing off the downed* (`ShooterModule.Finishing.cs`): `FinishHabit` = hash(−0.1–0.25) + 0.45 × Savvy + 0.55 × (Aggression − 0.55) + 0.06 × Boldness + 0.15, clamped 0.03–0.9; one draw per downed enemy (renewed every 30 s). Only with nobody upright in sight, not hit for 2 s, not suppressed; `FinishRange` 30 m, `FinishPatience` 4 s, looks every `FinishLookEvery` 0.6 s, aims at `DownedHeight` 0.35 m. An upright enemy counts as 4 × nearer than the body.
@@ -676,7 +697,7 @@ does. For MAG these are constants at the top of
 | Level, skill points, skills | From the rebuilt persona [guess at the shape, both]: level = clamp(round(35 + 13 × `Skill` + Gaussian σ 5 from the persona's own stream), 1, the version's maximum) — a −2-skill bot lands around 9, a 0-skill one around 35, a +2-skill one clamps at the top; skill points = 10 + level; the faction-eligible skills of the skill table are shuffled deterministically from the persona's seed and bought in that order while the points last (too dear now: skipped, a cheaper one later still fits), the bitset set on the soldier and the points left unspent (`BotPersona.LevelOf`, `PointsOf`, `BuySkills`). The client sees the skills with the respawn, so the character's own modifiers apply; the body's movement constants do not. Levels show in the lobby record, not in MAG's in-game character info. |
 
 MAG's squads and spawn picks also honour the brain's parties (2026-11-19,
-MindSystem.Parties.cs, in process over no wire): once every seat of a game is
+SocialGroupSystem.cs, in process over no wire): once every seat of a game is
 taken, the body reads the roster (`BrainServer.PartiesFor`, answered from a
 copy of the world's party fields) and puts each party of two or more into
 ONE squad — the first squad of the bot's team with room for the whole of it
@@ -1171,6 +1192,55 @@ has to be stopped from falling. Raise `away_share` for looser matches.
 **Check after changing any of it:** the `plans` and `fights` lines in the match
 summary, stuck recoveries, and objective claims. More walking means more
 places to get stuck: `RoomToStand` and `PatrolStuck` are there for that.
+
+## The same moment, other people (V2-E, 2026-12-24)
+
+Two players in the same place with the same thing happening do different
+things, and the same player does the same thing next week. Four parts, each
+with a switch in `individuality` (all on; all off plays V2-D frame for
+frame). Every number is a [guess].
+
+| Part | Switch | Where |
+|---|---|---|
+| Its own way of fighting, range and routes | `sticky_signatures` | `ShooterModule.Footwork.cs` |
+| Newcomers, those who rush, shooting on the move | `skill_tier_habits` | `ShooterModule.Tiers.cs` |
+| How it thinks, as things it does | `cognitive_execution` | `ShooterModule.Thinking.cs`, `VehicleRacingModule.Minds.cs` |
+| Everybody in its own time, reload habits | `desynced_timing` | `ShooterModule.Timing.cs` |
+
+- **Feet in a fight** come from one place, `ComputeFightMove`. The first
+  rule that applies has them: the edge it peeks from, an empty gun, the
+  knife, going in, feet planted, a marksman's distance, its way of fighting,
+  its range. Add a rule there, in its place in the order, not after it.
+- **Its own way:** `OwnStyles` gives each player a first and a second way of
+  fighting; it uses the first 72% of the time where that makes sense.
+- **How it thinks** meets a moment that comes to everybody (`Moment`):
+
+| Moment | One end | The other end |
+|---|---|---|
+| Hit in an even duel, or at the edge it peeks from | the proud fight on, or come out there again | the pragmatic go for another angle, or back off |
+| A blind corner with a friend by it | an entry fragger goes first | a baiter waits 1.0-2.2 s for the friend |
+| Outnumbered | tunnel vision fights on, on the same enemy | a scanner gets out |
+| Half a magazine or half its health gone | the impulsive go at them, or reload in the open | the deliberate get behind something, heal, reload, come back |
+| After a kill, magazine part empty | the compulsive reload | the forgetful go on |
+
+- **Nobody keeps to a habit every time** (`Slips`): once in seven to ten
+  times, by player, it does otherwise, and stays with that for 8 s. Ask only
+  when the player has come to the moment. Reloading needs both
+  `desynced_timing` and `cognitive_execution`.
+- **A new moment:** add it to `Moment`, say in `Chose` which habit it is
+  about, and call `Chose` only where the player really could do either:
+  otherwise the report counts people who had no choice.
+- **Distances in `Decide`** are weighted by how hard a player holds on to
+  its target (`HoldsOnTo`). Use `held.Distance` for a real distance.
+- **Shooting on the move** shakes 1.8 times as much, for everybody in
+  proportion (`HandsOnTheMove`). No least amount: with one, skilled hands shook
+  like poor ones and won 66% of clean duels instead of 79%.
+- **News** (an objective changing hands, a call to push, orders) is taken in
+  after `HudAttentionDelayS`, 0.3-5 s. Whoever threw the grenade, or stands
+  in the smoke, knows at once.
+- **See it:** the match report's `moment` lines, the auditor's "The same
+  moment, by how a player thinks", and "Who it is" and "Its way" in the
+  viewer.
 
 ## Own ways and the first line (`RoutesTuning`, 2026-12-22)
 

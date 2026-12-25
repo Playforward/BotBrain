@@ -372,7 +372,7 @@ internal sealed partial class ShooterModule
         {
             a.Social.OrderWeighedAt = double.NaN;
             // [guess] Taking in a HUD marker and acting on it: a couple of seconds.
-            double at = _now + a.SimRng.Range(0.8f, 4f);
+            double at = TimingOn ? _now + 0.5 + TakesItInAfter(a) : _now + a.SimRng.Range(0.8f, 4f);
             if (at < a.Objectives.SiteReviewAt)
                 a.Objectives.SiteReviewAt = at;
             if (a.Goal == Goal.Roam)

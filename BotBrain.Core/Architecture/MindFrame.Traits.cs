@@ -211,6 +211,11 @@ internal readonly partial struct MindFrame
     /// <summary>[guess] Somebody who would rather fight from further off than this, metres, likes a duel from the back line: a taste, the same in every game.</summary>
     public const float MarksmanTasteM = 35f;
 
+    /// <summary>New to this kind of game and careful with it [guess: about one in ten]. The poor and bold are not: they run about like everybody.</summary>
+    public bool Newcomer => _p.Skill < -0.7f && _p.Boldness < 0.1f && _p.Archetype is not (PlayArchetype.Rusher or PlayArchetype.Breacher);
+    /// <summary>One who gets in close and means it.</summary>
+    public bool Rushes => _p.Archetype is PlayArchetype.Rusher or PlayArchetype.Breacher;
+
     /// <summary>Whether it has a quirk.</summary>
     public bool Has(string quirk) => _p.Has(quirk);
     /// <summary>Whether it has a habit that marks its kind of player.</summary>

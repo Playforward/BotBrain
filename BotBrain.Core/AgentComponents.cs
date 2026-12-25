@@ -523,6 +523,17 @@ internal struct SocialState
     public Vector2 SpawnPickAt;
     public double SpawnPickedAt = double.NegativeInfinity;
     public bool CompanyEases;
+    /// <summary>What it does when it gets to a fight with its friends, whether it is at one now, and since when (SocialGroupSystem.cs, ShooterModule.FriendRoles.cs).</summary>
+    public PartyRole PartRole = PartyRole.Member;
+    public PartyRole PlaysPart;
+    public WorldContext.Party? PartyRef;
+    /// <summary>The life it is off on its own in, and the last one it thought about that.</summary>
+    public int GoneOffLife, GoOffThoughtLife;
+    /// <summary>The way round it takes: for which objective and life, where to, until when.</summary>
+    public int WrapSite = -1, WrapLife;
+    public Vector2 WrapPoint;
+    public float WrapZ;
+    public double WrapUntil;
     public double RegroupUntil;
     public bool VengeancePending;
     public Vector2 VengeancePoint;
@@ -601,7 +612,7 @@ internal struct SocialState
     public double LastKillOrStartAt;
     public readonly HashSet<uint> SeededEntities = [];
 
-    /// <summary>In a 3–6 player clan stack (MindSystem.Parties.cs).</summary>
+    /// <summary>In a 3–6 player clan stack (SocialGroupSystem.cs).</summary>
     public bool ClanStack;
 
     public SocialState() { }
@@ -776,6 +787,9 @@ internal struct FeltState
     public float Anger;
     public float Fear;
     public float Pride;
+    /// <summary>How much it wants something to happen, 0 to 1, and when that was last looked at (EmotionEngine.cs only).</summary>
+    public float Restlessness;
+    public double RestlessAt;
     public double At;
     public double OwnWanderAt;
     public double ErrandUntil;
@@ -881,12 +895,66 @@ internal struct StyleState
     public int Side;
     public bool Back;
     public bool Hurt;
+    /// <summary>Which rule has its feet, since when, and whether it is closing in to its range (ShooterModule.Footwork.cs).</summary>
+    public FeetBy By;
+    public double BySince;
+    public bool Closing;
 
     public StyleState() { }
 
     public void ResetForSpawn()
     {
         Entity = 0;
+    }
+}
+
+/// <summary>What it does because of how it thinks (ShooterModule.Thinking.cs), what it is new to (ShooterModule.Tiers.cs) and what it has not taken in yet (ShooterModule.Timing.cs).</summary>
+internal struct WaysState
+{
+    /// <summary>The blind corner it last made up its mind at, when, how long it stands there, and whether it goes round it without slowing.</summary>
+    public Vector2 CornerAt;
+    public double CornerDecidedAt = double.NegativeInfinity;
+    public double CornerUntil;
+    public bool CornerRuns;
+    /// <summary>The hit it last weighed getting out of the way of; the enemy it last reloaded in front of, and until when that goes on.</summary>
+    public double HitWeighed;
+    public uint SnapEntity;
+    public double SnapUntil;
+    /// <summary>Hurt and going at them all the same, or giving ground, until then.</summary>
+    public double RushUntil;
+    public double BackUntil;
+    /// <summary>Whether it has another edge to come out at, and the hit that sent it there.</summary>
+    public bool OtherEdge;
+    /// <summary>In cover until it has patched itself up and reloaded, at the latest then.</summary>
+    public double SettleUntil;
+    /// <summary>A call to push in, and an objective of its side under attack, that it has not noticed yet: when it does, and which.</summary>
+    public double CueAt = double.PositiveInfinity;
+    public int CueSite;
+    public byte CueTrigger;
+    public double FlockAt = double.PositiveInfinity;
+    public int FlockSite;
+    /// <summary>The kill it last thought about its magazine after.</summary>
+    public double KillWeighed;
+    /// <summary>For each kind of moment (<see cref="Moment"/>): until when its answer to "does it slip from its habit" stands, and whether it does.</summary>
+    public readonly double[] SlipAskedUntil = new double[Moments];
+    public readonly bool[] Slipping = new bool[Moments];
+    private const int Moments = (int)Moment.AfterAKill + 1;
+    /// <summary>What it made of the last such moment, for the inspector, and until when that is news.</summary>
+    public string? Note;
+    public double NoteUntil;
+
+    public WaysState() { }
+
+    public void ResetForSpawn()
+    {
+        CornerDecidedAt = double.NegativeInfinity;
+        CornerUntil = HitWeighed = SnapUntil = RushUntil = BackUntil = SettleUntil = KillWeighed = NoteUntil = 0;
+        CornerRuns = OtherEdge = false;
+        SnapEntity = 0;
+        CueAt = FlockAt = double.PositiveInfinity;
+        Array.Clear(SlipAskedUntil);
+        Array.Clear(Slipping);
+        Note = null;
     }
 }
 

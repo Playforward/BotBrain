@@ -407,12 +407,17 @@ public sealed class SocialTuning
     public float EntityEvictSeconds { get; set; } = 5f;
     public double EntityEvictInterval { get; set; } = 1.0;
     public CompanyTuning Company { get; set; } = new();
+    /// <summary>
+    /// Friends keep together on the way and split up at an objective they fight over: one goes in, one goes round, one covers
+    /// (SocialGroupSystem.cs, V2-D). Off: they stay by their lead there too, as before. Needs <see cref="CompanyTuning.Enabled"/>.
+    /// </summary>
+    public bool AsymmetricRoles { get; set; } = true;
 }
 
 /// <summary>Friends of one party go about together (ShooterModule.Company.cs). All [guess]; metres and seconds.</summary>
 public sealed class CompanyTuning
 {
-    /// <summary>Off: a party is the loose leans of MindSystem.Parties.cs only.</summary>
+    /// <summary>Off: a party is the loose leans of SocialGroupSystem.cs only.</summary>
     public bool Enabled { get; set; } = true;
     /// <summary>How near is near enough: each bot has its own between these.</summary>
     public float NearMinM { get; set; } = 6f;
@@ -463,6 +468,22 @@ public sealed class IndividualityTuning
     /// game has, with a job of the kind of game's on top (V2-C). Off: some seventy traits drawn one by one, and one goal of fourteen, as before.
     /// </summary>
     public bool UnifiedProfile { get; set; } = true;
+    /// <summary>
+    /// A player's feelings and its mood are one thing (EmotionEngine.cs, V2-D). Off: moods and feelings each go by the same events
+    /// on their own and both weigh in, as before. Without <see cref="FeelingsTuning.Enabled"/> it is as if this were off.
+    /// </summary>
+    public bool UnifiedEmotions { get; set; } = true;
+    /// <summary>
+    /// A player keeps its way of fighting, the range it fights at and its ways across the map from life to life, and one chain of rules
+    /// moves its feet in a fight (ShooterModule.Footwork.cs, V2-E). Off: a way is drawn for each enemy, and five rules take turns.
+    /// </summary>
+    public bool StickySignatures { get; set; } = true;
+    /// <summary>Newcomers play as such, those who rush finish it close up, and nobody hits well on the run (ShooterModule.Tiers.cs, V2-E). Off: skill is in the hands and the savvy only.</summary>
+    public bool SkillTierHabits { get; set; } = true;
+    /// <summary>How a player thinks (<see cref="PlayerProfile.Focus"/>, Duel, Tempo, Pressure) decides what it does (ShooterModule.Thinking.cs, V2-E). Off: it only shows.</summary>
+    public bool CognitiveExecution { get; set; } = true;
+    /// <summary>Each takes in what its screen says in its own time, and reloads by its own habit (ShooterModule.Timing.cs, V2-E). Off: everybody within the same two seconds.</summary>
+    public bool DesyncedTiming { get; set; } = true;
     public SessionTuning Session { get; set; } = new();
     public AgendaTuning Agenda { get; set; } = new();
     public HandsTuning Hands { get; set; } = new();

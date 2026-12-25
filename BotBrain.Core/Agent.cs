@@ -34,6 +34,7 @@ internal sealed class Agent(int slot, byte team, Persona persona)
     public OwnWayState Way = new();
     public FirstLineState Line = new();
     public StyleState Style = new();
+    public WaysState Ways = new();
     public CarryState Carry = new();
     public TellState Tells = new();
     public SupplyState Supply = new();
@@ -98,6 +99,7 @@ internal sealed class Agent(int slot, byte team, Persona persona)
         Way.ResetForSpawn();
         Line.ResetForSpawn();
         Style.ResetForSpawn();
+        Ways.ResetForSpawn();
         Tells.ResetForSpawn();
         Supply.ResetForSpawn();
         Hunting.ResetForSpawn();

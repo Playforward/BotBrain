@@ -701,6 +701,25 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(s["metrics"]["fingerprint_loo_accuracy"]["informational"])
 
     # 11
+    def test_10c_the_same_moment_by_how_a_player_thinks(self):
+        an = lambda rows: type("A", (), {"moments": self.told(rows)})()
+        m = ap.moments([an([("Doorway: Baiter", "waited", 3), ("Doorway: EntryFragger", "went first", 4), ("Doorway: Balanced", "slowed", 2)]),
+                        an([("Doorway: Baiter", "went first", 1), ("AfterAKill: Normal", "reloaded", 1)])])
+        self.assertEqual(m["Doorway"]["habits"]["Baiter"]["n"], 4)
+        self.assertAlmostEqual(m["Doorway"]["opposites_differ"], 0.75)
+        self.assertIsNone(m["AfterAKill"]["opposites_differ"])   # only one of the two ends was there
+        self.assertIn("| Doorway | 75.0% |", "\n".join(ap.moments_markdown(m)))
+        self.assertEqual(ap.moments_markdown({}), [])
+
+    @staticmethod
+    def told(rows):
+        a = type("A", (), {"moments": ap.defaultdict(ap.Counter)})()
+        for note, value, times in rows:
+            for _ in range(times):
+                ap.Analyzer.on_moment(a, {"what": "choice", "note": note, "value": value})
+        ap.Analyzer.on_moment(a, {"what": "tell", "value": "startle"})
+        return a.moments
+
     def test_11_a_short_recording_tells_life_lengths_and_grades_none(self):
         s = self.run_audit("short", healthy_specs(), minutes=5.0)
         full = self.run_audit("healthy", healthy_specs())["metrics"]

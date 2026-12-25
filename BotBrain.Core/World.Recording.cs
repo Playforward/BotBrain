@@ -218,9 +218,19 @@ public sealed partial class World
             float[][] path = route.Skip(from).Take(40).Select(p => new[] { R2(p.X), R2(p.Y), R2(p.Z) }).ToArray();
             string via = path.Length > 0 ? "path" : (a.Nav.HuntFlow ?? a.Nav.Flow) is not null ? "flow" : "none";
             bool site = (uint)a.Objectives.Site < (uint)_sites.Length;
+            // Who it is, as it plays (V2-E): only where one of the four parts is on.
+            IndividualityTuning who = _tuning.Individuality;
+            bool ways = a.Tonight.Individual && (who.StickySignatures || who.SkillTierHabits || who.CognitiveExecution || who.DesyncedTiming);
+            (FightStyle first, FightStyle second) = ways ? Shooter.OwnStyles(a) : default;
             agents.Add(new
             {
                 slot = a.Slot,
+                archetype = ways ? a.P.Archetype.ToString() : null,
+                primary_style = ways && who.StickySignatures ? first.ToString() : null,
+                second_style = ways && who.StickySignatures ? second.ToString() : null,
+                cognitive_style = ways ? a.Mind.ThinksLike : null,
+                party_role = ways ? a.Mind.PartyRole.ToString() : null,
+                ways_note = ways && _now < a.Ways.NoteUntil ? a.Ways.Note : null,
                 goal = a.Goal.ToString(),
                 why = a.Trace.Why,
                 decided_s = R2((float)(_now - a.Trace.DecidedAt)),
@@ -254,9 +264,10 @@ public sealed partial class World
                 plan_note = a.Plan.Note,
                 fight = Mind.PlansOn && a.Goal == Goal.Engage ? a.Style.Kind.ToString() : null,
                 callout_note = a.Callout.Note,
+                part = a.Social.PlaysPart == PartyRole.Solo ? null : a.Social.PlaysPart.ToString(), // among its friends at a fight (ShooterModule.FriendRoles.cs)
                 hand = a.Tonight.Individual ? a.Tonight.Hand.ToString() : null,
                 // Feelings (MindSystem.Feelings.cs): how angry, scared and pleased with itself it is, and how it attacks because of it.
-                feelings = a.Tonight.Individual && Mind.FeelingsOn ? new { anger = R2(a.Felt.Anger), fear = R2(a.Felt.Fear), pride = R2(a.Felt.Pride), shift = a.Felt.Shift, manner = Mind.MannerNow(a).ToString() } : null,
+                feelings = a.Tonight.Individual && Mind.FeelingsOn ? new { anger = R2(a.Felt.Anger), fear = R2(a.Felt.Fear), pride = R2(a.Felt.Pride), restless = Mind.EmotionsOn ? R2(a.Felt.Restlessness) : (float?)null, shift = a.Felt.Shift, manner = Mind.MannerNow(a).ToString() } : null,
             });
         }
         Ctx.RecordJson(MatchRecorder.BlockThought, new

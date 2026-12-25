@@ -124,6 +124,7 @@ public class CompanyTests
         {
             foreach (Agent a in world.Agents)
                 a.Social.SpawnedAt = a.Slot == lead ? 0 : 100;
+            world.Mind.RefreshParties(); // as it does once a second
             foreach (Agent a in world.Agents)
                 Assert.Equal(a.Slot == lead ? null : world.Agents[lead], world.Mind.CompanyLead(a));
         }

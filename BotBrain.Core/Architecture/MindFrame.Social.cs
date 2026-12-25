@@ -214,5 +214,12 @@ internal readonly partial struct MindFrame
     /// <summary>The patient, watching styles that prefer the defender seat (as <see cref="ShooterModule.BalanceRoles"/> reads them).</summary>
     public bool WantsDefendSeat => MindSystem.WantsDefendSeat(_a!);
 
+    /// <summary>What it does at a fight with its friends, whether or not it is at one now.</summary>
+    public PartyRole PartRole => _a!.Social.PartRole;
+    /// <summary>Off on its own for this life.</summary>
+    public bool HasGoneOff => MindSystem.GoneOff(_a!);
+    /// <summary>Whether friends split up at a fight at all.</summary>
+    public bool FriendRolesOn => Self.FriendRolesOn;
+
     public bool WithCompany => MindSystem.WithCompany(_a!);
 }

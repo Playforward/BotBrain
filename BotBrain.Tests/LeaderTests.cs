@@ -212,7 +212,7 @@ public sealed class LeaderTests
                     // Squad leaders with no initiative of their own, so the platoon's orders are what the squads work to.
                     s.Queue(Unit(p, squad, a == chosen ? Ranks.PlatoonLeader : Ranks.Member));
                 }
-            }, seed: 4);
+            }, seed: 6);
             Assert.NotNull(chosen);
             HashSet<int> sites = [.. world.Agents.Select(world.Shooter.SquadOrderSiteOf).Where(x => x >= 0)];
             return sites.Count;

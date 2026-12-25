@@ -43,7 +43,7 @@ internal sealed partial class ShooterModule
         float low = (me.Flags & EntityFlags.Prone) != 0 ? 0.55f : (me.Flags & EntityFlags.Crouched) != 0 ? 0.8f : 1f;
         float hip = (scoped ? SteadyT.HipScopedRad : SteadyT.HipRad) + SteadyT.HipMoveRad * pace;
         float sight = (scoped ? SteadyT.MoveScopedRad : SteadyT.MoveRad) * pace;
-        float want = (hip + (sight - hip) * raised) * (1f + (low - 1f) * still) * Math.Clamp(1.2f - 0.3f * a.Mind.Skill, 0.45f, 1.9f);
+        float want = (hip + (sight - hip) * raised) * (1f + (low - 1f) * still) * HandsOnTheMove(Math.Clamp(1.2f - 0.3f * a.Mind.Skill, 0.45f, 1.9f), pace);
         if (fresh)
         {
             s.Rad = want;

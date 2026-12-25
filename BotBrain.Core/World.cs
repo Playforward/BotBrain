@@ -76,7 +76,7 @@ public sealed partial class World : BrainPart
     {
         ControlContract? mode = Ctx.Controls.Contract(ControlMode.FootShooter);
         Mind.LoadoutRules = manifest.Progression;
-        // Parties (MindSystem.Parties.cs): their own seeded stream, in
+        // Parties (SocialGroupSystem.cs): their own seeded stream, in
         // the _roleRng pattern (ShooterModule.Objectives.cs) — a seed seats the
         // same parties however the match plays out.
         Ctx.PartyRng = new Rng(Ctx.Options.Seed * 0x9E3779B97F4A7C15UL + 0x0AA7E5UL);
@@ -140,7 +140,7 @@ public sealed partial class World : BrainPart
             agent.Combat.CoverDrive = MathF.Min(agent.Combat.CoverDrive, persona.Archetype == PlayArchetype.Rusher ? 0.15f : 0.2f);
         else if (persona.Archetype == PlayArchetype.Duelist)
             agent.Combat.CoverDrive = Math.Clamp(agent.Combat.CoverDrive, 0.35f, 0.65f);
-        // Parties and lone wolves (MindSystem.Parties.cs): persistent cliques map directly to confirmed parties.
+        // Parties and lone wolves (SocialGroupSystem.cs): persistent cliques map directly to confirmed parties.
         if (regular is { CliqueId: int cid })
             Mind.AssignCliqueParty(agent, cid, regular.ClanTag);
         else if (regular is not null)
@@ -185,6 +185,7 @@ public sealed partial class World : BrainPart
             if (party is not null)
             {
                 party.Members.Remove(agent);
+                party.CurrentLead = null; // looked for again when next asked
                 if (party.Members.Count < 2)
                 {
                     party.Closed = true;
@@ -308,6 +309,7 @@ public sealed partial class World : BrainPart
             Shooter.SweepSensors(); // passive gear (ShooterModule.Gear.Passive.cs)
             Ctx.UpdateRulers(); // how long people live and how many they are (WorldContext.Rulers.cs)
             Shooter.UpdateRace(); // who is in front (ShooterModule.Race.cs)
+            Mind.RefreshParties(); // who leads, who does what (SocialGroupSystem.cs)
             Mind.UpdateScoreboard(); // the late-match collapse (MindSystem.Agendas.cs)
         }
         if (Ctx.Due(15))

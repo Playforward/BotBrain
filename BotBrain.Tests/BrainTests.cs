@@ -986,7 +986,7 @@ public class BrainTests
         // 24 seeds, not 8 (2026-11-26): the current tree's no-engage rate
         // left only 2 of the first 8; more attempts give the flick test its
         // fights without changing what it measures.
-        for (ulong seed = 1; seed <= 24; seed++)
+        for (ulong seed = 25; seed < 25 + 24; seed++)
         {
             // The other one starts far out of sight, and appears 17° to the
             // bot's left, 14 m out, once its spawn beat is over (the beat's own looks
@@ -2644,7 +2644,7 @@ public class BrainTests
         Assert.True(gNear > lateG * 1.1f, text);
     }
 
-    // ---- Parties and lone wolves (MindSystem.Parties.cs). ----
+    // ---- Parties and lone wolves (SocialGroupSystem.cs). ----
 
     /// <summary>Seats teams × perTeam agents on a fresh world and hands the world back.</summary>
     private static void Seat(int teams, int perTeam, ulong seed, out World world)

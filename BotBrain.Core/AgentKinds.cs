@@ -83,7 +83,7 @@ internal enum HuntReason : byte
     Revenge,
     /// <summary>Toward gunfire heard in the distance.</summary>
     Gunfire,
-    /// <summary>After the killer of a party mate (MindSystem.Parties.cs).</summary>
+    /// <summary>After the killer of a party mate (SocialGroupSystem.cs).</summary>
     Avenge,
     /// <summary>Into launcher reach of an enemy vehicle its team has seen (ShooterModule.Armour.cs).</summary>
     Vehicle,

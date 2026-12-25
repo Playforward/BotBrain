@@ -437,7 +437,7 @@ internal sealed partial class ShooterModule
     /// </summary>
     private bool TuckedToHeal(Agent a)
     {
-        if (Ctx.K3Off || a.Mind.Savvy < _tuning.Gear.TuckedSavvy || !a.Combat.HasCover || a.Combat.CoverPeeking || _now - a.Combat.LastAttackedAt < TuckedQuietS)
+        if (Ctx.K3Off || a.Mind.Savvy < _tuning.Gear.TuckedSavvy && !StillPatchingUp(a) || !a.Combat.HasCover || a.Combat.CoverPeeking || _now - a.Combat.LastAttackedAt < TuckedQuietS)
             return false;
         return Vector2.DistanceSquared(PositionOf(a.EntityIndex), new Vector2(a.Combat.CoverPoint.X, a.Combat.CoverPoint.Y)) < 0.8f * 0.8f;
     }
@@ -566,6 +566,8 @@ internal sealed partial class ShooterModule
                 friend = MathF.Max(friend, a.Social.ClanStack && IndividualityOn ? _tuning.Individuality.Tells.ClanStackFriend : PartySeedFriend);
             float score = urgency * (0.55f + 0.8f * g.Habits.Medic) * MathF.Max(0.1f, 1f - MathF.Pow(d / Scaled(90f), 1.5f))
                 * g.Kit.Support * (a.Mind.Archetype == PlayArchetype.Medic ? 1.65f : 1f) * (1f + 1.8f * friend) * a.Mind.GrindAssistMult * calloutFactor;
+            if (HelpsSooner(a) is var sooner and not 1f) // ShooterModule.Tiers.cs
+                score *= sooner;
             if (Dangerous(a, new Vector2(e.X, e.Y)))
                 score *= friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
             if (downed)

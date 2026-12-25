@@ -281,7 +281,7 @@ internal sealed partial class ShooterModule
             if (a.Objectives.Role is not (Role.Defender or Role.Attacker))
                 continue;
             // [guess] Taking in a HUD change and deciding: half a second to a few.
-            double at = _now + a.SimRng.Range(0.4f, 2.5f);
+            double at = TimingOn ? HearsOfSite(a, site) : _now + a.SimRng.Range(0.4f, 2.5f);
             if (at < a.Objectives.SiteReviewAt)
                 a.Objectives.SiteReviewAt = at;
         }
@@ -498,7 +498,7 @@ internal sealed partial class ShooterModule
         a.Objectives.BackHold = false;
         a.Objectives.Interacting = false;
         // [guess] Taking in a HUD change and deciding, as SiteChanged's beat (keyed draw: no SimRng in a new path).
-        a.Objectives.SiteReviewAt = _now + HabitRange(a, 0.4f, 2.5f);
+        a.Objectives.SiteReviewAt = TimingOn ? _now + TakesItInAfter(a) : _now + HabitRange(a, 0.4f, 2.5f);
         a.NeedsDecision = true;
         Ctx.RecordRole(a);
     }
@@ -633,7 +633,7 @@ internal sealed partial class ShooterModule
             a.Objectives.Site = -1;
             a.Objectives.HasPost = false;
             a.Objectives.BackHold = false;
-            a.Objectives.SiteReviewAt = _now + a.SimRng.Range(0.4f, 2.5f); // as SiteChanged's HUD beat
+            a.Objectives.SiteReviewAt = TimingOn ? HearsOfSite(a, end) : _now + a.SimRng.Range(0.4f, 2.5f); // as SiteChanged's HUD beat
             a.NeedsDecision = true;
             Ctx.RecordRole(a);
         }
@@ -1119,7 +1119,12 @@ internal sealed partial class ShooterModule
             // way in, at a spot with a sight line to the objective when the
             // ground offers one, picking at defenders with the engage it
             // already has. Everything else pushes as before.
-            if (stance == Stance.Take && (CompanyAtSite(a) is { } friend ? friend.Objectives.BackHold : a.Mind.MannerNow == AttackManner.HangBack || a.Mind.IsSulky) && !Ctx.Pushing(a)
+            if (stance == Stance.Take && GoRound(a, ref me, ref s, position)) // its friends' flanker (ShooterModule.FriendRoles.cs)
+            {
+                a.Objectives.Interacting = false;
+                return;
+            }
+            if (stance == Stance.Take && (a.Social.PlaysPart == PartyRole.Overwatch || (CompanyAtSite(a) is { } friend ? friend.Objectives.BackHold : a.Mind.MannerNow == AttackManner.HangBack || a.Mind.IsSulky)) && !Ctx.Pushing(a)
                 && HoldBack(a, ref me, ref s, position, me.Z))
             {
                 a.Objectives.Interacting = false;
@@ -2408,7 +2413,7 @@ internal sealed partial class ShooterModule
         for (int attempt = 0; attempt < 16; attempt++)
         {
             float bearing = baseBearing + a.SimRng.Gaussian() * 0.5f;
-            float r = a.SimRng.Range(HangBackInner, HangBackOuter);
+            float r = a.Social.PlaysPart == PartyRole.Overwatch ? a.SimRng.Range(CoverMin, CoverMax) : a.SimRng.Range(HangBackInner, HangBackOuter);
             Vector2 candidate = s.Stand + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * r;
             if (attempt < 10 && CompanyAtSite(a) is { Objectives.BackHold: true } friend) // by its friend, if there is room (ShooterModule.Company.cs)
                 candidate = friend.Objectives.BackPoint + new Vector2(MathF.Cos(2.4f * attempt), MathF.Sin(2.4f * attempt)) * (4f + attempt);
@@ -2492,6 +2497,8 @@ internal sealed partial class ShooterModule
     /// </summary>
     private bool DrawDefencePost(Agent a, ref Site s, Vector2 position, float z)
     {
+        if (a.Social.PlaysPart != PartyRole.Solo && DrawPartPost(a, ref s, position, z))
+            return true;
         PostBand band = CompanyAtSite(a) is { Objectives.HasPost: true } friend ? friend.Objectives.Band : BandNow(a);
         // A Holder that gave ground after a hit draws its next post a band
         // toward the objective (the fallback lane), not the same exposed

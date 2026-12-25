@@ -27,6 +27,10 @@ public sealed class BrainStats
     public readonly long[] Hunts = new long[9];
     /// <summary>Stops of a party's lead for a friend behind it (ShooterModule.Company.cs).</summary>
     public long CompanyWaits;
+    /// <summary>Friends who took up a part at a fight, by part (Point, Flanker, Overwatch, Support); ways round taken; and who went off on their own (ShooterModule.FriendRoles.cs).</summary>
+    public readonly long[] FriendParts = new long[4];
+    public long FriendWraps;
+    public long FriendsGoneOff;
     public long Flanks, Camps, AgentsLeft;
     /// <summary>Agent updates that threw: the agent is reset and the world carries on (see World.Tick).</summary>
     public long Faults;
@@ -114,6 +118,13 @@ public sealed class BrainStats
     /// <summary>ShooterModule.Race.cs: times a side went level, ahead, behind. ShooterModule.HandCarry.cs: times a player set about a carried thing.</summary>
     public readonly long[] RacePostures = new long[3];
     public long CarryStarts;
+    /// <summary>V2-E: times another rule took the feet over in a fight, a newcomer's slow walking and stops at corners (ShooterModule.Footwork.cs, ShooterModule.Tiers.cs).</summary>
+    public long FeetChanges, NewcomerTicks, CornerStops;
+    /// <summary>In the same moment, who did what (ShooterModule.Thinking.cs): by moment, habit of mind and act.</summary>
+    public readonly SortedDictionary<(string Moment, string Habit, string What), long> Choices = [];
+
+    public void NoteChoice(string moment, string habit, string what) =>
+        Choices[(moment, habit, what)] = Choices.GetValueOrDefault((moment, habit, what)) + 1;
     public long PlansDone, PlansGivenUp, PatrolLegs, LetBe;
     public readonly long[] Sessions = new long[6], Agendas = new long[MindSystem.AgendaKinds], Hands = new long[4], CollapseResponses = new long[4];
     /// <summary>Friendly fire (ShooterModule.FriendlyFire.cs): times a teammate was seen in the line of fire, of those fired through, ticks spent holding for one, hits taken from teammates, startle reflex shots.</summary>
@@ -267,6 +278,8 @@ public sealed class BrainStats
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {WallsFelt} walls felt and slid along, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
         s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn, {Hunts[8]} catching up with a friend ({CompanyWaits} waits for one); {Flanks} of them round the side; {Camps} camps");
+        if (FriendParts.Sum() > 0 || FriendsGoneOff > 0)
+            s.AppendLine($"  friends    at a fight {FriendParts[0]} went in, {FriendParts[1]} round ({FriendWraps} ways round), {FriendParts[2]} covered, {FriendParts[3]} stayed by; {FriendsGoneOff} went off on their own");
         if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)
             s.AppendLine($"  armour     {RocketsAtVehicles} rockets at vehicles; guns on vehicles {GunVehicleSeconds:F0} s ({GunVehicleFireSeconds:F0} s firing); "
                 + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress, {RepairNoRoutes} repair trips with no way there); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for ({ChargesUnreached} left standing short of it), {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
@@ -330,6 +343,11 @@ public sealed class BrainStats
             s.AppendLine($"  steady     {Plants} times the feet were planted for a long shot, {SteadyWaits} updates waiting for the sight or the feet");
         s.AppendLine($"  fights     {string.Join(", ", FightStyles.Select((c, i) => c == 0 ? null : $"{c} {(FightStyle)i}").Where(x => x is not null))}; {LetBe} far enemies let be");
         }
+        if (FeetChanges + NewcomerTicks > 0)
+            s.AppendLine($"  feet       {FeetChanges} times another rule took over in a fight; newcomers {NewcomerTicks / 30} s of slow walking, {CornerStops} stops at a corner");
+        foreach (var moment in Choices.GroupBy(x => x.Key.Moment))
+            s.AppendLine($"  moment     {moment.Key}: " + string.Join("; ", moment.GroupBy(x => x.Key.Habit).Select(h =>
+                $"{h.Key} ({h.Sum(x => x.Value)}) " + string.Join(", ", h.OrderByDescending(x => x.Value).Select(x => $"{100.0 * x.Value / h.Sum(y => y.Value):F0}% {x.Key.What}")))));
         if (RacePostures.Sum() + CarryStarts > 0)
             s.AppendLine($"  race       sides went ahead {RacePostures[1]} times, behind {RacePostures[2]}, level again {RacePostures[0]}; {CarryStarts} times set about a carried thing");
         if (WaysRebuilds > 0)
@@ -358,7 +376,7 @@ public sealed class BrainStats
         if (ErrandDrives + WheelGunS > 0)
             s.AppendLine($"  wheels     {ErrandDrives} drives with no objective ({ErrandHunts} after an enemy); drivers' and pilots' guns fired {WheelGunS:F0} s");
         if (RacePasses > 0)
-            s.AppendLine($"  racing     {RacePasses} checkpoints passed, {RaceFinishes} finished; {RaceOvertakes} went to pass, {RaceMistakes} braked late, {RaceBacks} went back for a missed one");
+            s.AppendLine($"  racing     {RacePasses} checkpoints passed, {RaceFinishes} finished; {RaceOvertakes} went to pass, {RaceMistakes} braked late, {RaceBacks} went back for a missed one{(RaceDives > 0 ? $", {RaceDives} dived in late on purpose" : "")}");
         if (FlySeconds > 0)
             s.AppendLine($"  flying     {FlySeconds:F0} s, {TakeOffs} took off, {FlightPlans} ways planned, {AttackRuns} attack runs ({RunsBrokenOff} broken off), {FlyLandings} landed to get out");
         if (Faults > 0)
@@ -374,7 +392,7 @@ public sealed class BrainStats
     public long ErrandDrives, ErrandHunts;
     public double WheelGunS;
     /// <summary>VehicleRacingModule.Racing.cs.</summary>
-    public long RacePasses, RaceFinishes, RaceOvertakes, RaceMistakes, RaceBacks;
+    public long RacePasses, RaceFinishes, RaceOvertakes, RaceMistakes, RaceBacks, RaceDives;
     /// <summary>FlightModule.Flying.cs.</summary>
     public double FlySeconds;
     public long TakeOffs, FlightPlans, AttackRuns, RunsBrokenOff, FlyLandings;

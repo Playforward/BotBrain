@@ -66,12 +66,27 @@ internal sealed partial class ShooterModule
     private FightStyle FightNow(Agent a, ref EntityRecord me, ref Track track, float distance)
     {
         bool hurt = me.Health != 255 && me.Health < 0.4f * 254;
-        if (a.Style.Entity == a.TargetEntity && _now < a.Style.Until && hurt == a.Style.Hurt)
+        if (track.State != TrackState.Visible)
+            a.Ways.RushUntil = 0; // gone round a corner: not blindly after them
+        if (_now < a.Ways.RushUntil || _now < a.Ways.BackUntil) // ShooterModule.Thinking.cs
+        {
+            FightStyle set = _now < a.Ways.BackUntil ? FightStyle.Bait : FightStyle.Charge;
+            if (a.Style.Kind != set || a.Style.Entity != a.TargetEntity)
+                FightThisWay(a, set, hurt);
+            if (set == FightStyle.Bait)
+                (a.Style.Back, a.Style.TurnAt) = (true, a.Ways.BackUntil);
+            return set;
+        }
+        if (a.Style.Entity == a.TargetEntity && _now < a.Style.Until && hurt == a.Style.Hurt && (a.Style.Kind == FightStyle.Charge || !CommitsClose(a, distance)))
             return a.Style.Kind;
         bool unseen = _now - a.Combat.LastAttackedAt > 4 && a.Combat.Suppression <= 0
             && MathF.Abs(WrapAngle(MathF.Atan2(PositionOf(a.EntityIndex).Y - track.Position.Y, PositionOf(a.EntityIndex).X - track.Position.X) - FacingOf(track.Entity))) > 1f;
         Span<float> w = stackalloc float[FightStyles];
         FightWants(a, distance, hurt, unseen, w);
+        if (CommitsClose(a, distance)) // ShooterModule.Tiers.cs
+            return FightThisWay(a, FightStyle.Charge, hurt);
+        if (SignaturesOn && OwnStyleNow(a, distance, hurt, w) is { } own) // ShooterModule.Footwork.cs
+            return FightThisWay(a, own, hurt);
         float total = 0;
         foreach (float x in w)
             total += x * x; // squared: what it likes best it mostly does
@@ -86,6 +101,11 @@ internal sealed partial class ShooterModule
                 break;
             }
         }
+        return FightThisWay(a, pick, hurt);
+    }
+
+    private FightStyle FightThisWay(Agent a, FightStyle pick, bool hurt)
+    {
         a.Style.Kind = pick;
         a.Style.Hurt = hurt;
         a.Style.Entity = a.TargetEntity;

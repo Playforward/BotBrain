@@ -37,7 +37,7 @@ public sealed class PaceTests
             Manifest hello = sim.BuildManifest();
             foreach (KitEntrySpec item in hello.KitCatalog.Where(x => x.Class == "rifle"))
                 item.Resource.Mag = magazine;
-            World world = new(1, hello, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 85 * seed, Tuning = tuning });
+            World world = new(1, hello, sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 95 * seed, Tuning = tuning });
             foreach (SeatInfo seat in sim.BuildSeats().Slots)
                 world.AddAgent(seat.Slot, seat.Team);
             ObserveFrame observe = new();

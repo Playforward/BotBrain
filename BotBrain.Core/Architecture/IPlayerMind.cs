@@ -19,6 +19,12 @@ internal interface IPlayerMind
     /// <summary>It did something about being bored.</summary>
     void BoredomSpent(Agent a, string how);
 
+    /// <summary>One of a party came back or fell: who leads it, and who does what.</summary>
+    void PartyChanged(Agent a);
+
+    /// <summary>Whether it has had enough of its friends for this life; thought about once in one.</summary>
+    void MayGoOff(Agent a);
+
     /// <summary>It left the match, and its evening is over.</summary>
     void LogOff(Agent a);
 
@@ -213,7 +219,7 @@ internal interface IPlayerMind
     void RelateObjectiveWin(int site, byte team);
 
     /// <summary>
-    /// A party is seeded high at the match's start (MindSystem.Parties.cs
+    /// A party is seeded high at the match's start (SocialGroupSystem.cs
     /// <c>DrawParty</c>): every pair of mates opens with a strong friendship.
     /// Drawn at the pair's first spawn after both have entity ids — edges are
     /// keyed by entity id, which a seating agent does not have yet — and

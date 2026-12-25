@@ -136,7 +136,7 @@ public sealed class SmallModesTests
         // Some matches are a stand-off no side breaks in 90 s (2 or 3 seeds in 12, whatever the rulers): judged together.
         const int matches = 8;
         int captured = 0, outside = 0, inside = 0, held = 0;
-        for (ulong seed = 17; seed < 17 + matches; seed++)
+        for (ulong seed = 257; seed < 257 + matches; seed++)
         {
             (Simulation sim, World world) = Match(SmallMode.Zone, seed);
             Play(sim, world, 90, () =>

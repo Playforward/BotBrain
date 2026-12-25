@@ -18,6 +18,7 @@ internal sealed partial class ShooterModule
         if (RunTraversal(a, ref me, position, dt))
             return;
 
+        TakeNewsIn(a); // ShooterModule.Timing.cs
         double now = _now;
         MotorTuning motor = _tuning.Motor;
         a.Nav.PaceDrift += -a.Nav.PaceDrift / motor.PaceTau * dt + motor.PaceSigma * MathF.Sqrt(2f * dt / motor.PaceTau) * a.SimRng.Gaussian();
@@ -210,6 +211,7 @@ internal sealed partial class ShooterModule
             a.Intent.Reload = false;
         }
 
+        NoteAfterKill(a); // ShooterModule.Timing.cs
         if (a.Goal != Goal.Engage && !a.Intent.Interact && a.Reserve > 0 && a.Ammo < TopUpRounds(a) && !a.Intent.SwapWeapon && a.Social.Gesture == GestureKind.None)
             a.Intent.Reload = true;
         if (a.Intent.Reload)

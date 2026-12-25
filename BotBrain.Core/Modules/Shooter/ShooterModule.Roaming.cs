@@ -243,7 +243,7 @@ internal sealed partial class ShooterModule
                 weight[i] *= memory.Mind.NemesisFactor(_roamPoints[i].Position);
                 weight[i] *= FireHeatFactor(memory, _roamPoints[i].Position); // K3/N4: veterans stay out of heavy fire, rookies run toward the noise
             }
-            // Lone wolves (MindSystem.Parties.cs) avoid groups: a point
+            // Lone wolves (SocialGroupSystem.cs) avoid groups: a point
             // that would put the wolf within AntiCompanyReach of a living
             // teammate weighs AntiCompanyWeight. Weights only; no new draws.
             // (memory is the picking agent on the wolf's own picks.)
@@ -296,7 +296,7 @@ internal sealed partial class ShooterModule
             if (own && pick == previous)
                 a.Nav.RoamPauseUntil = Math.Max(a.Nav.RoamPauseUntil, _now + 2);
         }
-        // Regroup after death (MindSystem.Parties.cs): the opening roam
+        // Regroup after death (SocialGroupSystem.cs): the opening roam
         // pick of a member that respawned with living mates heads to the
         // party's standing anchor (when one is live and walkable) or the
         // living centroid. An opening pick only — own:false, Decide's —
@@ -342,7 +342,7 @@ internal sealed partial class ShooterModule
             if (!float.IsInfinity(d) && d > Scaled(12f))
                 pick = a.Quirk.FavouriteRoam;
         }
-        // Parties (MindSystem.Parties.cs), in front of the squad order:
+        // Parties (SocialGroupSystem.cs), in front of the squad order:
         // a mate in a fight is a callout — it wins its pick a little more
         // often than a squad order does (Obedience + PartyCalloutExtra) —
         // and otherwise the member keeps loose company with the party on
@@ -362,7 +362,8 @@ internal sealed partial class ShooterModule
             && Vector2.DistanceSquared(position, PositionOf(partyMate.EntityIndex)) < PartyCalloutReach * PartyCalloutReach
             && Ctx.PartyRng.NextFloat() < Math.Clamp(a.Mind.Obedience + PartyCalloutExtra, 0f, 0.9f))
         { pick = NearestRoamPoint(PositionOf(partyMate.EntityIndex), feet, previous, a.Team); }
-        else if (pick < 0 && a.Social.Party >= 0 && Ctx.PartyRng.NextFloat() < PartyFollowChance)
+        // With their lead to go by (SocialGroupSystem.cs) friends need no point of their own: whoever leads goes where it likes.
+        else if (pick < 0 && a.Social.Party >= 0 && !a.Mind.FriendRolesOn && Ctx.PartyRng.NextFloat() < PartyFollowChance)
         {
             // The party's own roam point, drawn the way a squad's is (world
             // stream, no origin): the shared anchor the members keep loose
@@ -627,7 +628,7 @@ internal sealed partial class ShooterModule
         // A spawn push (ShooterModule.Pushes.cs) spreads along the edge itself, never into the spawn.
         if (reason != HuntReason.SpawnPress)
             target += new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * a.Mind.HuntScatter;
-        // Parties (MindSystem.Parties.cs): a heard fight leans a
+        // Parties (SocialGroupSystem.cs): a heard fight leans a
         // little toward where the party is — the bot still goes to the
         // sound, it goes there the way a friend would. Revenge and
         // vengeance are personal: their targets are not bent.
@@ -715,7 +716,7 @@ internal sealed partial class ShooterModule
         if (a.Hunting.Reason == HuntReason.Company)
             return a.Goal == Goal.Hunt ? 1.1f : 0.95f; // ShooterModule.Company.cs
         float left = (float)((a.Hunting.Until - _now) / Math.Max(1, a.Hunting.Until - a.Hunting.Started));
-        // Avenging (MindSystem.Parties.cs) wants a little more than the
+        // Avenging (SocialGroupSystem.cs) wants a little more than the
         // plain revenge does [guess]: the friend is gone and the killer is
         // owed. (MindSystem.Relations.cs): both wants now read the web —
         // the revenge hunt is the nemesis's anger edge (it fired because the
@@ -961,6 +962,7 @@ internal sealed partial class ShooterModule
         if (!left && !Mind.SessionDeath(a))
             Mind.CollapseDeath(a);
         Mind.PlanDeath(a); // its plan (ShooterModule.Plans.cs): again, or something else
+        Mind.PartyChanged(a); // who leads now (SocialGroupSystem.cs)
         Mind.FeelDeath(a); // feelings (MindSystem.Feelings.cs): before the grudge below grows, so "again" means an earlier death
         Mind.MoodDeath(a); // moods (MindSystem.Moods.cs): confidence ends here, quick deaths tilt
         Mind.RememberDeath(a); // memory (MindSystem.Memory.cs): the place joins the death list
@@ -981,7 +983,7 @@ internal sealed partial class ShooterModule
         a.Plan.KilledFromZ = _entities[killer].Z;
         Senses.NoteFall(a.Team, PositionOf(a.EntityIndex)); // PerceptionSystem.UnderFire.cs
         AddContact(a.Team, at, seen: true, z: _entities[killer].Z, flowWeight: FlowT.DeathWeight);
-        // Avenging (MindSystem.Parties.cs): the death is a callout to
+        // Avenging (SocialGroupSystem.cs): the death is a callout to
         // the party, and to the strong friends the web knows about. The web
         // (MindSystem.Relations.cs) also takes the grudge from here: the
         // anger edge to the killer jumps — repeat killers stack, Grudge
@@ -1016,7 +1018,7 @@ internal sealed partial class ShooterModule
         // This life's execution noise on roam choices: a strong lean, so two
         // lives of the same bot take different lanes.
         a.Spawn.LifeNoiseSeed = a.SimRng.NextU64();
-        a.Spawn.LifeNoiseSigma = a.SimRng.Range(0.8f, 1.5f);
+        a.Spawn.LifeNoiseSigma = a.SimRng.Range(0.8f, 1.5f) * (SignaturesOn ? 0.5f : 1f); // its own lanes over this life's
         // A moment at spawn: every life, whatever it is
         // headed for, starts with a beat of getting oriented — feet still,
         // eyes about, then a turn to the way out. The bolder are off sooner.
@@ -1025,7 +1027,7 @@ internal sealed partial class ShooterModule
         a.Spawn.Beat = Math.Clamp(a.SimRng.LogNormal(0.6f + 0.8f * (1f - a.Mind.Aggression), 0.5f), 0.4f, 2.5f);
         if (a.Mind.Cast == CastKind.Rusher)
             a.Spawn.Beat = Math.Min(a.Spawn.Beat, 0.35f);
-        a.Spawn.Beat *= PaceT.Beats;
+        a.Spawn.Beat = SpawnBeat(a, a.Spawn.Beat) * PaceT.Beats; // ShooterModule.Timing.cs
         a.Spawn.BeatUntil = _now + a.Spawn.Beat;
         a.Spawn.ReadyUntil = Math.Max(ready, a.Spawn.BeatUntil);
         ref EntityRecord body = ref _entities[a.EntityIndex];
@@ -1037,13 +1039,14 @@ internal sealed partial class ShooterModule
         // quiet-time cadences start — checks_behind's look round, and
         // map_gazer's first stop-and-stare some way into the life.
         a.Spawn.Lives++;
+        Mind.PartyChanged(a); // who leads (SocialGroupSystem.cs)
         Mind.MoodSpawned(a); // moods (MindSystem.Moods.cs): the quiet clock, the warm-up beat, a mood keeps running
         Mind.AgendaSpawned(a); // a grudge's lives (MindSystem.Agendas.cs)
         a.Tells.OrientSite = -1; // a new life looks about at each objective again (MindSystem.Tells.cs)
         Mind.RelatePartySeed(a); // relationship web (MindSystem.Relations.cs): the party's friendship is seeded once both mates have entity ids
         Mind.SeedPersistedRelationsFor(a);
         Mind.FriendTagAlong(a); // a human friend from past matches (MindSystem.Tells.cs)
-        // Regroup after death (MindSystem.Parties.cs): a member that
+        // Regroup after death (SocialGroupSystem.cs): a member that
         // respawns with living mates opens its next roam toward the party —
         // the standing anchor when one is live, else the living centroid —
         // instead of wherever its habits would send it. The brain half of
@@ -1091,7 +1094,7 @@ internal sealed partial class ShooterModule
                 return;
             }
         }
-        // Avenging (MindSystem.Parties.cs): a party mate died to a
+        // Avenging (SocialGroupSystem.cs): a party mate died to a
         // known killer while this bot was dead — it goes back for them
         // instead of camping, like its own revenge would.
         a.Social.VengeancePending = false;

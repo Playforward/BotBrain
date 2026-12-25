@@ -502,7 +502,9 @@ public sealed class TuningAndArchitectureTests
     public void SocialSystem_computes_mood_based_social_bias()
     {
         GridMap map = MapGenerator.Generate(1, 64, buildings: false);
-        World world = new(1, BaseManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 9 });
+        TuningProfile tuning = new(); // the older moods, by themselves: EmotionEngineTests has what took their place
+        tuning.Individuality.UnifiedEmotions = false;
+        World world = new(1, BaseManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 9, Tuning = tuning });
         world.AddAgent(0, 0);
         Agent a = world.Agents[0];
 

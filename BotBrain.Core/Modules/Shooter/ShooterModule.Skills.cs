@@ -28,6 +28,10 @@ internal sealed partial class ShooterModule
         // reloads whenever the number says so, however hot it is [guess]. (2026-11-29 fixes: dropping the
         // rookie half moved their in-fight reload share 0.44 to 0.50 on seeds 1-2, inside the noise of
         // 14 bots, and flipped the party-company test by 0.1 m, so it stays.)
+        if (HabitTopUp(a, calm) is { } habit) // ShooterModule.Timing.cs
+            return MathF.Min(habit + wary, MagazineOf(a));
+        if (StillPatchingUp(a) && MagazineOf(a) is > 0 and var full)
+            return 0.9f * full;
         if (!Ctx.K3Off && a.Combat.HasCover && a.Mind.Savvy >= VeteranSavvy)
             return OfMagazine(a, MathF.Max(calm, 14f) + wary);
         if (!Ctx.K3Off && a.Mind.Savvy < 0.3f)
@@ -388,6 +392,11 @@ internal sealed partial class ShooterModule
         if (rookieOpenReload && !a.Intent.Reload)
             Stats.Mistakes++;
         a.Intent.Reload = a.Ammo == 0 || rookieOpenReload;
+        if (SnapReloads(a)) // ShooterModule.Thinking.cs
+        {
+            a.Intent.Reload = true;
+            a.Intent.Fire = false;
+        }
 
         bool marksman = a.Gear is { } marksmanKit && marksmanKit.Kit.Role == KitRole.Marksman;
 
@@ -445,9 +454,60 @@ internal sealed partial class ShooterModule
         }
         if (a.Combat.StrafeDirection != 0 && !Nav.MapOnFloor(new Vector3(position + right * a.Combat.StrafeDirection * 1.2f, me.Z)))
             a.Combat.StrafeDirection = -a.Combat.StrafeDirection;
-        Vector2 move = right * a.Combat.StrafeDirection * 0.9f;
         bool assaultAdvance = !camping && !marksman && AssaultAdvancing(a, position)
             && !(a.Ammo == 0 && a.Reserve > 0 && !a.Combat.UsingSidearm);
+        // The kit profile may set the fight range: a long primary fights far, a close one close.
+        float preferred = OwnRange(a, a.Gear is { } kit && kit.Kit.PreferredRange > 0f ? kit.Kit.PreferredRange : Ctx.ByGun(a, a.Mind.PreferredRange), marksman);
+        float stylePressure = 0f;
+        Vector2 move = SignaturesOn
+            ? ComputeFightMove(a, ref me, ref track, new FightGround(position, forward, right, distance, preferred, camping, marksman, knifeReach, assaultAdvance, seesShot), out stylePressure)
+            : FightMoveAsBefore(a, ref me, ref track, position, forward, right, distance, preferred, camping, marksman, knifeReach, assaultAdvance, seesShot, ref stylePressure);
+        if (a.Combat.HasCover && a.Combat.CoverPeeking)
+        {
+            if (move.LengthSquared() > 0.01f)
+            {
+                a.Intent.Move = Vector2.Normalize(move);
+                a.Intent.Speed = 1;
+            }
+        }
+        else if (move.LengthSquared() > 0.01f)
+            FightMove(a, ref me, position, move, right,
+                a.Ammo == 0 && !a.Combat.UsingSidearm ? 1f : assaultAdvance ? MathF.Max(FightPressure(a), 0.92f) : stylePressure > 0f ? stylePressure : FightPressure(a),
+                canShoot: a.Ammo > 0 && !assaultAdvance);
+
+        // ADS beyond hipfire range, when camping, or peeking cover (not while reloading/swapping/meleeing).
+        if (Ctx.BitAim != 0 && a.Ammo > 0 && !a.Intent.Reload && !a.Intent.Melee && !a.Intent.SwapWeapon && !a.Intent.Sprint)
+        {
+            // [guess] Disciplined / skilled players ADS closer; bold hipfire further.
+            float duelistTrim = (a.Mind.Archetype == PlayArchetype.Duelist || a.Mind.Skill > 1.2f) ? 3f : 0f;
+            float hipRange = marksman ? 4f : Math.Clamp(12f - 2.5f * a.Mind.DisciplineTrait + 2.5f * a.Mind.BoldnessTrait - duelistTrim, 5f, 18f);
+            a.Intent.Aim = distance >= hipRange || camping || (a.Combat.HasCover && a.Combat.CoverPeeking);
+        }
+
+        // drop_shotter signature: drops to crouch/prone in close-to-mid open duels.
+        if (!a.Combat.HasCover && a.Ammo > 0 && distance < Ctx.ByGun(a, 18f) && (Ctx.BitProne != 0 || Ctx.BitCrouch != 0)
+            && a.Mind.HasSignature("drop_shotter") && _now >= a.Combat.NextDropShotAt)
+        {
+            a.Combat.DropShotUntil = _now + a.SimRng.Range(1.2f, 2.2f);
+            a.Combat.NextDropShotAt = _now + 5.0;
+        }
+        bool dropShotting = _now < a.Combat.DropShotUntil && !a.Intent.Melee && !a.Intent.Sprint;
+
+        // Steady posture when drop-shotting, holding/camping, or long-range braced.
+        if (dropShotting || ((camping || (distance > Ctx.ByGun(a, 25f) && a.Intent.Speed < 0.2f && a.Mind.DisciplineTrait > 0.2f))
+            && !a.Intent.Melee && !a.Intent.Sprint))
+        {
+            if (Ctx.BitProne != 0 && (dropShotting || (marksman && distance > Ctx.ByGun(a, 35f))))
+                a.Intent.Prone = true;
+            else if (Ctx.BitCrouch != 0)
+                a.Intent.Crouch = true;
+        }
+    }
+    /// <summary>Where the feet went in a fight before V2-E: each rule over the last (<see cref="IndividualityTuning.StickySignatures"/> off).</summary>
+    private Vector2 FightMoveAsBefore(Agent a, ref EntityRecord me, ref Track track, Vector2 position, Vector2 forward, Vector2 right, float distance, float preferred,
+        bool camping, bool marksman, bool knifeReach, bool assaultAdvance, bool seesShot, ref float stylePressure)
+    {
+        Vector2 move = right * a.Combat.StrafeDirection * 0.9f;
         // At arm's length in a game with a knife: no circling strafe (it swung
         // the aim past them and kept the range at the knife's edge); a step in
         // for the strike instead (2026-12-14) [guess: how much].
@@ -455,8 +515,6 @@ internal sealed partial class ShooterModule
             move = forward * 0.4f;
         else if (a.Mind.KnifeGrind && distance < KnifeRushM)
             move = forward; // grinding knife kills: in for the knife
-        // The kit profile may set the fight range: a long primary fights far, a close one close.
-        float preferred = a.Gear is { } kit && kit.Kit.PreferredRange > 0f ? kit.Kit.PreferredRange : Ctx.ByGun(a, a.Mind.PreferredRange);
         if (distance > preferred && !camping)
             // Relationship web (MindSystem.Relations.cs): against a
             // respected enemy the bot closes a little less, so it holds its
@@ -499,7 +557,6 @@ internal sealed partial class ShooterModule
             && Vector2.DistanceSquared(track.Position, _sites[a.Objectives.Site].Position) < Ctx.BySite(_sites[a.Objectives.Site], 25f) * Ctx.BySite(_sites[a.Objectives.Site], 25f))
             move += forward * 0.5f;
         // Its own way of fighting (ShooterModule.FightStyles.cs), where nothing above has the feet already.
-        float stylePressure = 0f;
         if (Mind.PlansOn && !camping && !marksman && !assaultAdvance && !knifeReach && !a.Mind.KnifeGrind && !a.Combat.HasCover && !Finishing(a, track))
             StyleFeet(a, ref me, ref track, position, forward, right, distance, preferred, ref move, ref stylePressure);
         // A marksman keeps the gun's range: caught much closer than the
@@ -527,47 +584,9 @@ internal sealed partial class ShooterModule
             Vector2 edge = new Vector2(a.Combat.CoverPeekPoint.X, a.Combat.CoverPeekPoint.Y) - position;
             move = edge.LengthSquared() > 0.5f ? Vector2.Normalize(edge) * 0.6f : default;
         }
-        if (a.Combat.HasCover && a.Combat.CoverPeeking)
-        {
-            if (move.LengthSquared() > 0.01f)
-            {
-                a.Intent.Move = Vector2.Normalize(move);
-                a.Intent.Speed = 1;
-            }
-        }
-        else if (move.LengthSquared() > 0.01f)
-            FightMove(a, ref me, position, move, right,
-                a.Ammo == 0 && !a.Combat.UsingSidearm ? 1f : assaultAdvance ? MathF.Max(FightPressure(a), 0.92f) : stylePressure > 0f ? stylePressure : FightPressure(a),
-                canShoot: a.Ammo > 0 && !assaultAdvance);
-
-        // ADS beyond hipfire range, when camping, or peeking cover (not while reloading/swapping/meleeing).
-        if (Ctx.BitAim != 0 && a.Ammo > 0 && !a.Intent.Reload && !a.Intent.Melee && !a.Intent.SwapWeapon && !a.Intent.Sprint)
-        {
-            // [guess] Disciplined / skilled players ADS closer; bold hipfire further.
-            float duelistTrim = (a.Mind.Archetype == PlayArchetype.Duelist || a.Mind.Skill > 1.2f) ? 3f : 0f;
-            float hipRange = marksman ? 4f : Math.Clamp(12f - 2.5f * a.Mind.DisciplineTrait + 2.5f * a.Mind.BoldnessTrait - duelistTrim, 5f, 18f);
-            a.Intent.Aim = distance >= hipRange || camping || (a.Combat.HasCover && a.Combat.CoverPeeking);
-        }
-
-        // drop_shotter signature: drops to crouch/prone in close-to-mid open duels.
-        if (!a.Combat.HasCover && a.Ammo > 0 && distance < Ctx.ByGun(a, 18f) && (Ctx.BitProne != 0 || Ctx.BitCrouch != 0)
-            && a.Mind.HasSignature("drop_shotter") && _now >= a.Combat.NextDropShotAt)
-        {
-            a.Combat.DropShotUntil = _now + a.SimRng.Range(1.2f, 2.2f);
-            a.Combat.NextDropShotAt = _now + 5.0;
-        }
-        bool dropShotting = _now < a.Combat.DropShotUntil && !a.Intent.Melee && !a.Intent.Sprint;
-
-        // Steady posture when drop-shotting, holding/camping, or long-range braced.
-        if (dropShotting || ((camping || (distance > Ctx.ByGun(a, 25f) && a.Intent.Speed < 0.2f && a.Mind.DisciplineTrait > 0.2f))
-            && !a.Intent.Melee && !a.Intent.Sprint))
-        {
-            if (Ctx.BitProne != 0 && (dropShotting || (marksman && distance > Ctx.ByGun(a, 35f))))
-                a.Intent.Prone = true;
-            else if (Ctx.BitCrouch != 0)
-                a.Intent.Crouch = true;
-        }
+        return move;
     }
+
     /// <summary>How often an unchanged step is checked again, seconds.</summary>
     private const float StepRecheck = 0.25f;
     /// <summary>After this long with the enemy out of sight, seconds, the feet stop strafing [guess].</summary>
@@ -789,7 +808,7 @@ internal sealed partial class ShooterModule
             }
             a.Nav.HasSteer = true;
             EaseForCompany(a, position); // ShooterModule.Company.cs
-            // Ambient company (MindSystem.Parties.cs): the drift toward a
+            // Ambient company (SocialGroupSystem.cs): the drift toward a
             // distant living mate is read here, on the steering-refresh
             // cadence, never per tick. Chasing is excluded outright
             // (Investigate), and a hunt keeps its own last stretch — inside
@@ -939,7 +958,7 @@ internal sealed partial class ShooterModule
             if (!Nav.MapOnFloor(new Vector3(position + direction * 2f, me.Z)))
                 direction = raw;
         }
-        // Ambient company drift (MindSystem.Parties.cs): a gentle lean
+        // Ambient company drift (SocialGroupSystem.cs): a gentle lean
         // toward a distant living mate, blended after the wander so the road
         // still goes to the goal — a bend of at most PartyDriftLean of the
         // direction, never a retarget. Roam and Hunt get it inside the
@@ -1000,7 +1019,10 @@ internal sealed partial class ShooterModule
         }
         bool wingmanWait = _now < a.Combat.WingmanWaitUntil && !SeesAnyone(a);
         bool forFriends = _now < a.Social.CompanyWaitUntil && a.Social.CompanyEases && !SeesAnyone(a);
-        bool standing = pausing || funnel || wingmanWait || forFriends;
+        bool blind = a.Nav.CornerAhead && !pausing && Vector2.DistanceSquared(position, a.Nav.CornerAt) < CornerReach * CornerReach;
+        bool called = (TiersOn && a.Mind.Newcomer || blind && ThinksOn) && (Ctx.Pushing(a) || InSmokeSurge(a, position));
+        bool atCorner = AtTheCorner(a, position, blind, called, out bool runsRound); // ShooterModule.Thinking.cs
+        bool standing = pausing || funnel || wingmanWait || forFriends || atCorner;
         if (standing)
         {
             // Standing to look is not being stuck.
@@ -1047,7 +1069,7 @@ internal sealed partial class ShooterModule
         // A blind corner close ahead: off the sprint and
         // slower, the more careful the player, to look round it first.
         bool corner = a.Nav.CornerAhead && !pausing && Vector2.DistanceSquared(position, a.Nav.CornerAt) < CornerReach * CornerReach
-            && (!PaceT.RunCorners || !a.Intent.Sprint || RecentContactNear(a.Team, a.Nav.CornerFar, Scaled(10f), 3f, me.Z));
+            && !runsRound && (!PaceT.RunCorners || !a.Intent.Sprint || RecentContactNear(a.Team, a.Nav.CornerFar, Scaled(10f), 3f, me.Z));
         if (corner)
         {
             a.Intent.Sprint = false;
@@ -1100,6 +1122,7 @@ internal sealed partial class ShooterModule
             if (lookingBack)
                 a.Intent.Sprint = false;
         }
+        NewcomerPace(a, hurried: called || catchingUp); // ShooterModule.Tiers.cs
         // Sprinting in bursts: people let go of the stick now
         // and then; a sprint lasts a few seconds, then a short jog.
         if (a.Intent.Sprint)

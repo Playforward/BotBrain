@@ -383,6 +383,9 @@ public sealed class HabitsTests
         long flocks = crowd.World.Stats.Flocks;
         Assert.True(flocks > 0, "nobody headed for the objective under attack: " + string.Join("; ", crowd.World.Agents.Where(a => a.Team == 0).Select(a => $"{a.Objectives.Role} site {a.Objectives.Site} post {a.Objectives.HasPost} goal {a.Goal} disc {a.P.Discipline:F1}")));
         Assert.True(flocks <= 3, $"{flocks} of 24 went: a few, not everyone");
+        bool Going() => crowd.World.Agents.Any(a => a.Team == 0 && (a.Objectives.FlockSite >= 0 || a.Hunting.Reason == HuntReason.Flock));
+        for (int n = 0; n < 40 && !Going(); n++)
+            crowd.Run(5); // each takes it in when it next looks at its screen: 6 s at the most
         Assert.Contains(crowd.World.Agents, a => a.Team == 0 && (a.Objectives.FlockSite >= 0 || a.Hunting.Reason == HuntReason.Flock));
     }
 

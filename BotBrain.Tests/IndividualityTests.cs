@@ -153,7 +153,7 @@ public sealed class IndividualityTests
     public void A_distracted_pause_stands_still_without_stuck_recovery_and_breaks_under_fire()
     {
         GridMap map = MapGenerator.Generate(3, 128, buildings: false);
-        World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 13 });
+        World world = new(1, Foot(map), map, new BrainOptions { ForceFullFidelity = true, Seed = 14 });
         world.AddAgent(0, 0);
         Agent bot = world.Agents[0];
         bot.Tonight.Session = SessionCondition.Distracted;

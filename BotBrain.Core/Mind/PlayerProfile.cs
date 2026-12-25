@@ -35,7 +35,7 @@ public sealed record PlayerProfile
     /// <summary>Its temper moves fast and far.</summary>
     public float Volatility { get; init; }
 
-    /// <summary>How it thinks. Worked out here and shown on <see cref="MindFrame"/>; nothing acts on it before V2-E.</summary>
+    /// <summary>How it thinks. Worked out here, read on <see cref="MindFrame"/>, acted on in the modules (ShooterModule.Thinking.cs).</summary>
     [JsonConverter(typeof(JsonStringEnumConverter<FocusStyle>))]
     public FocusStyle Focus { get; init; } = FocusStyle.Balanced;
     [JsonConverter(typeof(JsonStringEnumConverter<DuelMentality>))]

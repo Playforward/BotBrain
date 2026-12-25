@@ -30,7 +30,7 @@ internal sealed partial class MindSystem
     private void FadeFeelings(Agent a)
     {
         if (a.Felt.Temper.FadeS <= 0)
-            a.Felt.Temper = TemperamentOf(a.P);
+            a.Felt.Temper = TemperOf(a);
         float dt = (float)(_now - a.Felt.At);
         a.Felt.At = _now;
         if (dt <= 0)
@@ -53,6 +53,8 @@ internal sealed partial class MindSystem
         a.Felt.Fear = Add(a.Felt.Fear, fear, a.Felt.Temper.Fear);
         a.Felt.Pride = Add(a.Felt.Pride, pride, a.Felt.Temper.Pride);
         SettleFeltShift(a, cause);
+        if (EmotionsOn)
+            SettleMood(a, cause); // EmotionEngine.cs
     }
 
     internal void FeelForTest(Agent a, float anger = 0, float fear = 0, float pride = 0) => Feel(a, "test", anger, fear, pride);
@@ -97,6 +99,8 @@ internal sealed partial class MindSystem
             return;
         FadeFeelings(a);
         SettleFeltShift(a, "faded");
+        if (EmotionsOn)
+            SettleMood(a, "faded");
     }
 
     /// <summary>How it attacks right now: its own manner (<see cref="MannerOf"/>), one step on or back while a feeling is strong.</summary>
@@ -120,7 +124,7 @@ internal sealed partial class MindSystem
         bool known = a.Combat.LastAttacker != 0 && _now - a.Combat.LastAttackedAt <= 4;
         float again = known ? EdgeOf(a, a.Combat.LastAttacker, RelationKind.Anger) : 0f;
         float quick = _now - a.Social.SpawnedAt < QuickDeathLife ? 0.12f : 0f;
-        Feel(a, "died", anger: 0.2f + quick + 0.3f * again, fear: 0.09f + 0.5f * quick, pride: -0.6f * a.Felt.Pride);
+        Feel(a, "died", anger: 0.2f + quick + 0.3f * again, fear: 0.09f + 0.5f * quick, pride: (EmotionsOn ? -0.8f : -0.6f) * a.Felt.Pride);
         Vector2 at = PositionOf(a.EntityIndex);
         foreach (Agent mate in _agents)
         {
@@ -134,7 +138,8 @@ internal sealed partial class MindSystem
 
     public void FeelKill(Agent a, float angerAtThem) =>
         Feel(a, angerAtThem >= 0.6f ? "got them back" : "a kill",
-            anger: -(0.35f + 0.5f * angerAtThem) * a.Felt.Anger, fear: -0.4f * a.Felt.Fear, pride: 0.27f + 0.25f * angerAtThem);
+            anger: -((EmotionsOn ? 0.45f : 0.35f) + 0.5f * angerAtThem) * a.Felt.Anger, fear: -0.4f * a.Felt.Fear,
+            pride: (EmotionsOn ? 0.36f : 0.27f) + 0.25f * angerAtThem); // three soon after one another are a streak (EmotionEngine.cs)
 
     /// <summary>Fire close by, in the suppression's own amount.</summary>
     public void FeelFire(Agent a, float amount) =>

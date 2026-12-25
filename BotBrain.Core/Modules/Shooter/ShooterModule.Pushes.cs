@@ -76,10 +76,16 @@ internal sealed partial class ShooterModule
         return Math.Clamp(chance, 0.10f, 0.95f);
     }
 
-    private void GrantPushCue(Agent a, int site, PushTrigger trigger)
+    private void GrantPushCue(Agent a, int site, PushTrigger trigger, bool its = false)
     {
         if (a.EntityIndex < 0 || (uint)site >= (uint)_sites.Length)
             return;
+        if (!HearsOfPushLater(a, site, trigger, its)) // ShooterModule.Timing.cs
+            PushIn(a, site, trigger);
+    }
+
+    private void PushIn(Agent a, int site, PushTrigger trigger)
+    {
         CommitTuning ct = CommitT;
         float dist = Vector2.Distance(PositionOf(a.EntityIndex), _sites[site].Stand);
         float dur = Math.Clamp(dist / MathF.Max(0.5f, ct.PushSpeedMps) + ct.PushPadS, ct.PushMinS, ct.PushMaxS);
@@ -124,7 +130,7 @@ internal sealed partial class ShooterModule
             float answer = PushAnswerChance(a, trigger, isThrower);
             if (answer <= 0f || HabitFloat(a) >= answer)
                 continue;
-            GrantPushCue(a, site, trigger);
+            GrantPushCue(a, site, trigger, isThrower);
         }
     }
 
@@ -166,7 +172,7 @@ internal sealed partial class ShooterModule
         PushTrigger trigger = isSmoke ? PushTrigger.Smoke : PushTrigger.Ordnance;
         float answer = PushAnswerChance(a, trigger, isThrower: true);
         if (answer > 0f && HabitFloat(a) < answer)
-            GrantPushCue(a, a.Objectives.Site, trigger);
+            GrantPushCue(a, a.Objectives.Site, trigger, its: true);
     }
 
     /// <summary>Room-clear kill cue: a teammate killing a defender near a Take site cues nearby attackers to push in.</summary>
@@ -233,7 +239,7 @@ internal sealed partial class ShooterModule
             if (!a.Alive || a.EntityIndex < 0 || Ctx.Pushing(a))
                 continue;
             if (InSmokeSurge(a, PositionOf(a.EntityIndex)))
-                GrantPushCue(a, a.Objectives.Site, PushTrigger.Smoke);
+                GrantPushCue(a, a.Objectives.Site, PushTrigger.Smoke, its: true); // it stands in it
         }
     }
 
@@ -363,23 +369,32 @@ internal sealed partial class ShooterModule
                     continue;
                 sent++;
                 Stats.Flocks++;
-                if (a.Objectives.Role is Role.Defender or Role.Attacker)
-                {
-                    // An objective player switches to it: it goes to stop the claim like its defenders.
-                    a.Objectives.FlockSite = a.Objectives.Site;
-                    a.Objectives.FlockUntil = _now + FlockSeconds * HabitRange(a, 0.7f, 1.3f);
-                    a.Objectives.Site = site;
-                    a.Objectives.HasPost = false;
-                    a.Objectives.BackHold = false;
-                    a.Nav.HasSteer = false;
-                    a.Objectives.SiteReviewAt = a.Objectives.FlockUntil;
-                    a.NeedsDecision = true;
-                    Ctx.RecordRole(a);
-                }
+                if (TimingOn)
+                    (a.Ways.FlockAt, a.Ways.FlockSite) = (HearsOfSite(a, site), site); // ShooterModule.Timing.cs
                 else
-                    StartHunt(a, HuntReason.Flock, stand, _sites[site].StandZ, FlockSeconds);
+                    FlockTo(a, site);
             }
         }
+    }
+
+    /// <summary>Off to an objective of its side that is under attack.</summary>
+    private void FlockTo(Agent a, int site)
+    {
+        if (a.Objectives.Role is Role.Defender or Role.Attacker)
+        {
+            // An objective player switches to it: it goes to stop the claim like its defenders.
+            a.Objectives.FlockSite = a.Objectives.Site;
+            a.Objectives.FlockUntil = _now + FlockSeconds * HabitRange(a, 0.7f, 1.3f);
+            a.Objectives.Site = site;
+            a.Objectives.HasPost = false;
+            a.Objectives.BackHold = false;
+            a.Nav.HasSteer = false;
+            a.Objectives.SiteReviewAt = a.Objectives.FlockUntil;
+            a.NeedsDecision = true;
+            Ctx.RecordRole(a);
+        }
+        else
+            StartHunt(a, HuntReason.Flock, _sites[site].Stand, _sites[site].StandZ, FlockSeconds);
     }
 
     // ---- pressure on the enemy's spawn -------------------------------------

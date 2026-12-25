@@ -177,7 +177,7 @@ public sealed class ArmourTests
             sim.Vehicles = Apcs(sim, (82, 48, 1, 90));
             for (int i = 0; i < 3; i++)
                 sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10, 40 + 8 * i), yaw: 0);
-            Run(sim, 12 * Simulation.TickHz);
+            Run(sim, 12 * Simulation.TickHz, seed: seed); // other people each time: with one seed it was the same three rockets, eight times over
             fired += sim.Gear.RocketsFired;
             hit += sim.Vehicles.BlastVehicleHits;
         }
@@ -345,7 +345,7 @@ public sealed class ArmourTests
         sim.Leaders = new SandboxLeaders(2);
         sim.Interacts = Battery(70, 48, team: 1, fuse: 20f);
         sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 48), yaw: 0);
-        ulong leaderSeed = 601;
+        ulong leaderSeed = 751;
         while (true)
         {
             Persona p = Persona.Generate(leaderSeed * 1000003UL + 17);

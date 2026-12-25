@@ -67,7 +67,8 @@ internal sealed partial class MindSystem
     /// <summary>Ambushed close by someone it has only just seen: the panic sprayer holds the trigger down for a second or two, maybe hops.</summary>
     private void Panic(Agent a)
     {
-        if (a.Tonight.Hand != AimHandStyle.PanicSprayer || a.Goal != Goal.Engage || _now < a.Tells.PanicUntil + 3 || a.TargetTrack < 0)
+        bool newcomer = _tuning.Individuality.SkillTierHabits && a.Mind.Newcomer; // ShooterModule.Tiers.cs
+        if (a.Tonight.Hand != AimHandStyle.PanicSprayer && !newcomer || a.Goal != Goal.Engage || _now < a.Tells.PanicUntil + 3 || a.TargetTrack < 0)
             return;
         ref Track t = ref a.Perception.Tracks[a.TargetTrack];
         HandsTuning h = _tuning.Individuality.Hands;
@@ -249,7 +250,7 @@ internal sealed partial class MindSystem
     /// </summary>
     private void FollowCrowd(Agent a, ref EntityRecord me, Vector2 position)
     {
-        float pull = a.Wants.After(MatchMotivation.LostNewbie) ? 0.45f : a.Tonight.Familiarity < 0.3f ? 0.2f : 0f;
+        float pull = a.Wants.After(MatchMotivation.LostNewbie) ? 0.45f : _tuning.Individuality.SkillTierHabits && a.Mind.Newcomer ? 0.35f : a.Tonight.Familiarity < 0.3f ? 0.2f : 0f;
         if (pull <= 0 || a.Intent.Speed <= 0 || a.Intent.Move.LengthSquared() < 0.01f
             || a.Goal is not (Goal.Roam or Goal.GoZone or Goal.Hunt or Goal.Objective) || a.Objectives.Interacting)
             return;

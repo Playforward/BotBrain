@@ -4,7 +4,7 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Friends go about together (2026-12-22). A party (MindSystem.Parties.cs) used to be a set of leans, most of which only
+/// Friends go about together (2026-12-22). A party (SocialGroupSystem.cs) used to be a set of leans, most of which only
 /// a roaming bot felt: in full matches friends were no nearer to each other than to anybody else of their squad.
 /// Now one of them leads, whoever has been out there longest, and the others
 /// play what the lead plays, roam where it roams, stand near where it stands, and catch up when they have
@@ -30,7 +30,7 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>The friend at the same objective it takes its place by: one who has a place there.</summary>
-    private Agent? CompanyAtSite(Agent a) => a.Mind.CompanyLead is { } lead && lead.Objectives.Site == a.Objectives.Site && lead.Goal == Goal.Objective ? lead : null;
+    private Agent? CompanyAtSite(Agent a) => !OwnGround(a) && a.Mind.CompanyLead is { } lead && lead.Objectives.Site == a.Objectives.Site && lead.Goal == Goal.Objective ? lead : null;
 
     /// <summary>Where it would rather have its post: by its friend's, or else by where it stands.</summary>
     private Vector2 PostBy(Agent a, Vector2 position) => CompanyAtSite(a) is { Objectives.HasPost: true } lead ? lead.Objectives.PostPoint : position;
@@ -67,6 +67,12 @@ internal sealed partial class ShooterModule
         bool after = a.Hunting.Reason == HuntReason.Company;
         Agent? lead = a.Mind.CompanyLead;
         if (lead is null)
+        {
+            if (after)
+                a.Hunting.Reason = HuntReason.None;
+            return;
+        }
+        if (OwnGround(a)) // at the fight, each to its own part (ShooterModule.FriendRoles.cs)
         {
             if (after)
                 a.Hunting.Reason = HuntReason.None;
@@ -171,7 +177,7 @@ internal sealed partial class ShooterModule
     private void EaseForCompany(Agent a, Vector2 position)
     {
         a.Social.CompanyEases = false;
-        if (a.Social.Party < 0 || !CompanyT.Enabled || a.Goal is not (Goal.Roam or Goal.Objective or Goal.GoZone) || a.Combat.Suppression > 0 || SeesAnyone(a) || Ctx.Pushing(a)
+        if (a.Social.Party < 0 || !CompanyT.Enabled || a.Social.PlaysPart != PartyRole.Solo || a.Mind.HasGoneOff || a.Goal is not (Goal.Roam or Goal.Objective or Goal.GoZone) || a.Combat.Suppression > 0 || SeesAnyone(a) || Ctx.Pushing(a)
             || a.Mind.CompanyLead is not null || Ctx.BelievedEnemyNear(a, position, Scaled(45f), a.Mind.MemorySeconds)
             || PlaysSite(a) && a.Goal == Goal.Objective && (StanceOf(a.Objectives.Site, a.Team) == Stance.Stop
                 || Vector2.DistanceSquared(position, _sites[a.Objectives.Site].Stand) < Ctx.BySite(_sites[a.Objectives.Site], 25f) * Ctx.BySite(_sites[a.Objectives.Site], 25f)))
@@ -179,7 +185,7 @@ internal sealed partial class ShooterModule
         float behind = 0;
         foreach (Agent m in _agents)
         {
-            if (m == a || m.Social.Party != a.Social.Party || m.Team != a.Team || !m.Mind.WithCompany || m.Goal is Goal.Engage or Goal.Cover or Goal.Camp || m.Objectives.Interacting)
+            if (m == a || m.Social.Party != a.Social.Party || m.Team != a.Team || !m.Mind.WithCompany || m.Mind.HasGoneOff || m.Goal is Goal.Engage or Goal.Cover or Goal.Camp || m.Objectives.Interacting)
                 continue;
             float d = Vector2.Distance(PositionOf(m.EntityIndex), position);
             if (d <= CompanyT.WaitReachM)

@@ -177,6 +177,14 @@ public enum PartyRole : byte
     Member,
     /// <summary>In one, and going along with one of them.</summary>
     Follower,
+    /// <summary>At the fight with its friends (V2-D): goes in first.</summary>
+    Point,
+    /// <summary>At the fight with its friends: goes round.</summary>
+    Flanker,
+    /// <summary>At the fight with its friends: covers from further back.</summary>
+    Overwatch,
+    /// <summary>At the fight with its friends: stays by whoever leads.</summary>
+    Support,
 }
 
 /// <summary>What its side has asked of it. Nobody asks yet (a later order).</summary>

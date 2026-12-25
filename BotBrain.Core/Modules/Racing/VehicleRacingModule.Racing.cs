@@ -254,10 +254,15 @@ internal sealed partial class VehicleRacingModule
         racer.BendSeen = ahead;
         float wild = 0.6f * (1f - RaceCraft(a)) + 0.4f * (1f - a.Mind.DriveCare);
         float chance = (RacingT.LeastMistake + (RacingT.MostMistake - RacingT.LeastMistake) * wild) * (SomebodyBehind(v, way, speed) ? 2f : 1f);
-        if (a.SimRng.NextFloat() < chance)
+        if (a.SimRng.NextFloat() < chance * CleanLine(a))
         {
             racer.TooFast = a.SimRng.Range(1.08f, 1.22f);
             Stats.RaceMistakes++;
+        }
+        else if (DivesIn(a, v, way, speed))
+        {
+            racer.TooFast = a.SimRng.Range(1.05f, 1.12f); // on purpose
+            Stats.RaceDives++;
         }
         return racer.TooFast;
     }
@@ -274,7 +279,7 @@ internal sealed partial class VehicleRacingModule
     private void Traffic(Agent a, VehicleState v, RacingLine way, int here, int to, float half, float speed, ref float want, ref float target)
     {
         RacerState racer = a.Vehicle.Racer;
-        float length = Ctx.DriveOf(v.Class).LengthM, reach = MathF.Max(3f * length, speed), spare = 0.5f + 0.7f * a.Mind.DriveCare;
+        float length = Ctx.DriveOf(v.Class).LengthM, reach = MathF.Max(3f * length, speed), spare = 0.5f + 0.7f * a.Mind.DriveCare + RoomToSpare(a);
         VehicleState? front = null;
         float gap = reach;
         foreach (VehicleState o in _vehicleList)

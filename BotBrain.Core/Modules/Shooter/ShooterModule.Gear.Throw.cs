@@ -283,6 +283,8 @@ internal sealed partial class ShooterModule
             }
             if (a.Mind.IndivThrowMult is float throwMult && throwMult != 1f)
                 chance = MathF.Min(0.95f, chance * throwMult); // explosives grinder, collapse chaos (MindSystem.Agendas.cs)
+            if (ThrowsUnderFire(a) is var hasty and not 1f) // ShooterModule.Thinking.cs
+                chance = MathF.Min(0.95f, chance * hasty);
             if (g.Rng.NextFloat() >= chance)
                 continue;
             // The hand is not exact: further and more rattled throws scatter more [guess at the sizes].

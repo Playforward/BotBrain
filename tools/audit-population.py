@@ -372,6 +372,7 @@ class Analyzer:
     """Everything is computed online while the recording streams."""
 
     def __init__(self, rec_index, path, header, step_s):
+        self.moments = defaultdict(Counter)        # (moment, habit) -> what it did
         self.rec, self.path, self.header = rec_index, path, header
         self.dt = step_s
         self.goals = header.get("goals") or []
@@ -440,6 +441,7 @@ class Analyzer:
                     "lone_wolf": bool(a.get("lone_wolf", False)), "skill": skill, "skill_band": band,
                     "style": per.get("style"),
                     "motive": a.get("motivation"), "job": a.get("role") or ("none" if a.get("motivation") else None)}
+            info.update({k: (per.get("profile") or {}).get(k) for k in THINKS_BY})
             if is_bot:
                 self.players[key] = Player(key, self.rec, True, info)
             else:   # a stand-in person driven by a bot:false agent
@@ -549,6 +551,12 @@ class Analyzer:
                 if s is not None and s[6] & F_DOWNED:
                     return      # a revive use: its Revive event counts it
                 p.ally_heals += 1
+
+    def on_moment(self, j):
+        """Block 16 "choice" (V2-E, 2026-12-24): a moment that comes to everybody, whose habit met it, and what it did."""
+        moment, _, habit = (j.get("note") or "").partition(": ")
+        if j.get("what") == "choice" and habit:
+            self.moments[(moment, habit)][j.get("value")] += 1
 
     def on_thought(self, t, j):
         self.has_thought = True
@@ -1045,10 +1053,12 @@ class Recording:
                     j = json.loads(p)
                     if "entity" in j:
                         an.meta[j["entity"]] = j
+                elif kind == 16 and b'"choice"' in p:
+                    an.on_moment(json.loads(p))
                 elif kind == 15:
                     j = json.loads(p)
                     an.on_thought(tick_time(j.get("tick", last_tick)), j)
-                # every other kind (5-11, 13, 16-22, and any newer) is skipped by length
+                # every other kind (5-11, 13, 17-22, and any newer) is skipped by length
             except (ValueError, KeyError, IndexError, struct.error) as ex:
                 self.warnings.append("bad block kind %d: %s" % (kind, ex))
         an.finish()
@@ -1313,7 +1323,38 @@ def lift(same, other):
 
 
 # What two bots are compared by. "motive" and "job" are in recordings since 2026-12-24 (a dash before).
-DECIDE_BY = ("archetype", "manner", "skill_band", "motive", "job")
+# The five ways of thinking are in the persona's profile since then too.
+THINKS_BY = ("focus", "duel", "tempo", "pressure", "resources")
+DECIDE_BY = ("archetype", "manner", "skill_band", "motive", "job") + THINKS_BY
+
+
+def moments(analyzers):
+    """Each moment by habit of mind: how often each act, and how often two of the opposite habits did something different."""
+    all_of = defaultdict(Counter)
+    for a in analyzers:
+        for k, c in a.moments.items():
+            all_of[k].update(c)
+    out = {}
+    for (m, h), c in sorted(all_of.items()):
+        n = sum(c.values())
+        out.setdefault(m, {"habits": {}, "opposites_differ": None})["habits"][h] = {"n": n, "share": {w: v / n for w, v in c.most_common()}}
+    for m, d in out.items():
+        ends = [v["share"] for h, v in d["habits"].items() if h not in ("Balanced", "Normal")]
+        if len(ends) == 2:
+            d["opposites_differ"] = 1.0 - sum(v * ends[1].get(w, 0.0) for w, v in ends[0].items())
+    return out
+
+
+def moments_markdown(mom):
+    if not mom:
+        return []
+    L = ["### The same moment, by how a player thinks (told only)", "",
+         "| Moment | Opposites differ | Habit | Times | What it did |", "|---|---|---|---|---|"]
+    for m, d in mom.items():
+        for i, (h, v) in enumerate(d["habits"].items()):
+            L.append("| %s | %s | %s | %d | %s |" % (m if i == 0 else "", fmt(d["opposites_differ"], "share") if i == 0 and d["opposites_differ"] is not None else "",
+                                                     h, v["n"], ", ".join("%s %s" % (w, fmt(x, "share")) for w, x in list(v["share"].items())[:4])))
+    return L + [""]
 
 
 def decisions(bot_rows, seed=1):
@@ -1728,6 +1769,7 @@ def audit(paths, baselines_path, min_life=20.0, step_s=0.5, base="http://127.0.0
         "separation": sep,
         "niches": ni,
         "decisions": decisions(bots_all),
+        "moments": moments(analyzers),
         "standoffs": {"bots": standoffs(bots_all), "people": standoffs(humans) if humans else None},
         "outliers": [dict(o, flags=[dict(f, where=list(f["where"]) if f["where"] else None) for f in o["flags"]])
                      for o in ol[:25]],
@@ -1826,7 +1868,7 @@ def decisions_markdown(dec):
     L = ["### Same situation, who does what (told only)", "",
          "Lift: how much more two choices agree when the same bot, or two bots of the same kind, made them (0 = no more than "
          "anyone's, 1 = always). Within about two noises of 0 it says nothing.", "",
-         "| Situation | Choices | Bots | Same bot | Same archetype | Same manner | Same Skill band | Same motive | Same job | Most chosen |", "|---|---|---|---|---|---|---|---|---|---|"]
+         "| Situation | Choices | Bots | Same bot | Same archetype | Same manner | Same Skill band | Same motive | Same job | Same focus | Same duel | Same tempo | Same pressure | Same resources | Most chosen |", "|" + "---|" * 15]
     for sit, d in dec.items():
         cells = []
         for k in ("bot",) + DECIDE_BY:
@@ -1925,6 +1967,7 @@ def markdown(s, cmp=None):
             L.append("")
         if g == "diversity":
             L += decisions_markdown(s.get("decisions") or {})
+            L += moments_markdown(s.get("moments") or {})
         if g == "niches":
             L += ["| Niche | Observed | Share | Labelled for it | Examples |", "|---|---|---|---|---|"]
             for name, nd in s["niches"].items():

@@ -68,12 +68,23 @@ internal readonly partial struct MindFrame
     public PushTempo PushTempo => _p.Profile?.Tempo ?? PushTempo.Balanced;
     public PressureResponse PressureResponse => _p.Profile?.Pressure ?? PressureResponse.Balanced;
     public ResourceHabit ResourceHabit => _p.Profile?.Resources ?? ResourceHabit.Normal;
+    /// <summary>Its marked habits of mind in a few words; null for none.</summary>
+    public string? ThinksLike
+    {
+        get
+        {
+            string all = string.Join(", ", new[] { FocusStyle.ToString(), DuelMentality.ToString(), PushTempo.ToString(), PressureResponse.ToString(), ResourceHabit.ToString() }
+                .Where(x => x is not ("Balanced" or "Normal")));
+            return all.Length > 0 ? all : null;
+        }
+    }
+
     /// <summary>How late it takes in what its screen says, s.</summary>
     public float HudAttentionDelayS => _p.Profile?.HudAttentionDelayS ?? 0f;
 
     // ---- Friends, the side, and what it remembers ----
 
-    public PartyRole PartyRole => _a!.Social.Party < 0 ? PartyRole.Solo : CompanyLead is null ? PartyRole.Member : PartyRole.Follower;
+    public PartyRole PartyRole => _a!.Social.Party < 0 ? PartyRole.Solo : _a!.Social.PlaysPart != PartyRole.Solo ? _a!.Social.PlaysPart : CompanyLead is null ? PartyRole.Member : PartyRole.Follower;
     /// <summary>Where a friend wants it; null for nowhere (nobody says yet).</summary>
     public Vector3? FriendSectorTarget => null;
     /// <summary>What its side has asked of it; null for nothing (nobody asks yet).</summary>

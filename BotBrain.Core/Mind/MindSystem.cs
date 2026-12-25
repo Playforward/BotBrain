@@ -11,9 +11,21 @@ internal sealed partial class MindSystem(BrainParts parts) : BrainPart(parts), I
 
     public void WeighMood(Agent a) => a.SocialBias = Social.ComputeBias(World, a);
 
-    public void GetBored(Agent a, string why) => SetMood(a, Mood.Bored, why);
+    public void GetBored(Agent a, string why)
+    {
+        if (EmotionsOn)
+            SetRestlessness(a, 0.8f, why);
+        else
+            SetMood(a, Mood.Bored, why);
+    }
 
-    public void BoredomSpent(Agent a, string how) => SetMood(a, Mood.Steady, how);
+    public void BoredomSpent(Agent a, string how)
+    {
+        if (EmotionsOn)
+            SetRestlessness(a, 0f, how);
+        else
+            SetMood(a, Mood.Steady, how);
+    }
 
     public void LogOff(Agent a) => Ctx.Options.Sessions?.LoggedOff(a.Social.AccountId);
 }

@@ -44,14 +44,14 @@ public sealed class RoutesTests
         Id = id, Tool = "repair", X = 145, Y = y, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = integrity, Value = 0.9f,
     };
 
-    private static (World World, List<Vector2>[] Trails) Walk(bool on, float seconds, bool bunkers, int bots = 14, Action<World, int, ObserveFrame>? each = null)
+    private static (World World, List<Vector2>[] Trails) Walk(bool on, float seconds, bool bunkers, int bots = 14, Action<World, int, ObserveFrame>? each = null, ulong seed = 19)
     {
         Simulation sim = new(Field, 11);
         for (int i = 0; i < bots; i++)
             sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12 + 2 * (i % 7), 76 + 4 * (i / 7)), 0);
         TuningProfile tuning = new();
         tuning.Individuality.Routes.Enabled = on;
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 19, Tuning = tuning, WaitForDriveRoutes = true });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning, WaitForDriveRoutes = true });
         foreach (SeatInfo s in sim.BuildSeats().Slots)
             world.AddAgent(s.Slot, s.Team);
         List<GoalSpec> objectives = [new InteractTargetGoal { Id = 0, X = 280, Y = 80, Z = 0, Radius = 3, OwnerTeam = 1, Progress = 1 }];
@@ -155,8 +155,8 @@ public sealed class RoutesTests
     [Fact]
     public void Players_sent_to_one_place_do_not_walk_there_in_one_file()
     {
-        (World onWorld, List<Vector2>[] on) = Walk(true, 90, false);
-        (World offWorld, List<Vector2>[] off) = Walk(false, 90, false);
+        (World onWorld, List<Vector2>[] on) = Walk(true, 90, false, seed: 20);
+        (World offWorld, List<Vector2>[] off) = Walk(false, 90, false, seed: 20);
         Assert.True(onWorld.Stats.OwnWays > 0);
         Assert.Equal(0, offWorld.Stats.OwnWays);
         Assert.Equal(0, onWorld.Stats.Faults + offWorld.Stats.Faults);

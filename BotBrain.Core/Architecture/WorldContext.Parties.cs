@@ -21,6 +21,8 @@ internal sealed partial class WorldContext
         public double GatheredAt;
         /// <summary>A 3–6 player clan stack (MindSystem.Tells.cs): mates rescue each other harder.</summary>
         public bool ClanStack;
+        /// <summary>Who leads it now (SocialGroupSystem.cs): looked at again once a second, and when one of them comes back or falls.</summary>
+        public Agent? CurrentLead;
     }
 
     internal readonly List<Party> Parties = [];

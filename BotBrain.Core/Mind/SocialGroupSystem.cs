@@ -3,6 +3,11 @@ using BotBrain.Protocol;
 
 namespace BotBrain.Core;
 
+/// <summary>
+/// Who goes about with whom, and how (V2-D: the parties of 2026-11-19 and the company of 2026-12-22 in one place). On the way
+/// friends keep together behind one of them; at an objective they fight over each does its own part (<see cref="FriendRoles"/>, and
+/// ShooterModule.FriendRoles.cs for what the parts are in a shooter).
+/// </summary>
 internal sealed partial class MindSystem
 {
     /// <summary>Share of free seats that open a new party [guess: "about 30–40% of bots play in parties"]. Each start then takes the next 2–4 seats of its team for sure, so the share a match lands is 3s/(1+3s) ≈ 35% with only the start rolls to wobble it.</summary>
@@ -31,7 +36,7 @@ internal sealed partial class MindSystem
     internal static readonly string[] ClanTagPool =
     [
         "KDR", "VEX", "OPS", "404", "RED", "FOX", "ACE", "WLF",
-        "GHO", "TKO", "777", "SWR", "MAG", "USA", "JPN", "EU",
+        "GHO", "TKO", "777", "SWR", "FPS", "USA", "JPN", "EU",
         "UK", "CAN", "AUS", "BR", "MX", "DE", "FR", "SAS",
         "DEV", "PRO", "MLG", "GG", "EZ", "LAG", "BMB", "RSH",
         "CMP", "SPC", "APX", "NVA", "ECH", "ZRO", "SIX", "UNT",
@@ -295,7 +300,8 @@ internal sealed partial class MindSystem
 
     internal Vector2 PartyDrift(Agent a, Vector2 position)
     {
-        if (a.Social.LoneWolf || !StrongBuddyPos(a, position, out Vector2 buddyPos, out float pull, out _))
+        // Friends of a party have their lead to go by; the lean is for a friend outside one.
+        if (a.Social.LoneWolf || FriendRolesOn && a.Social.Party >= 0 || !StrongBuddyPos(a, position, out Vector2 buddyPos, out float pull, out _))
             return default;
         Vector2 to = buddyPos - position;
         float distance = to.Length();
@@ -337,6 +343,239 @@ internal sealed partial class MindSystem
                 tags[a.Slot] = a.Social.ClanTag;
             }
             return new WorldParties(parties, lone, tags);
+        }
+    }
+
+    // ---- Going about together (2026-12-22) ----
+
+    /// <summary>
+    /// The friend it goes with: null for a solo, a bot in a seat, and the one who leads. The lead is the living
+    /// member on foot who has been out there longest, so the ones who come back join the ones who are there;
+    /// of those who came out together, the one least given to following.
+    /// </summary>
+    internal Agent? CompanyLead(Agent a)
+    {
+        if (a.Social.Party < 0 || a.Social.LoneWolf || !CompanyT.Enabled || !WithCompany(a))
+            return null;
+        if (FriendRolesOn)
+            return LeadOf(a);
+        Agent lead = a;
+        foreach (Agent m in _agents)
+            if (m != a && m.Social.Party == a.Social.Party && m.Team == a.Team && WithCompany(m) && LeadsOver(m, lead))
+                lead = m;
+        return lead == a ? null : lead;
+    }
+
+    internal static bool WithCompany(Agent m) => m.Alive && m.EntityIndex >= 0 && m.Vehicle.Mode == ControlMode.FootShooter;
+
+    private static bool LeadsOver(Agent m, Agent n)
+    {
+        // Those of one spawn wave came out together, whoever's body stood there first.
+        int wave = ((int)(m.Social.SpawnedAt / 8)).CompareTo((int)(n.Social.SpawnedAt / 8));
+        int follows = m.P.Follows.CompareTo(n.P.Follows);
+        return wave != 0 ? wave < 0 : follows != 0 ? follows < 0 : m.Slot < n.Slot;
+    }
+
+    /// <summary>How near is near enough, by who it is and whether they are walking: some hang on a friend's heels, some keep a few strides.</summary>
+    internal float CompanyNear(Agent a) => PersonaHash.Float(a.P.Seed, "company_near", CompanyT.NearMinM, CompanyT.NearMaxM);
+
+    // ---- Together on the way, each to its own part at the fight (V2-D) ----
+
+    /// <summary>Whether friends split up at an objective they fight over; off, they stay by their lead there too, and the older roam anchor and drift keep parties without a lead's company together.</summary>
+    internal bool FriendRolesOn => _tuning.Social.AsymmetricRoles && CompanyT.Enabled;
+
+    /// <summary>Members out on foot at one time, at most (a clan stack is six).</summary>
+    private const int MostFriends = 8;
+
+    /// <summary>Its party's lead, null when that is itself or it has gone off on its own for this life.</summary>
+    private Agent? LeadOf(Agent a)
+    {
+        if (GoneOff(a) || PartyOf(a) is not { } party)
+            return null;
+        if (party.CurrentLead is not { } lead || !Leads(party, lead))
+            RefreshLead(party);
+        return party.CurrentLead == a ? null : party.CurrentLead;
+    }
+
+    private static bool Leads(Party party, Agent m) => WithCompany(m) && m.Team == party.Team && m.Social.Party == party.Id && !m.Social.LoneWolf && !GoneOff(m);
+
+    private Party? PartyOf(Agent a)
+    {
+        if (a.Social.Party < 0)
+            return null;
+        if (a.Social.PartyRef is { } known && known.Id == a.Social.Party && known.Team == a.Team)
+            return known;
+        foreach (Party p in Ctx.Parties)
+            if (p.Id == a.Social.Party && p.Team == a.Team)
+                return a.Social.PartyRef = p;
+        // Seated in a party nobody drew (a test, a body's own): it is one all the same.
+        Party made = new(a.Team, a.Social.Party, 0, a.Social.ClanTag) { Closed = true };
+        Ctx.Parties.Add(made);
+        return a.Social.PartyRef = made;
+    }
+
+    /// <summary>Once a second, and when one of them comes back or falls: who leads, who does what.</summary>
+    internal void RefreshParties()
+    {
+        if (!FriendRolesOn)
+            return;
+        for (int i = 0; i < Ctx.Parties.Count; i++)
+            RefreshLead(Ctx.Parties[i]);
+    }
+
+    public void PartyChanged(Agent a)
+    {
+        if (FriendRolesOn && PartyOf(a) is { } party)
+            RefreshLead(party);
+    }
+
+    /// <summary>
+    /// The lead is the living member on foot of the earliest spawn wave; of one wave, the best leader; of those, the lowest seat.
+    /// Then each gets its part (<see cref="FriendRoles.Assign"/>).
+    /// </summary>
+    private void RefreshLead(Party party)
+    {
+        Span<int> who = stackalloc int[MostFriends];
+        int count = 0, lead = -1;
+        for (int i = 0; i < _agents.Count && count < MostFriends; i++)
+        {
+            Agent m = _agents[i];
+            if (!Leads(party, m))
+                continue;
+            if (lead < 0 || LeadsBefore(m, _agents[who[lead]]))
+                lead = count;
+            who[count++] = i;
+        }
+        party.CurrentLead = lead < 0 ? null : _agents[who[lead]];
+        if (count == 0)
+            return;
+        Span<FriendRoles.Fit> fits = stackalloc FriendRoles.Fit[count];
+        Span<PartyRole> roles = stackalloc PartyRole[count];
+        for (int k = 0; k < count; k++)
+            fits[k] = FriendRoles.FitOf(_agents[who[k]].P, _agents[who[k]].Slot);
+        FriendRoles.Assign(fits, lead, roles);
+        for (int k = 0; k < count; k++)
+            _agents[who[k]].Social.PartRole = roles[k];
+    }
+
+    private static bool LeadsBefore(Agent m, Agent n)
+    {
+        int wave = ((int)(m.Social.SpawnedAt / 8)).CompareTo((int)(n.Social.SpawnedAt / 8));
+        int leads = m.P.Leadership.CompareTo(n.P.Leadership);
+        return wave != 0 ? wave < 0 : leads != 0 ? leads > 0 : m.Slot < n.Slot;
+    }
+
+    /// <summary>Off on its own until it next comes back in.</summary>
+    internal static bool GoneOff(Agent a) => a.Social.GoneOffLife == a.Spawn.Lives && a.Spawn.Lives > 0;
+
+    /// <summary>
+    /// Now and then a friend has had enough of the others: the stubborn, the bored and those who see red. One think a life, by its own
+    /// keyed draw, so nobody's other choices move; it goes where it likes, and is with them again when it next comes back in.
+    /// </summary>
+    public void MayGoOff(Agent a)
+    {
+        if (!FriendRolesOn || a.Social.Party < 0 || a.Social.LoneWolf || a.Social.GoOffThoughtLife == a.Spawn.Lives || _now - a.Social.SpawnedAt < Ctx.ByLife(15f))
+            return;
+        float chance = a.Social.Mood == Mood.Reckless ? 0.30f : a.Social.Mood == Mood.Bored ? 0.25f : a.Char.Stubborn > 0.8f ? 0.08f : 0f; // [guess]
+        if (chance == 0)
+            return;
+        a.Social.GoOffThoughtLife = a.Spawn.Lives;
+        if (PersonaHash.Float(a.P.Seed, "goes_off", 0f, 1f, a.Spawn.Lives) >= chance)
+            return;
+        a.Social.GoneOffLife = a.Spawn.Lives;
+        Stats.FriendsGoneOff++;
+        PartyChanged(a);
+    }
+}
+
+/// <summary>
+/// What each of a few friends does when they get to a fight: one goes in, one goes round, one covers, one stays by the others.
+/// Worked out from who they are alone, so the same friends always split up the same way, and nobody has to be told. [guess] throughout.
+/// </summary>
+internal static class FriendRoles
+{
+    /// <summary>How well each part suits a player, 0 to about 1.3, and what the rule for two asks about it.</summary>
+    internal readonly record struct Fit(float Point, float Flanker, float Overwatch, float Support, bool Helps, bool GoesRound, bool StaysBack, int Slot)
+    {
+        internal float Of(PartyRole role) => role switch
+        {
+            PartyRole.Point => Point,
+            PartyRole.Flanker => Flanker,
+            PartyRole.Overwatch => Overwatch,
+            _ => Support,
+        };
+    }
+
+    internal static Fit FitOf(Persona p, int slot)
+    {
+        PlayArchetype kind = p.Archetype;
+        float aggression, closeness, patience, curiosity, teamplay, discipline;
+        if (p.Profile is { } who)
+            (aggression, closeness, patience, curiosity, teamplay, discipline) = (who.Aggression, who.Closeness, who.Patience, who.Curiosity, who.Teamplay, who.Discipline);
+        else // the older traits, about as wide
+            (aggression, closeness, patience, curiosity, teamplay, discipline) = (p.Aggression, 0.5f, Level(p.Patience), Level(p.Curiosity), p.Obedience, Level(p.Discipline));
+        return new Fit(
+            Point: 0.5f * aggression + 0.3f * closeness + 0.2f * (1 - patience) + (kind is PlayArchetype.Rusher or PlayArchetype.Breacher ? 0.25f : 0f),
+            Flanker: 0.6f * curiosity + 0.2f * (1 - discipline) + 0.2f * aggression + (kind == PlayArchetype.Flanker ? 0.35f : 0f),
+            Overwatch: 0.4f * (1 - closeness) + 0.35f * patience + 0.25f * (1 - aggression) + (kind == PlayArchetype.Camper ? 0.35f : 0f),
+            Support: 0.6f * teamplay + 0.2f * discipline + 0.2f * (1 - aggression) + (kind == PlayArchetype.Medic ? 0.35f : kind == PlayArchetype.Gearhead ? 0.2f : 0f),
+            Helps: kind is PlayArchetype.Medic or PlayArchetype.Gearhead || p.Profile?.Tempo == PushTempo.Baiter,
+            GoesRound: kind == PlayArchetype.Flanker || curiosity >= 0.75f,
+            StaysBack: kind == PlayArchetype.Camper || closeness <= 0.25f,
+            Slot: slot);
+        static float Level(float bell) => Math.Clamp(0.5f + bell / 2.8f, 0f, 1f);
+    }
+
+    /// <summary>
+    /// The parts of friends <paramref name="who"/>, one of whom leads. Two: the lead does what comes naturally, going in or covering,
+    /// and the other what goes with it. More: the best fit first, whoever and whatever it is, one covering and one going round
+    /// for every three, one staying by for every three, and the rest go in, one at least; the lower seat first where two fit alike.
+    /// </summary>
+    internal static void Assign(ReadOnlySpan<Fit> who, int lead, Span<PartyRole> roles)
+    {
+        roles.Fill(PartyRole.Member);
+        if (who.Length < 2)
+            return;
+        if (who.Length == 2)
+        {
+            Fit first = who[lead], other = who[1 - lead];
+            PartyRole mine = first.Overwatch > first.Point ? PartyRole.Overwatch : PartyRole.Point;
+            roles[lead] = mine;
+            roles[1 - lead] = other.Helps ? PartyRole.Support : other.GoesRound ? PartyRole.Flanker
+                : other.StaysBack && mine != PartyRole.Overwatch ? PartyRole.Overwatch : PartyRole.Point;
+            return;
+        }
+        int most = who.Length / 3, cover = most, round = most, by = most, left = who.Length;
+        bool someoneIn = false;
+        while (left > 0)
+        {
+            int best = -1;
+            PartyRole part = PartyRole.Point;
+            float bestFit = float.MinValue;
+            for (int k = 0; k < who.Length; k++)
+            {
+                if (roles[k] != PartyRole.Member)
+                    continue;
+                for (PartyRole role = PartyRole.Point; role <= PartyRole.Support; role++)
+                {
+                    if (role != PartyRole.Point && left == 1 && !someoneIn)
+                        break; // the last of them goes in, if nobody has
+                    if (role == PartyRole.Flanker && round == 0 || role == PartyRole.Overwatch && cover == 0 || role == PartyRole.Support && by == 0)
+                        continue;
+                    float fit = who[k].Of(role);
+                    if (fit > bestFit || fit == bestFit && who[k].Slot < who[best].Slot)
+                        (best, part, bestFit) = (k, role, fit);
+                }
+            }
+            roles[best] = part;
+            someoneIn |= part == PartyRole.Point;
+            left--;
+            if (part == PartyRole.Flanker)
+                round--;
+            else if (part == PartyRole.Overwatch)
+                cover--;
+            else if (part == PartyRole.Support)
+                by--;
         }
     }
 }

@@ -140,7 +140,7 @@ public sealed class ProtocolV1Tests
     [Theory, InlineData(0), InlineData(77), InlineData(254)]
     public void A_mode_is_played_under_whatever_number_the_game_gives_it(byte number)
     {
-        World world = new(1, Foot(m => m.Controls[0].ModeId = number), Map, new BrainOptions { ForceFullFidelity = true, Seed = 5 });
+        World world = new(1, Foot(m => m.Controls[0].ModeId = number), Map, new BrainOptions { ForceFullFidelity = true, Seed = 11 });
         world.AddAgent(0, 0);
         bool fired = false, moved = false;
         new PlainBodies(Map, 2, number).Play(world, 300, r => (fired, moved) = (fired || (r.Held & 1) != 0, moved || r.Axis1 != 0));

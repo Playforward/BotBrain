@@ -33,7 +33,7 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>
-    /// The squad a partied seat should join (MindSystem.Parties.cs):
+    /// The squad a partied seat should join (SocialGroupSystem.cs):
     /// the one its party already shares when that has room; failing that, a
     /// squad with room for the whole party, taking the members already
     /// seated with it — so a party rides in one eight whenever the team's
@@ -104,7 +104,7 @@ internal sealed partial class ShooterModule
                 s.RoamSince = _now;
                 s.RoamUntil = _now + _squadRng.Range(40f, 90f);
                 // The squad is moving on: those who follow orders drop what they were heading for.
-                // A lone wolf takes no orders (MindSystem.Parties.cs).
+                // A lone wolf takes no orders (SocialGroupSystem.cs).
                 foreach (Agent a in s.Members)
                 {
                     if (a.Goal == Goal.Roam && a.SimRng.NextFloat() < a.Mind.ObeyOrder)
@@ -163,7 +163,7 @@ internal sealed partial class ShooterModule
         foreach (Agent a in squad.Members)
         {
             // An order is a bias, not a command: some players go where they like.
-            // A lone wolf ignores it outright (MindSystem.Parties.cs) —
+            // A lone wolf ignores it outright (SocialGroupSystem.cs) —
             // for the zone order only; its objective behaviour is unchanged.
             // The draw is consumed either way, so the stream is untouched.
             a.Objectives.Zone = a.SimRng.NextFloat() < (a.Social.LoneWolf ? 1f : (1f - a.Mind.Obedience) * 0.5f)
@@ -208,7 +208,7 @@ internal sealed partial class ShooterModule
         // SpaceKeep: how much room this bot keeps from a
         // co-traveler. It scales the 12 m band (co-travelers 5–15 m apart)
         // and nothing else; the hard 1.5 m give-way rule in ShooterModule.Space.cs
-        // is untouched. A lone wolf (MindSystem.Parties.cs) keeps
+        // is untouched. A lone wolf (SocialGroupSystem.cs) keeps
         // markedly more: company within about 10 m is crowded for it, so
         // its band widens by LoneWolfSpace [guess].
         float band = 12f * PaceT.Room * a.Mind.SpaceKeep * (a.Social.LoneWolf ? _tuning.Social.LoneWolfSpace : 1f);
@@ -232,7 +232,7 @@ internal sealed partial class ShooterModule
         }
         // Only spread out from a teammate who is also on the move: someone
         // standing to fight or camp is routed around, not shoved. A lone
-        // wolf (MindSystem.Parties.cs) is the exception — company is
+        // wolf (SocialGroupSystem.cs) is the exception — company is
         // company whether it moves or not, so it keeps its wider band from
         // standing teammates too (its goal: fewer people near it).
         if (mate < 0 || (!mateMoving && !a.Social.LoneWolf))
@@ -288,7 +288,7 @@ internal sealed partial class ShooterModule
             }
             float anger = a.Mind.EdgeOf(track.Entity, RelationKind.Anger);
             float d = track.Distance
-                * (a.Goal == Goal.Engage && track.Entity == a.TargetEntity ? 0.6f : 1f)
+                * (a.Goal == Goal.Engage && track.Entity == a.TargetEntity ? HoldsOnTo(a) : 1f)
                 * (Finishing(a, track) ? 4f : 1f) // anyone upright comes before the body on the ground
                 * (1f - 0.45f * anger);
             if (d < nearest)
@@ -313,9 +313,16 @@ internal sealed partial class ShooterModule
                 return;
             byte hp = _entities[a.EntityIndex].Health;
             bool pushingHealthy = Ctx.Pushing(a) && (hp == 255 || hp / 254f >= CommitT.PushBreakOffHealth);
-            if (HolderBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest)
+            if (ThinksBetterOfIt(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, held.Distance)) // ShooterModule.Thinking.cs
+            {
+                a.Trace.Why = "enemy in sight, breaking off";
+                return;
+            }
+            if (ThinksOn && a.Goal == Goal.Engage && held.Entity == a.TargetEntity)
+                nearest *= 0.6f / HoldsOnTo(a); // how hard it holds on to them is no distance
+            if (!TooProudToLeave(a) && !SeesItThrough(a, held.Distance) && (HolderBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest)
                 || (!pushingHealthy && a.Mind.Collapse != CollapseResponse.DesperatePush && VeteranBreakOff(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, nearest))
-                || Mind.StatProtectorBreakOff(a, nearest))
+                || Mind.StatProtectorBreakOff(a, nearest)))
             {
                 a.Trace.Why = "enemy in sight, breaking off";
                 return;
@@ -351,7 +358,7 @@ internal sealed partial class ShooterModule
                 float holdS = CanBushSuppress(a, ref a.Perception.Tracks[held])
                     ? MathF.Max(a.Bias.EngageHoldS, ConcealT.BushSuppressMaxS)
                     : a.Bias.EngageHoldS;
-                if (_now - a.Perception.Tracks[held].SeenAt < holdS)
+                if (_now - a.Perception.Tracks[held].SeenAt < holdS * HoldsOnFor(a))
                 {
                     a.Trace.Why = "target just out of sight, staying on it";
                     a.TargetTrack = held;
@@ -404,6 +411,7 @@ internal sealed partial class ShooterModule
             if (_now >= a.Objectives.SiteReviewAt || _now >= a.Objectives.SiteRecheckAt || CompanySite(a) is var with && with >= 0 && with != a.Objectives.Site)
                 ReviewSite(a, position);
         }
+        ConsiderPart(a, position); // at a fight with its friends (ShooterModule.FriendRoles.cs)
         ConsiderCompany(a, position); // its friends (ShooterModule.Company.cs)
         ReviewPlan(a, position); // what it is set on for the next minute or two (ShooterModule.Plans.cs)
         bool site = PlaysSite(a);

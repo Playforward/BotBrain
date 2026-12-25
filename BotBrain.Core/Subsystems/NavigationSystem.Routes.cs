@@ -116,7 +116,7 @@ internal sealed partial class NavigationSystem
 
     /// <summary>What one search needs to know, copied when it is asked for: the worker must not look at the world.</summary>
     internal sealed record WayTaste(ulong Habit, ulong Life, float Strays, float Crowd, float Minds, Vector2 KilledFrom, bool Sore,
-        Dictionary<(int, int), float> Taken, (Vector2 At, float Weight)[] Heat, float HeatReach, float SoreReach)
+        Dictionary<(int, int), float> Taken, (Vector2 At, float Weight)[] Heat, float HeatReach, float SoreReach, float HabitShare = 0.6f)
     {
         /// <summary>The level in 4 m squares, row by row, 0 where not worked out yet (a cost is 1 or more). One a thread: a search asks for tens of thousands.</summary>
         [ThreadStatic] private static float[]? _cells;
@@ -138,7 +138,7 @@ internal sealed partial class NavigationSystem
                 if (kept && cells[i] > 0)
                     return cells[i];
                 Vector2 at = new(x * 4f + 2f, y * 4f + 2f);
-                float taste = 0.6f * GroundTaste(Habit, at, 45f) + 0.4f * GroundTaste(Life, at, 28f);
+                float taste = HabitShare * GroundTaste(Habit, at, 45f) + (1f - HabitShare) * GroundTaste(Life, at, 28f);
                 float cost = 1f + Strays * scale * 2f * Math.Clamp((taste - 0.25f) * 2f, 0f, 1f)
                     + Crowd * MathF.Min(Taken.GetValueOrDefault(WayCellOf(at)), 6f) * 0.35f;
                 float heat = 0;
@@ -187,7 +187,8 @@ internal sealed partial class NavigationSystem
         float strays = Strays(a) * (hurried ? 0.25f : 1f);
         WayTaste taste = new(habit, PersonaHash.Hash(habit, "way_life", together ? (int)(_now / 90) : a.Spawn.Lives), strays,
             RouteT.Crowd * (together ? 0.5f : a.Social.LoneWolf ? 1.6f : 1f), minds, a.Plan.KilledFrom,
-            a.Plan.KilledFrom != default && !hurried && a.Char.Stubborn < 0.6f && a.Char.Spiteful < 0.7f, taken, [.. heat], Ctx.ContactReach, Scaled(25f));
+            a.Plan.KilledFrom != default && !hurried && a.Char.Stubborn < 0.6f && a.Char.Spiteful < 0.7f, taken, [.. heat], Ctx.ContactReach, Scaled(25f),
+            HabitShare: _tuning.Individuality.StickySignatures ? 0.85f : 0.6f);
         if (!(direct > 0) || !float.IsFinite(direct))
             direct = 1.3f * Vector2.Distance(position, to);
         // Out of the way, not the grand tour.

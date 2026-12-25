@@ -19,6 +19,8 @@ internal enum Mood : byte
     Bored,
     /// <summary>Flow state: 3+ kills in a single life — minimal hesitation, relentless pre-aim and pushes.</summary>
     OnFire,
+    /// <summary>Badly frightened: gives ground and keeps down until it wears off (EmotionEngine.cs only).</summary>
+    Shaken,
 }
 
 /// <summary>
@@ -95,7 +97,7 @@ internal sealed partial class MindSystem
     public void MoodExpire(Agent a)
     {
         FeelingsReview(a); // MindSystem.Feelings.cs
-        if (a.Social.Mood is Mood.Steady or Mood.WarmUp || _now < a.Social.MoodUntil)
+        if (EmotionsOn || a.Social.Mood is Mood.Steady or Mood.WarmUp || _now < a.Social.MoodUntil)
             return;
         SetMood(a, Mood.Steady, "faded");
     }
@@ -109,6 +111,8 @@ internal sealed partial class MindSystem
     public void MoodKill(Agent a)
     {
         a.Social.LifeKills++;
+        if (EmotionsOn)
+            return; // FeelKill says what it does to it
         if (a.Social.Mood == Mood.Sulky)
         {
             a.Social.SulkyKillsToBreak--;
@@ -141,6 +145,11 @@ internal sealed partial class MindSystem
 
     public void MoodNemesisPayback(Agent a)
     {
+        if (EmotionsOn)
+        {
+            EmotionPayback(a);
+            return;
+        }
         a.Social.SulkyKillsToBreak = 0;
         if (a.Social.Mood != Mood.OnFire)
         {
@@ -160,6 +169,8 @@ internal sealed partial class MindSystem
     public void MoodDeath(Agent a)
     {
         a.Social.LifeKills = 0;
+        if (EmotionsOn)
+            return; // FeelDeath says what it does to it
         if (a.Social.Mood is Mood.Confident or Mood.OnFire)
             SetMood(a, Mood.Steady, "died");
         a.Social.MoodDeath3At = a.Social.MoodDeath2At;
@@ -195,6 +206,11 @@ internal sealed partial class MindSystem
     /// </summary>
     public void MoodSpawned(Agent a)
     {
+        if (EmotionsOn)
+        {
+            EmotionSpawned(a);
+            return;
+        }
         a.Social.SpawnedAt = a.Social.QuietSince = _now;
         a.Social.BoredRollStep = 0;
         if (a.Spawn.Lives <= WarmUpLives)
@@ -234,9 +250,14 @@ internal sealed partial class MindSystem
     public void MoodBoredom(Agent a, Vector2 position)
     {
         bool quiet = Ctx.LastFightAt[a.Team] > 0
-            && _now - a.Social.QuietSince >= BoredQuiet
+            && _now - a.Social.QuietSince >= (EmotionsOn ? Ctx.ByLife(5f) : BoredQuiet) // one feeling grows from the start of it, the other was all at once
             && !Ctx.BelievedEnemyNear(a, position, Scaled(BoredContactReach), a.P.MemorySeconds)
             && !Ctx.ContactNear(a.Team, position, Scaled(BoredContactReach), Ctx.HeightOf(a));
+        if (EmotionsOn)
+        {
+            Restless(a, quiet);
+            return;
+        }
         if (!quiet)
         {
             a.Social.BoredRollStep = 0;
@@ -258,7 +279,7 @@ internal sealed partial class MindSystem
     // A running mood outranks the warm-up: a confident or tilted bot on its first life plays its mood. ----
 
     /// <summary>Chase (Investigate) pull: warm-up less sure, confident/on-fire and reckless push, sulky hangs back.</summary>
-    internal float MoodChaseMult(Agent a) => IndivChaseMult(a) * FeelPushMult(a) * (a.Social.Mood switch
+    internal float MoodChaseMult(Agent a) => EmotionsOn ? IndivChaseMult(a) * EmotionEngine.Chase(Will(a)) * Unsure(a) : IndivChaseMult(a) * FeelPushMult(a) * (a.Social.Mood switch
     {
         Mood.OnFire => 1.45f,
         Mood.Confident => 1.15f,
@@ -268,7 +289,7 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>Hunt pull: warm-up less sure, confident/on-fire and reckless push, sulky avoids the fight it would have taken.</summary>
-    internal float MoodHuntMult(Agent a) => IndivHuntMult(a) * FeelPushMult(a) * (a.Social.Mood switch
+    internal float MoodHuntMult(Agent a) => EmotionsOn ? IndivHuntMult(a) * EmotionEngine.Hunt(Will(a)) * Unsure(a) : IndivHuntMult(a) * FeelPushMult(a) * (a.Social.Mood switch
     {
         Mood.OnFire => 1.40f,
         Mood.Confident => 1.1f,
@@ -278,7 +299,7 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>The fight-commitment hold: a confident/on-fire or reckless bot keeps the fight longer, a sulky one gives it up sooner.</summary>
-    internal float MoodHoldMult(Agent a) => IndivHoldMult(a) * (a.Social.Mood switch
+    internal float MoodHoldMult(Agent a) => EmotionsOn ? IndivHoldMult(a) * EmotionEngine.Hold(Will(a)) : IndivHoldMult(a) * (a.Social.Mood switch
     {
         Mood.OnFire => 1.30f,
         Mood.Confident => 1.15f,
@@ -288,7 +309,7 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>Closing on a target beyond preferred range: confident/on-fire and reckless push in, warm-up and sulky hold back.</summary>
-    internal float MoodPushMult(Agent a) => IndivPushMult(a) * FeelPushMult(a) * (a.Social.Mood switch
+    internal float MoodPushMult(Agent a) => EmotionsOn ? IndivPushMult(a) * EmotionEngine.Push(Will(a)) * Unsure(a) : IndivPushMult(a) * FeelPushMult(a) * (a.Social.Mood switch
     {
         Mood.OnFire => 1.35f,
         Mood.Confident => 1.15f,
@@ -298,7 +319,7 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>The roam-pause chance: a confident/on-fire or reckless bot pushes on; a sulky one stops more.</summary>
-    internal float MoodPauseMult(Agent a) => IndivPauseMult(a) * (a.Social.Mood switch
+    internal float MoodPauseMult(Agent a) => EmotionsOn ? IndivPauseMult(a) * EmotionEngine.Pause(Will(a)) : IndivPauseMult(a) * (a.Social.Mood switch
     {
         Mood.OnFire => 0.45f,
         Mood.Confident => 0.85f,
@@ -308,7 +329,7 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>How long a roam pause runs: reckless/on-fire stops shorter, sulky longer.</summary>
-    internal float MoodRestMult(Agent a) => (IndividualityOn && a.Tonight.Session == SessionCondition.Chilling ? 1.2f : 1f) * (a.Social.Mood switch
+    internal float MoodRestMult(Agent a) => (IndividualityOn && a.Tonight.Session == SessionCondition.Chilling ? 1.2f : 1f) * (EmotionsOn ? EmotionEngine.Rest(Will(a)) : a.Social.Mood switch
     {
         Mood.OnFire => 0.55f,
         Mood.Reckless => MathF.Max(0.4f, 1f - 0.35f * a.Social.MoodStrength),
@@ -317,7 +338,7 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>How much fire it takes to pin a tilted bot down: reckless/on-fire ducks at a higher threshold, sulky sooner.</summary>
-    internal float MoodDuckMult(Agent a) => FeelDuckMult(a) * a.Social.Mood switch
+    internal float MoodDuckMult(Agent a) => EmotionsOn ? EmotionEngine.Duck(Will(a)) : FeelDuckMult(a) * a.Social.Mood switch
     {
         Mood.OnFire => 1.25f,
         Mood.Reckless => 1f + 0.70f * a.Social.MoodStrength,
@@ -326,7 +347,7 @@ internal sealed partial class MindSystem
     };
 
     /// <summary>How readily a rattled bot gives ground: reckless less, sulky more.</summary>
-    internal float MoodLeaveMult(Agent a) => a.Social.Mood switch
+    internal float MoodLeaveMult(Agent a) => EmotionsOn ? EmotionEngine.Leave(Will(a)) : a.Social.Mood switch
     {
         Mood.Reckless => 1f - 0.3f * a.Social.MoodStrength,
         Mood.Sulky => 1f + 0.25f * a.Social.MoodStrength,
@@ -334,7 +355,7 @@ internal sealed partial class MindSystem
     };
 
     /// <summary>Camp patience: reckless will not sit, sulky sits it out much longer.</summary>
-    internal float MoodCampPatienceMult(Agent a) => IndivCampPatienceMult(a) * FeelCampMult(a) * (a.Social.Mood switch
+    internal float MoodCampPatienceMult(Agent a) => EmotionsOn ? IndivCampPatienceMult(a) * EmotionEngine.Camp(Will(a)) : IndivCampPatienceMult(a) * FeelCampMult(a) * (a.Social.Mood switch
     {
         Mood.Reckless => 1f - 0.20f * a.Social.MoodStrength,
         Mood.Sulky => 1f + 0.50f * a.Social.MoodStrength,
@@ -342,5 +363,5 @@ internal sealed partial class MindSystem
     });
 
     /// <summary>How slow the first life or two is to pick something new out, or sharper in flow state.</summary>
-    internal float MoodNoticeMult(Agent a) => (a.Social.Mood == Mood.OnFire ? 0.85f : a.Spawn.Lives <= WarmUpLives ? 1.28f : 1f) * (IndividualityOn ? SessionNoticeMult(a) : 1f);
+    internal float MoodNoticeMult(Agent a) => (a.Social.Mood == Mood.OnFire ? 0.85f : (EmotionsOn ? WarmingUp(a) : a.Spawn.Lives <= WarmUpLives) ? 1.28f : 1f) * (IndividualityOn ? SessionNoticeMult(a) : 1f);
 }

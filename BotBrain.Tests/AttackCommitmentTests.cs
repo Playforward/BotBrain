@@ -208,8 +208,8 @@ public sealed class AttackCommitmentTests
 
         // 1. Smoke deployable on site cues smoke surge.
         TickOnce(includeSmokeDeployable: true);
-        // Run until next 1 Hz tick so UpdateSmokePushCues fires.
-        for (int i = 0; i < 35; i++)
+        // The next 1 Hz tick tells them (UpdateSmokePushCues); each takes it in when it next looks, 4 s at the most.
+        for (int i = 0; i < 35 || i < 160 && world.Stats.PushSmoke == 0; i++)
             TickOnce(includeSmokeDeployable: true);
         Assert.True(world.Stats.PushSmoke > 0, "smoke cloud on Take site never cued PushSmoke");
         Assert.Contains(world.Agents.Where(a => a.Team == 0 && a.Objectives.Role == Role.Attacker), a => a.Objectives.PushCueUntil > world.Now && !a.Objectives.BackHold);
@@ -223,13 +223,17 @@ public sealed class AttackCommitmentTests
         }
         Assert.True(world.Stats.PushOrdnance > 0, "flash explosion on Take site never cued PushOrdnance");
 
-        // 3. Room-clear kill inside site cues kill push.
+        // 3. Room-clear kill inside site cues kill push: once what they were told before is behind them.
+        for (int i = 0; i < 160; i++)
+            TickOnce();
         for (int n = 0; n < 4; n++)
         {
             EventBatch killBatch = new() { Count = 1 };
             killBatch.Events[0] = new EventRecord { Kind = EventKind.Death, A = 7, B = 1, C = 1 };
             world.OnEvents(killBatch);
         }
+        for (int i = 0; i < 160 && world.Stats.PushKill == 0; i++)
+            TickOnce();
         Assert.True(world.Stats.PushKill > 0, "room-clear kill near Take site never cued PushKill");
     }
 
@@ -261,7 +265,7 @@ public sealed class AttackCommitmentTests
                 obs.Agents[i] = new AgentRecord { Slot = (ushort)i, Entity = (uint)(i + 1), ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             }
             Step(world, obs, act, 1, ref tick);
-            if (world.Stats.PushWave > 0)
+            if (world.Stats.PushWave >= 2)
                 break;
         }
         Assert.True(world.Stats.PushWave >= 2, $"expected wave critical-mass push for >=2 attackers, got {world.Stats.PushWave}");
