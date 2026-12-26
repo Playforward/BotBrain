@@ -25,7 +25,7 @@ internal sealed partial class MindSystem
     /// company and becomes another errand: drawn at 70. A first pass
     /// widened it to 95 [guess, measured and dropped]: the scattered tail
     /// sat at p90 87–135 m, but the far pull only half-committed members
-    /// to chasing a moving mate across the map — the sver own-party company
+    /// to chasing a moving mate across the map — the own-party company
     /// share fell 34.1 → 24.9% and the >25 m share rose — so the band came
     /// back in; the far tail is the regroup's and the goals' business.
     /// </summary>

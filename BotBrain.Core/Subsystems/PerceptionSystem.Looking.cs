@@ -527,7 +527,7 @@ internal sealed partial class PerceptionSystem
         return a.Perception.Tracks[farthest].Distance > distance ? farthest : -1;
     }
 
-    /// <summary>How far a sprinting enemy is heard, metres [guess: no number from MAG].</summary>
+    /// <summary>How far a sprinting enemy is heard, metres [guess: no game has told a number].</summary>
     private const float FootstepRange = 15f;
     /// <summary>Share of that reach through a wall [guess].</summary>
     private const float FootstepThroughWall = 0.6f;
@@ -537,7 +537,7 @@ internal sealed partial class PerceptionSystem
     /// people with headsets hear them, and the bot turns to them after its
     /// reaction time, with an alert there. A sprint is the body's flag, or a
     /// speed past halfway between the game's walk and sprint (a body may flag
-    /// only its own bots: MAG does). Persona-paced: 40–90% of a second's
+    /// only its own bots). Persona-paced: 40–90% of a second's
     /// steps are noticed, by <c>ScanHabit</c>. Not while fighting, working an
     /// objective, or with them already in view.
     /// </summary>

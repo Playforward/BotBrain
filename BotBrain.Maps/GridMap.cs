@@ -137,7 +137,7 @@ public sealed class GridMap
     /// else); a body can still fall in by stepping off the route. Worked out
     /// once from the cells' links, on the first call; false on a map without
     /// links (every step there walks both ways) and on a navigation mesh.
-    /// 2026-12-14: sver has 117 such pockets, 1,018 cells.
+    /// 2026-12-14: one large level has 117 such pockets, 1,018 cells.
     /// </summary>
     public bool InOneWayPocket(Vector2 p)
     {
@@ -827,7 +827,7 @@ public sealed class GridMap
     /// <summary>
     /// A route for a vehicle of half width <paramref name="halfWidth"/> (<see cref="NavMap.VehicleRoute(Vector3, Vector3, float, List{Vector3}, CancellationToken, NavOverlaySnapshot?)"/>),
     /// checked against the level's solid geometry (2026-12-21). The walkers' mesh crosses thin
-    /// things a hull cannot (a fence or a rail one cell wide, a low pipe): Valor's drivers wedged
+    /// things a hull cannot (a fence or a rail one cell wide, a low pipe): drivers wedged
     /// again and again on a 35 m diagonal fence at their base's gate, which the route went straight
     /// through. Each leg is cast along at bumper height (<see cref="GroundVehicle.BumperHeight"/>)
     /// down its middle and both edges; where one is blocked, the floor round that point is avoided
@@ -871,7 +871,7 @@ public sealed class GridMap
             float length = Vector2.Distance(a, b);
             travelled += length;
             // A leg that climbs or drops more than a hull takes (a bank the mesh lays as one long polygon, so the
-            // per-polygon steepness cost misses it): as solid as a wall [2026-12-21: Valor's west gate, 3 m up in 4 m].
+            // per-polygon steepness cost misses it): as solid as a wall [2026-12-21: e.g. a steep ramp across a narrow gateway, 3 m up in 4 m].
             if (length > 0.05f && travelled > VehicleRouteFreeStart
                 && MathF.Abs(corner.Z - previous.Z) > length * MathF.Tan(NavMap.SteepDeg * MathF.PI / 180f) + 0.3f)
             {

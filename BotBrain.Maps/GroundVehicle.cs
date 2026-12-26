@@ -47,7 +47,7 @@ public sealed class GroundVehicle
     /// <summary>
     /// The level's own ground under its middle (the collision triangles), what
     /// the hull rests on. <see cref="Position"/> is on the navigation mesh's
-    /// floor, which lies 0.1–0.4 m above the real ground (Recast's detail; Valor,
+    /// floor, which lies 0.1–0.4 m above the real ground (Recast's detail; measured
     /// 2026-12-01), so a vehicle placed on it floats.
     /// </summary>
     public float GroundZ = float.NaN;
@@ -189,7 +189,7 @@ public sealed class GroundVehicle
     /// the level's own geometry (a rock, a tree, a wall, a fence the walkers'
     /// mesh only goes round), seen from the hull's middle. Before 2026-12-01
     /// only the mesh was asked, with the corners let off, so hulls clipped
-    /// through objects (a live Valor match).
+    /// through objects (seen in a live match).
     /// </summary>
     private int Off(GridMap map, NavMap nav, Vector2 at, float z, float yaw, bool ahead, NavOverlaySnapshot? overlay)
     {
@@ -212,12 +212,12 @@ public sealed class GroundVehicle
         {
             // The ground under each test point from its own floor's height (2026-12-21): from the middle's, a bank
             // rising more than about 1.2 m over half the hull (21° on a 6 m APC) put the probe's start inside the
-            // bank, it found the ground under that, and the ray to the nose ran into the bank: on Valor drivers
+            // bank, it found the ground under that, and the ray to the nose ran into the bank: on a hilly level drivers
             // wedged at the foot of a 24° bank again and again, the route going straight up it.
             bool onFloor = nav.Floor(new Vector3(p, z), out _, out Vector3 pointFloor, across: 0.8f, below: 2.5f, above: 2.5f);
             float near = onFloor ? pointFloor.Z : z;
             float ground = Under(map, p, near);
-            // A seam in the level's collision (two pieces that do not meet, Raven's west bridge): the probe falls
+            // A seam in the level's collision (two pieces that do not meet, as at the end of a bridge): the probe falls
             // through to whatever is below, and the ray to it runs into the floor. The walkers' floor is there.
             if (onFloor && ground < near - 0.5f)
                 ground = near;

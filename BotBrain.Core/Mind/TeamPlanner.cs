@@ -334,7 +334,7 @@ internal sealed class TeamPlanner(BrainParts parts) : BrainPart(parts), ITeamCoo
     /// <summary>
     /// How many each slot ought to have. Every unit is spread over what it suits, by how much that matters, so a side whose players each
     /// suit only some of it is not asked for what it has nobody for. A slot that takes a number gets that and no more. Not by distance: that
-    /// was tried (Canal, five matches of three) and cost a quarter of the objective work.
+    /// was tried (one 256-player level, five matches of three) and cost a quarter of the objective work.
     /// </summary>
     private void Targets(ReadOnlySpan<Unit> units, ReadOnlySpan<TeamObjectiveSlot> slots)
     {

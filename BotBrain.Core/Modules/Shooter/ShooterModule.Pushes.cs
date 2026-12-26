@@ -6,7 +6,7 @@ namespace BotBrain.Core;
 
 /// <summary>
 /// Three ways a crowd of people moved that no one bot's goal explains
-/// (docs/MAG-PLAYER-DISCOURSE.md):
+/// (from what players of a large team game wrote about it):
 ///
 /// <para><b>Clear the room, then go in.</b> Attackers threw what they had
 /// into an objective and went in behind it; a teammate's grenade going off in
@@ -453,7 +453,7 @@ internal sealed partial class ShooterModule
         a.Objectives.NextPressThinkAt = _now + HabitRange(a, 8f, 16f);
         if (OwesItsSite(a) || a.Goal is Goal.Camp or Goal.Assist or Goal.Repair or Goal.Charge)
             return;
-        // The bold and the aggressive; MAG's people did this a lot [guess at the shares].
+        // The bold and the aggressive; people did this a lot [guess at the shares].
         float press = Math.Clamp(0.1f + 0.2f * a.Mind.BoldnessTrait + 0.5f * (a.Mind.Aggression - 0.55f) + 0.15f * a.Mind.Rush, 0f, 0.55f);
         if (press <= 0 || HabitFloat(a) >= press)
             return;

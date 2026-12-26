@@ -552,7 +552,7 @@ internal sealed partial class ShooterModule
         // toward the objective while the target stands near it. Without it
         // the attacker holds its preferred range 20–40 m out for the whole
         // fight, dies there, respawns, and the last 20 m to the console
-        // never happens (measured on Syr Darya:
+        // never happens (measured on one level:
         // team-0 attackers reached 24–44 m of C and not one of them the
         // console in 500 s, while the tree got 92 s within 9 m and
         // armed C at 350 s).
@@ -851,7 +851,7 @@ internal sealed partial class ShooterModule
             // With no such spot, its goal may have no route from here while
             // another has one: choose again (once a second).
             // A step off that has not freed it twice running is not tried
-            // again: it re-decides instead (Darien: one bot stepped toward a
+            // again: it re-decides instead (live: one bot stepped toward a
             // drop the mesh has no link down, 3,500 times, 800 stucks).
             if (a.Nav.StuckRun < 2 && WayOff(a, me.Z, position, out Vector2 off))
             {
@@ -1442,10 +1442,10 @@ internal sealed partial class ShooterModule
     /// . First choice is floor at the bot's own height,
     /// walked to straight (a bot pressed into a corner the route turns at).
     /// With none, a drop to lower floor beside it: a player stuck on a ledge
-    /// with no way back up jumps down (sver's 1 m strip 5 m above the
+    /// with no way back up jumps down (e.g. a 1 m strip 5 m above the
     /// street). False when there is no field or no such spot; the caller
     /// then asks for a new decision (another goal may have a route from
-    /// here). A true pocket of the map (sver's grid at 221,178) keeps it:
+    /// here). A true pocket of the map (floor with no way out) keeps it:
     ///  code-log.
     /// </summary>
     private bool WayOff(Agent a, float z, Vector2 position, out Vector2 off)
@@ -1576,7 +1576,7 @@ internal sealed partial class ShooterModule
                     // the next waypoint is a straight walk from the floor the
                     // feet are thought to be on (FollowPath), so a wrong floor
                     // or a teammate in the way kept it "on the route" while
-                    // the body stood, and nothing searched it again (one Valor
+                    // the body stood, and nothing searched it again (one live
                     // walker pushed at one corner on and off for 13 minutes).
                     // Search it again from where the body stands; stuck three
                     // times running, give that way in up and walk by the

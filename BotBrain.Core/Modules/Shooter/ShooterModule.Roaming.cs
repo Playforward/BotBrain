@@ -885,7 +885,7 @@ internal sealed partial class ShooterModule
         if (wantSearch && RouteHeldBack(a, feet, leg))
         {
             // A search here failed a moment ago: the answer is the same, and asking again only takes
-            // the tick's budget from the bots who have a route to find (Canal 2026-12-21: 99% of one
+            // the tick's budget from the bots who have a route to find (2026-12-21: 99% of one
             // side's objective searches failed, retried about 40 times a second).
             Stats.RouteHeldBack++;
             a.Nav.Path.Clear();

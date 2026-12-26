@@ -30,7 +30,7 @@ public sealed class MeshMapOptions
     /// <summary>
     /// Farthest a body may drop off an edge. A drop is one-way: the cell
     /// below is reachable from above but not the reverse. Spawn platforms in
-    /// MAG are left this way.
+    /// some games are left this way.
     /// </summary>
     public float MaxDrop { get; set; } = 4f;
 
@@ -45,7 +45,7 @@ public sealed class MeshMapOptions
     /// <summary>
     /// The level's own play areas, when the game has them: polygons (x, y) of
     /// where each side may go. Given, the play area is inside any of them, not
-    /// <see cref="PlayRadius"/>'s stand-in (MAG's attacker and defender
+    /// <see cref="PlayRadius"/>'s stand-in (a game's attacker and defender
     /// boundaries: bots were seen in the mountains past them, 2026-12-05).
     /// </summary>
     public List<Vector2[]>? PlayAreas { get; set; }

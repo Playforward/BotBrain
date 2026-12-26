@@ -98,7 +98,7 @@ internal sealed class GearItem
 /// centred on 0 with a spread of about 1; Aggression and Nerve are 0 to 1): how it tends to use what it carries. Derived from
 /// the persona with <see cref="Persona.Constant"/> (indices 40–49), so no
 /// random stream any older skill reads moves, and a body can work out the
-/// same habits from the same persona (the MAG body buys a medic's skills by
+/// same habits from the same persona (a body may buy a medic's skills by
 /// them). Every number here is a [guess] at people, until
 /// recordings give rates ("Tells to measure").
 /// </summary>

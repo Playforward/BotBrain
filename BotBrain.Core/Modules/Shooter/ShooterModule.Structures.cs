@@ -5,7 +5,7 @@ namespace BotBrain.Core;
 
 /// <summary>
 /// What a structure is worth and when (2026-12-03, after a lost
-/// Domination: the defence "sucks at making repairs especially to important
+/// match: the defence "sucks at making repairs especially to important
 /// things", wants scouts that go beyond the line "to target repairs on
 /// defending and blowing things up on attacking", and leaders "marking things
 /// that should be repaired or destroyed"). Nothing here names a game:
@@ -146,7 +146,7 @@ internal sealed partial class ShooterModule
     /// <summary>
     /// How much more a bot takes a repair kit at respawn while its side has
     /// structures down: people switched kits when things were down (2026-12-03,
-    /// a sandbox Domination: with value, the attack took the AA and bunkers
+    /// in the sandbox: with value, the attack took the AA and bunkers
     /// down far longer, and only the bots that happened to spawn with the
     /// engineer's kit could answer). By the value down, up to 3 times; a scout
     /// more. 1 with nothing down.

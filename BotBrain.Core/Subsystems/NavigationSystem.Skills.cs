@@ -24,7 +24,7 @@ internal sealed partial class NavigationSystem
         // And back: a step down a one-way ledge is open to the body but can
         // leave the bot in a pocket with no route out, standing there for the
         // rest of the match (first after bench: three statues on
-        // sver after fights at ledges). Nobody fights their way off a ledge.
+        // one level after fights at ledges). Nobody fights their way off a ledge.
         Vector2 back = at;
         for (int i = 0; i < 4; i++)
             back = _map.Move(back, back - dir * (StepProbe / 4));

@@ -264,7 +264,7 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// How far a carrier of a repair item goes to its side's broken structure,
-    /// metres (200 until 2026-12-02: a side's spawns on MAG's Valor are 120-200 m
+    /// metres (200 until 2026-12-02: a side's spawns on one level are 120-200 m
     /// from its own battery, which left the far ones out); and how a structure
     /// left down pulls harder: from <see cref="StructureDownS"/> after it broke it
     /// gains half its pull every <see cref="StructureDownS"/>, up to
@@ -391,7 +391,7 @@ internal sealed partial class ShooterModule
         if (me.Health == 255 || a.Objectives.Interacting)
             return;
         float health = me.Health / 254f;
-        // A kit for healing others heals its carrier too (MAG's medkit does [C]), when there is no self-only one.
+        // A kit for healing others heals its carrier too (a medkit does in some games), when there is no self-only one.
         int k = Ready(g, GearEffect.Heal, GearUse.Self);
         if (k < 0)
             k = Ready(g, GearEffect.Heal, GearUse.Ally);
@@ -579,7 +579,7 @@ internal sealed partial class ShooterModule
                 score *= friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
             if (downed)
             {
-                // Kill first, near not deep (MAG's medics): an enemy it knows is standing over the
+                // Kill first, near not deep (as good medics do): an enemy it knows is standing over the
                 // body is dealt with before the revive, and a body out among several enemies is left.
                 // Only the reckless medic goes in anyway, and both often die [guess at the shares].
                 Vector2 body = new(e.X, e.Y);
@@ -784,8 +784,8 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// Got back up where it fell: no spawn beat, no new loadout, its gear
-    /// as it was (MAG: "the same amount of ammo/equipment as when they died"
-    /// [wiki]). A short beat to get its bearings [guess].
+    /// as it was ("the same amount of ammo/equipment as when they died"
+    /// [a game's wiki]). A short beat to get its bearings [guess].
     /// </summary>
     internal void OnAgentRevived(Agent a)
     {
@@ -943,7 +943,7 @@ internal sealed partial class ShooterModule
             if (Dangerous(a, r.Position))
                 score *= scout ? MathF.Max(g.Habits.UnderFire, ScoutNerve) : g.Habits.UnderFire;
             // A structure left down pulls harder the longer it stays down: the side notices it is
-            // still out (a mortar battery down means no strikes). Live 2026-12-01, Valor: a battery
+            // still out (a mortar battery down means no strikes). Live 2026-12-01: a battery
             // blown in ground the other side held was set off for, the repairers died on the way,
             // and with spawns 120-200 m off nobody chose it again for 45 minutes [guess at the rate].
             if (!double.IsNaN(r.BrokeAt))
@@ -1083,7 +1083,7 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// Whether the repair at work has made no progress for <see cref="RepairStallS"/>:
-    /// the body is not taking it (live 2026-12-05, Baku: a bunker's gun 4.6 m up
+    /// the body is not taking it (live 2026-12-05: a bunker's gun 4.6 m up
     /// inside the bunker, out of the body's reach from the ground, "repaired" by
     /// bots standing at it for the last four minutes of the match:
     /// "all the bots just sitting there doing nothing"). Then it is left alone

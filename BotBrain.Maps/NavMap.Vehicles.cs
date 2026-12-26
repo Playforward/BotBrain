@@ -154,12 +154,12 @@ public sealed partial class NavMap
     /// <summary>What a vehicle route pays to go through an opening narrower than the hull, metres.</summary>
     private const float NarrowCost = 150f;
 
-    /// <summary>Floor steeper than this costs a vehicle route as much as a narrow opening, degrees [guess: a person's APC climbed at most about 12° on Valor (p90)].</summary>
+    /// <summary>Floor steeper than this costs a vehicle route as much as a narrow opening, degrees [guess: a person's APC climbed at most about 12° (p90, one level)].</summary>
     internal const float SteepDeg = 22f;
 
     /// <summary>
     /// The most polygons one vehicle route search looks at. 6000 stopped 36 to 45 m short of three of the eight
-    /// arrivals on Voz and Panama; 12000 reaches all twelve of Acquisition's in about the same time [measured 2026-12-21].
+    /// arrivals on two large levels; 12000 reaches all twelve of three levels' in about the same time [measured 2026-12-21].
     /// </summary>
     private const int RouteBudget = 12000;
 
@@ -209,7 +209,7 @@ public sealed partial class NavMap
             return false;
         Scratch s = _scratch.Value!;
         // A bounded search: a target only reached through a costly opening makes an open search cover
-        // the whole level (300 ms on Sver); past the budget it takes the best part-way route [guess: 6000].
+        // the whole level (300 ms on a large one); past the budget it takes the best part-way route [guess: 6000].
         int count = SearchPartWay(start, end, a, b, filter, RouteBudget, ct).Length;
         if (ct.IsCancellationRequested)
             return false;

@@ -149,7 +149,7 @@ public sealed class BrainServer : IDisposable
                 Slot = seat.Slot,
                 Name = persona.Name,
                 AccountId = BotIds.BotAccountId(persona.Seed),
-                // Avoid handing Squad/Platoon/OIC seats to mute low-initiative bots when active leaders exist.
+                // Avoid handing squad, platoon and commander seats to mute low-initiative bots when active leaders exist.
                 Leadership = persona.Initiative < 0.1f ? persona.Leadership * 0.08f : persona.Leadership,
                 PartyId = party >= 0 ? party : null,
                 LoneWolf = loneWolf ? true : null,

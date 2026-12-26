@@ -7,8 +7,8 @@ namespace BotBrain.Core;
 /// may say whose area an objective is (<see cref="ObjectiveInfo.Squads"/>, the
 /// body's squad numbers). A squad with an area keeps to it: its leader marks
 /// and orders only there while anything there needs doing, and its members
-/// work, repair and blow things there first. The owner, live on a Domination
-/// match: "each platoon / squad has its own area of interest and their own
+/// work, repair and blow things there first. The owner, live on a match of many
+/// objectives: "each platoon / squad has its own area of interest and their own
 /// bunker to spawn and defend at"; leaders had sent squads across the map.
 /// Without the field nothing changes.
 /// </summary>

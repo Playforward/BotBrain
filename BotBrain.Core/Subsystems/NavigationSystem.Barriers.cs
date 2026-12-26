@@ -184,7 +184,7 @@ internal sealed partial class NavigationSystem
     /// <summary>
     /// Has every walking field worked out again on a worker (2026-12-24). That is a walk over the whole map for each
     /// objective, zone, roam point and side, some hundreds on a big level: done on the match's own thread it held every
-    /// bot still for 0.6 to 1.5 s, ten times and more in a Domination match. Until <see cref="TakeNewWays"/> everyone goes
+    /// bot still for 0.6 to 1.5 s, ten times and more in a match of two dozen objectives. Until <see cref="TakeNewWays"/> everyone goes
     /// by the old fields. A change while one is being worked out starts the next when it is done.
     /// </summary>
     private void OrderNewWays()

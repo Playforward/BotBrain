@@ -33,7 +33,7 @@ internal sealed partial class ShooterModule
     private const float RocketVehicleMin = 12f;
     /// <summary>How far a launcher carrier goes after a vehicle its team has seen, metres.</summary>
     private float VehicleHuntRange => Scaled(240f);
-    /// <summary>Within this a person in a gun's arc is shot before an enemy vehicle, metres (35 m halved the guns' kills in the first Sver run).</summary>
+    /// <summary>Within this a person in a gun's arc is shot before an enemy vehicle, metres (35 m halved the guns' kills in the first run).</summary>
     internal float GunPersonFirst => Ctx.ByGun(70f);
     /// <summary>A vehicle below this share of its health is worth a repair kit.</summary>
     private const float VehicleRepairBelow = 0.95f;
@@ -618,7 +618,7 @@ internal sealed partial class ShooterModule
                 // Owner, 2026-12-21: "some people will seek out those objectives themselves while others
                 // will join in when tagged". The seekers are the scouts; the rest go when their leader's mark
                 // is heeded, or for one in their way. A barrier counts only when it stands between the bot and
-                // the objective it plays: live Unalaska 2026-12-20, every gate within 45 m drew bots off the
+                // the objective it plays: live 2026-12-20, every gate within 45 m drew bots off the
                 // push (30% of the attacking side's time in Charge, 70% of it 6-30 m short of a gate).
                 bool barrierInWay = isBarrier && d <= Scaled(45f) && InWayToSite(a, position, r.Position);
                 // A structure the other side rebuilt after it was down is to be taken care of again (owner,
@@ -847,7 +847,7 @@ internal sealed partial class ShooterModule
     private (Vector2 At, float Score)? StructureStrikeTarget(Agent a, float sense)
     {
         // Not every strike: a structure is one target among the fight's, and
-        // the first Valor run (every ready strike on it) kept one side's
+        // the first run (every ready strike on it) kept one side's
         // battery down 751 s of 900 [guess at the share].
         if (_repairs.Length == 0 || a.SimRng.NextFloat() >= StructureStrikeShare + 0.2f * sense)
             return null;

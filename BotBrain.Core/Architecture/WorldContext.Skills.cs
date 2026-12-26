@@ -31,7 +31,7 @@ internal sealed partial class WorldContext
     // Measured before this change: a fighting bot pushed its stick
     // into railings, low walls and edges toward an enemy it could see and
     // stood there with its legs running (157-932 s a run, 13% of fight time
-    // on the 63-bot sver match); 16-17% of fight time was full-stick
+    // on one 63-bot match); 16-17% of fight time was full-stick
     // strafing with no enemy in view; and the moving half of a fight sat on
     // two fixed angles (45 and 90 degrees off the eyes) at full stick.
 

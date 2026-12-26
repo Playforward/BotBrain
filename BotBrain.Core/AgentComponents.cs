@@ -1180,7 +1180,7 @@ internal struct WorkState
     /// Repair sites it found no way to (2026-12-21, ShooterModule.Gear.cs NoteRepairNoRoute): a few at once,
     /// each with when it may be tried again and how many times running it had no route, so the wait
     /// grows (10, 30, 90 s). The single <see cref="NoRouteSite"/> slot let a bot alternate between
-    /// two unreachable vehicles every 10 s (about 3,600 repair trips a match on Panama and Baku).
+    /// two unreachable vehicles every 10 s (about 3,600 repair trips a match on two large levels).
     /// </summary>
     public readonly int[] RepairNoRouteSite = [-1, -1, -1, -1];
     public readonly double[] RepairNoRouteUntil = new double[4];

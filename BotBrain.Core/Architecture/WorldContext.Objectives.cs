@@ -61,9 +61,9 @@ internal sealed partial class WorldContext
         /// <summary>
         /// The team it belonged to when first described (255 for nobody's;
         /// 2026-12-02). Its <see cref="Requires"/> bind only the others: its
-        /// first owners may take it back whatever the chain says, as MAG's
-        /// Domination defenders retake a lettered station after its cooling
-        /// towers have fallen and locked.
+        /// first owners may take it back whatever the chain says, as where
+        /// defenders may retake a lost station after the two smaller posts beside it
+        /// have fallen and locked.
         /// </summary>
         public int FirstOwner;
     }
@@ -145,7 +145,7 @@ internal sealed partial class WorldContext
     /// other side already holds the claim and it is most of the way to
     /// settling — the team holding the chain end may start defending it
     /// early, the way real defenders rotate a couple of players back as the
-    /// last uplink's hack runs. A requirement still in the holder's hands, or
+    /// last outer objective's claim runs. A requirement still in the holder's hands, or
     /// a claim only just started, does not open the door; both requirements
     /// fallen never reaches here (that is Threatened's Hold). [guess at the
     /// threshold: the last 40% of a claim.]

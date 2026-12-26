@@ -8,7 +8,7 @@ namespace BotBrain.Core;
 /// Objectives worked by hand (the <c>interact</c> primitive): stand at one
 /// and hold the interact action to take it from the other side, or to stop
 /// them taking it. A game's whole objective mode can be built from these
-/// with <c>requires</c> (spec section 6.3): Sabotage is two of them, then a
+/// with <c>requires</c> (spec section 6.3): say, two of them, then a
 /// third that needs both.
 /// <para>What the brain reads from each, and nothing else: its owner (the
 /// team whose it is now, 255 for nobody's) and its progress, which for this
@@ -32,11 +32,11 @@ internal sealed partial class ShooterModule
     private const float SeekerShareLow = 0.06f, SeekerShareHigh = 0.14f;
     /// <summary>The natural side's share of the rest (design numbers).</summary>
     private const float MajorShareLow = 0.51f, MajorShareHigh = 0.57f;
-    /// <summary>[guess] The defending share of a team that starts owning every objective (Domination's and Sabotage's defenders; 2026-12-03).</summary>
+    /// <summary>[guess] The defending share of a team that starts owning every objective (2026-12-03).</summary>
     private const float AllOwnedDefendShare = 0.8f;
     /// <summary>
     /// Holding interact this long with nothing happening means the game is
-    /// refusing (MAG locks Sabotage's uplinks once C opens): let go, and the
+    /// refusing (e.g. an earlier stage locked once the final one opens): let go, and the
     /// team leaves it until it next changes, or for a few minutes at most.
     /// </summary>
     private const float GiveUpWorkSeconds = 12f;
@@ -104,7 +104,7 @@ internal sealed partial class ShooterModule
             };
         }
         // Each objective's field is a walk over the whole map, independent of the others: one per core
-        // (2026-12-03; 28 of them on a Domination level). Each writes only its own slot.
+        // (2026-12-03; 28 of them on a big level). Each writes only its own slot.
         NavOverlaySnapshot? snap = Nav.NavOverlay;
         Parallel.For(0, sites.Length, i => sites[i].Flow = _map.BuildFlowField(new Vector3(sites[i].Stand, sites[i].StandZ), snap));
         _sites = sites;
@@ -137,7 +137,7 @@ internal sealed partial class ShooterModule
     /// <summary>What the brain made of the interact objectives, for the host's log: where bots can stand to work each.</summary>
     public string? SiteReport { get; private set; }
 
-    /// <summary>How far above a thing's own height its floor may lie, metres [measured: 0.31-0.54 m on MAG's levels; the margin a guess].</summary>
+    /// <summary>How far above a thing's own height its floor may lie, metres [measured: 0.31-0.54 m on several levels; the margin a guess].</summary>
     private const float StandAbove = 0.8f;
 
     /// <summary>
@@ -152,8 +152,8 @@ internal sealed partial class ShooterModule
         if (_map.Nav is { } nav)
         {
             // On the mesh: the floor under the thing, from 2.6 m below it to a little above, within 12 m.
-            // 0.8 m above, not 0.3 (2026-12-21): the mesh's floor lies up to 0.54 m over a thing's own height on MAG's
-            // levels, and with 0.3 nine objectives (both of Voz's first transports, Cosmodrome's uplink A) had no
+            // 0.8 m above, not 0.3 (2026-12-21): the mesh's floor lies up to 0.54 m over a thing's own height on some
+            // levels, and with 0.3 nine objectives (two transports and a console among them) had no
             // stand spot within reach, so no bot ever worked them. Below 1 m, so never the top of a console or crate.
             if (nav.Floor(new Vector3(at, height), out _, out Vector3 floor, across: 12f, below: 2.6f, above: StandAbove))
                 return (Flat(floor), floor.Z, Vector2.Distance(Flat(floor), at) <= reach);
@@ -193,7 +193,7 @@ internal sealed partial class ShooterModule
     /// <summary>
     /// For the host's log (2026-12-21): from how many of each side's spawn points the objective can
     /// be walked to. A side cut off from an objective sends its bots' route searches there in vain
-    /// (Canal's and Baku's route storms of the 2026-12-21 round came from the sandbox putting a
+    /// (two levels' route storms of the 2026-12-21 round came from the sandbox putting a
     /// side's bunker spawns under the map; this line shows such a thing at a glance).
     /// </summary>
     private string SideReach(Site s)
@@ -263,7 +263,7 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// Everyone playing objectives hears of it (the game tells its players;
-    /// MAG's HUD does), each after a moment, and thinks again. Whatever the
+    /// mostly on the HUD), each after a moment, and thinks again. Whatever the
     /// game refused before may be open now.
     /// </summary>
     private void SiteChanged(int site)
@@ -305,9 +305,9 @@ internal sealed partial class ShooterModule
         float seekers = _roleRng.Range(SeekerShareLow, SeekerShareHigh), share = _roleRng.Range(MajorShareLow, MajorShareHigh);
         // A team that starts owning every objective has nothing to take: its "attackers" only kept
         // what was already theirs, attacker style, hanging back along their own approach toward the
-        // middle (owner, live Domination 2026-12-03: "too many bots hanging out in the middle of the
+        // middle (owner, live 2026-12-03: "too many bots hanging out in the middle of the
         // map not defending the 4 entry points"; 43-49% of the defending side). It defends with
-        // most of them now [guess: 80%]; all of them held Sabotage too well (cosmodrome, one seed: C never
+        // most of them now [guess: 80%]; all of them held a two-then-one chain too well (one seed: C never
         // opened, against at 200 s), so a few still push out. A defender still goes back for what it
         // loses (FallbackWeight).
         if (others == 0 && owned > 0)
@@ -400,7 +400,7 @@ internal sealed partial class ShooterModule
     }
 
     // ---- an attacking side's rear guard (owner, 2026-12-21) -------------
-    // Live Unalaska Domination 2026-12-20: the attacking side (owning nothing
+    // Live 2026-12-20, 256 players: the attacking side (owning nothing
     // at the start) kept 43-49% of its objective players as defenders. Its
     // captures lock for good, so they had nothing to defend: they stood a
     // median 151 m from their objective, 66 m from their own spawn. The
@@ -409,21 +409,21 @@ internal sealed partial class ShooterModule
     // taken care of". A rebuilt structure is charge work (ShooterModule.Armour.cs
     // ChargeScore, ShooterModule.Structures.cs StructureMark), not a defender seat.
     // So: a side whose natural role is attack holds defender seats only while
-    // it holds a settled objective an enemy can still work (Hold, the Sabotage
+    // it holds a settled objective an enemy can still work (Hold, the chain-end
     // pre-empt included). Otherwise every
     // objective player attacks; seats come back when it takes something it
-    // can lose (the chain guard: a held uplink the other side can undo).
+    // can lose (the chain guard: a held outer objective the other side can undo).
 
     /// <summary>
     /// True when <paramref name="team"/> holds a settled objective an enemy can work (stance Hold, the
-    /// Sabotage pre-empt included). A claim still running (Guard) is not one: both roles already guard
+    /// chain-end pre-empt included). A claim still running (Guard) is not one: both roles already guard
     /// their own claims (RoleWeight), and counting it swung half the side to defence and back on every
-    /// 20 s capture (sandbox Unalaska, 2026-12-21).
+    /// 20 s capture (sandbox, 2026-12-21).
     /// </summary>
     /// <summary>
     /// How much of its usual defence an attacking side wants: the share of the objectives it plays that
     /// are held at risk (Hold) against those it can take (Take). 0 with nothing at risk, 1 with nothing
-    /// left to take. Measured in the sandbox (Unalaska, 2026-12-21): with one captured Burnoff waiting
+    /// left to take. Measured in the sandbox (2026-12-21): with one captured post waiting
     /// for its pair, the whole usual defence (53 of the side) went to it and came back when it locked.
     /// </summary>
     private float StakeShare(byte team)
@@ -592,10 +592,10 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// a design rule (2026-11-22): once a chain end's requirements have
-    /// all locked, everyone plays it. In Sabotage: after A and B lock, every
+    /// all locked, everyone plays it. With A and B before C: after A and B lock, every
     /// player of both sides, seekers included, plays C, and nobody plays A
     /// or B; before the lock nobody plays C, but for the pre-empt above (a
-    /// couple of defenders falling back as the last uplink's claim runs
+    /// couple of defenders falling back as the last outer claim runs
     /// down), kept on purpose as thinking ahead.
     /// </summary>
     private bool EndInPlay(out int end)
@@ -644,8 +644,8 @@ internal sealed partial class ShooterModule
     /// <para>T12 fix (2026-11-19, design rule): a Calm site — settled, this
     /// team's, and nobody able to work it — is nobody's business at all. The
     /// old 0.25 for a defender sent a few bots to wait at a chain end (C)
-    /// before its requirements fell, which in Sabotage means standing at the
-    /// data centre while the uplinks are still contested. Nobody waits there
+    /// before its requirements fell, which means standing at the
+    /// last one while those before it are still contested. Nobody waits there
     /// now, attacker or defender; the stance only ever arises for a chain
     /// end, so no other site loses a guard to this.</para>
     /// </summary>
@@ -777,7 +777,7 @@ internal sealed partial class ShooterModule
                 weight[i] *= 0.3f;
             // People stick with what they are doing unless there is a reason.
             // The follows↔sticks axis
-            // leans that stick, and pulls the FRAGO crowd toward the team's
+            // leans that stick, and pulls the crowd that goes where it is ordered toward the team's
             // freshest contact: HeatAt is the same contact field roam uses.
             if (i == a.Objectives.Site)
                 weight[i] *= 4f - 2f * a.Mind.Follows; // the loyalist holds, the follower may move
@@ -806,8 +806,8 @@ internal sealed partial class ShooterModule
         anyOwn = anyOther = false;
         // Chain guard: a hold an attacker can still take
         // something through is worth guarding — otherwise the whole team
-        // walks off the uplink it just armed and the other side undoes it
-        // before the data-center claim can run (measured: A taken 5 times,
+        // walks off the objective it just armed and the other side undoes it
+        // before the last one's claim can run (measured: A taken 5 times,
         // undone 4, C never open long enough to arm).
         Span<bool> chainNeeded = stackalloc bool[n];
         for (int i = 0; i < n; i++)
@@ -826,7 +826,7 @@ internal sealed partial class ShooterModule
             float chain = _sites[i].Requires.Length > 0 && stance is Stance.Take or Stance.Hold ? 2f : 1f;
             own[i] = RoleWeight(a.Objectives.Role, stance) * chain;
             // 2026-12-02: a lost chain end is the defence's own business, not a last resort: a held station
-            // bleeds the side that lost it (MAG's Domination), and its defenders go back for it [guess: 0.6].
+            // bleeds the side that lost it (in some modes), and its defenders go back for it [guess: 0.6].
             if (a.Objectives.Role == Role.Defender && stance == Stance.Take && _sites[i].Requires.Length > 0 && _sites[i].FirstOwner == a.Team)
                 own[i] = MathF.Max(own[i], RetakeEndWeight * chain);
             if (a.Objectives.Role == Role.Attacker && stance == Stance.Hold && chainNeeded[i])
@@ -877,10 +877,10 @@ internal sealed partial class ShooterModule
             // News about another objective (2026-12-21): a player who is still busy with its own moves
             // for a more urgent one (a claim to stop, a claim of its own side to guard) or an order, not
             // for any change anywhere. Every objective event made every bot draw again, and on a
-            // 24-objective Domination level 8,000-8,900 switches in 600 s came of it (one every 15-20 s
+            // 24-objective level 8,000-8,900 switches in 600 s came of it (one every 15-20 s
             // per bot). The half-minute recheck still draws freely [guess: the urgency bar].
             // The half-minute recheck moves it to one no more urgent only now and then (a quarter of the time, up
-            // to over half for a follower) [guess]: a free draw among a Domination level's two dozen moved four in
+            // to over half for a follower) [guess]: a free draw among a big level's two dozen moved four in
             // five of them each time.
             if (pick >= 0 && pick != a.Objectives.Site && pick != OrderedSiteFor(a)
                 && RoleWeight(a.Objectives.Role, StanceOf(pick, a.Team)) <= RoleWeight(a.Objectives.Role, StanceOf(a.Objectives.Site, a.Team))
@@ -1282,7 +1282,7 @@ internal sealed partial class ShooterModule
         a.Combat.CoveringPlanter = false;
         bool defending = stance is Stance.Hold or Stance.Calm;
         bool guarding = stance == Stance.Guard; // a teammate's claim runs: guard posts stay 3–10 m, whatever the bands say
-        // [guess] Defenders hang 6 to 22 m out, the bolder further; MAG's developers
+        // [guess] Defenders hang 6 to 22 m out, the bolder further; one game's developers
         // warned of fights 100 m out, so nobody plays it from that far.
         float inner = defending ? 6f : GuardInner;
         float outer = defending ? 10f + 12f * a.Mind.Aggression : GuardOuter;
@@ -1305,7 +1305,7 @@ internal sealed partial class ShooterModule
         // this — but suppression that will not drain (≥ BackOffSuppression
         // while standing at the post) gives ground too: backing off is a
         // response, standing rattled in one spot is not. Judged only at a post already reached, and at most once in a
-        // few seconds: a crush of contacts near the console (Sabotage's C
+        // few seconds: a crush of contacts near the console (the final one
         // after the lock) otherwise redrew every post every tick — 1,257
         // Objective stuck recoveries and doubled brain time in the first
         // 2026-11-24.
@@ -1618,9 +1618,9 @@ internal sealed partial class ShooterModule
                     // A post it keeps sticking on the way to (a spot the body
                     // cannot quite stand on, a corridor full of teammates) is
                     // let go; the next tick picks another. Close posts too since
-                    // four attackers guarding the uplink they took
+                    // four attackers guarding the objective they took
                     // twitched 1-2 m from posts they could not reach for 400 s
-                    // each (an unseen Sabotage bench run).
+                    // each (a bench run).
                     // 2026-11-24: wedged in a crowd, the drop-and-
                     // redraw re-walked the same jam at once — C's floor fired
                     // ~130 Objective stucks a match at it, the walkers stuck
@@ -1842,7 +1842,7 @@ internal sealed partial class ShooterModule
     /// The approaches themselves. Each group of enemy spawns (30 m squares)
     /// reads its whole route back from the objective's own flow field (one
     /// walk outward from the stand, built with the site) instead of searching
-    /// for it: on a Domination level that was 1,500 long searches and a 41 s
+    /// for it: on a level of two dozen that was 1,500 long searches and a 41 s
     /// first tick, then capped to the 9 nearest groups (~5 s), all on one
     /// core (2026-12-03). Reads only the map and the sites, so any thread may
     /// call it.
@@ -1992,7 +1992,7 @@ internal sealed partial class ShooterModule
         // Once the leg has taken over it keeps the bot: the hand-over is
         // measured straight, and where the route there first leads away
         // from the way in, the bot walked back out past the line, the field
-        // took it in again, and it went to and fro for minutes (Valor, one
+        // took it in again, and it went to and fro for minutes (live, one
         // walker, 137 stuck seconds).
         if (a.Mind.MannerNow != AttackManner.Rush && !a.Objectives.WayInLeg && Vector2.Distance(position, at) > WayInFromFor(a))
             return false;
@@ -2600,7 +2600,7 @@ internal sealed partial class ShooterModule
     private float QuietDriftAfter => Ctx.ByMatch(60f);
     /// <summary>[guess] The least bold defenders start their drift up to this much later.</summary>
     private float QuietDriftStagger => Ctx.ByMatch(40f);
-    /// <summary>[guess] Drift posts: this far out at least, to this far at most, along the ways in (the bold go further). Capped short of the spawn edge in the bench: a drifter 90 m out cannot be back inside a 20 s claim, and the defence lost two uplinks to it.</summary>
+    /// <summary>[guess] Drift posts: this far out at least, to this far at most, along the ways in (the bold go further). Capped short of the spawn edge in the bench: a drifter 90 m out cannot be back inside a 20 s claim, and the defence lost two objectives to it.</summary>
     private float QuietDriftNear => Scaled(30f);
     private float QuietDriftFar => Scaled(60f);
     /// <summary>[guess] A site plays the drift only with at least this many of its own defenders on it — the fortress phase (the whole team on one objective), which is when the 2010 defences drifted to the red line. Bench 2026-11-24: at 6 it also stripped A and B mid-match and the claims ran unmet (C opened at 119–360 s).</summary>
@@ -2896,7 +2896,7 @@ internal sealed partial class ShooterModule
     private float DeepChooseWalk => Scaled(80f);
 
     /// <summary>A deep post where no whole route exists (an objective the
-    /// mesh cannot route round — Sabotage's data centres): straight out from
+    /// mesh cannot route round — one deep inside a building): straight out from
     /// the stand toward where the enemy comes from, on the objective's own
     /// field, same distance span and checks (2026-11-24 — without it the
     /// quiet drift and the forward band could never post at such an

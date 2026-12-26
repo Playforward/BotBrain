@@ -53,7 +53,7 @@ public static class AimingKinds
 {
     /// <summary>They turn the view, as <see cref="LookSpec"/> says.</summary>
     public const string Aim3D = "aim_3d";
-    /// <summary>They are where the cursor is, not how fast it moves: its offset from the player along the map's x and y, ±32767 for <see cref="ControlContract.CursorRangeM"/>.</summary>
+    /// <summary>They are where the cursor is, not how fast it moves: its offset from the player, to its right and ahead of it, ±32767 for <see cref="ControlContract.CursorRangeM"/>.</summary>
     public const string GroundCursor2D = "ground_cursor_2d";
     public const string None = "none";
 }

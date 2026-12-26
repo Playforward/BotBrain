@@ -8,7 +8,7 @@ namespace BotBrain.Core;
 /// Personal space. People do not walk through each other
 /// or stand inside each other: they sidestep someone in the way, pass on
 /// their usual side, and shuffle off when crowded. Before this, a bot spent
-/// 9% of a Sabotage match inside another player (whole sides following one
+/// 9% of a match over objectives inside another player (whole sides following one
 /// route to one stand spot). Spots chosen to stand at — objective posts and
 /// cover — are not taken twice, so the defenders of one objective stand
 /// apart instead of in a ball.
@@ -170,7 +170,7 @@ internal sealed partial class ShooterModule
     /// <summary>
     /// Whether a body standing here would be inside a ground vehicle's hull (its
     /// manifest length and width, plus half a metre): bodies are kept out of hulls
-    /// (2026-12-05, MAG: a bot guarding a parked transport stood inside it, unseen).
+    /// (2026-12-05, live: a bot guarding a parked transport stood inside it, unseen).
     /// </summary>
     private bool InVehicleHull(Vector2 p)
     {

@@ -6,7 +6,7 @@ namespace BotBrain.Core;
 /// <summary>
 /// Where to spawn (a <c>spawn_point</c> CHOICE). Combines spawn-trap avoidance
 /// with universal tactical scoring from persona, <see cref="MatchAgenda"/>,
-/// FRAGO/objective proximity, enemy threat heat, and party/squad proximity.
+/// order/objective proximity, enemy threat heat, and party/squad proximity.
 /// All tactical weights are [guess] in <see cref="LifecycleTuning"/>.
 /// </summary>
 internal sealed partial class ShooterModule
@@ -104,7 +104,7 @@ internal sealed partial class ShooterModule
         return heat;
     }
 
-    /// <summary>Picks a spawn point from persona, agenda, threat heat, objective/FRAGO proximity, and party/squadmates.</summary>
+    /// <summary>Picks a spawn point from persona, agenda, threat heat, objective/order proximity, and party/squadmates.</summary>
     private ChoiceReply? OnSpawnChoice(ChoiceMessage choice)
     {
         Agent? a = choice.Slot >= 0 && choice.Slot < Ctx.AgentBySlot.Length ? Ctx.AgentBySlot[choice.Slot] : null;
@@ -170,7 +170,7 @@ internal sealed partial class ShooterModule
                         w *= opt.Contested == true ? 0.45f : 1f / (1f + heat * 0.4f);
                 }
 
-                // FRAGO / objective proximity [guess]
+                // How near its order or objective [guess]
                 if (objectiveTarget is { } target)
                 {
                     float dist = Vector2.Distance(at, target);

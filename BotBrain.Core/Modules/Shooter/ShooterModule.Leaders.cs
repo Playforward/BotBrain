@@ -59,7 +59,7 @@ internal sealed partial class ShooterModule
     private float SiteWatch => Scaled(40f);
     /// <summary>A contact older than this does not count as an enemy at an objective, seconds.</summary>
     private const float SiteContactAge = 25f;
-    /// <summary>Squadmates lean back toward their leader beyond this, up to LeaderDriftFar (MAG's leadership buffs reach 30 m, a game fact the body may know; the brain's lean is its own).</summary>
+    /// <summary>Squadmates lean back toward their leader beyond this, up to LeaderDriftFar (how far a leader's buffs reach, some 30 m, is a game fact the body may know; the brain's lean is its own).</summary>
     private const float LeaderDriftLean = 0.3f;
     private float LeaderDriftNear => Scaled(30f);
     private float LeaderDriftFar => Scaled(110f);
@@ -201,8 +201,8 @@ internal sealed partial class ShooterModule
                         agent.Objectives.SiteReviewAt = _now;
                 }
             }
-            // The squad's own squad leader leads it; a platoon leader or the OIC in it only when it has none
-            // (the body appoints a squad leader beside them, as MAG has).
+            // The squad's own squad leader leads it; a platoon leader or the commander in it only when it has none
+            // (the body appoints a squad leader beside them, as some games do).
             if (squad is not null && u.Rank >= Ranks.SquadLeader
                 && (squad.Leader == 0 || u.Rank == Ranks.SquadLeader || (RankOf(squad.Leader) > Ranks.SquadLeader && RankOf(squad.Leader) < u.Rank)))
                 squad.Leader = id;
@@ -325,7 +325,7 @@ internal sealed partial class ShooterModule
                     o.Point = _zones[i].Position;
                     o.Z = _zones[i].Height;
                 }
-            // A structure marked to repair or destroy (ShooterModule.Structures.cs): a person's FRAGO on a bunker or a gate.
+            // A structure marked to repair or destroy (ShooterModule.Structures.cs): a person's order on a bunker or a gate.
             for (int i = 0; i < _repairs.Length && o.Site < 0 && o.Zone < 0; i++)
                 if (_repairs[i].Id == id)
                 {
@@ -364,7 +364,7 @@ internal sealed partial class ShooterModule
         Ctx.RecordOrder(s, order, own);
         if (!own && order.Active && s.Leader != 0 && _entityIndex.TryGetValue(s.Leader, out int li) && _agentOfEntity[li] is int lai and >= 0)
         {
-            // Wake the squad leader quickly so Platoon FRAGOs turn into Squad FRAGOs on the HUD.
+            // Wake the squad leader quickly so the platoon's orders turn into the squad's on the HUD.
             Agent sqLeader = _agents[lai];
             sqLeader.Social.LeadThinkAt = Math.Min(sqLeader.Social.LeadThinkAt, _now + sqLeader.SimRng.Range(1.5f, 4f));
         }
@@ -499,7 +499,7 @@ internal sealed partial class ShooterModule
     /// A leader's turn to think about its orders. The commander points each
     /// platoon; a platoon leader points each squad of its platoon; a squad
     /// leader points its own squad, and takes its platoon leader's order by
-    /// its own Obedience (forwarding it as a Squad FRAGO so squadmates see it).
+    /// its own Obedience (forwarding it as the squad's own so squadmates see it).
     /// </summary>
     private void LeadThink(Agent a)
     {
@@ -508,7 +508,7 @@ internal sealed partial class ShooterModule
         if (first)
         {
             // A first look at the match a few seconds in, not at the very first second;
-            // quiet appointed leaders in objective modes still wake once for an initial FRAGO.
+            // quiet appointed leaders in objective modes still wake once for a first order.
             if (a.Mind.Initiative >= NoInitiative || _sites.Length > 0 || _zones.Length > 0)
                 a.Social.LeadThinkAt = _now + a.SimRng.Range(3f, 8f);
             return;
@@ -523,7 +523,7 @@ internal sealed partial class ShooterModule
             orderedOwn = OrderPlatoon(a, own.Platoon, own);
         if (own.Leader != a.EntityId)
             return;
-        // A platoon leader's order to this squad: forwarded as a Squad FRAGO so squadmates get HUD callouts/XP.
+        // A platoon leader's order to this squad: forwarded as the squad's own so squadmates get HUD callouts/XP.
         if (own.PlatoonOrder.Active && own.PlatoonOrder.Issuer != a.EntityId && own.PlatoonOrder.At > own.Order.At
             && (a.Mind.Initiative < NoInitiative && !own.Order.Active
                 || a.SimRng.NextFloat() < (!own.Order.Active ? MathF.Max(HeedChance(a), 0.7f) : HeedChance(a))))
@@ -941,7 +941,7 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>
-    /// Recon UAV (attack SL), Sensor Sweep (defense PL), and Satellite Sweep (Domination OIC):
+    /// What a leader of any rank has that shows the enemy for a while (a drone, a sensor or a satellite sweep):
     /// point-targeted reveal abilities scanned over contested objectives or known enemy clusters.
     /// </summary>
     private void ScanThink(Agent a)

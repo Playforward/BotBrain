@@ -5,7 +5,7 @@ namespace BotBrain.Core;
 
 /// <summary>
 /// Passive gear (use <c>passive</c>): nothing is pressed, it changes what the
-/// carrier's side knows. In MAG the acoustic locator, the motion tracker and
+/// carrier's side knows. In one game the acoustic locator, the motion tracker and
 /// the explosive detector send no message at all; they change what the
 /// player's own radar shows. So this is the brain's alone, game-agnostic:
 ///

@@ -391,9 +391,9 @@ public sealed partial class NavMap
     /// every floor within a step of it as equally near, keeping whichever it
     /// met first. Where two floors overlap a few centimetres apart the brain
     /// then planned from one while the body stood on the other, and was sent
-    /// at an edge the body's floor does not have (Sver, Raven). A floor the
+    /// at an edge the body's floor does not have (seen on two levels). A floor the
     /// point is not over counts <see cref="BesideFloorM"/> further off: a
-    /// parachutist on Cosmodrome was put on a sliver of the next tile 0.16 m
+    /// parachutist was put on a sliver of the next tile 0.16 m
     /// beside it, a hair nearer in height than the floor under it, and could
     /// not walk off it.
     /// </remarks>
@@ -671,7 +671,7 @@ public sealed partial class NavMap
     /// nearly straight the way the body is heading (within about 45°): where
     /// it lands. Looser, a body sliding along the edge of a staircase lined
     /// with short drops stepped off it sideways, again and again (a sandbox
-    /// match on cosmodrome, 2026-11-17).
+    /// match, 2026-11-17).
     /// </summary>
     public bool DropAt(Vector3 feet, Vector2 heading, out Vector3 landing) => LinkAt(feet, heading, out _, out landing, out _, walkOffOnly: true);
 
@@ -1376,7 +1376,7 @@ public sealed partial class NavMap
             // A corner the feet are already on is not the way on: a body that
             // walked onto a wall's corner was handed that same corner back and
             // stood on it, or, past it by a hand's width, was sent along the
-            // wall and slid back (Raven, 14% of walkers past one walled
+            // wall and slid back (on one level 14% of walkers past one walled
             // square, where two floors overlap at a short edge). From a
             // corner, step across into the corridor's next polygon: every
             // crossing is a step nearer the target.

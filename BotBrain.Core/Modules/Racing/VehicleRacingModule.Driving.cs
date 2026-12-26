@@ -69,7 +69,7 @@ internal sealed partial class VehicleRacingModule
     /// Where a team's vehicles go: the objectives it has to take or stop (1);
     /// only when there is none of those, the ones it holds under threat or is
     /// still securing (0.5). A vehicle parked by its own post makes that post
-    /// a fortress with a spawn beside it (sandbox, Sver: six of a side's eight
+    /// a fortress with a spawn beside it (sandbox: six of a side's eight
     /// APCs sat by the post they had taken, and the posts stopped changing
     /// hands), so taking comes first.
     /// </summary>
@@ -87,8 +87,8 @@ internal sealed partial class VehicleRacingModule
     }
 
     /// <summary>
-    /// The <c>carry</c> objective that names this vehicle (2026-12-02: MAG's
-    /// Acquisition transports), -1 for none. Such a vehicle is driven only to
+    /// The <c>carry</c> objective that names this vehicle (2026-12-02: e.g. a
+    /// transport to be brought home), -1 for none. Such a vehicle is driven only to
     /// bring it in, and only while its side can: the objective is not its
     /// side's, not locked, and what it needs is held (stance Take).
     /// </summary>
@@ -1022,7 +1022,7 @@ internal sealed partial class VehicleRacingModule
 
         float radius = MathF.Max(1f, drive.TurnRadiusM);
         float steer;
-        // Cruising: a person's APC ran a median 11 m/s, 14 at p90 (Valor, 2026-11-29); bots went 6.6 (2026-12-01) [the shares a guess].
+        // Cruising: a person's APC ran a median 11 m/s, 14 at p90 (live, 2026-11-29); bots went 6.6 (2026-12-01) [the shares a guess].
         float top = drive.TopSpeedMs * (0.75f + 0.25f * (1f - a.Mind.DriveCare));
         float target = top;
         _limitBy = 0;
@@ -1104,10 +1104,10 @@ internal sealed partial class VehicleRacingModule
         }
         // Slow for the bends ahead in time, read from chords (the route 10-40 m on against where it faces
         // now), not leg by leg: the route's points every 2 m, moved off walls, zigzag a little, and leg by
-        // leg that read as bends, which set the speed nearly half the time (Sver, 2026-12-01). A chord at
+        // leg that read as bends, which set the speed nearly half the time (sandbox, 2026-12-01). A chord at
         // angle θ over d needs a turn of radius about d / (2 sin θ); the speed for it is √(a·R), with a the
         // side pull a driver takes: a person turned an APC on radii of 16-24 m (p50) at 8-10.5 m/s (p50),
-        // about 5 m/s² (Valor and Sver, 2026-11-29/30) [measured; the spread by care a guess].
+        // about 5 m/s² (two levels, live, 2026-11-29/30) [measured; the spread by care a guess].
         float comfort = 0.5f * drive.BrakeMs2;
         float pull = SidePull(a, drive);
         // Every 10 m, every 20 m from 40 m on: how finely the road is read, the same on any map.
@@ -1126,7 +1126,7 @@ internal sealed partial class VehicleRacingModule
         if (!Roves(v))
             Limit(ref target, MathF.Sqrt(2f * comfort * MathF.Max(0f, remaining - 2f)), 6);
         // A teammate on foot just ahead: down to a pace that pushes, not hurts (a run-over hurts from
-        // 7 m/s [data]); bots ran over 20 teammates in a live Valor match [guess: 15 m, 30 degrees, 6 m/s].
+        // 7 m/s [data]); bots ran over 20 teammates in one live match [guess: 15 m, 30 degrees, 6 m/s].
         if (TeammateAhead(v, at, yaw))
             Limit(ref target, 6f, 7);
         Stats.DriveLimits[_limitBy]++;

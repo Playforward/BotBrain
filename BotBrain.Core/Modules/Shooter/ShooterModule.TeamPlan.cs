@@ -88,7 +88,7 @@ internal sealed partial class ShooterModule
         // the side sends people elsewhere between lives. Attackers taken off one objective halfway for another came to neither.
         float inHand = a.Alive && (uint)a.Objectives.Site < (uint)n && StillItsBusiness(a) ? RoleWeight(a.Objectives.Role, StanceOf(a.Objectives.Site, a.Team)) : 0f;
         // On its way to take one, it turns round for a more urgent one only if that is nearer: every claim anywhere took attackers off
-        // theirs twice as often as they went of themselves (V2-J, Canal 58 -> 123 a match), and fewer objectives changed hands.
+        // theirs twice as often as they went of themselves (V2-J, 58 -> 123 a match), and fewer objectives changed hands.
         float toGo = inHand > 0 && StanceOf(a.Objectives.Site, a.Team) == Stance.Take ? Nav.SiteFlow(a.Objectives.Site, a.Team).DistanceFrom(feet) : float.PositiveInfinity;
         // Somebody it is close to, but no party: those go as one already.
         float pull = 0f;

@@ -278,7 +278,7 @@ internal sealed partial class ShooterModule
         // Opening trickle (2026-11-18): a cap on how many
         // bots may hold a camp spot at once, ramping with the match clock
         // (2 at the start, +1 every 8 s), so the opening's camps trickle in
-        // instead of piling up. Measured on sver 600 s: 16–17 bots camped at
+        // instead of piling up. Measured over 600 s: 16–17 bots camped at
         // once in the first 30 s, 76 events on 12 spots (seed 2: 65). A
         // per-bot first-camp delay — the plan's first suggestion —
         // cleaned the opening but cost 25–37% of all camps (delaying every

@@ -12,7 +12,7 @@ internal sealed partial class PerceptionSystem
     /// the line passes through (<see cref="WorldContext.SmokeOpaque"/> of cloud hides
     /// completely), not as a wall, and within <see cref="WorldContext.SmokeSeeThrough"/>
     /// smoke hides nobody. Before 2026-11-24 any line passing a cloud was
-    /// cut: in a Darien match a bot inside one saw nobody, even an
+    /// cut: in one live match a bot inside one saw nobody, even an
     /// enemy 2.5 m away at the same console, for minutes.
     /// </summary>
     internal float GearSight(Agent a, Vector3 eye, Vector3 target)

@@ -52,8 +52,8 @@ internal readonly partial struct MindFrame
     public float Flank => _p.Flank;
     /// <summary>
     /// Follows ↔ sticks, 0..1 [guess]: how strongly objective choice leans to
-    /// the team's freshest contact and the objective being taken (the FRAGO
-    /// crowd) rather than the lane it was given (the lane loyalist).
+    /// the team's freshest contact and the objective being taken (the crowd that
+    /// goes where it is ordered) rather than the lane it was given (the lane loyalist).
     /// </summary>
     public float Follows => _p.Follows;
 
@@ -174,7 +174,7 @@ internal readonly partial struct MindFrame
     /// K3 (2026-11-29): how much of the tactical game this player has, 0 to 1
     /// [guess throughout]. A logistic of Skill plus a personal wobble, centred
     /// at Skill +0.9, so the median player sits near 0.2 and only the top
-    /// tenth or so passes 0.8: the median MAG player was tactically poor and
+    /// tenth or so passes 0.8: the median player of a large team game was tactically poor and
     /// veterans were the exception, while the hands
     /// (K2) stay symmetric. The wobble comes from the player's own stream
     /// (<c>savvyRng</c>), so no older trait re-rolls. Decisions read this,

@@ -9,8 +9,8 @@ namespace BotBrain.Core;
 /// immediately gave up the defending front line and sat with the hands in
 /// pocket in the back by the target cars. We need to build in a better
 /// defensive"). A defender's
-/// posts were drawn only round its objective, which in a mode like MAG's
-/// Acquisition stands deep in the rear, so the whole defence stood there and
+/// posts were drawn only round its objective: in a mode where that stands
+/// deep in the rear, the whole defence stood there and
 /// the structures out front (its spawn bunkers, gates, the AA) were only
 /// repair and charge work.
 ///
@@ -37,7 +37,7 @@ internal sealed partial class ShooterModule
     private const float HoldInner = 3f, HoldOuter = 12f;
 
     private const byte DutyFront = 1, DutyGuard = 2, DutyObjective = 3;
-    /// <summary>How far below a fixed gun its gunner may stand (a bunker's gun on the bunker) [guess]; the MAG body allows the same.</summary>
+    /// <summary>How far below a fixed gun its gunner may stand (a bunker's gun on the bunker) [guess]; a body may allow the same.</summary>
     internal const float FixedGunBelow = 6f;
     /// <summary>How much more a holder of an armed structure wants to pull the charge than anyone else near (from playtests: defenders "should be trying to kill bomb planters and disarming bombs fast") [guess].</summary>
     private const float HolderDefuse = 3f;
@@ -60,7 +60,7 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// Whether there is something to hold at a structure: it stands, or it is a valuable one of its side's that
-    /// lies in ruins while a teammate works on it (2026-12-22, live Subpen: "my team instantly gave up on the
+    /// lies in ruins while a teammate works on it (2026-12-22, live: "my team instantly gave up on the
     /// front lines"; a fallen bunker was nobody's to hold, so whoever went to rebuild it stood there alone).
     /// </summary>
     private bool Holdable(int i, byte team)
@@ -91,7 +91,7 @@ internal sealed partial class ShooterModule
         // How far out each structure stands: from what the side defends (its objectives, a carried
         // objective's vehicle), the farther the more forward. Without one, how near the enemy's spawns
         // are (a side's spawn points include drop zones and forward points deep in the other side's
-        // ground, 2026-12-05 Panama: so the enemy's spawns alone picked rear motor pools).
+        // ground, 2026-12-05: so the enemy's spawns alone picked rear motor pools).
         List<Vector2> anchors = DefendedPlaces(team);
         float Out(int i)
         {

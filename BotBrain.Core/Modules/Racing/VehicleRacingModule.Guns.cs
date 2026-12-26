@@ -808,7 +808,7 @@ internal sealed partial class VehicleRacingModule
                 GetOff(a, GunLeave.Stopped);
                 return;
             }
-            // Seated in something that never goes (MAG's bunker, where one spawns): out by an exit at once, as a
+            // Seated in something that never goes (a bunker, where one spawns): out by an exit at once, as a
             // person picks one (2026-12-05: sandbox riders sat 14% of their time) [guess: 1.5 s at most].
             if (!v.Class.Spec.Moves)
                 beat = MathF.Min(beat, 1.5f);

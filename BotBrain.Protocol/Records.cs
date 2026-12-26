@@ -119,7 +119,7 @@ public static class CalloutNames
 /// free, in reach) and silently refuses what they refuse. Getting out (target 0)
 /// of a vehicle with <see cref="VehicleSpec.Doors"/>: X is the door to leave by,
 /// NaN for any (2026-12-21). A game that seats people by a door first and then
-/// lets them change seats (MAG) may do the same for a bot asking for a gun from
+/// lets them change seats may do the same for a bot asking for a gun from
 /// on foot: the bot is seated, then moved to the gun, as one person would be.
 /// </summary>
 public static class SeatCommand

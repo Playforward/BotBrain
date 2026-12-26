@@ -26,7 +26,7 @@ internal sealed partial class ShooterModule
         SetLanes(message); // whose area each is (ShooterModule.Lanes.cs)
         MeasureLineWalks(); // which structures come before which objective (NavigationSystem.Routes.cs)
         // Which ways each side's enemies come at each objective (guards face them): long route searches,
-        // so done now, not on the first guard's tick mid-match (a 120-400 ms stall on Syr Darya).
+        // so done now, not on the first guard's tick mid-match (a 120-400 ms stall on one level).
         // Read back from each objective's flow field, one objective per core (ShooterModule.Objectives.cs SetApproaches).
         SetApproaches([.. _map.PointsOf(MapPointKind.Spawn).Select(p => p.Team).Distinct()]);
         FlowField[] zoneFlow = new FlowField[_zones.Length];

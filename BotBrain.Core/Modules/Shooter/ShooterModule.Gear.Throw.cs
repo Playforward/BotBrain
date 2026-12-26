@@ -297,7 +297,7 @@ internal sealed partial class ShooterModule
                 continue;
             // The hand is not exact: further and more rattled throws scatter more [guess at the sizes].
             float d = Vector2.Distance(position, Flat(point));
-            // Looser since 2026-12-22 (live Subpen: "a few felt like they exploded right at my feet"; five landed
+            // Looser since 2026-12-22 (live: "a few felt like they exploded right at my feet"; five landed
             // 1.7-5.6 m from one player, from 21-42 m), and more along the throw than across it: people misjudge how far.
             GearTuning gt = _tuning.Gear;
             float sigma = d * MathF.Max(0.04f, gt.ThrowScatter - gt.ThrowSkill * a.Mind.Skill + 0.02f * MathF.Min(a.Combat.Suppression, 5f)) * a.Mind.IndivThrowScatter;
@@ -457,7 +457,7 @@ internal sealed partial class ShooterModule
     /// Whether the first few metres of a throw's lane are open: a person does
     /// not throw a frag into the wall in front of them [guess]. The sandbox
     /// drops a throw at the wall it hits, which would put it at the thrower's
-    /// feet; live MAG's server arc goes over it, so only the near wall counts.
+    /// feet; a game's own arc may go over it, so only the near wall counts.
     /// </summary>
     private bool ThrowLaneClear(Vector3 feet, Vector3 at)
     {
@@ -542,7 +542,7 @@ internal sealed partial class ShooterModule
     }
 
     // ---- Smoke  ----
-    // in a Darien match (2026-11-24) bots threw smoke onto the
+    // in a live match (2026-11-24) bots threw smoke onto the
     // objectives over and over: both sides, at their own and the enemy's,
     // whenever there was shooting there. A cloud sat within 8 m of A half
     // the match, and every bot inside one was blind. Smoke is a tool for a
@@ -791,7 +791,7 @@ internal sealed partial class ShooterModule
     private const float RaiseS = 0.7f, RocketAimRad = 0.03f;
 
     /// <summary>
-    /// Rockets at people (2026-12-15, after a live Baku match: "they
+    /// Rockets at people (2026-12-15, after a live match: "they
     /// really love rockets and are deadly accurate with them"): how much
     /// rarer than before a bot reaches for one at people, how much rarer
     /// again at a target on the move (faster than <see cref="RocketMovingMs"/>),

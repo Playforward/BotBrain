@@ -7,7 +7,7 @@ namespace BotBrain.Core;
 /// <summary>
 /// Each side's own ground (2026-12-23, <see cref="SpaceSpec.PlayAreas"/>). A game may hold a side's players to a part of
 /// the level: they cannot step out of it, whatever lies there. Before the brain was told, its routes led across the
-/// border and bots pushed at it, on one of MAG's levels for up to 18 minutes. Now a side with ground of its own has its
+/// border and bots pushed at it, on one level for up to 18 minutes. Now a side with ground of its own has its
 /// own view of the floor (<see cref="NavOverlay.SnapshotFor"/>) and its own walking fields to every objective, zone and
 /// roam point. A game that says nothing of it, and a side whose ground is the whole map, share the map's as before.
 /// </summary>

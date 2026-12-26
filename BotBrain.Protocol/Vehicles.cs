@@ -19,7 +19,7 @@ public sealed class VehicleSpec
     /// <summary>How close a body must stand to the vehicle's position to get in, metres.</summary>
     public float ReachM { get; set; } = 3;
     /// <summary>
-    /// Where a body gets in and out (2026-12-21), for a vehicle entered only there (MAG's bunker):
+    /// Where a body gets in and out (2026-12-21), for a vehicle entered only there (a bunker with doors):
     /// offsets from the vehicle's position in its own frame, metres, as [forward, left, up] (forward
     /// along the vehicle's yaw). Empty: it is entered from anywhere within <see cref="ReachM"/>. With
     /// doors a body must stand within <see cref="DoorReachM"/> of one to get in, and a

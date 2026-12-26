@@ -27,7 +27,7 @@ internal enum Mood : byte
 /// Moods over a match (and
 ///  — tilt and varied mistakes — done once
 /// here; that file is not in the repo, see the plan's Notes). The research
-/// (League of Legends, 597,680 matches, CHI PLAY 2024) found streak effects
+/// (a large online team game, 597,680 matches, CHI PLAY 2024) found streak effects
 /// small but real, so every effect is a small multiplier on a term the
 /// skills already use — never a rebalance — and the whole state machine is
 /// event-driven: kills, deaths, believed enemies, heard fire. Nothing turns
@@ -58,7 +58,7 @@ internal sealed partial class MindSystem
     /// <summary>
     /// No believed enemy, no fresh team contact, no heard fire for this
     /// long. The plan's ~90 s was a guess for lonelier matches;
-    /// measured in a 63-bot sver match the longest local quiet any bot got
+    /// measured in a 63-bot match the longest local quiet any bot got
     /// was 61 s (p50 32), so 45 s is what a long quiet stretch means there
     /// — on a quiet match it is simply reached sooner.
     /// </summary>

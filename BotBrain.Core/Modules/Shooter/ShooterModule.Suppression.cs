@@ -30,7 +30,7 @@ namespace BotBrain.Core;
 /// and fights back more. So only the less aggressive take cover from a
 /// shooter they can see, and the threshold is [guess].</para>
 ///
-/// <para>Bodies that cannot crouch or go prone (MAG's today) only have the
+/// <para>Bodies that cannot crouch or go prone only have the
 /// move to cover; when none is in reach the bot stays and fights on.</para>
 /// </summary>
 internal sealed partial class ShooterModule
@@ -256,8 +256,8 @@ internal sealed partial class ShooterModule
         // the model was made for: against a shooter it cannot see, about half
         // get out of the line of fire (the timid more); in a duel with one it
         // can, it mostly keeps shooting and ducks out when losing it (hurt)
-        // [guess, both; with them bots spend 2-5% of a Suppression match in
-        // cover and about 9% of a Sabotage one, 2026-11-18]. The leave chance
+        // [guess, both; with them bots spend 2-5% of a match without objectives in
+        // cover and about 9% of one over them, 2026-11-18]. The leave chance
         // below scales with the same propensity: bold
         // composed bots go less often once rattled; timid nervy ones duck at
         // the first serious rattle. The factor crosses 1.0 at CoverDrive 0.5.

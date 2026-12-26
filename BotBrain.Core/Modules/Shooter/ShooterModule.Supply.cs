@@ -25,7 +25,7 @@ internal sealed partial class ShooterModule
     private const float DefaultSupplyAreaM = 4f;
     /// <summary>Furthest a resupply point is worth walking to, metres [guess].</summary>
     private float SupplyWalkM => Scaled(180f);
-    /// <summary>Longest it stands at a point waiting to fill up, seconds [guess: MAG refills 10% a second].</summary>
+    /// <summary>Longest it stands at a point waiting to fill up, seconds [guess: a refill of 10% a second].</summary>
     private const float SupplyStandS = 12f;
     /// <summary>A dry bot this close to the enemy, in a game with a knife, goes in with the knife rather than turn its back, metres [guess].</summary>
     private const float DryKnifeM = 4f;
