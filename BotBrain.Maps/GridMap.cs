@@ -1222,7 +1222,7 @@ public sealed class MemoryMapStore : IMapStore
     public GridMap? Find(string id, string hash) => _maps.GetValueOrDefault(id + ":" + hash);
 }
 
-/// <summary>Map packages as files named <c>id-hash.bbmap</c> in one folder.</summary>
+/// <summary>Map packages as files named <c>id-hash.bbmap</c> in one folder, and tracks beside them as <c>id-hash.bbtrack</c>.</summary>
 public sealed class DirectoryMapStore(string directory) : IMapStore
 {
     public static string FileName(string id, string hash) => $"{id}-{hash}.bbmap";
@@ -1237,12 +1237,35 @@ public sealed class DirectoryMapStore(string directory) : IMapStore
 
     public GridMap? Find(string id, string hash)
     {
+        if (Read(id, hash, FileName(id, hash)) is not { } data)
+            return null;
+        GridMap map = GridMap.Deserialize(data);
+        return map.Hash() == hash ? map : null;
+    }
+
+    public static string TrackFileName(string id, string hash) => $"{id}-{hash}{TrackPackage.Extension}";
+
+    public string Save(TrackPackage track)
+    {
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, TrackFileName(track.Id, track.Hash()));
+        File.WriteAllBytes(path, track.Serialize());
+        return path;
+    }
+
+    public TrackPackage? FindTrack(string id, string hash)
+    {
+        if (Read(id, hash, TrackFileName(id, hash)) is not { } data)
+            return null;
+        TrackPackage track = TrackPackage.Deserialize(data);
+        return track.Hash() == hash ? track : null;
+    }
+
+    private byte[]? Read(string id, string hash, string file)
+    {
         if (id.AsSpan().IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || hash.AsSpan().IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return null;
-        string path = Path.Combine(directory, FileName(id, hash));
-        if (!File.Exists(path))
-            return null;
-        GridMap map = GridMap.Deserialize(File.ReadAllBytes(path));
-        return map.Hash() == hash ? map : null;
+        string path = Path.Combine(directory, file);
+        return File.Exists(path) ? File.ReadAllBytes(path) : null;
     }
 }

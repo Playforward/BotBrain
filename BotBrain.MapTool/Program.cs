@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Numerics;
 using System.Text.Json;
 using BotBrain.Maps;
@@ -22,10 +21,17 @@ using BotBrain.Maps;
 // Writes <out dir>/<id>-<hash>.bbmap and <out dir>/<id>.png (a top-down picture
 // of the walkable ground, lighter is higher; spawn points in red and blue,
 // interest points in yellow).
+//
+// A racing game's road needs none of that, only its middle and its width (TrackCommand.cs):
+//   track <input.json|input.csv> <out dir> [--id name] [--closed|--sprint] [--resample metres]
+//   track-inspect <file.bbtrack>
 
+if (args.Length > 0 && args[0] is "track" or "track-inspect")
+    return BotBrain.MapTool.TrackCommand.Run(args, Console.Out, Console.Error);
 if (args.Length < 4 || args[0] != "build")
 {
     Console.Error.WriteLine("usage: build <mesh.soup> <points.json> <out dir> [--cell 0.5] [--id name]");
+    Console.Error.WriteLine(BotBrain.MapTool.TrackCommand.Usage);
     return 2;
 }
 string soup = args[1], pointsPath = args[2], outDir = args[3];
@@ -317,7 +323,7 @@ static void WriteFloors(GridMap map, NavMap nav, MeshMapReport report, string pa
         if (p.Kind != MapPointKind.Spawn && p.Height > map.GroundAt(p.Position) + 2f)
             Dot(cx, cy, 5, ((byte)255, (byte)255, (byte)255), ring: true);
     }
-    WritePng(path, rgb, w, h);
+    BotBrain.MapTool.Picture.Write(path, rgb, w, h);
 }
 
 static void WritePicture(GridMap map, MeshMapReport report, string path)
@@ -367,47 +373,5 @@ static void WritePicture(GridMap map, MeshMapReport report, string path)
             }
         }
     }
-    WritePng(path, rgb, w, h);
-}
-
-static void WritePng(string path, byte[] rgb, int width, int height)
-{
-    using FileStream file = File.Create(path);
-    file.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-    byte[] header = new byte[13];
-    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, width);
-    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
-    header[8] = 8;
-    header[9] = 2;
-    Chunk(file, "IHDR", header);
-    using MemoryStream packed = new();
-    using (ZLibStream z = new(packed, CompressionLevel.Optimal, leaveOpen: true))
-    {
-        for (int y = 0; y < height; y++)
-        {
-            z.WriteByte(0);
-            z.Write(rgb, y * width * 3, width * 3);
-        }
-    }
-    Chunk(file, "IDAT", packed.ToArray());
-    Chunk(file, "IEND", []);
-}
-
-static void Chunk(Stream stream, string type, byte[] data)
-{
-    Span<byte> length = stackalloc byte[4];
-    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(length, data.Length);
-    stream.Write(length);
-    byte[] body = [.. System.Text.Encoding.ASCII.GetBytes(type), .. data];
-    stream.Write(body);
-    uint crc = 0xFFFFFFFF;
-    foreach (byte b in body)
-    {
-        crc ^= b;
-        for (int k = 0; k < 8; k++)
-            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
-    }
-    Span<byte> check = stackalloc byte[4];
-    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(check, ~crc);
-    stream.Write(check);
+    BotBrain.MapTool.Picture.Write(path, rgb, w, h);
 }

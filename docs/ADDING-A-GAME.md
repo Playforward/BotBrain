@@ -22,7 +22,7 @@ Check before anything else. The brain as built plays:
 - with the game's own ways of getting about (double jumps, hooks, gliders,
   dashes), when it lists them;
 - at the wheel of cars, tanks and boats, in races, and in helicopters and
-  planes. **These have only ever run in the simulator, against made-up
+  planes (a game that is all track: section 8). **These have only ever run in the simulator, against made-up
   vehicles**: the first real game with them will need its numbers looked at.
 
 A stealth game with lock-on and climbing, races on foot, or aircraft under
@@ -434,3 +434,145 @@ For orientation, MAG's:
 The export and the two "in the game's own terms" pieces are the
 game-specific research. The rest is the same for every server-side body
 and is what the body kit should absorb.
+
+## 8. Adding a racing game
+
+For a game that is all track: the player's entity is the car, there is no
+getting out of it, and the road is all the ground there is. (Cars in a game
+that also has a level, with people on foot, are vehicles on a map package:
+sections 4 and 5.) **This has only ever run in the simulator and against made-up
+cars.**
+
+You need three things from the game: the middle of its road, how its car
+handles, and where the cars are 30 to 60 times a second.
+
+### 8.1 Export the road
+
+Write the points along the road, in the direction it is driven, as JSON or
+CSV. Metres, z up, x and y the ground (`CoordSpace` in the body kit converts;
+use the same conversion for the cars). Waypoints 5 to 40 m apart are enough:
+the tool puts a smooth curve through them. Give more where bends are tight.
+
+```json
+{
+  "id": "harbour",
+  "closed": true,
+  "samples": [
+    { "x": 0,   "y": 0, "z": 0, "widthLeft": 7, "widthRight": 5, "surface": "asphalt", "bankDeg": 0, "speedHint": 55 },
+    { "x": 40,  "y": 0, "z": 0, "widthLeft": 7, "widthRight": 5 },
+    { "x": 80,  "y": 0, "z": 0.5, "widthLeft": 7, "widthRight": 5 }
+  ],
+  "checkpoints": [ { "x": 200, "y": 0, "z": 1, "halfWidth": 11 }, { "x": 0, "y": 0, "z": 0 } ],
+  "pits": [ { "x": 40, "y": -14, "z": 0 } ]
+}
+```
+
+(Shortened: a track takes at least four samples.)
+
+```csv
+x,y,z,width_left,width_right,surface
+0,0,0,7,5,asphalt
+40,0,0,7,5,asphalt
+80,0,0.5,7,5,asphalt
+```
+
+| Field | What it is |
+|---|---|
+| `x`, `y`, `z` | A point on the line your game keeps. It need not be the middle: with unequal widths the tool moves it there. |
+| `widthLeft`, `widthRight` | From that point to the edges of the road, as seen driving along it. Both above 0. Leave out gravel and kerbs you would not drive on. |
+| `closed` | A circuit, or a sprint from one place to another. `--closed` and `--sprint` override it; told nowhere, the tool goes by whether the ends meet and says so. |
+| `checkpoints` | The points a race must pass, in driving order, the finish last. A list that begins with the start line is put right. `halfWidth` is how far to either side of it still counts; without it, the road and 5 m more. No checkpoints: a race gets even ones about 150 m apart. |
+| `surface`, `bankDeg`, `speedHint`, `pits` | Optional, kept in the package for your body. **The brain does not read them**: it works out its own speeds from the road and the car. |
+
+A CSV has only the samples. The line with the names may be left out when the
+columns are in this order; lines that begin with `#` are passed over.
+
+```sh
+dotnet run --project BotBrain.MapTool -- track harbour.json tracks/
+dotnet run --project BotBrain.MapTool -- track-inspect tracks/harbour-<hash>.bbtrack
+```
+
+```
+closed the circuit over the 40.2 m between its last sample and its first
+moved the line to the middle of the road, by up to 1 m
+harbour: a circuit of 1294 m, 323 samples, hash d1e18b3f...
+  road 12 to 12 m wide; climbs 6.1 m from its lowest to its highest, 3% at the steepest
+  sharpest bend 49.9 m in radius, 1254 m along
+  4 checkpoints; 0 pits; surfaces: asphalt
+```
+
+`--resample <metres>` sets how far apart the package's samples are (4; 0
+leaves yours alone), `--id` its name. **Compare the length and the picture
+beside the package with the game's own.** The picture is north up, the first
+hundred metres green, the finish red: a mirrored axis or a track driven the
+wrong way round shows there and nowhere else until the cars turn into a wall.
+
+It refuses, with the sample's number: fewer than four samples or more than
+50,000 (a road in millimetres would be millions at 4 m apart), anything that
+is no number, a width of 0 or less, a circuit with a piece missing, samples
+out of order (the road turns back or crosses itself at once), and checkpoints
+off the road or out of order. It points out what may be meant: a crossing on
+one level, a road wider than its bend is round, sizes that do not look like
+metres. On a sprint leave some road after the finish; who has finished rolls
+out on it.
+
+The package is a file of its own kind, `<id>-<sha256>.bbtrack`, not a map
+package. The brain does not load it: your body does, and sends the road in its
+manifest. Name no `map` there, or the brain takes the game for one with more
+to it than its road.
+
+### 8.2 The manifest and the race
+
+```csharp
+TrackPackage track = MapPackageResolver.LoadTrack("tracks", "harbour")!;
+RacingManifestBuilder race = new()
+{
+    Title = "my_racer", Track = track, Cars = 8, Laps = 3,
+    Car = new DriveSpec
+    {
+        TopSpeedMs = 58, ReverseSpeedMs = 8, AccelMs2 = 9, BrakeMs2 = 15, LateralMs2 = 13,
+        TurnRadiusM = 6, MaxYawDegS = 90, LengthM = 4.4f, WidthM = 1.9f, DriftS = 0.2f,
+    },
+    Handbrake = true, Boost = new BoostSpec(Cost: 20), Recover = true, // what the game has; leave out what it has not
+};
+Manifest manifest = race.Build();
+RacingBodyMotor motor = new(manifest);
+RacingMotorState[] hands = new RacingMotorState[race.Cars];
+
+client.Connect("127.0.0.1", port, manifest);
+client.SendSeats(new SeatsMessage { Slots = [.. botCars.Select(i => new SeatInfo { Slot = i, Team = race.TeamOf(i) })] });
+client.SendObjectives(race.Race(locked: true));  // on the grid; again with false when the lights go out
+```
+
+`DriveSpec` is what the brain drives by, so measure it: full throttle on a
+straight, full brakes, full lock at walking pace, and a steady circle driven
+faster and faster until the car runs wide (`LateralMs2` is then v² over the
+radius). **`DriftS` is easy to forget**: how long the car takes to go where its
+nose points. In the kit's own test the cars slide for 0.2 s; not told of it,
+the worst of them spent 9 s of a 100 s race off the road, told of it 3 s.
+
+### 8.3 Each tick
+
+Send every car as an entity of kind `Vehicle` with its place, velocity and
+yaw, and an `AgentRecord` with control mode `RacingManifestBuilder.Mode` for
+each bot, whose `Entity` is its car. People's cars are entities too. Then:
+
+```csharp
+SlotControl control = client.GetControlOrNeutral(slot, Environment.TickCount64);
+RacingControls c = motor.Step(ref hands[slot], control, forwardSpeed, dt, mayDrive: lightsAreOut);
+// c.Steering (-1..1, + right), c.Throttle, c.Brake (0..1), c.Reverse, c.Handbrake, c.Boost, c.StuckRecover
+```
+
+The motor turns the brain's one pedal axis into throttle, brake and reverse,
+smooths the wheel (`RacingMotorConfig`), and backs a car out that has stood
+against something for 3 s with the throttle down. That last is a safety net:
+the brain does it itself after about a second.
+
+- When a car passes a checkpoint, send a `Checkpoint` event: A the car's
+  entity, B how many it has passed since the start, C `RacingManifestBuilder.RaceId`.
+- With a boost, send how full the tank is each tick: a `ResourceRecord` of kind
+  `Nitro` for the car, in the units of `BoostSpec.Cost`.
+- `StuckRecover`: put the car back on the road, at rest and facing along it.
+
+`BotBrain.Tests/RacingBodyKitTests.cs` has a whole body in about 150 lines
+(`FakeGame`), driven both in one process and over a real link. Copy that.

@@ -26,7 +26,7 @@ public sealed class GameProfile
     public static GameProfile Load(ReadOnlySpan<byte> utf8Json) => Json.Decode<GameProfile>(utf8Json);
 }
 
-/// <summary>Resolves and deserializes <c>GridMap</c> (<c>.bbmap</c>) packages from disk or streams.</summary>
+/// <summary>Resolves and deserializes <c>GridMap</c> (<c>.bbmap</c>) packages, and tracks, from disk or streams.</summary>
 public static class MapPackageResolver
 {
     public static GridMap? LoadFromDirectory(string directory, string searchPattern, Func<GridMap, bool>? filter = null)
@@ -54,6 +54,19 @@ public static class MapPackageResolver
                 maps.Add(map);
         }
         return maps;
+    }
+
+    /// <summary>The newest package of a track (<c>id-hash.bbtrack</c>) in a folder; null when there is none.</summary>
+    public static TrackPackage? LoadTrack(string directory, string id)
+    {
+        if (!Directory.Exists(directory))
+            return null;
+        // Another track's id may begin with this one's and a dash: a hash is 64 characters, and nothing else is.
+        string? latest = Directory.GetFiles(directory, id + "-*" + TrackPackage.Extension)
+            .Where(f => Path.GetFileNameWithoutExtension(f).Length == id.Length + 1 + 64)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+        return latest is null ? null : TrackPackage.Deserialize(File.ReadAllBytes(latest));
     }
 
     public static GridMap LoadFromFile(string path) => GridMap.Deserialize(File.ReadAllBytes(path));

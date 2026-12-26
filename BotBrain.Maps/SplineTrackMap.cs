@@ -36,34 +36,51 @@ public sealed class SplineTrackMap
         if (p.Count < (closed ? 3 : 2))
             throw new ArgumentException("a track of too few points");
         Closed = closed;
+        Vector4[] even = Even(p, closed, AboutM, 8, MostPoints, out float step, out _);
+        (StepM, Middle, Half) = (step, [.. even.Select(e => new Vector3(e.X, e.Y, e.Z))], [.. even.Select(e => MathF.Max(0.5f, e.W))]);
+        Ground = FromAbove();
+    }
+
+    /// <summary>
+    /// Points at even steps along the smooth curve through these (place, and half the width): on a circuit the first is not told again at the
+    /// end. No two in a row may be in one place.
+    /// </summary>
+    /// <param name="aboutM">How far apart they should be; the length seldom divides evenly, so they are a little further.</param>
+    /// <param name="from">Where each lies among those given: 2.25 is a quarter of the way from the third to the fourth.</param>
+    internal static Vector4[] Even(IReadOnlyList<Vector4> p, bool closed, float aboutM, int least, int most, out float stepM, out float[] from)
+    {
         // The curve in small pieces, then points at even steps along those.
         List<Vector4> fine = [p[0]];
+        List<float> place = [0];
         int legs = closed ? p.Count : p.Count - 1;
         for (int i = 0; i < legs; i++)
         {
             Vector4 a = At(i - 1), b = At(i), c = At(i + 1), d = At(i + 2);
             int pieces = Math.Clamp((int)Apart(b, c), 1, 200);
             for (int k = 1; k <= pieces; k++)
+            {
                 fine.Add(Curve(a, b, c, d, k / (float)pieces));
+                place.Add(i + k / (float)pieces);
+            }
         }
         float length = 0;
         for (int i = 1; i < fine.Count; i++)
             length += Apart(fine[i - 1], fine[i]);
-        int steps = Math.Clamp((int)(length / AboutM), 8, MostPoints);
-        StepM = length / steps;
-        Middle = new Vector3[closed ? steps : steps + 1];
-        Half = new float[Middle.Length];
+        int steps = Math.Clamp((int)(length / aboutM), least, most);
+        stepM = length / steps;
+        Vector4[] even = new Vector4[closed ? steps : steps + 1];
+        from = new float[even.Length];
         int leg = 1;
         float before = 0;
-        for (int i = 0; i < Middle.Length; i++)
+        for (int i = 0; i < even.Length; i++)
         {
-            float s = i * StepM;
+            float s = i * stepM;
             while (leg < fine.Count - 1 && before + Apart(fine[leg - 1], fine[leg]) < s)
                 before += Apart(fine[leg - 1], fine[leg++]);
-            Vector4 at = Vector4.Lerp(fine[leg - 1], fine[leg], Math.Clamp((s - before) / MathF.Max(1e-4f, Apart(fine[leg - 1], fine[leg])), 0, 1));
-            (Middle[i], Half[i]) = (new Vector3(at.X, at.Y, at.Z), MathF.Max(0.5f, at.W));
+            float share = Math.Clamp((s - before) / MathF.Max(1e-4f, Apart(fine[leg - 1], fine[leg])), 0, 1);
+            (even[i], from[i]) = (Vector4.Lerp(fine[leg - 1], fine[leg], share), float.Lerp(place[leg - 1], place[leg], share));
         }
-        Ground = FromAbove();
+        return even;
 
         Vector4 At(int i) => closed ? p[(i % p.Count + p.Count) % p.Count]
             : i < 0 ? 2 * p[0] - p[1] : i >= p.Count ? 2 * p[^1] - p[^2] : p[i];
