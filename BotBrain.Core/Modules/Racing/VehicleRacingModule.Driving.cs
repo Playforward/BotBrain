@@ -113,6 +113,8 @@ internal sealed partial class VehicleRacingModule
             return false;
         if (_sites.Length == 0 || Flies(v) || _course is not null)
             return OwnReasons(v); // VehicleRacingModule.DriveReasons.cs
+        if (InTheWay(v))
+            return true; // VehicleRacingModule.Clearing.cs
         if (CarrySiteOf(v) >= 0)
             return Deliverable(v, out int carry) && Vector2.Distance(Flat(VehicleAt(v)), _sites[carry].Position) > _sites[carry].Radius;
         byte team = _entities[v.EntityIndex].Team;
@@ -156,14 +158,14 @@ internal sealed partial class VehicleRacingModule
         float range = carry ? CarryWheelSearchRange : WheelSearchRange;
         if (!WheelFree(v) || !DriveWorth(v))
             return 0;
-        if (a.Quest.On(SideQuestKind.JoyrideImpulse) && a.Quest.Now.TargetEntity == v.Id)
+        if ((a.Quest.On(SideQuestKind.JoyrideImpulse) && a.Quest.Now.TargetEntity == v.Id) || ShutInBy(a, v))
             return 1f; // ShooterModule.SideQuests.cs
         if (carry && distance > range && CalledToCarry(a, v, distance))
             return 0.9f;
         if (distance > range)
             return 0;
         // [guess] A vehicle to bring in (a hacked transport) draws anyone near it, not only those who like driving.
-        float love = carry ? MathF.Max(0.75f, a.Mind.DriveLove) : a.Mind.DriveLove;
+        float love = carry || InTheWay(v) ? MathF.Max(0.75f, a.Mind.DriveLove) : a.Mind.DriveLove;
         return love * 1.2f * (1f - 0.5f * distance / range) * a.Mind.VehicleDevoteeMult; // a vehicle devotee's pull (MindSystem.Agendas.cs)
     }
 
@@ -238,13 +240,19 @@ internal sealed partial class VehicleRacingModule
             return; // a seat change asked for: wait for it
         ref EntityRecord vehicle = ref _entities[v.EntityIndex];
         float health = vehicle.Health / 254f;
-        if (CarrySiteOf(v) < 0 && vehicle.Health != 255 && health < BailHealth && _now - v.HurtAt < 3)
+        if (!Ctx.Options.BailOutUnderFire && CarrySiteOf(v) < 0 && vehicle.Health != 255 && health < BailHealth && _now - v.HurtAt < 3)
         {
             GetOff(a, GunLeave.Losing);
             return;
         }
+        // It stands where somebody cannot get by: out of there before anything else.
+        if (a.Vehicle.DrivePhase is DrivePhase.None or DrivePhase.Boarding or DrivePhase.Parked && InTheWay(v) && BackOut(a, v, thenGoOn: false))
+            return;
         switch (a.Vehicle.DrivePhase)
         {
+            case DrivePhase.Backing:
+                DecideBacking(a, v);
+                return;
             case DrivePhase.None:
                 if (_now - a.Vehicle.SeatedAt < 0.5 && !Roves(v))
                     return; // settling in
@@ -306,7 +314,7 @@ internal sealed partial class VehicleRacingModule
                 if (a.Vehicle.DriveStucks >= (CarrySiteOf(v) >= 0 ? CarryGiveUpStucks : GiveUpStucks))
                 {
                     Stats.DrivesGivenUp++;
-                    Park(a, v, meant: false);
+                    GiveUpDrive(a, v);
                     return;
                 }
                 // The objective was won (or lost) on the way: drive on to the next, or stop here if it is near.
@@ -314,7 +322,7 @@ internal sealed partial class VehicleRacingModule
                 {
                     a.Vehicle.DriveNoPlan = false;
                     if (!DriveWorth(v) || !RequestDrive(a, v))
-                        Park(a, v, meant: false);
+                        GiveUpDrive(a, v);
                     else
                         a.Vehicle.DrivePlannedAt = _now; // driving on along the old route until the new one comes
                     return;
@@ -347,7 +355,7 @@ internal sealed partial class VehicleRacingModule
                             }
                         }
                     }
-                    Park(a, v, meant: false); // no way on to the next
+                    GiveUpDrive(a, v); // no way on to the next
                     return;
                 }
                 // A route that ends short of the goal: the rest of the way, asked for a little before its end [guess: 15 m; time to plan it at a vehicle's speed, the same on any map].
@@ -636,6 +644,9 @@ internal sealed partial class VehicleRacingModule
         a.Vehicle.DriveJobReroute = false;
     }
 
+    /// <summary>A drive to a place, whatever it is worth: for tests.</summary>
+    internal void SendTo(Agent a, Vector3 to) => AskRoute(a, _vehicleList[a.Vehicle.VehicleIndex], to, site: -1, stopShort: 0, Ctx.Cts.Token);
+
     /// <summary>A route again to the same parking spot from where the vehicle is (after backing off), on the worker thread.</summary>
     private void RequestReroute(Agent a, Vector3 at, DriveSpec drive, bool urgent = false)
     {
@@ -856,6 +867,8 @@ internal sealed partial class VehicleRacingModule
                 foreach (Vector2 other in others)
                     if (Vector2.DistanceSquared(other, Flat(at)) < ParkingRoomM * ParkingRoomM)
                         cost += rule.CrowdCost; // room for each
+                if (cost < best && map.Nav is not null && length > 0 && Shuts(map, overlay, at, (corner - previous) / length, 2 * room))
+                    cost += rule.CrowdCost; // nobody else would get by it here
                 if (cost < best)
                 {
                     best = cost;
@@ -867,6 +880,13 @@ internal sealed partial class VehicleRacingModule
         if (best == float.MaxValue || Vector2.Distance(Flat(from), Flat(bestAt)) < rule.ShortestDrive)
             return null;
         return bestAt;
+    }
+
+    /// <summary>Whether a hull standing here, along the route, leaves no room for another on either side (as <see cref="RoomToPass"/>, off the match's thread).</summary>
+    private static bool Shuts(GridMap map, NavOverlaySnapshot? overlay, Vector3 at, Vector3 along, float hull)
+    {
+        Vector3 side = 1.5f * hull * new Vector3(along.Y, -along.X, 0);
+        return !map.ClearPath(at, at + side, overlay) && !map.ClearPath(at, at - side, overlay);
     }
 
     // ---- the hands at the wheel ------------------------------------------
@@ -907,6 +927,8 @@ internal sealed partial class VehicleRacingModule
                 want = pauseStick;
             else if (a.Vehicle.DrivePhase == DrivePhase.Going && a.Vehicle.DrivePath.Count > 0)
                 want = Pursue(a, v, at, body.Z, body.Yaw, speed, drive, dt);
+            else if (a.Vehicle.DrivePhase == DrivePhase.Backing)
+                want = BackAlong(a, v, at, body.Yaw, speed, drive); // VehicleRacingModule.Clearing.cs
             else
             {
                 want = new Vector2(0, speed > 0.3f ? -0.7f : speed < -0.3f ? 0.7f : 0f); // standing on the brake
@@ -1034,6 +1056,9 @@ internal sealed partial class VehicleRacingModule
                 Limit(ref target, MathF.Max(0f, blockerSpeed + 0.5f * (gap - 10f)), 1);
                 a.Vehicle.DriveWaitSince = double.NaN;
             }
+            else if (Ctx.HasDriver(blocker) && !double.IsNaN(a.Vehicle.DriveWaitSince) && _now - a.Vehicle.DriveWaitSince > 1 + a.Mind.DriveCare
+                && GivesWayTo(a, v, blocker, blockerSpeed))
+                return new Vector2(0, speed > 0.3f ? -0.7f : 0f); // VehicleRacingModule.Clearing.cs
             else if (Ctx.HasDriver(blocker) && (double.IsNaN(a.Vehicle.DriveWaitSince) || _now - a.Vehicle.DriveWaitSince < 8))
             {
                 // Someone at its wheel: it is about to go. Wait a while for it [guess: 8 s].
@@ -1053,7 +1078,8 @@ internal sealed partial class VehicleRacingModule
                 for (int attempt = 0; attempt < 2 && !open; attempt++)
                 {
                     round = Flat(_entities[blocker.EntityIndex].X, _entities[blocker.EntityIndex].Y) + r * a.Vehicle.DrivePassSide * width + f * 4f;
-                    open = Nav.MapClearPath(new Vector3(at, z), new Vector3(round, z), team: a.Team);
+                    open = Nav.MapClearPath(new Vector3(at, z), new Vector3(round, z), team: a.Team)
+                        && (!DriveT.ClearTheWay || Nav.MapClearPath(new Vector3(round, z), new Vector3(round + r * a.Vehicle.DrivePassSide * drive.WidthM / 2, z), team: a.Team));
                     if (!open)
                         a.Vehicle.DrivePassSide = -a.Vehicle.DrivePassSide;
                 }
@@ -1069,6 +1095,8 @@ internal sealed partial class VehicleRacingModule
                 else
                 {
                     // Boxed in: wait, and after a while back off and go another way [guess: 14 s].
+                    if (!Ctx.HasDriver(blocker))
+                        StandsInTheWay(blocker);
                     target = 0;
                     if (double.IsNaN(a.Vehicle.DriveWaitSince))
                         a.Vehicle.DriveWaitSince = _now;

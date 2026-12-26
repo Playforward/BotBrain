@@ -37,6 +37,11 @@ internal sealed partial class WorldContext
         /// <summary>Where it last stood.</summary>
         public Vector2 At;
         public double WorkCheckAt = double.NegativeInfinity;
+        /// <summary>Where it has driven, newest last; when somebody last could not get by it, and when moving it out of the way is worth trying again (VehicleRacingModule.Clearing.cs).</summary>
+        public readonly List<Vector3> Trail = [];
+        public double InTheWayAt = double.NegativeInfinity, ClearAgainAt = double.NegativeInfinity;
+        /// <summary>Its health when last looked at, and the share of it lost lately (VehicleRacingModule.BailOut.cs).</summary>
+        public float HealthWas = float.NaN, LostLately;
     }
 
     internal readonly Dictionary<int, VehicleClass> VehicleClasses = [];

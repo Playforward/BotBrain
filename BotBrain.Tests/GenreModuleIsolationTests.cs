@@ -247,7 +247,7 @@ public sealed class GenreModuleIsolationTests
 
     /// <summary>
     /// A driver whose car is shot to pieces round it. The vehicle module drives; the shooter's proposal to get out goes before that,
-    /// and the pedals are let go. It is off in a match (<see cref="BrainOptions.BailOutUnderFire"/>), and off, the driver stays.
+    /// and the pedals are let go. With <see cref="BrainOptions.BailOutUnderFire"/> off, the shooter never asks for it: the driver goes by the vehicle module's own rule.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -272,6 +272,7 @@ public sealed class GenreModuleIsolationTests
         EventBatch events = new();
         Agent? driver = null;
         int hitFrom = 0, outAt = 0, fought = 0;
+        bool asked = false;
         for (int t = 0; t < 30 * 30 && outAt == 0; t++)
         {
             sim.Step();
@@ -283,10 +284,17 @@ public sealed class GenreModuleIsolationTests
                 Assert.Equal("vehicles", driver.Doing.ModuleId);
                 hitFrom = t;
             }
-            if (driver is not null && t < hitFrom + 150)
-                events.Add(new EventRecord { Kind = EventKind.Damage, A = world.Ctx.VehicleList[driver.Vehicle.VehicleIndex].Id, Value = 60 });
+            if (driver is { Vehicle.VehicleIndex: >= 0 and var riding } && t < hitFrom + 150)
+            {
+                // A second and a half to a wreck that still stands: health goes with the blows, as in a game.
+                SandboxVehicles.SimVehicle car = sim.Vehicles.All.First(v => v.Id == world.Ctx.VehicleList[riding].Id);
+                float blow = car.Spec.Health / 45;
+                car.Health = MathF.Max(1, car.Health - blow);
+                events.Add(new EventRecord { Kind = EventKind.Damage, A = car.Id, Value = blow });
+            }
             world.OnEvents(events);
             world.Tick(observe, act);
+            asked |= driver?.Doing.GoalId == ShooterModule.GoalBailOut;
             if (driver is { Vehicle.Mode: ControlMode.Drive } && driver.Doing.GoalId == ShooterModule.GoalBailOut)
             {
                 Assert.Equal(("shooter", PriorityTiers.Survival), (driver.Doing.ModuleId, driver.Doing.PriorityTier));
@@ -302,11 +310,9 @@ public sealed class GenreModuleIsolationTests
         }
         Assert.Equal(0, world.Stats.Faults);
         Assert.True(driver is not null, "nobody drove");
+        Assert.Equal(bailsOut, asked);
         if (!bailsOut)
-        {
-            Assert.True(outAt == 0, "it got out with the hand-over off");
             return;
-        }
         Assert.InRange(outAt - hitFrom, 1, 90);
         Assert.Equal(0, fought);
         for (int t = 0; t < 10; t++) // on its feet, the shooter's altogether

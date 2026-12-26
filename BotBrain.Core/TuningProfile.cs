@@ -352,6 +352,8 @@ public sealed class DrivingTuning
     public double DriveJobMaxWallSeconds { get; set; } = 5.0;
     /// <summary>Off: nobody drives in a match without objectives, no boost or handbrake, and a driver's own gun stays silent.</summary>
     public bool OwnReasons { get; set; } = true;
+    /// <summary>Off: a driver leaves its vehicle wherever it gives up, a narrow way or not, and nobody on foot goes round a hull (VehicleRacingModule.Clearing.cs).</summary>
+    public bool ClearTheWay { get; set; } = true;
     /// <summary>[guess] How far ahead a driver steers, in seconds at the vehicle's top speed; never less than 14 m.</summary>
     public float SteerAheadS { get; set; } = 0.7f;
     /// <summary>[guess] How old news of an enemy may be for an armed driver or pilot to go after it, seconds.</summary>

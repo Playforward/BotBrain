@@ -369,6 +369,8 @@ internal sealed partial class Simulation
             p.Velocity = (slid - p.Position) / Dt;
             wantedPosition = slid;
         }
+        if (Vehicles is { SolidOnFoot: true } solid)
+            wantedPosition = solid.KeepOut(p.Position, wantedPosition);
         if (Map.Nav is { } nav)
         {
             float walked = motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,

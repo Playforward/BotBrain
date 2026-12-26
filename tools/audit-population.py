@@ -43,7 +43,9 @@ Definitions (every threshold not from a band file is marked [guess]):
   within 10 s.
 - Hit reaction: damage taken while facing more than 30 degrees away from
   the attacker; seconds until facing within 30 degrees, timed on every
-  frame, or no turn within 3 s (left out).
+  frame, or no turn within 3 s (left out). A player already turning that way
+  when hit is no reaction to it and is counted apart (`turning_already`):
+  one 2 degrees short of the 30 "reacted" in 0.03 s.
 - Standoff: a living enemy within 10 m, a clear line between the two, and
   neither fired for 1.5 s. No walls are in a recording, so sight stands in: a
   bot counts while it has that enemy Visible. A person's sight is not recorded,
@@ -67,8 +69,14 @@ Definitions (every threshold not from a band file is marked [guess]):
   shown but not graded, with the lives the end cut off counted as "at least
   this long" (Kaplan-Meier), or the long lives would be missing; K/D spread from bots seated 5+ minutes, the low-kill share from
   bots seated 10+ minutes.
-- Accuracy: Damage events dealt / Shot events fired (one Damage per hit
-  [guess]), for shooters with Shot events.
+- Accuracy: Damage events dealt by bullets / Shot events fired (one Damage per
+  hit [guess]), for shooters with Shot events. Damage just after an explosion of
+  the same player, close to it, is the blast's, and damage by one who has not
+  fired for 2 s is something else's (a mine, a fire): both are counted apart
+  (`splash_hits`, `other_hits`), as one grenade into a crowd once made an
+  ordinary rifleman hit with 85% of his shots.
+- Rusher (a niche), on a map with objectives: of the time within 60 m of the
+  objective it attacks, the median distance under the band file's 15 m.
 - Engagement distance: while firing, the distance to the bot's target when
   the agent record names a living one, else to the nearest living enemy
   within 45 degrees of its facing.
@@ -100,7 +108,7 @@ import struct
 import sys
 import time
 import zlib
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -133,9 +141,14 @@ CONTACT_FRESH_S = 3.0      # a contact counts only if the player has not fired t
 FIRST_SHOT_WITHIN_S = 10.0
 REACT_DEG = 30.0           # facing within this of the attacker = reacted [guess]
 REACT_WITHIN_S = 3.0
+TURNING_DEG_S = 20.0       # already turning toward the attacker this fast when hit = no reaction to time [guess]
+TURNING_OVER = 4           # ... measured over this many frames before the hit
+SPLASH_S, SPLASH_M = 0.3, 15.0  # damage this soon after, and this near, an explosion of the same player is the blast's [guess]
+BULLET_S = 2.0             # damage by a player who has not fired for this long is no bullet's (a mine, a fire, a fall) [guess: a slow shot's flight]
 STANDOFF_M, STANDOFF_QUIET_S = 10.0, 1.5
 BLIND_M = 5.0
 CLOUD_R = 8.0              # a Deployable cloud, 8 m across [guess]
+RUSHER_NEAR_S = 20.0       # a rusher on an objective map: at least this long within NEAR_M of one it attacks [guess]
 NEAR_M = 60.0              # closing speed is measured to an enemy within this [guess]
 ENGAGE_CONE_DEG = 45.0
 ATTACK_REACH_M = 150.0     # an attacker within this of an objective it attacks counts
@@ -337,6 +350,8 @@ class Player:
         self.cur = None
         self.seated_s = 0.0
         self.kills = self.deaths = self.hits = self.shots = 0
+        self.splash_hits = self.other_hits = 0    # damage by blasts, and by neither a shot nor a blast: no part of accuracy
+        self.turning_already = 0                  # hits while already turning toward the attacker: no reaction to time
         self.first_shot, self.no_shot = [], 0      # [(latency, t, x, y)]
         self.reactions, self.no_turn = [], 0       # [(rt, t, x, y)]
         self.near10 = self.standoff = self.near5 = self.blind5 = 0
@@ -390,6 +405,8 @@ class Analyzer:
         self.obj_by_id = {}
         self.state = {}            # entity -> (alive, dead, team, x, y, z, flags)
         self.last_fire = {}        # entity -> t
+        self.last_shot = {}        # entity -> t of its last Shot event, known before the damage of the same batch
+        self.last_blast = {}       # entity -> (t, x, y) of its last explosion, likewise
         self.last_damager = {}     # victim entity -> (attacker entity, t)
         self.pending_contacts = defaultdict(list)   # entity -> [(t, x, y)]
         self.last_near30 = {}      # (e, enemy) -> t
@@ -486,6 +503,13 @@ class Analyzer:
                 k = self.entity_key.get(b)
                 if k:
                     p = self.players[k]
+                    how = self.hit_by(t, a, b)
+                    if how != "bullet":
+                        if how == "splash":
+                            p.splash_hits += 1
+                        else:
+                            p.other_hits += 1
+                        return
                     p.hits += 1
                     if p.first_hit is None:
                         s = self.state.get(b)
@@ -521,6 +545,18 @@ class Analyzer:
             k = self.entity_key.get(b)
             if k:
                 self.players[k].revives += 1
+
+    def hit_by(self, t, victim, by):
+        """What a damage event was: "splash" (the same player's explosion just before, close to the victim), "bullet", or
+        "other" (nothing of theirs was fired lately). Recordings without shots call it all bullets, as nothing tells."""
+        blast = self.last_blast.get(by)
+        if blast and t - blast[0] <= SPLASH_S:
+            v = self.state.get(victim)
+            if v is None or math.hypot(v[3] - blast[1], v[4] - blast[2]) <= SPLASH_M:
+                return "splash"
+        if self.has_shots and t - max(self.last_fire.get(by, -1e9), self.last_shot.get(by, -1e9)) > BULLET_S:
+            return "other"
+        return "bullet"
 
     def fired(self, e, t):
         self.last_fire[e] = t
@@ -574,6 +610,11 @@ class Analyzer:
         for ag in j.get("agents") or []:
             if ag.get("slot") is not None:
                 self.fight[ag["slot"]] = (t, ag.get("fight"))
+
+    def on_turning_already(self, victim):
+        k = self.entity_key.get(victim)
+        if k:
+            self.players[k].turning_already += 1
 
     def on_reaction(self, victim, t_event, rt, x, y):
         k = self.entity_key.get(victim)
@@ -976,6 +1017,7 @@ class Recording:
         last_frame = None
         last_ents = None
         watches = {}        # victim -> [attacker, t_event, x, y]
+        older = deque(maxlen=TURNING_OVER + 1)
         hints = {}          # entity -> its index in the last frame's entity table
 
         def tick_time(tick):
@@ -1011,6 +1053,7 @@ class Recording:
                     last_tick, last_t = tick, (tms - t0) / 1000.0
                     sample = frame_no % step_frames == 0
                     frame_no += 1
+                    older.append(p)
                     last_frame, last_ents = p, None
                     if sample:
                         ents, off = decode_ents(p)
@@ -1027,6 +1070,14 @@ class Recording:
                     (tick,) = struct.unpack_from("<I", p, 0)
                     (n,) = struct.unpack_from("<H", p, 4)
                     te = tick_time(tick)
+                    # what did the damage may be written after it in the same batch: known before any of it is read
+                    for i in range(n):
+                        ek, a = struct.unpack_from("<BI", p, 6 + 29 * i)
+                        if ek == EV_EXPLOSION and a:
+                            an.last_blast[a] = (te,) + struct.unpack_from("<ff", p, 6 + 29 * i + 13)
+                        elif ek == EV_SHOT and a:
+                            an.has_shots = True
+                            an.last_shot[a] = te
                     off = 6
                     for _ in range(n):
                         ek, a, b, c = struct.unpack_from("<BIII", p, off)
@@ -1041,7 +1092,10 @@ class Recording:
                             if v and s and v[1] == PLAYER and v[9] > 0:
                                 bearing = math.atan2(s[5] - v[5], s[4] - v[4])
                                 if ang_diff_deg(v[7], bearing) > REACT_DEG:
-                                    watches[a] = [b, te, v[4], v[5]]
+                                    if self.turning_toward(older, a, v, bearing, hz):
+                                        an.on_turning_already(a)
+                                    else:
+                                        watches[a] = [b, te, v[4], v[5]]
                 elif kind == 1:
                     an.on_agent(json.loads(p))
                 elif kind == 2:
@@ -1088,6 +1142,17 @@ class Recording:
                 off += TRACK
             agents[slot] = (entity, goal, target, held, vis)
         return agents
+
+    @staticmethod
+    def turning_toward(older, victim, now, bearing, hz):
+        """Whether a player was already turning toward a bearing over the last few frames before it was hit."""
+        if len(older) <= TURNING_OVER:
+            return False
+        before = LazyEnts(older[0], {}).get(victim)
+        if before is None:
+            return False
+        turned = ang_diff_deg(before[7], bearing) - ang_diff_deg(now[7], bearing)
+        return turned / (TURNING_OVER / hz) >= TURNING_DEG_S
 
     @staticmethod
     def step_watches(watches, ents, t, an):
@@ -1184,6 +1249,8 @@ def player_row(p, recording_s):
         "support_actions_per_min": feats["support"],
         "att_median": median(m.attd),
         "att_s": len(m.attd),
+        "att_near_median": median([d for d in m.attd if d <= NEAR_M]),
+        "att_near_s": sum(d <= NEAR_M for d in m.attd),
         "recording_s": recording_s,
     }
 
@@ -1556,8 +1623,10 @@ def niches(bot_rows, rules, rec_has_objectives):
         eng = f["engage_dist"]
         got = set()
         if rec_has_objectives.get(r["player"].rec):
-            if r["att_median"] is not None and r["att_median"] < rules["rusher_obj_m"] \
-                    and r["att_s"] * r["player_dt"] >= 30.0:
+            # Where it fights once it has got there. Until 2026-12-25 the walk from the spawn counted too, and on a map
+            # with a walk of 100 m no player could be one, however deep it stood in the objective.
+            if r["att_near_median"] is not None and r["att_near_median"] < rules["rusher_obj_m"] \
+                    and r["att_near_s"] * r["player_dt"] >= RUSHER_NEAR_S:
                 got.add("rusher")
         elif eng is not None and eng < rules["rusher_engage_m"]:
             got.add("rusher")
@@ -1613,7 +1682,9 @@ def outliers(bot_rows, per_bot, caps=None):
         if flags:
             found.append({"bot": p.info.get("name"), "slot": p.info.get("slot"), "recording": p.rec,
                           "archetype": p.info.get("archetype"), "skill": p.info.get("skill"),
-                          "grade": worst(f["grade"] for f in flags), "score": score, "flags": flags})
+                          "grade": worst(f["grade"] for f in flags), "score": score, "flags": flags,
+                          "hits": {"bullet": p.hits, "splash": p.splash_hits, "other": p.other_hits, "shots": p.shots},
+                          "turning_already": p.turning_already})
     found.sort(key=lambda o: (-GRADE_ORDER[o["grade"]], -o["score"]))
     return found
 

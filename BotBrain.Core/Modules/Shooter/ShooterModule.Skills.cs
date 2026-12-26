@@ -1540,6 +1540,7 @@ internal sealed partial class ShooterModule
                 Stats.StuckEvents++;
                 Stats.GoalStuck[(int)a.Goal]++;
                 a.Nav.StuckRun++;
+                Vehicles.HeldUpByHull(a, position, direction); // VehicleRacingModule.Clearing.cs
                 PatrolStuck(a); // ShooterModule.Plans.cs
                 if (Ctx.BitJump != 0 && a.Nav.StuckRun >= 1 && _now >= a.Combat.NextJumpAt)
                 {
@@ -1611,6 +1612,8 @@ internal sealed partial class ShooterModule
             a.Nav.StuckReference = position;
             a.Nav.StuckCheckAt = _now + 1;
         }
+        if (VehicleRacingModule.AroundHulls(a, position, _now, ref direction))
+            return;
         if (_now < a.Nav.SidestepUntil)
             direction = Vector2.Normalize(direction * 0.3f + new Vector2(-direction.Y, direction.X) * a.Nav.SidestepDirection);
     }

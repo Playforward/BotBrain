@@ -109,6 +109,9 @@ internal sealed partial class VehicleRacingModule
                 v.DriveSite = -1; // destroyed: back home when it comes back
             if (e.Vx * e.Vx + e.Vy * e.Vy > MovingSpeed * MovingSpeed)
                 v.MovingAt = _now;
+            NoteLosses(v); // VehicleRacingModule.BailOut.cs
+            if (v.Class.Spec.Moves)
+                LeaveTrail(v); // VehicleRacingModule.Clearing.cs
         }
         for (int i = 0; i < Ctx.EntityCount; i++)
         {
@@ -159,6 +162,7 @@ internal sealed partial class VehicleRacingModule
         a.Vehicle.HasSeatCommand = false;
         a.Objectives.Interacting = false;
         a.NeedsDecision = true;
+        a.Vehicle.BailAt = double.NaN;
         Ctx.EndCamp(a);
         if (to == ControlMode.Turret)
         {
@@ -528,8 +532,10 @@ internal sealed partial class VehicleRacingModule
         Agent? lead = a.Mind.CompanyLead;
         foreach (VehicleState v in _vehicleList)
         {
-            if (!Ctx.VehicleAlive(v) || _entities[v.EntityIndex].Team != a.Team || (v.Id == a.Vehicle.LeftVehicle && _now < a.Vehicle.LeftVehicleUntil))
+            if (!Ctx.VehicleAlive(v) || _entities[v.EntityIndex].Team != a.Team || (v.Id == a.Vehicle.LeftVehicle && _now < a.Vehicle.LeftVehicleUntil && !ShutInBy(a, v)))
                 continue;
+            if (Ctx.Options.BailOutUnderFire && ShotToPieces(v) && Ctx.VehicleHealth(v) < BailTimid)
+                continue; // nobody climbs into what others are getting out of
             // A vehicle to bring in that its side cannot bring in yet (or any more) is shut to everyone (2026-12-02: the game refuses its seats).
             if (CarrySiteOf(v) >= 0 && !Deliverable(v, out _))
                 continue;
@@ -765,7 +771,14 @@ internal sealed partial class VehicleRacingModule
             DecideDriving(a, v, position); // VehicleRacingModule.Driving.cs
             return;
         }
+        if (Ctx.Options.BailOutUnderFire && BailsOut(a, v))
+        {
+            BailOut(a);
+            return;
+        }
         bool underWay = _now - v.MovingAt < 1.0 && Ctx.HasDriver(v);
+        if (!underWay && TakesWheelToClear(a, v))
+            return; // VehicleRacingModule.Clearing.cs
         if (a.Vehicle.Mode != ControlMode.Turret)
         {
             SetGoal(a, Goal.Ride);
@@ -822,7 +835,7 @@ internal sealed partial class VehicleRacingModule
         ref EntityRecord vehicle = ref _entities[v.EntityIndex];
         // About to go: badly hurt and still being hit. The steadier stay longer [guess].
         float health = vehicle.Health / 254f;
-        if (vehicle.Health != 255 && health < 0.3f + 0.3f * (0.5f - a.Mind.Nerve) && _now - v.HurtAt < 3)
+        if ((!Ctx.Options.BailOutUnderFire || !v.Class.Spec.Moves) && vehicle.Health != 255 && health < 0.3f + 0.3f * (0.5f - a.Mind.Nerve) && _now - v.HurtAt < 3)
         {
             GetOff(a, GunLeave.Losing);
             return;

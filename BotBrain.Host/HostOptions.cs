@@ -27,6 +27,7 @@ public sealed class HostOptions
           --inspect-bind ADDR    address the inspector listens on (default 127.0.0.1; "any" for the LAN:
                                  it shows every player's position, so only on a network you trust)
           --inspect-window SEC   seconds of each match a viewer can rewind through (default 120)
+          --no-warmup            start at once: the first match then compiles the brain as it plays
           --shutdown-wait SEC    on SIGINT/SIGTERM, how long open matches get to close (default 10)
         """;
 
@@ -34,6 +35,8 @@ public sealed class HostOptions
     public int Port { get; set; } = 24800;
     public string MapDirectory { get; set; } = "maps";
     public TimeSpan ShutdownWait { get; set; } = TimeSpan.FromSeconds(10);
+    /// <summary>Compile the brain and play a small made-up match before listening (<see cref="BrainWarmup"/>).</summary>
+    public bool Warmup { get; set; } = true;
     public BrainOptions Brain { get; } = new();
 
     /// <summary>
@@ -73,6 +76,7 @@ public sealed class HostOptions
                 {
                     case "--bind": o.Bind = ParseAddress(Next("--bind")); break;
                     case "--port": o.Port = ParsePort(Next("--port")); break;
+                    case "--no-warmup": o.Warmup = false; break;
                     case "--maps": o.MapDirectory = Next("--maps"); break;
                     case "--all-full": b.ForceFullFidelity = true; break;
                     case "--record": b.RecordDirectory = Next("--record"); break;

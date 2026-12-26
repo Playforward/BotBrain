@@ -31,6 +31,10 @@ using PosixSignalRegistration onInt = PosixSignalRegistration.Create(PosixSignal
 using PosixSignalRegistration onTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, RequestStop);
 using PosixSignalRegistration onQuit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, RequestStop);
 
+// Before any body can attach: the first match is not to pay for compiling the brain (BrainWarmup).
+if (host.Warmup)
+    Console.WriteLine($"warmup complete in {BrainWarmup.Run():0} ms");
+
 BrainServer server = new(new DirectoryMapStore(host.MapDirectory), host.Brain);
 server.Log += Console.WriteLine;
 server.WorldClosed += world => Console.WriteLine($"{world.Stats.Report(world.AgentCount, 30)}{Environment.NewLine}{world.RulerReport}");

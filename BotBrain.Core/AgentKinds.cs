@@ -60,6 +60,8 @@ internal enum DrivePhase : byte
     Going,
     /// <summary>Stopped where it meant to, or given up on the way.</summary>
     Parked,
+    /// <summary>Backing out of a place too narrow for two (VehicleRacingModule.Clearing.cs).</summary>
+    Backing,
 }
 
 /// <summary>What a player is in the match for (see ShooterModule.Objectives.cs).</summary>

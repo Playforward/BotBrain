@@ -229,6 +229,8 @@ public sealed class BrainStats
     public long WheelAsksRiding, WheelAsksOnFoot, DriverSeats, DrivesPlanned, DrivesParked, DriveStucks, DriveStalls, DrivesGivenUp, DriversOut, DriversToGun;
     /// <summary>Solid things on a planned vehicle route that the route was searched round (GridMap.VehicleRoute, 2026-12-21).</summary>
     public long DriveSolidReroutes;
+    /// <summary>Keeping narrow ways open (VehicleRacingModule.Clearing.cs): drivers backing out of one, players on foot walking round a hull in their way, and shut in by hulls; and players out of a vehicle being shot to pieces.</summary>
+    public long DriveBackOuts, WaysRoundHulls, ShutInByHulls, BailOuts;
     public double DriveSeconds, DriveMeters, ParkDistanceSum;
     /// <summary>Time spent planning drives and at the wheel, all and the longest one call, ms.</summary>
     public double DrivePlanMs, DrivePlanMsMax, DriveSkillMs, DriveSkillMsMax;
@@ -381,7 +383,7 @@ public sealed class BrainStats
         if (DriverSeats + WheelAsksRiding + WheelAsksOnFoot > 0)
             s.AppendLine($"  driving    {WheelAsksRiding} asks for the wheel from a seat and {WheelAsksOnFoot} from on foot, {DriverSeats} at the wheel; {DrivesPlanned} drives planned ({CarryDrives} to bring a vehicle in), "
                 + $"{DrivesParked} parked where meant (on average {(DrivesParked > 0 ? ParkDistanceSum / DrivesParked : 0):F0} m short of the objective), {DrivesGivenUp} given up; "
-                + $"{DriveSeconds:F0} s at the wheel, {DriveMeters / 1000:F1} km driven, {DriveStucks} backing-offs, {DriveStalls} stalls, {DriveSolidReroutes} solid things routed round; after parking {DriversOut} got out, {DriversToGun} took the gun; "
+                + $"{DriveSeconds:F0} s at the wheel, {DriveMeters / 1000:F1} km driven, {DriveStucks} backing-offs, {DriveStalls} stalls, {DriveSolidReroutes} solid things routed round, {DriveBackOuts} backed out of a narrow place ({WaysRoundHulls} times someone on foot went round a hull, {ShutInByHulls} shut in), {BailOuts} bailed out; after parking {DriversOut} got out, {DriversToGun} took the gun; "
                 + $"planning {DrivePlanMs:F0} ms (longest {DrivePlanMsMax:F1}), at the wheel {DriveSkillMs:F0} ms (longest {DriveSkillMsMax:F1}); speed set by "
                 + string.Join(", ", new[] { "cruise", "following", "going round", "turning about", "the wheel", "a bend", "the stop", "a teammate" }
                     .Select((n, i) => $"{n} {100.0 * DriveLimits[i] / Math.Max(1, DriveLimits.Sum()):F0}%")));

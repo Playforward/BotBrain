@@ -198,6 +198,31 @@ internal sealed partial class SandboxVehicles
 
     // The sandbox's own tally, independent of the brain's.
     public int SeatTakes, SeatRefusals, GunShots, GunHits, GunKills, Overheats, SpawnedIn, GetOffs;
+    /// <summary>Hulls are in the way of people on foot, as a game's are (the MAG body refuses a step into one). Off: only a moving hull pushes them, as the recorded matches were played.</summary>
+    public bool SolidOnFoot { get; set; }
+
+    /// <summary>A step on foot kept out of the hulls: along them where it can, else none at all. One already inside may walk out.</summary>
+    public Vector2 KeepOut(Vector2 from, Vector2 to)
+    {
+        if (!SolidOnFoot || !InHull(to) || InHull(from))
+            return to;
+        Vector2 alongX = new(to.X, from.Y), alongY = new(from.X, to.Y);
+        return !InHull(alongX) ? alongX : !InHull(alongY) ? alongY : from;
+    }
+
+    private bool InHull(Vector2 p)
+    {
+        foreach (SimVehicle v in All)
+        {
+            if (!v.Alive || v.Motion is not { } m)
+                continue;
+            Vector2 d = p - new Vector2(m.Position.X, m.Position.Y), f = m.Forward, r = new(f.Y, -f.X);
+            if (MathF.Abs(Vector2.Dot(d, f)) < m.Spec.HalfLength + GridMap.AgentRadius && MathF.Abs(Vector2.Dot(d, r)) < m.Spec.HalfWidth + GridMap.AgentRadius)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Each side's play area, which its vehicles are held to; null for none.</summary>
     public IReadOnlyDictionary<int, PlayArea>? PlayAreas;
     /// <summary>Vehicle damage (2026-12-01): hits on vehicles by guns and by blasts, damage done through the armour, destroyed by team, back home, and repairs (seconds at work, health given back, made whole).</summary>

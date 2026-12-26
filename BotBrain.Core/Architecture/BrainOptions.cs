@@ -100,10 +100,10 @@ public sealed class BrainOptions
     internal IGenreModule[] ModulesFor(Manifest manifest) => [.. Modules.Select(make => make()).Where(m => m.Matches(manifest))];
 
     /// <summary>
-    /// A driver gets out when the vehicle is being shot to pieces (<see cref="ShooterModule.GoalBailOut"/>). Off: drivers stay
-    /// in, as they always have; whether they should is for when it can be judged in a match.
+    /// Everyone in a vehicle being shot to pieces gets out before it goes, each at its own moment (VehicleRacingModule.BailOut.cs,
+    /// <see cref="ShooterModule.GoalBailOut"/>). Off: drivers and gunners leave at one fixed share of its health, passengers never.
     /// </summary>
-    internal bool BailOutUnderFire { get; set; }
+    public bool BailOutUnderFire { get; set; } = true;
 
     internal BrainOptions CloneForServerWorld(RosterStore? sharedRoster, SessionDirector? sessions = null)
     {

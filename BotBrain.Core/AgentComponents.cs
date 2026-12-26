@@ -179,6 +179,10 @@ internal struct NavState
     public readonly List<Vector3> Path = [];
     public int PathIndex;
     public Vector2 PathGoal;
+    /// <summary>The way round a hull it was held up by (VehicleRacingModule.Clearing.cs), how far along it is, until when it keeps to it, and when it next looks for one.</summary>
+    public readonly List<Vector3> HullWay = [];
+    public int HullWayAt;
+    public double HullWayUntil, HullLookAt;
     public Vector2 Steer;
     public bool HasSteer;
     public double SteerRefreshAt;
@@ -257,6 +261,8 @@ internal struct NavState
 
     public void ResetForSpawn()
     {
+        HullWay.Clear();
+        HullWayUntil = HullLookAt = 0;
         Path.Clear();
         HasSteer = false;
         HasHoldPoint = false;
@@ -436,6 +442,15 @@ internal struct AgentVehicleState
     public double DriveStuckAt = double.NegativeInfinity;
     public float DriveStuckLeft = float.MaxValue;
     public Vector2 DriveStick;
+    /// <summary>Backing out of a narrow place (VehicleRacingModule.Clearing.cs): since when, whether it drives on after, for whom it makes room, and whether it is out.</summary>
+    public double DriveBackingSince;
+    public bool DriveBackThenGo, DriveBackThere;
+    public uint DriveBackFor;
+    /// <summary>The hull that shuts it in on foot, whose wheel it is after, and until when.</summary>
+    public uint ShutInBy;
+    public double ShutInUntil;
+    /// <summary>When it gets out of a vehicle being shot to pieces (VehicleRacingModule.BailOut.cs); NaN while it does not mean to.</summary>
+    public double BailAt = double.NaN;
     public bool WheelDecided;
     public Task<DrivePlan?>? DriveJob;
     public uint DriveJobTick;
@@ -493,6 +508,8 @@ internal struct AgentVehicleState
 
     public void ResetForSpawn()
     {
+        ShutInBy = 0;
+        BailAt = double.NaN;
         MountVehicle = 0;
         MountSeat = -1;
         HasSeatCommand = false;

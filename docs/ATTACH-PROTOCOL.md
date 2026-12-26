@@ -851,6 +851,14 @@ nothing. A fall of up to 4 m becomes a one-way link. Getting the soup out of
 a game is that game's export tool; the brain's side never sees the game's
 own formats.
 
+**Tracks (2026-12-25).** A game that is all track has no map package. Its road
+is a file of its own, `<id>-<sha256>.bbtrack` (`TrackPackage`; magic `BBTR`,
+version 1), which `BotBrain.MapTool track` makes from JSON or CSV and
+`DirectoryMapStore.FindTrack` loads. The body reads it and sends the road in
+`space.track`, with `map` null; the brain never opens the file, and nothing on
+the wire changed for it. It also keeps bank, surfaces, the game's own speeds
+and the pits, for the body. ADDING-A-GAME.md section 8.
+
 ### 9.2 Typed navigation areas (agreed 2026-12-16)
 
 The navigation mesh (version 3+) carries Recast area ids; a package built before 2026-12-16 has only the first two and loads unchanged.
@@ -921,6 +929,7 @@ both use it):
 |---|---|
 | `AttachClient` | The body's end of this protocol: `Connect(host, port, manifest)` → `Welcome`; `SendSeats`, `SendObserve`, `SendEvents`, `SendPlayers`, `SendChoice`, `SendPhase`, `SendObjectives`, `SendSeatLeave`, `SendBye`; events `SeatTaken`, `SeatLeft`, `ChoiceReplied`, `ActReceived`, `Disconnected`; `TryGetControl` / `GetControlOrNeutral` give a slot's latest sticks and buttons, neutral after `StaleControlMs` (250) without a fresh ACT. Since 2026-12-14, optional `Reconnect` (`ReconnectPolicy`): a link the brain drops is retried in the background with backoff; `Reconnected(Welcome)` fires when it is back, and the body offers its seats again because the brain's world is new; `ReconnectFailed` and `ReconnectGaveUp` report failures; a `BYE` the body sent itself is never retried. Off by default. |
 | `FootBodyMotor`, `FootMotorConfig` | A player on foot: `StepLook` (the manifest's look curve), `ComputeWantedVelocity` (walk, sprint, crouch, prone, aimed speeds; side speeds), `StepVelocity`, `WalkOnMesh` / `WalkOnGrid` (stays on the map package's floors, steps, drop links, gravity, a jump as a negative fall speed), `StepJump`. `FootMotorConfig.FromSpecs(move, look)` from the manifest's own specs. |
+| `RacingManifestBuilder`, `RacingBodyMotor` (2026-12-25) | For a game that is all track. The first makes the manifest and the `course_race` goal from a track package, a `drive` and what buttons the game has; the second turns ACT into steering, throttle, brake, reverse, handbrake, boost and "put me back", with dead zones, a limit on how fast the wheel moves, and a way out for a car held against a wall. ADDING-A-GAME.md section 8. |
 | Traversal steps (2026-12-16) | `FootBodyMotor.StepParachute` (canopy glide by the stick, descent, walls/out-of-bounds guard; MAG's `BotMotor.Descend` uses it), `TryMountLadder` / `StepLadder` / `LetGoOfLadder`, `TryStartVault` / `StepVault`, `InWater` / `SwimVelocity`, with `FootMotorConfig.ClimbSpeed`, `SwimSpeed`, `ParachuteGlide`, `ParachuteDescent`, `VaultTime`, `VaultRise` (from the manifest's move tuning where given). |
 | `VelocityEstimator`, `TrappedTracker` | People's velocity from their positions (teleports and respawns cut off), and spawn points or bodies with no way off the mesh. |
 | `CoordSpace` | A game's axes, handedness, units and yaw/pitch conventions to and from the brain's (metres, z up, yaw from +x counter-clockwise). |
@@ -1378,8 +1387,17 @@ to another player's or all the people's. For a bot it adds the destination,
 the tracked enemies, the stick positions, the turn rate the stick asked for
 against the turn rate that happened, and the goal over time.
 
-**What it cannot show yet.** People have no names in the protocol, so they
-appear as numbered players. A person's sticks are unknown; only what their
+It can also follow a player (F, or a click on their row; Esc lets go), and
+lists the match's moments: runs of kills, objectives changing hands, revenge
+and grudges, moods, callouts, and what looks wrong (stuck, standing idle).
+`[` and `]` step through them, H opens the list, and each has a tick on the
+timeline. For a bot a card tells what it is after and how it feels. `/` finds
+a player by name. The 3D page (`viewer/3d.html`) follows too; there
+`{` and `}` step from shot to shot. All of it is worked out in the page from
+what a recording has always held: no recording needs making again.
+
+**What it cannot show.** Names are shown where the body sent PLAYERS;
+otherwise people are "Player" and a number. A person's sticks are unknown; only what their
 character did is. A body that reports people at a lower rate than its tick
 (MAG's clients send ten updates a second) gives stepped curves for them;
 the chart's "measured over" setting smooths that.

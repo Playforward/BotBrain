@@ -27,7 +27,11 @@ handed a crowd with a known answer:
    between the two; behind a wall it is counted apart and not graded;
 10. a crowd's choices in the same situation: habits by archetype, habits of
    each bot's own, no habits and too few choices are told apart;
-11. life lengths of a five-minute recording are shown, never graded.
+11. life lengths of a five-minute recording are shown, never graded;
+12. damage by a grenade or a mine is told apart from bullets, and is no part
+   of accuracy;
+13. a hit on a player already turning toward the attacker times no reaction;
+14. how near a player fights to an objective is told without its walk there.
 
 Standard library only.
 """
@@ -364,6 +368,36 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
             ev = b"".join(struct.pack("<BIIIffff", k, a, b, c, x, y, z, v) for k, a, b, c, x, y, z, v in events)
             block(4, struct.pack("<IH", tick, len(events)) + ev)
     out.close()
+    return path
+
+
+def write_scene(path, seconds, where, happens, hz=30, objective=None):
+    """A small scene told frame by frame: where(t) gives {entity: (team, x, y, yaw_deg)}, happens(tick) the events of that
+    tick as (kind, a, b, c, x, y, z, value). Entities 100 and up are bots, slot by slot."""
+    header = {"title": "scene", "tick_hz": hz, "actions": ACTIONS, "items": [], "goals": GOALS,
+              "map": {"id": "scene", "width": 50, "height": 50, "cell": 8.0, "origin_x": 0.0, "origin_y": 0.0, "points": [], "floors": False}}
+    who = where(0.0)
+    with gzip.open(path, "wb", compresslevel=1) as out:
+        def block(kind, payload):
+            out.write(struct.pack("<Bi", kind, len(payload)) + payload)
+        hb = json.dumps(header).encode()
+        out.write(struct.pack("<IIi", ap.MAGIC, 1, len(hb)) + hb + bytes(2500))
+        for e, at in who.items():
+            block(1, json.dumps({"slot": e - 100, "team": at[0], "name": "b%d" % e, "squad": 0, "party": -1, "bot": True,
+                                 "persona": {"name": "b%d" % e, "archetype": 0, "cast": 0, "skill": 0.5}}).encode())
+        if objective:
+            block(2, json.dumps({"objectives": [dict({"id": 1, "primitive": "interact", "z": 0.0, "radius": 2.5, "owner_team": 1,
+                                                      "progress": 1, "requires": [], "locked": False}, **objective)]}).encode())
+        for tick in range(int(seconds * hz)):
+            t = tick / hz
+            now = where(t)
+            ents = b"".join(struct.pack("<IBBHfffffB", e, 0, team, 1, x, y, 0.0, math.radians(yaw), 0.0, 100) for e, (team, x, y, yaw) in now.items())
+            agents = b"".join(struct.pack("<HIBBI", e - 100, e, 0, 0, 0) + struct.pack("<hhhhIH", 0, 0, 0, 0, 0, 30) + struct.pack("<fffffff", *([0.0] * 7))
+                              + b"\0" for e in now)
+            block(3, struct.pack("<II", tick, int(t * 1000)) + struct.pack("<H", len(now)) + ents + struct.pack("<H", len(now)) + agents)
+            events = happens(tick)
+            if events:
+                block(4, struct.pack("<IH", tick, len(events)) + b"".join(struct.pack("<BIIIffff", *e) for e in events))
     return path
 
 
@@ -735,6 +769,53 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(ap.survival_percentile([10, 20, 30], [25, 40, 50], .5), 30)
         self.assertEqual(ap.survival_percentile([10], [5, 20, 20], .1), 10)
         self.assertIsNone(ap.survival_percentile([10], [5, 20, 20], .5))
+
+    # 12
+    def scene(self, name, *a, **kw):
+        r = ap.Recording(write_scene(os.path.join(self.tmp, name + ".bbrec"), *a, **kw), 0, 0.5)
+        return {p.info["slot"]: p for p in r.run().players.values() if p.info.get("slot") is not None}
+
+    def test_12_a_blast_and_a_mine_are_no_bullets(self):
+        shot, damage, blast = 3, 1, 4
+
+        def happens(tick):
+            if tick < 300 and tick % 10 == 0:      # 30 shots, every third a hit
+                return [(shot, 100, 0, 0, 0.0, 0.0, 0.0, 0.0)] + ([(damage, 101, 100, 0, 0.0, 0.0, 0.0, 5.0)] if tick % 30 == 0 else [])
+            if tick == 305:                        # a grenade among four, the explosion told after its damage
+                return [(damage, v, 100, 0, 0.0, 0.0, 0.0, 40.0) for v in (101, 102, 103, 104)] + [(blast, 100, 0, 7, 40.0, 10.0, 0.0, 8.0)]
+            if tick == 500:                        # a mine, long after its last shot
+                return [(damage, 101, 100, 0, 0.0, 0.0, 0.0, 90.0)]
+            return []
+        players = self.scene("splash", 20, lambda t: {100: (0, 10.0, 10.0, 0.0), **{100 + i: (1, 40.0 + i, 10.0, 180.0) for i in (1, 2, 3, 4)}}, happens)
+        p = players[0]
+        self.assertEqual((p.shots, p.hits, p.splash_hits, p.other_hits), (30, 10, 4, 1))
+
+    def test_13_already_turning_is_no_reaction(self):
+        # Hit from the north three times: standing with its back to it, on its way round to it, and on its way round away from it.
+        def yaw(t):
+            if t < 5:
+                return -90.0 if t < 1.4 else min(90.0, -90.0 + 600 * (t - 1.4))      # hit at 1 s, turns 0.4 s later
+            if t < 10:
+                return -90.0 if t < 6 else min(90.0, -90.0 + 120 * (t - 6))          # turning from 6 s, hit at 6.95 s, within 30 degrees at 7 s
+            return -40.0 if t < 11 else (-40.0 - 60 * (t - 11) if t < 11.5 else min(90.0, -70.0 + 600 * (t - 11.5)))   # hit at 11.4 s, looks away till 11.5 s
+        players = self.scene("turning", 15, lambda t: {100: (0, 50.0, 50.0, yaw(t)), 101: (1, 50.0, 90.0, -90.0)},
+                                lambda tick: [(3, 101, 0, 0, 50.0, 90.0, 0.0, 0.0), (1, 100, 101, 0, 0.0, 1.0, 0.0, 5.0)] if tick in (30, 209, 342) else [])
+        p = players[0]
+        self.assertEqual(p.turning_already, 1)
+        times = sorted(r[0] for r in p.reactions)
+        self.assertEqual(len(times), 2, times)
+        self.assertGreater(times[0], 0.1)
+        self.assertAlmostEqual(times[1], 0.65, delta=0.1)
+
+    def test_14_a_rusher_is_told_by_where_it_fights_not_by_its_walk(self):
+        def stands(near):
+            return lambda t: {100: (0, max(200.0 + near, 390.0 - 2.0 * t), 100.0, 180.0), 101: (1, 20.0, 380.0, 0.0)}
+        for near, rusher in ((6.0, True), (40.0, False)):
+            players = self.scene("walk%d" % near, 150, stands(near), lambda tick: [], hz=4, objective={"x": 200.0, "y": 100.0})
+            row = ap.player_row(players[0], 150.0)
+            self.assertGreater(row["att_median"], 15.0)
+            self.assertGreater(row["att_near_s"], 40)
+            self.assertEqual(row["att_near_median"] < 15.0, rusher, row["att_near_median"])
 
     # 7
     def test_7_real_recording_smoke(self):

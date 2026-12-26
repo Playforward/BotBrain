@@ -109,7 +109,7 @@ internal sealed partial class ShooterModule
         if (!OwnsControlMode(a.ModeId, null!))
         {
             if (Ctx.Options.BailOutUnderFire && a.Vehicle.Mode == ControlMode.Drive && (uint)a.Vehicle.VehicleIndex < (uint)_vehicleList.Count
-                && Callouts.VehicleUnderLethalAtFire(_vehicleList[a.Vehicle.VehicleIndex]))
+                && Vehicles.BailsOut(a, _vehicleList[a.Vehicle.VehicleIndex]))
                 candidates.Add(new Candidate(Id, GoalBailOut, 1f, PriorityTiers.Survival, OverrideControlMode: true));
             return;
         }

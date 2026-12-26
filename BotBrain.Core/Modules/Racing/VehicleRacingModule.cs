@@ -70,5 +70,10 @@ internal sealed partial class VehicleRacingModule(BrainParts parts) : GenreModul
     }
 
     /// <summary>Out, whatever it was about: the vehicle is lost.</summary>
-    internal void BailOut(Agent a) => GetOff(a, GunLeave.Losing);
+    internal void BailOut(Agent a)
+    {
+        if (_now - a.Vehicle.SeatAskedAt >= 1.5)
+            Stats.BailOuts++;
+        GetOff(a, GunLeave.Losing);
+    }
 }

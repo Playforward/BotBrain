@@ -94,6 +94,55 @@ public sealed class UnderFireTests
         Assert.True(now > 0.15f, $"still a person's eyes: {now:F2} s");
     }
 
+    /// <summary>
+    /// Shot in the back from near or far, a bot takes the time a person does to come round: nothing in the first tenth of a second,
+    /// no faster than its stick turns after that, and a while before it faces whoever it was.
+    /// </summary>
+    [Theory]
+    [InlineData(8f)]
+    [InlineData(25f)]
+    [InlineData(60f)]
+    public void Shot_in_the_back_it_does_not_snap_round(float distance)
+    {
+        const int At = 30;
+        float soonest = 9, most = 0;
+        for (ulong seed = 1; seed <= 12; seed++)
+        {
+            Simulation sim = new(Field(false), seed);
+            SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(120, 30), yaw: 0);
+            SimPlayer enemy = sim.AddPlayer(PlayerKind.Dummy, 1, bot.Position);
+            float yawAt = 0, before = 0, round = 9;
+            World world = Run(sim, true, 4, (t, w, events) =>
+            {
+                bot.Health = enemy.Health = 100;
+                enemy.Velocity = default;
+                if (t <= At) // straight behind it, however it looks
+                    enemy.Position = bot.Position - distance * new Vector2(MathF.Cos(bot.Yaw), MathF.Sin(bot.Yaw));
+                if (t == At)
+                {
+                    yawAt = before = bot.Yaw;
+                    Hit(events, bot, enemy);
+                    return;
+                }
+                if (t < At)
+                    return;
+                most = MathF.Max(most, MathF.Abs(MathF.IEEERemainder(bot.Yaw - before, MathF.Tau)) * Hz * 180 / MathF.PI);
+                before = bot.Yaw;
+                float s = (t - At) / (float)Hz;
+                Vector2 to = enemy.Position - bot.Position;
+                float turned = MathF.Abs(MathF.IEEERemainder(bot.Yaw - yawAt, MathF.Tau)), off = MathF.Abs(MathF.IEEERemainder(MathF.Atan2(to.Y, to.X) - bot.Yaw, MathF.Tau));
+                if (s <= 0.1f)
+                    Assert.True(turned < 0.35f, $"seed {seed}: {turned * 180 / MathF.PI:F0} degrees round {s:F2} s after the hit");
+                if (round > 8 && off < 30 * MathF.PI / 180)
+                    round = s;
+            });
+            Assert.Equal(0, world.Stats.Faults);
+            soonest = MathF.Min(soonest, round);
+        }
+        Assert.True(soonest > 0.3f, $"one faced it {soonest:F2} s after the hit");
+        Assert.True(most <= new LookSpec().MaxTurnDegS + 1, $"{most:F0} degrees a second");
+    }
+
     [Fact]
     public void A_shooter_past_the_view_range_is_found_or_hidden_from()
     {

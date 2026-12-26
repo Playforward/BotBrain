@@ -17,7 +17,7 @@ to it.
 | `BotBrain.Core` | The brain: perception, decisions, skills, the motor model. |
 | `BotBrain.Host` | The brain as a standalone process that bodies connect to. |
 | `BotBrain.Sandbox` | A small simulated shooter that acts as a body, for development and measurement. |
-| `BotBrain.MapTool` | Builds a map package from a level's triangles and spawn points. |
+| `BotBrain.MapTool` | Builds a map package from a level's triangles and spawn points, and a track package from a racing game's road. |
 | `viewer/index.html` | Replays a recorded match from above, in a browser, or shows one live from the brain's inspector. |
 | `BotBrain.Tests` | Tests for all of the above. |
 
@@ -66,8 +66,13 @@ positions and its goal over time. The charts show turn rate and speed
 around the current moment for bots and people alike, and the histogram
 compares how fast the selected player turns with the people in the match.
 
-People appear as "Player" and a number: the protocol does not carry their
-names yet.
+People appear under their names where the game's body sends them, and
+otherwise as "Player" and a number.
+
+F follows the selected player and Esc lets go. H opens the list of the
+match's moments (runs of kills, objectives changing hands, grudges, moods,
+callouts, bots that got stuck), which are also ticks on the timeline; `[` and `]` step through them. `/` finds a player
+by name.
 
 To watch a match while it is being played, start the brain with
 `--inspect` and open the address it prints (`http://127.0.0.1:24801/`):
@@ -91,3 +96,8 @@ Details: ATTACH-PROTOCOL.md section 14.5.1.
 Route search and the ray loops are marked for full optimisation on first
 use, so a host needs no special settings. (`Directory.Build.props` also
 sets `TieredCompilationQuickJitForLoops=false` for the programs here.)
+
+`BotBrain.Host` spends about a second at the start compiling the brain, by
+playing a small made-up match, so that the first real one does not stutter;
+`--no-warmup` skips it. A process that hosts the brain itself can call
+`BrainWarmup.Run()` before it listens.
