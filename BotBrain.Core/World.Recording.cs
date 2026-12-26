@@ -160,7 +160,8 @@ public sealed partial class World
             MatchRecorder.SanitizeFilePart(manifest.Title),
             MatchRecorder.SanitizeFilePart(_map.Id),
             Ctx.Id,
-            Ctx.Options.Live);
+            Ctx.Options.Live,
+            Ctx.Options.OpenRecording);
         RecordConcealment();
     }
 

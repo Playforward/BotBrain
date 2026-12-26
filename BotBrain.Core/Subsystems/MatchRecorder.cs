@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using BotBrain.Protocol;
@@ -8,8 +7,8 @@ using BotBrain.Protocol;
 namespace BotBrain.Core;
 
 /// <summary>
-/// Manages `.bbrec` match recording I/O (gzip stream framing, reusable packing buffer,
-/// header/JSON/binary block emission, periodic flush, and safe disposal).
+/// Manages `.bbrec` match recording I/O (reusable packing buffer, header/JSON/binary block emission,
+/// periodic flush, and safe disposal). Compression and the disk are <see cref="RecordingWriter"/>'s, on another thread.
 /// </summary>
 internal sealed class MatchRecorder : IDisposable
 {
@@ -26,8 +25,7 @@ internal sealed class MatchRecorder : IDisposable
     /// <summary>Static soft-concealment volumes emitted once at match start (World.Recording.cs).</summary>
     public const byte BlockConcealment = 22;
 
-    private Stream? _recording;
-    private FileStream? _recordingFile;
+    private RecordingWriter? _recording;
     private byte[] _buffer = new byte[64 * 1024];
     private int _recordEvery = 1;
     private uint _recordedFrames;
@@ -60,7 +58,8 @@ internal sealed class MatchRecorder : IDisposable
         string safeTitle,
         string safeMapId,
         int worldId,
-        LiveFeed? live = null)
+        LiveFeed? live = null,
+        Func<string, Stream>? open = null)
     {
         byte[] preamble = new byte[12 + headerJson.Length + raster.Length + (lower is null ? 0 : 5 + lower.Length)];
         BinaryPrimitives.WriteUInt32LittleEndian(preamble, RecordingMagic);
@@ -90,8 +89,7 @@ internal sealed class MatchRecorder : IDisposable
             Directory.CreateDirectory(folder);
             string name = $"{safeTitle}-{safeMapId}-{DateTime.Now:yyyyMMdd-HHmmss}-w{worldId}.bbrec";
             RecordingPath = Path.Combine(folder, name);
-            _recordingFile = new FileStream(RecordingPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            _recording = new GZipStream(_recordingFile, CompressionLevel.Fastest);
+            _recording = new RecordingWriter(open?.Invoke(RecordingPath) ?? new FileStream(RecordingPath, FileMode.Create, FileAccess.Write, FileShare.Read));
             _recording.Write(preamble);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -119,14 +117,14 @@ internal sealed class MatchRecorder : IDisposable
     public void WriteBlock(int length)
     {
         _live?.Append(_buffer.AsSpan(0, length));
-        try
-        {
-            _recording?.Write(_buffer, 0, length);
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            StopFile(e.Message);
-        }
+        ToFile(_buffer.AsSpan(0, length));
+    }
+
+    private void ToFile(ReadOnlySpan<byte> block)
+    {
+        if (_recording?.Error is { } error)
+            StopFile(error);
+        _recording?.Write(block);
     }
 
     public void WriteJson(byte kind, object value)
@@ -158,14 +156,7 @@ internal sealed class MatchRecorder : IDisposable
         block[0] = kind;
         BinaryPrimitives.WriteInt32LittleEndian(block[1..], block.Length - 5);
         _live?.Append(block);
-        try
-        {
-            _recording?.Write(block);
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            StopFile(e.Message);
-        }
+        ToFile(block);
     }
 
     private readonly BlockBuffer _json = new();
@@ -197,15 +188,7 @@ internal sealed class MatchRecorder : IDisposable
         if (_recording is null || now < _flushAt)
             return;
         _flushAt = now + 5;
-        try
-        {
-            _recording.Flush();
-            _recordingFile?.Flush();
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            StopFile(e.Message);
-        }
+        _recording.Flush();
     }
 
     /// <summary>Ends the match: the file is finished and the live stream closed.</summary>
@@ -221,19 +204,10 @@ internal sealed class MatchRecorder : IDisposable
     private void StopFile(string? error)
     {
         RecordingError ??= error;
-        Stream? stream = _recording;
-        FileStream? file = _recordingFile;
+        RecordingWriter? file = _recording;
         _recording = null;
-        _recordingFile = null;
-        try
-        {
-            stream?.Dispose();
-            file?.Dispose();
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            RecordingError ??= e.Message;
-        }
+        file?.Dispose();
+        RecordingError ??= file?.Error;
     }
 
     public void Dispose() => Stop(null);

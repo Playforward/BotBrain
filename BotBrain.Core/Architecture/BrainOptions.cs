@@ -41,6 +41,9 @@ public sealed class BrainOptions
     /// <summary>Folder to record each match into for the replay viewer; null or empty for no recording.</summary>
     public string? RecordDirectory { get; set; }
 
+    /// <summary>Opens a recording's file, given its path; null for an ordinary one. For tests of a slow or a broken disk.</summary>
+    internal Func<string, Stream>? OpenRecording { get; set; }
+
     /// <summary>Record one tick in this many. 0 chooses: every tick up to 64 players, every third above.</summary>
     public int RecordEveryTicks { get; set; }
 
