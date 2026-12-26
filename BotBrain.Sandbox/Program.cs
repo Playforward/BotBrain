@@ -54,6 +54,11 @@ namespace BotBrain.Sandbox;
 ///                    or pick10
 ///   --inspect [PORT] watch the match live at http://127.0.0.1:PORT/ (default 24801; brain in this
 ///                    process only). Pair with --realtime, or the match is over before the page loads
+///   --inspect-bind A with --demo, the address the live viewer is served on (default 127.0.0.1; "any" for the network)
+///   --preset NAME    how the bots feel to play with (TuningPresets.cs); --tuning's settings win over it
+///   --demo [GENRE]   one match to look at, bots only and by the clock, on a map made here: shooter (the default),
+///                    racing, moba or platformer (DemoMatch.cs). Takes --seconds, --seed, --agents, --inspect,
+///                    --record, --preset and --tuning; ends after its time or on Ctrl+C
 /// </summary>
 internal static class Program
 {
@@ -83,7 +88,8 @@ internal static class Program
         int? inspect = null;
         List<string> appoint = [];
         string title = "sandbox";
-        string? loadoutDemo = null;
+        string? loadoutDemo = null, demo = null, preset = null;
+        IPAddress inspectBind = IPAddress.Loopback;
         string? course = null, brain = null, exportMap = null, mapFile = null, record = null, objectives = null, gear = null, playAreas = null, vehicles = null, profile = null, tuning = null, roster = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -116,6 +122,32 @@ internal static class Program
                 case "--appoint": appoint.Add(args[++i]); break;
                 case "--human-team": humanTeam = int.Parse(args[++i]); break;
                 case "--tuning": tuning = args[++i]; break;
+                case "--preset":
+                    preset = args[++i];
+                    if (TuningPresets.Find(preset) is null)
+                    {
+                        Console.Error.WriteLine($"no preset called {preset} (there are {string.Join(", ", TuningPresets.All.Select(p => p.Name))})");
+                        return 2;
+                    }
+                    break;
+                case "--demo":
+                    demo = i + 1 < args.Length && !args[i + 1].StartsWith('-') ? args[++i].ToLowerInvariant() : "shooter";
+                    if (!DemoOptions.Genres.Contains(demo))
+                    {
+                        Console.Error.WriteLine($"no demo of {demo} (there are {string.Join(", ", DemoOptions.Genres)})");
+                        return 2;
+                    }
+                    break;
+                case "--inspect-bind":
+                    string address = args[++i];
+                    if (address == "any")
+                        inspectBind = IPAddress.Any;
+                    else if (!IPAddress.TryParse(address, out inspectBind!))
+                    {
+                        Console.Error.WriteLine($"not an address: {address}");
+                        return 2;
+                    }
+                    break;
                 case "--roster": roster = args[++i]; break;
                 case "--title": title = args[++i]; break;
                 case "--matches": matches = int.Parse(args[++i]); break;
@@ -146,6 +178,12 @@ internal static class Program
             Console.Error.WriteLine("--matches must be at least 1");
             return 2;
         }
+        if (demo is not null)
+            return DemoMatch.Run(new DemoOptions(demo)
+            {
+                Seconds = Math.Max(1, seconds), Seed = seed, Bots = args.Contains("--agents") ? agents : null, Inspect = inspect, InspectAddress = inspectBind,
+                Record = record, Preset = preset, Tuning = tuning,
+            });
         if (loadoutDemo is not null)
             return SandboxLoadouts.Demo(loadoutDemo, matches, seed);
         if (mobaArena)
@@ -201,7 +239,7 @@ internal static class Program
                 sim.SetCourse(course);
             if (sim.Vehicles is { } fleet && sim.Interacts is { } objectivesPlayed)
             {
-                // Carried vehicles (Acquisition's transports): shut until hacked, the hack undone when one is lost, retired once brought in.
+                // Carried vehicles (the vehicle-stealing mode's transports): shut until hacked, the hack undone when one is lost, retired once brought in.
                 objectivesPlayed.CarriedAt = fleet.Carried;
                 objectivesPlayed.Delivered = point => fleet.Retire(point, map);
                 fleet.Opened = (id, team) => objectivesPlayed.Holds(id, team);
@@ -261,9 +299,11 @@ internal static class Program
                 ForceFullFidelity = allFull,
                 Seed = seed,
                 RecordDirectory = record,
+                Preset = preset,
                 TuningPath = tuning,
                 RosterPath = roster,
                 InspectPort = inspect,
+                License = BotBrain.Core.Licensing.LicenseState.FromSettings(),
                 WaitForDriveRoutes = !realtime,
             });
             server.Log += Console.WriteLine;

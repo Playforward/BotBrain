@@ -21,7 +21,7 @@ internal sealed partial class MindSystem
     internal void RecordAgent(Agent agent) =>
         // 2026-11-24: the persona's attacking manner rides the agent
         // block so the live report can read the rush/middle/hang-back mix
-        // directly — darien's respawn walk dominates the median-distance
+        // directly — a long respawn walk dominates the median-distance
         // classes, which cannot see it.
         Ctx.RecordJson(BlockAgent, new { slot = agent.Slot, team = (int)agent.Team, name = agent.P.Name, clan_tag = agent.Social.ClanTag, squad = agent.Social.Squad, party = agent.Social.Party, lone_wolf = agent.Social.LoneWolf,
             manner = MannerOf(agent.P) switch { AttackManner.Rush => "rush", AttackManner.HangBack => "hang-back", _ => "middle" }, persona = agent.P,

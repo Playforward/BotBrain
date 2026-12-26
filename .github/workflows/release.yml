@@ -1,0 +1,110 @@
+# Tests the brain, packs it for Windows, Linux and macOS, and puts the bundles on the release of a tag (v1.2.3).
+# Started by hand it does the same without a release: the bundles are at the bottom of the run's page.
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: The brain
+        run: dotnet test BotBrain.Tests/BotBrain.Tests.csproj -c Release
+      - name: The auditor
+        run: python3 tools/test-audit-population.py
+
+  bundle:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each on its own kind of machine, so that what is given out has been started there.
+        include:
+          - { rid: win-x64, os: windows-latest }
+          - { rid: linux-x64, os: ubuntu-latest }
+          - { rid: osx-arm64, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Pack
+        env:
+          RID: ${{ matrix.rid }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version=${TAG#v}
+          tools/package-release.sh "$RID" "${version:-0.0.0-dev.${GITHUB_SHA::7}}" dist
+      - name: Unpack it and start what is in it
+        run: |
+          mkdir unpacked
+          case "$RUNNER_OS" in
+            Windows) 7z x -bso0 -bsp0 -ounpacked dist/botbrain-*.zip ;;
+            *) tar -xzf dist/botbrain-*.tar.gz -C unpacked ;;
+          esac
+          tools/package-release.sh --check unpacked/botbrain-*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: botbrain-${{ matrix.rid }}
+          path: |
+            dist/botbrain-*.zip
+            dist/botbrain-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: botbrain-*
+          path: dist
+          merge-multiple: true
+      - name: Sums over all three
+        working-directory: dist
+        run: |
+          test "$(ls botbrain-*.zip botbrain-*.tar.gz | wc -l)" -eq 3
+          sha256sum botbrain-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS.txt
+      - if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          # v1.2.3-rc.1 is for trying out.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/botbrain-*
+            dist/SHA256SUMS.txt

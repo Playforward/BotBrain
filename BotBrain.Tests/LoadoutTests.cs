@@ -421,12 +421,11 @@ public sealed class LoadoutTests
             Path.Combine(root, "BotBrain.Protocol/Loadouts.cs"),
             Path.Combine(root, "BotBrain.Sandbox/SandboxLoadouts.cs"),
         ];
-        Regex games = new(@"\b(mag|gci|sver|valor|raven|cod|killzone|battlefield|halo|insurgency|supply depot)\b", RegexOptions.IgnoreCase);
         foreach (string file in files)
         {
             Assert.True(File.Exists(file), file);
             foreach (string line in File.ReadLines(file))
-                Assert.False(games.IsMatch(line), $"{Path.GetFileName(file)}: {line.Trim()}");
+                Assert.False(GameAgnosticTests.NamesOne(line), $"{Path.GetFileName(file)}: {line.Trim()}");
         }
     }
 }

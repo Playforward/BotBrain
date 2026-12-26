@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using BotBrain.Core;
+using BotBrain.Core.Licensing;
 using BotBrain.Host;
 using BotBrain.Maps;
 
@@ -17,6 +18,14 @@ if (HostOptions.Parse(args, out string? error) is not { } host)
     Console.Error.WriteLine(HostOptions.Usage);
     return 2;
 }
+
+LicenseState license = host.Brain.License = LicenseState.FromSettings(host.LicenseKey, host.LicenseFile);
+if (host.CheckLicense)
+{
+    Console.WriteLine(LicenseNotice.Status(license.Current));
+    return license.Current.IsLicensed ? 0 : 1;
+}
+Console.WriteLine(LicenseNotice.AtStart(license.Current));
 
 using ManualResetEventSlim stop = new(false);
 string? stopReason = null;
@@ -37,7 +46,8 @@ if (host.Warmup)
 
 BrainServer server = new(new DirectoryMapStore(host.MapDirectory), host.Brain);
 server.Log += Console.WriteLine;
-server.WorldClosed += world => Console.WriteLine($"{world.Stats.Report(world.AgentCount, 30)}{Environment.NewLine}{world.RulerReport}");
+server.WorldClosed += world => Console.WriteLine(string.Join(Environment.NewLine,
+    new[] { world.Stats.Report(world.AgentCount, 30), world.RulerReport, LicenseNotice.AfterMatch(license.Current) }.OfType<string>()));
 int bound = server.Start(host.Bind, host.Port);
 Console.WriteLine($"brain listening on {host.Bind}:{bound}, maps from {Path.GetFullPath(host.MapDirectory)}");
 if (!HostOptions.IsLoopback(host.Bind))

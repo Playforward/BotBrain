@@ -4,7 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="BotBrain.Tests" />
-    <InternalsVisibleTo Include="Plugin.MagGameServer.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../BotBrain.Maps/BotBrain.Maps.csproj" />

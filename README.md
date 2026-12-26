@@ -3,6 +3,9 @@
 One brain that plays as many bot players, in any game that attaches a body
 to it.
 
+**Just want to run it? Start with the [Quickstart](QUICKSTART.md): a download for Windows, Linux or
+macOS with nothing to install.**
+
 | To do this | Read |
 |---|---|
 | Understand the design and the wire format; see what is built and what it costs | [docs/ATTACH-PROTOCOL.md](docs/ATTACH-PROTOCOL.md) (section 14 for what is built) |
@@ -21,8 +24,8 @@ to it.
 | `viewer/index.html` | Replays a recorded match from above, in a browser, or shows one live from the brain's inspector. |
 | `BotBrain.Tests` | Tests for all of the above. |
 
-Scripts that read the levels out of a game and run the map tool on them are in
-[GameDataTools](https://github.com/Playforward/GameDataTools).
+The brain knows no game. Whatever reads a game's levels or speaks to its server lives with that game, outside this
+repository, and talks to the brain over the [attach protocol](docs/ATTACH-PROTOCOL.md).
 
 ## Run
 
@@ -35,6 +38,12 @@ The second command runs a 256-player match with the brain in the same
 process and prints what the match looked like and what the brain cost.
 `--help` is not implemented; the options are listed at the top of
 `BotBrain.Sandbox/Program.cs`.
+
+To look at a match with nothing to set up, open the address this prints (`racing`, `moba` and `platformer` work too):
+
+```sh
+dotnet run --project BotBrain.Sandbox -c Release -- --demo shooter --inspect 24801
+```
 
 To run the brain as its own process:
 
@@ -101,3 +110,9 @@ sets `TieredCompilationQuickJitForLoops=false` for the programs here.)
 playing a small made-up match, so that the first real one does not stutter;
 `--no-warmup` skips it. A process that hosts the brain itself can call
 `BrainWarmup.Run()` before it listens.
+
+## License
+
+BotBrain is under the [Source First License 1.1](LICENSE.txt): free for personal, hobby and research use, with every
+feature unlocked on the honor system. If you like it, a lifetime license pays for its development; studios and other
+companies need a commercial license. [LICENSING.md](LICENSING.md) says it in plain words.

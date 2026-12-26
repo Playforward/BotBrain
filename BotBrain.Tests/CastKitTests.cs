@@ -341,7 +341,7 @@ public sealed class CastKitTests
             Agent a = world.Agents[0];
             a.Objectives.Role = Role.Attacker;
             a.Objectives.Site = 0;
-            // Freshest contact at the far objective, as the FRAGO crowd hears it.
+            // Freshest contact at the far objective, as the crowd under orders hears it.
             for (int i = 0; i < 3; i++)
                 world.Shooter.AddContact(0, new Vector2(120, 90), seen: true, by: a); // it goes by what it knows itself since V2-F
             int picked = 0;

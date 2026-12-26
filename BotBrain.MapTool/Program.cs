@@ -54,7 +54,7 @@ for (int i = 4; i < args.Length; i++)
         options.PlayRadius = float.Parse(args[++i]);
     else if (args[i] == "--bounds")
     {
-        // The level's own play areas: {"0": [[x, y], ...], "1": [...]} (MAG: tools/re/boundaries.py).
+        // The level's own play areas: {"0": [[x, y], ...], "1": [...]}.
         using JsonDocument bounds = JsonDocument.Parse(File.ReadAllText(args[++i]));
         options.PlayAreas = [.. bounds.RootElement.EnumerateObject().Select(team => team.Value.EnumerateArray()
             .Select(p => new Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray())];
@@ -84,7 +84,7 @@ for (int i = 4; i < args.Length; i++)
     else if (args[i] == "--barriers")
         barriersPath = args[++i];
     else if (args[i] == "--max-drop")
-        options.MaxDrop = float.Parse(args[++i]); // the game's own: MAG's fall damage starts at 5.5 m
+        options.MaxDrop = float.Parse(args[++i]); // the game's own: the reference game's fall damage starts at 5.5 m
     else if (args[i] == "--id")
         id = args[++i];
 }
@@ -170,7 +170,7 @@ if (navmesh)
             Console.WriteLine($"  a landing floor no walk joins to the rest: link from ({from.X:F1}, {from.Y:F1}, {from.Z:F1}) to ({to.X:F1}, {to.Y:F1}, {to.Z:F1}), {Vector2.Distance(new(from.X, from.Y), new(to.X, to.Y)):F1} m across");
     }
     // A given link whose far end has no walk back to a spawn would strand bodies there (a roof with no way down
-    // within --max-drop: live GCI 2026-12-09, bots stuck on roofs after trampolines): such links are left out.
+    // within --max-drop: live the second game 2026-12-09, bots stuck on roofs after trampolines): such links are left out.
     if (given.Count > 0 && ground.Count > 0)
     {
         List<(Vector3 From, Vector3 To)> dead = [.. given.Where(l => !ground.Any(g => float.IsFinite(nav.WalkLength(l.To, g))))];

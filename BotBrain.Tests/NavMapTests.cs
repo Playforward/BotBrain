@@ -88,7 +88,7 @@ public class NavMapTests
     /// A drop zone 30 m over a platform 6 m up (too high to drop off) whose one way
     /// out is a 1 m gap onto a second platform 0.3 m lower (too little for a drop
     /// link, too wide for the mesh to join), which a ramp joins to the ground.
-    /// Darien, 2026-11-23: attackers landed on such a floor, it was switched off as
+    /// Live, 2026-11-23: attackers landed on such a floor, it was switched off as
     /// unreachable from the spawns, and they stayed there all match.
     /// </summary>
     [Fact]
@@ -182,7 +182,7 @@ public class NavMapTests
     /// <summary>
     /// A parachutist (both bodies' LandingUnder) lands on the first floor a body can
     /// walk, not on whatever collision it meets first: a leaning pole 0.4 m thick,
-    /// its top 8 m up, over open ground lets it slide off to the ground (Darien,
+    /// its top 8 m up, over open ground lets it slide off to the ground (live,
     /// 2026-11-24: drop zone 7 put bots on a leaning tree trunk 7 m up, where they
     /// stayed), while the upper floor of a two-storey building holds it.
     /// </summary>

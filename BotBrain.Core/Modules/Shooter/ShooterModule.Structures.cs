@@ -166,7 +166,7 @@ internal sealed partial class ShooterModule
     /// A charge was just set on one of a side's structures: its bots take it
     /// in after a beat of reaction (0.3-1.5 s, by persona) and weigh pulling it,
     /// instead of at their next routine look for charge work (3-6 s later: a
-    /// third of a bunker's 15 s fuse). The owner, live 2026-12-03: "the
+    /// third of a bunker's 15 s fuse). Said by a player, 2026-12-03: "the
     /// defenders suck at disarming bombs".
     /// </summary>
     private void HearArmed(int team)

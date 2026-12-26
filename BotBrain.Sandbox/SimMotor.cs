@@ -28,12 +28,12 @@ internal sealed partial class Simulation
 
     /// <summary>
     /// Spawn points nobody can walk off: on a scrap of floor cut off from the rest (less than half
-    /// the biggest island's reach, the body kit's rule, as MAG's body drops them), or with no floor
-    /// at all at their own height or under them. MAG's spawning vehicles (bunkers, APCs) stand on
+    /// the biggest island's reach, the body kit's rule, as the reference game's body drops them), or with no floor
+    /// at all at their own height or under them. The reference game's spawning vehicles (bunkers, APCs) stand on
     /// points like that and put their riders out at the vehicle's exit; the sandbox has no exits,
     /// so before 2026-12-21 bots spawned at these points stood under the map (the grid's ground, 0,
     /// where the cell is blocked) or on the scrap, and asked for routes to every objective, about
-    /// 40 a second on Canal, Baku and Panama, until they died.
+    /// 40 a second on three big levels, until they died.
     /// </summary>
     private void DropTrappedSpawns()
     {
@@ -233,7 +233,7 @@ internal sealed partial class Simulation
         p.Z = Map.GroundAt(p.Position);
         p.Polygon = 0;
         // The point's own height first (2026-12-21): the grid's ground is 0 where its cell is blocked, and
-        // Panama's and Canal's bots spawned there under the map.
+        // Two levels' bots spawned there under the map.
         if (Map.Nav is not null && !float.IsNaN(spawnZ) && FloorOfSpawn(new Vector3(p.Position, spawnZ), out Vector3 spawnFloor))
         {
             p.Position = new Vector2(spawnFloor.X, spawnFloor.Y);

@@ -12,8 +12,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
-header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+body { background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); overflow: hidden; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 header strong { font-size: 14px; }
 #meta { color: var(--dim); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 button, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
@@ -104,6 +104,18 @@ body.live #goLive { display: inline-block; }
 .meter { display: inline-block; vertical-align: middle; width: 60px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--warn); }
 details > summary { cursor: pointer; color: var(--dim); font-size: 11px; margin-top: 8px; }
+#support { position: relative; flex: none; font-size: 12px; }
+#support.quiet a { color: var(--dim); }
+#support .pill { border-radius: 12px; padding: 3px 10px; color: var(--dim); font-size: 12px; }
+#support .thanks { display: inline-block; border: 1px solid #245c38; border-radius: 12px; padding: 3px 10px; color: var(--good); }
+#supportCard { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 300px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+#supportCard p { margin: 0 0 10px; }
+#supportCard .buy { display: inline-block; padding: 5px 10px; margin-bottom: 10px; border-radius: 6px; background: #23364d; border: 1px solid var(--accent); color: var(--text); text-decoration: none; }
+#supportCard form { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+#supportCard label { grid-column: 1 / -1; color: var(--dim); font-size: 11px; }
+#supportCard input { min-width: 0; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+#supportCard .said { margin: 8px 0; min-height: 1.4em; color: var(--warn); overflow-wrap: anywhere; }
+#supportCard .off { background: none; border: 0; padding: 0; color: var(--dim); text-decoration: underline; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -190,6 +202,8 @@ details > summary { cursor: pointer; color: var(--dim); font-size: 11px; margin-
 </footer>
 <script>
 'use strict';
+// The name shown when no program is there to say it (a recording opened from a folder).
+const DEFAULT_BRAND = 'BotBrain';
 const $ = id => document.getElementById(id);
 const TEAM = ['#4da3ff', '#ff8a4d', '#7ddc6f', '#e06bd6', '#e5d15a', '#5fd6c8'];
 const GOAL = { None: '#6b7280', Engage: '#ef4444', Investigate: '#f59e0b', GoZone: '#14b8a6', Hold: '#a78bfa', Roam: '#3f9f63', Hunt: '#e879f9', Camp: '#38bdf8', Objective: '#2dd4bf', Cover: '#facc15', Assist: '#f472b6', Repair: '#fb923c', Mount: '#a3e635', Gun: '#84cc16', Ride: '#94a3b8', Drive: '#f97316', Charge: '#dc2626', Guard: '#0ea5e9', Resupply: '#eab308', Carry: '#22d3ee' };
@@ -247,7 +261,7 @@ function parse(bytes, cut, name) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u16 = o => dv.getUint16(o, true), u32 = o => dv.getUint32(o, true), i16 = o => dv.getInt16(o, true), f32 = o => dv.getFloat32(o, true);
   const text = (o, n) => new TextDecoder().decode(bytes.subarray(o, o + n));
-  if (bytes.length < 12 || u32(0) !== 0x43524242) throw new Error('This is not a BotBrain recording.');
+  if (bytes.length < 12 || u32(0) !== 0x43524242) throw new Error('This is not a ' + brand + ' recording.');
   if (u32(4) !== 1) throw new Error('This recording is version ' + u32(4) + '; this viewer reads version 1.');
   const hl = u32(8), header = JSON.parse(text(12, hl)), m = header.map;
   header.items = flatItems(header);
@@ -625,7 +639,7 @@ function parseMap2D(buffer, name) {
   const u8 = () => bytes[o++], i32 = () => { const v = dv.getInt32(o, true); o += 4; return v; }, u32 = () => { const v = dv.getUint32(o, true); o += 4; return v; };
   const f32 = () => { const v = dv.getFloat32(o, true); o += 4; return v; }, i64 = () => { const v = Number(dv.getBigInt64(o, true)); o += 8; return v; };
   const str = () => { let n = 0, sh = 0, b; do { b = bytes[o++]; n |= (b & 0x7f) << sh; sh += 7; } while (b & 0x80); const s = new TextDecoder().decode(bytes.subarray(o, o + n)); o += n; return s; };
-  if (bytes.byteLength < 16 || u32() !== 0x4D474242) throw new Error('This is not a BotBrain map package.');
+  if (bytes.byteLength < 16 || u32() !== 0x4D474242) throw new Error('This is not a ' + brand + ' map package.');
   const version = i32();
   if (version < 2 || version > 5) throw new Error('Map package version ' + version + '; this page reads 2 to 5.');
   const id = str(), width = i32(), height = i32(), cell = f32(), ox = f32(), oy = f32();
@@ -694,7 +708,7 @@ async function openBlob(blob, name) {
       $('drop').hidden = true;
       $('board').hidden = true; $('charts').hidden = true; $('histBox').hidden = true; $('search').hidden = true; opts.hl = false; buildHighlights();
       $('meta').textContent = `${R.map.id} · map package v${R.map.version} · ${R.map.width}×${R.map.height} (${R.map.cell} m)` + (R.conceal.length ? ` · ${R.conceal.length.toLocaleString()} foliage volumes` : '');
-      document.title = name + ' · BotBrain map';
+      document.title = name + ' · ' + brand + ' map';
       opts.solo = false;
       buildSoloPick(); showSelected(); fit(); syncButtons(); dirty = true;
       return;
@@ -708,7 +722,7 @@ async function openBlob(blob, name) {
   $('drop').hidden = true;
   const h = R.header, people = R.players.filter(e => e.human).length, bots = R.players.filter(e => e.bot).length;
   $('meta').textContent = `${h.title} ${h.build} · ${R.map.id} · ${fmt(R.duration)} · ${bots} ${bots === 1 ? 'bot' : 'bots'}, ${people} ${people === 1 ? 'person' : 'people'} · ${Math.round(1 / R.step)} frames a second` + (R.cut ? ' · the file ends early (match still running, or the server was stopped)' : '');
-  document.title = name + ' · BotBrain replay';
+  document.title = name + ' · ' + brand + ' replay';
   opts.solo = false;
   R.highlights = highlightsOf(R); R.kinds = kindsOf(R);
   buildBoard(); buildCompare(); buildSoloPick(); buildHighlights(); showSelected(); fit(); syncButtons(); dirty = true;
@@ -1591,6 +1605,72 @@ function followStep(dt) {
 }
 function setFollow(on) { opts.follow = on && !!sel; camEased = performance.now(); syncButtons(); dirty = true; }
 
+//<support>
+// What the program is called, and its license: a small pill in the corner, and thanks in its place once there is one. Nothing here is in
+// the way of anything, and nothing is off without a license. The other viewer holds the same text, and a test keeps them the same.
+let brand = DEFAULT_BRAND, licenseBase = null;
+function setBrand(name) {
+  if (!name || name === brand) return;
+  document.title = document.title.replace(brand, () => name);
+  const title = document.querySelector('header strong'); title.textContent = title.textContent.replace(brand, () => name);
+  brand = name;
+}
+const supportBox = document.createElement('span'); supportBox.id = 'support'; supportBox.hidden = true;
+document.querySelector('header').append(supportBox);
+const offNow = () => { try { return sessionStorage.getItem('support-off') === '1'; } catch { return false; } };
+const webLink = url => /^https?:\/\//i.test(url || '') ? url : '';
+
+/** Asks the program that serves the match. False when there is none. One from before it had a license shows nothing. */
+async function findLicense(base) {
+  licenseBase = base;
+  const ask = path => fetch(base + path, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
+  const info = await ask('info'); if (!info) return false;
+  setBrand(info.product);
+  const license = await ask('license'); if (license) showLicense(license);
+  return true;
+}
+/** With no program at the other end (a recording opened from a folder): only where to read about it. */
+async function noLicense() {
+  // Served by something else, that page may not be there.
+  if (location.protocol !== 'file:' && !await fetch('../LICENSING.md', { method: 'HEAD' }).then(r => r.ok, () => false)) return;
+  supportBox.hidden = false; supportBox.className = 'quiet';
+  supportBox.innerHTML = '<a href="../LICENSING.md" target="_blank" rel="noopener">About licenses</a>';
+}
+function showLicense(l) {
+  supportBox.replaceChildren(); supportBox.className = '';
+  supportBox.hidden = !l.licensed && offNow(); if (supportBox.hidden) return;
+  if (l.licensed) {
+    const badge = document.createElement('span'); badge.className = 'thanks';
+    badge.textContent = `♥ ${l.product} Supporter`; badge.title = `Licensed to ${l.licensedTo} (${l.tier})`;
+    supportBox.append(badge); return;
+  }
+  supportBox.innerHTML = `<button class="pill" aria-expanded="false" aria-controls="supportCard">Unlicensed · Support <span></span></button>
+    <div id="supportCard" role="dialog" aria-label="Support" hidden>
+      <p>All features are 100% unlocked. Buying a lifetime license funds continued development and removes these reminders.</p>
+      <a class="buy" target="_blank" rel="noopener noreferrer">Get a License</a>
+      <form><label for="supportKey">Paste License Key</label><input id="supportKey" autocomplete="off" spellcheck="false" placeholder="LIC1-…"><button>Activate</button></form>
+      <p class="said" role="status"></p>
+      <button class="off">Dismiss for this session</button>
+    </div>`;
+  const pill = supportBox.querySelector('.pill'), card = supportBox.querySelector('#supportCard'), said = card.querySelector('.said'), form = card.querySelector('form');
+  pill.querySelector('span').textContent = l.product;
+  const buy = card.querySelector('.buy'), shop = webLink(l.purchaseUrl); if (shop) buy.href = shop; else buy.remove();
+  form.hidden = !l.canActivate;
+  const open = on => { card.hidden = !on; pill.setAttribute('aria-expanded', on); };
+  pill.onclick = () => open(card.hidden);
+  // The page has keys of its own (F, /, Esc, space): what is typed here is not for them.
+  card.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { open(false); pill.focus(); } });
+  card.querySelector('.off').onclick = () => { try { sessionStorage.setItem('support-off', '1'); } catch { /* then it is back at the next page */ } supportBox.hidden = true; };
+  form.onsubmit = async e => {
+    e.preventDefault(); said.textContent = 'Checking…';
+    const key = form.querySelector('input').value;
+    try {
+      const r = await fetch(licenseBase + 'license', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) }), now = await r.json();
+      if (r.ok) showLicense(now); else said.textContent = `That did not work: ${now.error}.`;
+    } catch { said.textContent = 'It cannot be reached just now.'; }
+  };
+}
+//</support>
 //<deck>
 // The controls both viewers have: the line about who is followed, the highlights, finding somebody. The page round it has
 // select, seek, setFollow, lookAt (a place) and touch (draw again); 3d.html holds the same text, and a test keeps them the same.
@@ -1959,7 +2039,7 @@ function liveRebuild(L) {
   if (first) fit();
   const h = R.header, people = R.players.filter(e => e.human).length, bots = R.players.filter(e => e.bot).length;
   $('meta').innerHTML = `<span class="livedot"></span>live · ${esc(h.title)} ${esc(h.build)} · ${esc(R.map.id)} · match ${L.worldId} · ${bots} ${bots === 1 ? 'bot' : 'bots'}, ${people} ${people === 1 ? 'person' : 'people'} · last ${Math.round(R.duration)} s kept`;
-  document.title = `● ${h.title} live · BotBrain`;
+  document.title = `● ${h.title} live · ${brand}`;
   syncButtons(); dirty = true;
 }
 
@@ -2065,12 +2145,12 @@ async function refreshWorlds(connectNewest) {
 async function findInspector() {
   const asked = new URLSearchParams(location.search).get('inspect');
   const base = asked ? (asked.includes('://') ? asked : 'http://' + asked).replace(/\/?$/, '/') : location.protocol.startsWith('http') ? location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') : null;
-  if (!base) { $('liveHint').hidden = false; return; }
+  if (!base) { $('liveHint').hidden = false; noLicense(); return; }
   try {
     const r = await fetch(base + 'worlds', { cache: 'no-store' });
     if (!r.ok || !(await r.json()).inspector) throw new Error();
-  } catch (e) { $('liveHint').hidden = false; if (asked) $('status').textContent = 'No live inspector at ' + base; return; }
-  inspector = base;
+  } catch (e) { $('liveHint').hidden = false; noLicense(); if (asked) $('status').textContent = 'No live inspector at ' + base; return; }
+  inspector = base; findLicense(base);
   $('liveBox').hidden = false;
   const fromFile = new URLSearchParams(location.search).get('file');
   await refreshWorlds(!fromFile);

@@ -16,12 +16,12 @@ namespace BotBrain.MapTool;
 /// grid's own rule, <see cref="AddDrops"/>), then the mesh again with those
 /// links in it.
 /// </summary>
-internal static class NavMeshBuild
+public static class NavMeshBuild
 {
     /// <summary>
     /// The body: 0.25 m radius (Recast narrows the floor by this much from
-    /// every wall, rounded up to cells; at 0.4 m MAG's one-metre doorways
-    /// closed and a defenders' spawn on kennicott was walled in), 1.8 m tall,
+    /// every wall, rounded up to cells; at 0.4 m the reference game's one-metre doorways
+    /// closed and a defenders' spawn on one level was walled in), 1.8 m tall,
     /// 0.45 m steps as the grid allows, drops of up to 4 m as the grid
     /// allows, 0.25 m cells.
     /// </summary>
@@ -199,7 +199,7 @@ internal static class NavMeshBuild
     /// <summary>
     /// Where bodies land from spawn points in the air: the first collision straight
     /// under each point more than <paramref name="above"/> metres over it, as both
-    /// bodies bring a parachute down (the sandbox's and the MAG body's LandingUnder).
+    /// bodies bring a parachute down (the sandbox's and the reference game's body's LandingUnder).
     /// Points on or near a floor give none.
     /// </summary>
     public static List<Vector3> Landings(TriangleMesh mesh, IEnumerable<Vector3> spawns, float above = 2f)
@@ -226,7 +226,7 @@ internal static class NavMeshBuild
     /// knee, waist and chest height and the way down clear. One link per
     /// metre of edge. Recast's own jump-link tool looked for the landing
     /// closer in and missed ledges the grid crossed (a 2.2 m one on
-    /// cosmodrome sent defenders 370 m round instead of 100 m straight).
+    /// one level sent defenders 370 m round instead of 100 m straight).
     /// </summary>
     private static int AddDrops(DtNavMesh nav, TriangleMesh mesh, RcSampleInputGeomProvider geometry, NavMap.Body body)
     {
@@ -234,7 +234,7 @@ internal static class NavMeshBuild
         DtQueryDefaultFilter filter = new();
         HashSet<long> taken = [];
         // Out to 2 m: a body stepping off at a run carries about 3 m forward on a 3 m fall, and a
-        // wall top between an edge and the floor below (cosmodrome's spawn side) puts the floor 1.5 m out.
+        // wall top between an edge and the floor below (beside a spawn) puts the floor 1.5 m out.
         float[] reach = [0.6f, 0.9f, 1.2f, 1.6f, 2.0f];
         float tall = body.Height / UsualHeight;
         float[] probes = [0.5f * tall, 1.0f * tall, 1.5f * tall];

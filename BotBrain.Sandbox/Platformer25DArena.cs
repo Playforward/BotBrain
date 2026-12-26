@@ -168,7 +168,7 @@ public sealed class Platformer25DArena : IDisposable
     private readonly Vector3[] _blocks;
     private uint _tick;
 
-    public Platformer25DArena(CoursePlan plan, int bots, ulong seed, string? record = null, IReadOnlyList<ulong>? people = null, TuningProfile? tuning = null)
+    public Platformer25DArena(CoursePlan plan, int bots, ulong seed, string? record = null, IReadOnlyList<ulong>? people = null, TuningProfile? tuning = null, LiveInspector? inspector = null)
     {
         Plan = plan;
         Manifest = new Manifest
@@ -205,7 +205,9 @@ public sealed class Platformer25DArena : IDisposable
         _map = new SideScroll25DMap(plan.PlanesY, plan.Platforms.Select(p => new SideScroll25DMap.Platform(p.Id, p.Plane, [.. p.Top.Select(t => new Vector2(t[0], t[1]))], p.OneWay, p.Entity)),
             plan.Starts.Select(s => new Vector3(s[0], plan.PlanesY[(int)s[1]], s[2])), -8);
         _blocks = [.. plan.Blocks.Select(b => b.At)];
-        World = new World(1, Manifest, new BrainOptions { Seed = seed, ForceFullFidelity = true, RecordDirectory = record, Tuning = tuning });
+        BrainOptions options = new() { Seed = seed, ForceFullFidelity = true, RecordDirectory = record, Tuning = tuning };
+        inspector?.Stream(options, 1, Manifest, plan.Name);
+        World = new World(1, Manifest, options);
         Bodies = new Body[bots];
         for (int i = 0; i < bots; i++)
         {

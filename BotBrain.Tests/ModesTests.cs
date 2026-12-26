@@ -7,9 +7,9 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// The objective kinds MAG's other modes need (2026-12-02): a <c>carry</c>
-/// objective (Acquisition's transport, driven into its arrival) and an
-/// objective that opens for the team holding enough of three (Escalation's
+/// The objective kinds the reference game's other modes need (2026-12-02): a <c>carry</c>
+/// objective (the vehicle-stealing mode's transport, driven into its arrival) and an
+/// objective that opens for the team holding enough of three (the three-team mode's
 /// D), with three teams in the sandbox.
 /// </summary>
 public sealed class ModesTests
@@ -115,7 +115,7 @@ public sealed class ModesTests
     }
 
     /// <summary>
-    /// A hacked transport cannot be un-hacked (MAG's canDeactivate false): its console is told as locked, the defenders'
+    /// A hacked transport cannot be un-hacked (the reference game's canDeactivate false): its console is told as locked, the defenders'
     /// work on it does nothing, and only the transport's loss gives it back.
     /// </summary>
     [Fact]
@@ -227,7 +227,7 @@ public sealed class ModesTests
     }
 
     /// <summary>
-    /// Escalation, three teams: A, B, C are nobody's; team 0 takes A and B,
+    /// the three-team mode, three teams: A, B, C are nobody's; team 0 takes A and B,
     /// they and C lock and D opens as team 0's; team 1 takes D from them, and
     /// A, B, C go back to nobody's, D shuts, and team 1 is given its points.
     /// </summary>

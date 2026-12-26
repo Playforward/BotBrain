@@ -6,5 +6,6 @@
   <Project Path="BotBrain.Host/BotBrain.Host.csproj" />
   <Project Path="BotBrain.Sandbox/BotBrain.Sandbox.csproj" />
   <Project Path="BotBrain.MapTool/BotBrain.MapTool.csproj" />
+  <Project Path="tools/license-keygen/LicenseKeygen.csproj" />
   <Project Path="BotBrain.Tests/BotBrain.Tests.csproj" />
 </Solution>

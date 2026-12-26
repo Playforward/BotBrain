@@ -7,7 +7,7 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// A1 and Smoke as a Darien match
+/// A1 and Smoke as a live match
 /// showed it going wrong. Bots blind inside their own clouds at a console,
 /// an enemy 2.5 m away, for minutes; and clouds thrown onto the objectives
 /// over and over.
@@ -68,7 +68,7 @@ public sealed class SmokeTests
     }
 
     /// <summary>
-    /// Inside a cloud, an enemy at arm's length (2.5 m, as at Darien's
+    /// Inside a cloud, an enemy at arm's length (2.5 m, as at a
     /// console) is still seen and fought. Before, the cloud walled off every
     /// line that passed it, and the bot never saw him.
     /// </summary>
@@ -110,7 +110,7 @@ public sealed class SmokeTests
         Assert.InRange(clip, 0.5f, WorldContext.SmokeOpaque * 0.5f);
         Assert.Equal(0f, WorldContext.Chord(new Vector3(-20, 9f, 1), new Vector3(20, 9f, 1), c, 8f));
         Assert.Equal(4f, WorldContext.Chord(new Vector3(4, 0, 1), new Vector3(12, 0, 1), c, 8f), 2); // from inside, out
-        Assert.True(WorldContext.SmokeSeeThrough >= 2.5f, "an enemy at Darien's console distance must be seen in smoke");
+        Assert.True(WorldContext.SmokeSeeThrough >= 2.5f, "an enemy at the distance of a console must be seen in smoke");
     }
 
     /// <summary>

@@ -170,7 +170,7 @@ internal sealed partial class Simulation
         hitHeight = 0;
         foreach (SimPlayer q in Players)
         {
-            // The downed lie on the ground and can still be shot: damage while down finishes them (MAG).
+            // The downed lie on the ground and can still be shot: damage while down finishes them (the reference game).
             if (!(q.Alive || q.Downed) || q.Team == p.Team || SandboxVehicles.Enclosed(q))
                 continue;
             Vector2 d = q.Position - p.Position;
@@ -240,7 +240,7 @@ internal sealed partial class Simulation
     /// <summary>How high a body lying on the ground stands, metres [guess].</summary>
     private const float DownedBodyHeight = 0.6f;
 
-    /// <summary>Finished off (MAG): damage to the downed adds up, and at the finishing threshold they die for good (no revive), as when they bleed out.</summary>
+    /// <summary>Finished off (the reference game): damage to the downed adds up, and at the finishing threshold they die for good (no revive), as when they bleed out.</summary>
     private void DamageDowned(SimPlayer victim, float amount)
     {
         if (Gear?.File.Downed is not { } rules)

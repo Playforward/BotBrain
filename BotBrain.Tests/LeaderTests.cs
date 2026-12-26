@@ -54,7 +54,7 @@ public sealed class LeaderTests
         ],
     };
 
-    /// <summary>Two Interdiction-like posts the enemy holds, worked by hand in the sandbox (InteractObjectives).</summary>
+    /// <summary>Two command-post posts the enemy holds, worked by hand in the sandbox (InteractObjectives).</summary>
     private static InteractObjectives Posts(float ax, float bx, float y, int owner = 1)
     {
         string file = Path.Combine(Path.GetTempPath(), $"bb-lead-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
@@ -303,7 +303,7 @@ public sealed class LeaderTests
 
     /// <summary>
     /// An appointed squad leader whose persona happened to roll Initiative &lt; 0.1
-    /// still forwards its platoon leader's active FRAGO to its squad instead of
+    /// still forwards its platoon leader's active order to its squad instead of
     /// going permanently silent.
     /// </summary>
     [Fact]
@@ -377,7 +377,7 @@ public sealed class LeaderTests
 
         Manifest manifest = sim.BuildManifest();
         manifest.KitCatalog.RemoveAll(k => k.SlotKind == SlotKinds.LeaderAbility);
-        manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 240, effect: EffectKinds.Order, target: "objective", rank: Ranks.SquadLeader, cooldownS: 1, label: "squad FRAGO"));
+        manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 240, effect: EffectKinds.Order, target: "objective", rank: Ranks.SquadLeader, cooldownS: 1, label: "squad order"));
         manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 242, effect: EffectKinds.Reveal, target: "entity", targets: ["vehicle"], rank: Ranks.SquadLeader, cooldownS: 10, label: "mark vehicle"));
         manifest.KitCatalog.Add(KitEntrySpec.ForLeader(id: 247, effect: EffectKinds.Reveal, target: "point", rank: Ranks.SquadLeader, cooldownS: 180, delayS: 11, durationS: 60, radiusM: 50, label: "recon UAV"));
 

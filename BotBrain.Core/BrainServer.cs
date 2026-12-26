@@ -85,7 +85,7 @@ public sealed class BrainServer : IDisposable
         {
             try
             {
-                _inspector = new LiveInspector(_options.InspectAddress, inspectPort, _options.InspectWindowSeconds);
+                _inspector = new LiveInspector(_options.InspectAddress, inspectPort, _options.InspectWindowSeconds) { License = _options.License };
                 _inspector.Log += line => Log?.Invoke(line);
                 int bound = _inspector.Start();
                 string host = _options.InspectAddress.Equals(IPAddress.Any) || _options.InspectAddress.Equals(IPAddress.IPv6Any) ? "this machine's address" : _options.InspectAddress.ToString();

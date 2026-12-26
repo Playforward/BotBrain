@@ -2020,7 +2020,7 @@ internal sealed partial class ShooterModule
     /// approach won with, and keeping a way that got it in before
     /// (<see cref="KnownWayKeep"/>); a switch-capable one (high Discipline or
     /// Curiosity) that has died on its way often enough tries a different
-    /// bearing outright. Where an objective has no ways (darien's C reports
+    /// bearing outright. Where an objective has no ways (an indoor one reports
     /// none), the ways are a bearing split round the stand
     /// (<see cref="BearingWays"/>): the funnel mitigation as much as the mix.
     /// </summary>
@@ -2173,7 +2173,7 @@ internal sealed partial class ShooterModule
             {
                 dir /= dir.Length();
                 // The pulled point must be the objective's own floor band: on
-                // a fortress (darien's C) a point this far in on another
+                // a fortress (an indoor one) a point this far in on another
                 // floor sent the rusher under the objective (2026-11-24).
                 // The manner's radius first, then a step further out at a
                 // time: the console's own collider and the cover round it
@@ -2237,7 +2237,7 @@ internal sealed partial class ShooterModule
 
     /// <summary>
     /// [guess] : the fallback ways for an objective that reports none
-    /// (darien's C: from every bearing, the flow's walk in runs over the cap).
+    /// (an indoor one: from every bearing, the flow's walk in runs over the cap).
     /// A bearing split round the stand — the spread is the funnel mitigation
     /// as much as the mix. Strict about the floor: a bearing only counts when
     /// its point snaps to standable ground within 3 m of the stand's own
@@ -2306,7 +2306,7 @@ internal sealed partial class ShooterModule
     private float WayKeepDistance => Scaled(12f);
     /// <summary>[guess] A way that got its bot in before weighs this much more for that bot afterwards.</summary>
     private const float KnownWayKeep = 3f;
-    /// <summary>[guess] The fallback ways for an objective that reports none (darien's C): bearings round the stand.</summary>
+    /// <summary>[guess] The fallback ways for an objective that reports none (an indoor one): bearings round the stand.</summary>
     private const int BearingWayCount = 8;
 
     /// <summary>
@@ -2441,9 +2441,9 @@ internal sealed partial class ShooterModule
             if (PostTaken(a, Flat(floor)))
                 continue;
             // A sight line, not a walk line (the first build walked it and
-            // drew no holds on darien at all, 2026-11-24). The line is to the
+            // drew no holds on one level at all, 2026-11-24). The line is to the
             // objective's ground when the map offers one — and otherwise to
-            // its approaches: on an indoor or upstairs stand (darien's every
+            // its approaches: on an indoor or upstairs stand (one level's every
             // objective) nothing at 45–85 m sees the console, but the deep
             // defenders the hold exists to pick at stand out along the
             // approaches, and a spot that sees them is a spot that picks.
@@ -2855,7 +2855,7 @@ internal sealed partial class ShooterModule
         // person leans around a doorframe, they do not walk into the wall
         // the threat stands behind. The straight step first, then a lean to
         // either side; the first that gains the line wins. [guess at the
-        // lean] (The merge's first cut stepped straight only: on darien the
+        // lean] (The merge's first cut stepped straight only: on one level the
         // believed spot is nearly always behind an edge off that line, the
         // gate refused nearly every draw, and idle barely moved — 66% on
         // seed 1 with fighting 14%.)

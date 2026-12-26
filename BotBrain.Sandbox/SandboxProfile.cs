@@ -12,7 +12,7 @@ namespace BotBrain.Sandbox;
 /// Every number in a profile is marked in its note as read from the game's
 /// data or a guess. Without the option the sandbox plays exactly as before.
 /// <code>
-/// { "game": "gci", "note": "...",
+/// { "game": "my-game", "note": "...",
 ///   "look": LookSpec, "move": MoveSpec,          // for the manifest; move is the reference body's
 ///   "respawn_s": 2, "regen": { "delay_s": 7, "per_s": 2 },   // regen null: none
 ///   "bodies": [ { "label": "tough", "health": 180, "speed": 1.0, "share": 1 }, ... ],

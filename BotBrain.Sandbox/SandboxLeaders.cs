@@ -18,8 +18,8 @@ namespace BotBrain.Sandbox;
 /// sent back as an order event (as a game shows it on the HUD); a strike is
 /// announced with a strike event and lands after its delay, hurting the other
 /// side within its radius (the brain is told by explosion and damage events).
-/// The abilities are MAG-shaped [guess at their fit outside MAG]: two orders,
-/// a reveal, and strikes with MAG's radii, delays and cooldowns.</para>
+/// The abilities are the reference game-shaped [guess at their fit outside the reference game]: two orders,
+/// a reveal, and strikes with the reference game's radii, delays and cooldowns.</para>
 /// </summary>
 internal sealed class SandboxLeaders
 {
@@ -34,13 +34,13 @@ internal sealed class SandboxLeaders
         KitEntrySpec.ForLeader(Base + 200, EffectKinds.Order, "objective", Ranks.SquadLeader, 1, label: "squad order"),
         KitEntrySpec.ForLeader(Base + 201, EffectKinds.Order, "objective", Ranks.PlatoonLeader, 1, label: "platoon order"),
         KitEntrySpec.ForLeader(Base + 202, EffectKinds.Reveal, "entity", Ranks.SquadLeader, 10, targets: ["person", "vehicle"], label: "tag"),
-        // MAG's command abilities [data: mag-abilities.json]: radius, delay, length, cooldown, damage.
+        // the reference game's command abilities [data]: radius, delay, length, cooldown, damage.
         KitEntrySpec.ForLeader(Base + 210, EffectKinds.Damage, "point", Ranks.SquadLeader, 300, delayS: 9, durationS: 2.4f, radiusM: 30, damage: 150, label: "cluster bombs"),
         KitEntrySpec.ForLeader(Base + 211, EffectKinds.Damage, "point", Ranks.PlatoonLeader, 300, delayS: 9.2f, durationS: 1, radiusM: 12, damage: 200, label: "precision strike"),
         KitEntrySpec.ForLeader(Base + 212, EffectKinds.Damage, "point", Ranks.PlatoonLeader, 300, delayS: 4.3f, durationS: 2.2f, radiusM: 15, damage: 150, label: "strafing run"),
     ];
 
-    /// <summary>MAG's 20 s shared strike cooldown [data].</summary>
+    /// <summary>The reference game's 20 s shared strike cooldown [data].</summary>
     public const float SharedCooldownS = 20;
 
     public sealed class Place
@@ -245,7 +245,7 @@ internal sealed class SandboxLeaders
                     continue;
                 if (v.Team == s.By.Team)
                 {
-                    StrikeOwnUnder++; // counted, not hurt [guess: MAG's strikes and friendly fire]
+                    StrikeOwnUnder++; // counted, not hurt [guess: the reference game's strikes and friendly fire]
                     continue;
                 }
                 StrikeEnemiesUnder++;

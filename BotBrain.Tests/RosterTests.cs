@@ -87,7 +87,7 @@ public sealed class RosterTests
             GridMap map = OpenArena();
             Manifest magManifest = new()
             {
-                Title = "MAG",
+                Title = "First Game",
                 Teams = new TeamsSpec { Ids = [0, 1], Hostile = [[0, 1]] },
                 Controls =
                 [
@@ -102,7 +102,7 @@ public sealed class RosterTests
                 KitCatalog = [new ItemSheet { Id = 1, Class = "rifle", Fire = "auto", Mag = 30, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 60] }.ToKit()],
             };
 
-            // Match 1: MAG — human-42 kills bot1 twice -> high Anger; bot2 heals/savior with human-42 -> high Friend.
+            // Match 1: the first game — human-42 kills bot1 twice -> high Anger; bot2 heals/savior with human-42 -> high Friend.
             float z = map.GroundAt(new Vector2(20, 32));
             World world1 = new(1, magManifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 10, SharedRoster = store });
             world1.AddAgent(0, 0, bot1Entry);
@@ -134,10 +134,10 @@ public sealed class RosterTests
             a2.Social.Edges[0] = new MindSystem.RelationEdge { Entity = 501, Friend = 0.70f, Respect = 0.40f, Touched = 1, Faded = 1 };
             world1.Close();
 
-            // Match 2: Different title ("GCI") sharing the same SQLite community DB!
+            // Match 2: Different title ("Second Game") sharing the same SQLite community DB!
             Manifest gciManifest = new()
             {
-                Title = "GCI",
+                Title = "Second Game",
                 Teams = magManifest.Teams,
                 Controls = magManifest.Controls,
                 GoalKinds = magManifest.GoalKinds,
@@ -201,7 +201,7 @@ public sealed class RosterTests
             SimPlayer bot = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(20, 32), 0);
             SimPlayer human = sim.AddPlayer(PlayerKind.Human, 1, new Vector2(36, 32), MathF.PI);
             Manifest manifest = sim.BuildManifest();
-            manifest.Title = "MAG";
+            manifest.Title = "First Game";
 
             World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 55, SharedRoster = store });
             world.AddAgent(bot.Slot, bot.Team, reg);

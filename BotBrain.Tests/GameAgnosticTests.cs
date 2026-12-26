@@ -4,8 +4,9 @@ using System.Text.RegularExpressions;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// The brain knows no game (AGENTS.md, rule 3): what every game shares names none, not in its code, not in a comment. A measurement stays with
-/// its number and its date; which game and level it was taken in belongs in <c>iteration/</c> or with that game's body.
+/// The brain knows no game: what every game shares names none, not in its code, not in a comment. A measurement stays with
+/// its number and its date; which game and level it was taken in belongs with that game's body. Nor does anything else in this repository
+/// name a game, a console, an emulator or a game's server: <see cref="Nothing_public_names_a_game_or_a_server"/>.
 /// </summary>
 public sealed class GameAgnosticTests(ITestOutputHelper output)
 {
@@ -48,6 +49,65 @@ public sealed class GameAgnosticTests(ITestOutputHelper output)
         Assert.True(named.Count == 0, $"{named.Count} names of games:\n" + string.Join('\n', named));
     }
 
+    /// <summary>
+    /// Games, sides, publishers, consoles, emulators, and the servers that bodies live in. Short ones and common words only as they are
+    /// written: a "mag" is a magazine, a falcon and a raven are birds.
+    /// </summary>
+    private static readonly Regex Outside = new(
+        @"(?<![A-Za-z0-9])(MAG|SVER|EA|PS[2345]|GTA|GCI|DMCA|EBOOT)(?![A-Za-z])|\b(Valor|Raven|Resistance|Dolphin|Sony)\b|(?i:\bmag_[a-z]\w*|Plugin\.M\w+)"
+        + @"|(?i:Far ?Cry|Uncharted|Killzone|Grand Theft|Gotham|PlayStation|RPCS3|PCSX2|Ubisoft|Rockstar|Server ?App\b|serverapp-selfhost|Playforward|Medius|Quazal|PARAM\.SFO)"
+        + @"|(?i:\bsver\b|cosmodrome|kennicott|remote_comms|\bdarien\b|Unalaska|Syr Darya)|\b(Baku|Voz|Subpen)\b|/home/|\biteration/\w"
+        // One game's own files and code.
+        + @"|\bBotGame\b|\bFRAGOs?\b|Gci[A-Z]|MagGame|NetMessage[A-Z]|\.zpr\b|\bgametype_\d|\bmag-[a-z]+-|\btitle\.json",
+        RegexOptions.Compiled);
+
+    [Fact]
+    public void Nothing_public_names_a_game_or_a_server()
+    {
+        string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, ".."));
+        string[] files = [.. Public(root)];
+        Assert.True(files.Length > 200 && files.Contains("README.md") && files.Contains("viewer/index.html"), $"{files.Length} files");
+        List<string> named = [];
+        foreach (string file in files)
+        {
+            if (Outside.Match(file) is { Success: true } own)
+                named.Add($"{file}: its own name, {own.Value}");
+            int line = 0;
+            foreach (string text in File.ReadLines(Path.Combine(root, file)))
+            {
+                line++;
+                if (!IsNameList(file, text) && Outside.Match(text) is { Success: true } m)
+                    named.Add($"{file}:{line}: {m.Value}");
+            }
+        }
+        output.WriteLine($"{files.Length} files");
+        Assert.True(named.Count == 0, $"{named.Count} names:\n" + string.Join('\n', named));
+    }
+
+    /// <summary>What is in the repository, or would be: Git's own list, else (an archive, no Git) what is in its folders.</summary>
+    private static IEnumerable<string> Public(string root)
+    {
+        string[] all = [];
+        try
+        {
+            using System.Diagnostics.Process git = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", root, "ls-files", "-co", "--exclude-standard", "-z"])
+                { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            all = git.StandardOutput.ReadToEnd().Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            git.WaitForExit();
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+        if (all.Length == 0)
+            all = [.. Directory.EnumerateDirectories(root).Where(d => Path.GetFileName(d) is "docs" or "viewer" or "tools" || Path.GetFileName(d).StartsWith("BotBrain.", StringComparison.Ordinal))
+                .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)).Concat(Directory.EnumerateFiles(root, "*.md"))
+                .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Where(f => !f.Contains("/bin/") && !f.Contains("/obj/") && !f.EndsWith("map-folders.json") && f is not ("AGENTS.md" or "CLAUDE.md"))];
+        string[] text = [".cs", ".csproj", ".slnx", ".props", ".md", ".html", ".py", ".sh", ".json", ".txt", ".yml"];
+        // This file is the list of the names itself.
+        return all.Where(f => !f.StartsWith("maps/", StringComparison.Ordinal) && text.Contains(Path.GetExtension(f)) && !f.EndsWith("GameAgnosticTests.cs", StringComparison.Ordinal) && File.Exists(Path.Combine(root, f)));
+    }
+
+    /// <summary>Whether a line names a game, for other tests.</summary>
+    internal static bool NamesOne(string text) => Names.IsMatch(text) || Outside.IsMatch(text);
+
     [Theory]
     [InlineData("Gear.cs", "// as MAG's medics do", "MAG")]
     [InlineData("Gear.cs", "/// (measured on sver, seed 2)", "sver")]
@@ -61,10 +121,10 @@ public sealed class GameAgnosticTests(ITestOutputHelper output)
     /// <summary>The names in a line. The words people make their own names of are only words, in that one list.</summary>
     private static IEnumerable<string> In(string file, string text)
     {
-        if (Path.GetFileName(file) == "Persona.cs" && Regex.IsMatch(text, @"^\s*(""\w+"",?\s*)+$"))
-            return [];
-        return Names.Matches(text).Select(m => m.Value);
+        return IsNameList(file, text) ? [] : Names.Matches(text).Select(m => m.Value);
     }
+
+    private static bool IsNameList(string file, string text) => Path.GetFileName(file) == "Persona.cs" && Regex.IsMatch(text, @"^\s*(""\w+"",?\s*)+$");
 
     private static string Here([CallerFilePath] string path = "") => path;
 }

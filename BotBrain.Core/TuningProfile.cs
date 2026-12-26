@@ -207,7 +207,7 @@ public sealed class TuningProfile
         return null;
     }
 
-    private static void MergeObjects(JsonObject target, JsonObject overlay)
+    internal static void MergeObjects(JsonObject target, JsonObject overlay)
     {
         foreach (KeyValuePair<string, JsonNode?> kv in overlay)
         {

@@ -8,7 +8,7 @@ namespace BotBrain.Tests;
 /// <summary>Mounted guns and seats (VehicleRacingModule.Guns.cs, SandboxVehicles.cs), brain and sandbox together on an open field.</summary>
 public sealed class GunTests
 {
-    /// <summary>A bunker of MAG's shape: one gun all the way round, four passenger seats; the minigun's numbers [data].</summary>
+    /// <summary>A bunker of the reference game's shape: one gun all the way round, four passenger seats; the minigun's numbers [data].</summary>
     private static SandboxVehicles Bunker(Simulation sim, float x, float y, byte team, float yawDeg = 180, string yawArc = "null", float spawnShare = 0,
         int shotsToOverheat = 80, float damage = 30, string doors = "")
     {
@@ -66,7 +66,7 @@ public sealed class GunTests
     /// <summary>
     /// A bot at a bunker's gun: no feet (it stays at the gun), the gun's own
     /// pitch arc, and enemies in front of it killed from the gun, by the
-    /// gun's numbers. The gun never runs dry (MAG's turret weapons are
+    /// gun's numbers. The gun never runs dry (the reference game's turret weapons are
     /// infinite_ammo [data]); only heat stops it.
     /// </summary>
     [Fact]
@@ -269,7 +269,7 @@ public sealed class GunTests
     }
 
     /// <summary>
-    /// A shielded gun seat (MAG's APC: the gunner is inside the armour): an
+    /// A shielded gun seat (the reference game's APC: the gunner is inside the armour): an
     /// enemy bot in plain view of the gun neither sees nor hurts the gunner,
     /// while the gunner fights it.
     /// </summary>
@@ -436,7 +436,7 @@ public sealed class GunTests
     }
 
     /// <summary>
-    /// Spawned into a bunker's passenger seat (MAG puts a player who spawns
+    /// Spawned into a bunker's passenger seat (the reference game puts a player who spawns
     /// at a bunker in its last free seat): each rider either takes the free
     /// gun or gets out within a few seconds; nobody sits on in a bunker
     /// going nowhere. Over a few matches some take the gun.
@@ -486,11 +486,11 @@ public sealed class GunTests
         Assert.Equal(0, world.Stats.Faults);
     }
 
-    /// <summary>Two doors 7 m in front of and behind the bunker's middle, on its own floor (MAG's bunker has six).</summary>
+    /// <summary>Two doors 7 m in front of and behind the bunker's middle, on its own floor (the reference game's bunker has six).</summary>
     private const string FrontBackDoors = "[[7, 0, 0], [-7, 0, 0]]";
 
     /// <summary>
-    /// 2026-12-21 (the owner): a bunker with doors is got into only at a door, and its gun is manned from inside by a
+    /// 2026-12-21: a bunker with doors is got into only at a door, and its gun is manned from inside by a
     /// seat change. Defenders walk to a door, get in, and end up at the gun; nobody is refused for standing at no door.
     /// </summary>
     [Fact]
@@ -547,7 +547,7 @@ public sealed class GunTests
     }
 
     /// <summary>
-    /// 2026-12-15 (live Baku): a fixed gun by a site its side took and that
+    /// 2026-12-15 (live): a fixed gun by a site its side took and that
     /// is now locked for good is not one to defend. With no fight anywhere,
     /// bots by their own live objective walk to the bunker's gun; the same
     /// bots by the same objective locked do not.
@@ -646,7 +646,7 @@ public sealed class GunTests
         Assert.Same(vehicles.All[0], p.Vehicle);
     }
 
-    /// <summary>A vehicle a hack opens (MAG's transport) is not there before the hack, comes at it whole, and once lost waits for the next one.</summary>
+    /// <summary>A vehicle a hack opens (the reference game's transport) is not there before the hack, comes at it whole, and once lost waits for the next one.</summary>
     [Fact]
     public void A_transport_is_there_only_once_its_console_is_hacked()
     {

@@ -5,10 +5,10 @@ namespace BotBrain.Sandbox;
 /// <summary>
 /// The stand-in game's rifle: shots leave within a cone that widens with each
 /// shot and while moving, and closes again when the player stops and lets
-/// go. The numbers are MAG's M4A1 standing (weapons.lua reticule_params_stand
-/// and aim_camera_reticule_modifier), read the same way the MAG body reads
-/// them, so the sandbox's hit rates are comparable. How MAG itself uses these
-/// fields was not read from its code: see the MAG body's WeaponSpread [guess].
+/// go. The numbers are the reference game's default rifle standing (reticule_params_stand
+/// and aim_camera_reticule_modifier), read the same way the reference game's body reads
+/// them, so the sandbox's hit rates are comparable. How the reference game itself uses these
+/// fields was not read from its code: see the reference game's body's WeaponSpread [guess].
 /// </summary>
 public sealed class GunSpread
 {

@@ -9,7 +9,7 @@ namespace BotBrain.Tests;
 
 /// <summary>
 /// The 2026-12-21 simulation round's route storms and wedges
-/// (iteration/sims/round2-2026-12-21/FINDINGS.md): bots cut off from where they
+/// (2026-12-21): bots cut off from where they
 /// were sent stop asking for routes, and vehicle routes go round solid things
 /// the walkers' mesh crosses.
 /// </summary>
@@ -74,7 +74,7 @@ public sealed class RouteStormTests
     public void A_vehicle_route_goes_round_a_fence_the_walkers_mesh_crosses()
     {
         // A floor 100 by 40 m and a fence across it at x = 50 from y = -1 to 30, 2 m high: solid in the level,
-        // but the walkers' mesh is built without it (as Valor's base fence, which the mesh crossed).
+        // but the walkers' mesh is built without it (as a base fence, which the mesh crossed).
         Vector3[] floor = [new(0, 0, 0), new(100, 0, 0), new(100, 40, 0), new(0, 40, 0)];
         TriangleMesh bare = new(floor, [0, 1, 2, 0, 2, 3]);
         TriangleMesh fenced = new([.. floor, new(50, -1, 0), new(50, 30, 0), new(50, 30, 2), new(50, -1, 2)],

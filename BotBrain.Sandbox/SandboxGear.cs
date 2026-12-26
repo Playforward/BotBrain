@@ -26,19 +26,19 @@ internal sealed class SandboxGear
         public List<ItemSheet> Items { get; set; } = [];
         public Dictionary<string, string> Names { get; set; } = [];
         public List<ChoiceOption> Loadouts { get; set; } = [];
-        /// <summary>Players go down before they die (MAG's incapacitation), or null for straight to dead.</summary>
+        /// <summary>Players go down before they die (the reference game's incapacitation), or null for straight to dead.</summary>
         public DownedRules? Downed { get; set; }
         /// <summary>Structures their team repairs (item 3), broken at set times.</summary>
         public List<StructureSpec> Structures { get; set; } = [];
         /// <summary>The sandbox's own numbers the brain is not told: a blast's damage at its centre, a gas cloud's damage a second, by item id.</summary>
         public Dictionary<string, float> Damage { get; set; } = [];
-        /// <summary>How close an enemy sets a mine off, by item id (MAG's claymore 6 m in a 30° arc [data]).</summary>
+        /// <summary>How close an enemy sets a mine off, by item id (the reference game's claymore 6 m in a 30° arc [data]).</summary>
         public Dictionary<string, float> TriggerM { get; set; } = [];
-        /// <summary>A teammate's share of a blast (MAG's FriendlyFireDamageMultiplier 0.5 [data]).</summary>
+        /// <summary>A teammate's share of a blast (the reference game's FriendlyFireDamageMultiplier 0.5 [data]).</summary>
         public float FriendlyFire { get; set; } = 0.5f;
         /// <summary>
-        /// Throws fly their arc with no walls in the way, as MAG's server flies
-        /// them (Plugin.MagGameServer Grenades.Detonation: gravity and the fuse,
+        /// Throws fly their arc with no walls in the way, as the reference game's server flies
+        /// them (gravity and the fuse,
         /// down at the thrower's ground height). Off by default: the sandbox's
         /// own throws stop at a wall. On for runs that must match live
         /// (live smoke went off 2.3 m from where it
@@ -76,7 +76,7 @@ internal sealed class SandboxGear
     public int FragCasualtiesSelf, FragCasualtiesOwn, FragCasualtiesEnemy;
 
     /// <summary>
-    /// A structure: whose, where, how close a repairer stands, and MAG's
+    /// A structure: whose, where, how close a repairer stands, and the reference game's
     /// repair rule: one repairer takes <see cref="RepairS"/>, more go faster,
     /// never under <see cref="MinRepairS"/> (the level's TimeToRepairMs and
     /// MinTimeToRepairMs [data]). The sandbox breaks it at <see cref="BreakAt"/>
@@ -106,11 +106,11 @@ internal sealed class SandboxGear
     public readonly List<StructureState> Structures = [];
 
     /// <summary>
-    /// MAG's downed state (character_gameplay.zpr): a killing hit under
+    /// the reference game's downed state: a killing hit under
     /// <see cref="FinishDamage"/> downs instead of kills; the downed bleed out
     /// after <see cref="BleedS"/>; damage while down adds up to the same
     /// threshold and finishes them; a revive brings them back with
-    /// <see cref="ReviveShare"/> of their health (MAG: the medic's skill).
+    /// <see cref="ReviveShare"/> of their health (the reference game: the medic's skill).
     /// </summary>
     public sealed class DownedRules
     {
@@ -242,7 +242,7 @@ internal sealed class SandboxGear
         bool done = false;
         if (spec.Use is "self" or "ally" && spec.Effects?.Contains("heal") == true && command.TargetEntity == p.Id)
         {
-            // A heal given over its time, as MAG's server does; a new heal replaces one still running.
+            // A heal given over its time, as the reference game's server does; a new heal replaces one still running.
             p.HealLeft = spec.HealShare * 100f;
             p.HealRate = p.HealLeft / MathF.Max(spec.EffectS, Simulation.Dt);
             p.HealItem = spec.Id;
@@ -277,7 +277,7 @@ internal sealed class SandboxGear
         }
         else if (spec.Use == "ally" && command.TargetEntity != p.Id)
         {
-            // Another player: a teammate within the kit's reach, in sight (MAG wants sight [wiki]).
+            // Another player: a teammate within the kit's reach, in sight (the reference game wants sight [wiki]).
             uint target = command.TargetEntity;
             SimPlayer? q = null;
             foreach (SimPlayer o in players)
@@ -506,7 +506,7 @@ internal sealed class SandboxGear
         }
     }
 
-    /// <summary>A blast: full damage at the middle, half at the half radius, none at the edge (MAG's falloff as the server models it [guess]); walls shelter; a mine's only forward.</summary>
+    /// <summary>A blast: full damage at the middle, half at the half radius, none at the edge (the reference game's falloff as the server models it [guess]); walls shelter; a mine's only forward.</summary>
     private void Blast(SimPlayer by, ItemSheet spec, Vector3 at, IReadOnlyList<SimPlayer> players, BotBrain.Maps.GridMap map, Action<SimPlayer, SimPlayer, float> hurt, float? frontYaw)
     {
         if (!File.Damage.TryGetValue(spec.Id.ToString(), out float damage) || spec.BlastM <= 0)

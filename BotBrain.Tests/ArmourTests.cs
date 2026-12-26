@@ -14,7 +14,7 @@ namespace BotBrain.Tests;
 public sealed class ArmourTests
 {
     /// <summary>
-    /// APCs of MAG's shape (Interdiction's, by vehiclesfile.py): a driver, the
+    /// APCs of the reference game's shape (the command-post mode's): a driver, the
     /// main gun, passengers; 200 health, ArmorType 5 (rating 65, coverage 0.95)
     /// [data]; the main gun's vehicle damage 114 and the rocket's 1100 [data].
     /// </summary>
@@ -60,7 +60,7 @@ public sealed class ArmourTests
           "loadouts": [ { "label": "engineer", "items": [1, 14] } ] }
         """;
 
-    /// <summary>A structure of <paramref name="team"/> the other side can set a charge on (Interdiction's mortar battery, with a short fuse).</summary>
+    /// <summary>A structure of <paramref name="team"/> the other side can set a charge on (the mortar battery, with a short fuse).</summary>
     private static InteractObjectives Battery(float x, float y, int team, float fuse = 6f)
     {
         string file = Path.Combine(Path.GetTempPath(), $"bb-armour-obj-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
@@ -336,7 +336,7 @@ public sealed class ArmourTests
     /// A leader with a strike ready and the other side's structure standing
     /// calls the strike on it, though not in the match's first four minutes,
     /// and it is destroyed; while it is down, its side's strikes are off
-    /// (Interdiction's mortar battery).
+    /// (the mortar battery).
     /// </summary>
     [Fact]
     public void A_leader_strikes_the_enemy_structure_and_its_sides_strikes_go_off()
@@ -404,7 +404,7 @@ public sealed class ArmourTests
 
     /// <summary>
     /// A structure of theirs broken far off (about 240 m, as a side's spawns
-    /// stand 120-200 m and more from its mortar battery on Valor), with an
+    /// stand 120-200 m and more from its mortar battery), with an
     /// objective to play nearer: the engineers still go and repair it, the
     /// pull growing the longer it stays down. Until 2026-12-02 nothing past
     /// 200 m was considered, and a battery blown in the other side's ground
@@ -443,7 +443,7 @@ public sealed class ArmourTests
     /// Squad lanes (ShooterModule.Lanes.cs, 2026-12-04): two enemy AA batteries, one
     /// 22 m from the squad in another squad's area, one 68 m off in its own.
     /// Its leader marks its own lane's, and the squad blows that one, not the
-    /// near one. The owner, live: squad leaders "pick objectives for our squad
+    /// near one. A player, live: squad leaders "pick objectives for our squad
     /// that is not in our lane".
     /// </summary>
     [Fact]
@@ -519,7 +519,7 @@ public sealed class ArmourTests
     }
 
     /// <summary>
-    /// A repair the body never takes (live 2026-12-05, Baku: a bunker's gun out
+    /// A repair the body never takes (live 2026-12-05: a bunker's gun out
     /// of reach): its structure gains nothing however long the kit is held. The
     /// engineers give it up after a few seconds of nothing instead of standing
     /// at it for the rest of the match.

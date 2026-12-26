@@ -1,17 +1,18 @@
 using System.Globalization;
 using System.Net;
 using BotBrain.Core;
+using BotBrain.Core.Licensing;
 
 namespace BotBrain.Host;
 
 /// <summary>
-/// The Host's command line (FUTURE-FEATURES item 8): where it listens, where
+/// The Host's command line: where it listens, where
 /// the maps are, and the <see cref="BrainOptions"/> it hands the brain.
 /// </summary>
 public sealed class HostOptions
 {
-    public const string Usage = """
-        BotBrain.Host: the brain as a standalone process. Bodies connect to it over TCP.
+    public static readonly string Usage = $"""
+        {ProductBrand.DisplayName} Host: the brain as a standalone process. Bodies connect to it over TCP.
           --bind ADDR            address to listen on for bodies (default 127.0.0.1; "any" for every
                                  IPv4 address, "any6" for every IPv6 one). Bodies are not
                                  authenticated: bind beyond this machine only on a network you trust
@@ -20,7 +21,9 @@ public sealed class HostOptions
           --all-full             run every agent at full fidelity
           --record DIR           record every match into this folder for the replay viewer
           --seed N               master RNG seed
-          --tuning PATH          optional JSON tuning profile (M6)
+          --preset NAME          how the bots feel to play with: balanced (the default), chill_pub,
+                                 rookie_friendly or sweaty_ranked
+          --tuning PATH          optional JSON tuning profile (M6); what it sets wins over --preset
           --roster PATH          optional shared SQLite roster: the regulars, how well each plays,
                                  and their friendships and grudges (careers are the game's)
           --inspect [PORT]       watch matches live in the viewer at http://127.0.0.1:PORT/ (default 24801)
@@ -29,6 +32,10 @@ public sealed class HostOptions
           --inspect-window SEC   seconds of each match a viewer can rewind through (default 120)
           --no-warmup            start at once: the first match then compiles the brain as it plays
           --shutdown-wait SEC    on SIGINT/SIGTERM, how long open matches get to close (default 10)
+          --license-key KEY      your license key. Everything works without one, just the same; it can also be in
+                                 {ProductBrand.LicenseEnvVar}, or in {LicenseLoader.FileName} in your settings folder
+          --license-file PATH    read the license key from this file
+          --check-license        say what license this copy has, and stop (exit code 0 with a valid one, else 1)
         """;
 
     public IPAddress Bind { get; set; } = IPAddress.Loopback;
@@ -37,6 +44,9 @@ public sealed class HostOptions
     public TimeSpan ShutdownWait { get; set; } = TimeSpan.FromSeconds(10);
     /// <summary>Compile the brain and play a small made-up match before listening (<see cref="BrainWarmup"/>).</summary>
     public bool Warmup { get; set; } = true;
+    public string? LicenseKey { get; set; }
+    public string? LicenseFile { get; set; }
+    public bool CheckLicense { get; set; }
     public BrainOptions Brain { get; } = new();
 
     /// <summary>
@@ -77,10 +87,18 @@ public sealed class HostOptions
                     case "--bind": o.Bind = ParseAddress(Next("--bind")); break;
                     case "--port": o.Port = ParsePort(Next("--port")); break;
                     case "--no-warmup": o.Warmup = false; break;
+                    case "--license-key": o.LicenseKey = Next("--license-key"); break;
+                    case "--license-file": o.LicenseFile = Next("--license-file"); break;
+                    case "--check-license": o.CheckLicense = true; break;
                     case "--maps": o.MapDirectory = Next("--maps"); break;
                     case "--all-full": b.ForceFullFidelity = true; break;
                     case "--record": b.RecordDirectory = Next("--record"); break;
                     case "--seed": b.Seed = ulong.Parse(Next("--seed"), CultureInfo.InvariantCulture); break;
+                    case "--preset":
+                        b.Preset = Next("--preset");
+                        if (TuningPresets.Find(b.Preset) is null)
+                            throw new FormatException($"no preset called {b.Preset} (there are {string.Join(", ", TuningPresets.All.Select(p => p.Name))})");
+                        break;
                     case "--tuning": b.TuningPath = Next("--tuning"); break;
                     case "--roster": b.RosterPath = Next("--roster"); break;
                     case "--inspect":

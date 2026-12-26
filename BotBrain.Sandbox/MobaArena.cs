@@ -124,7 +124,7 @@ public sealed class MobaArena : IDisposable
     private uint _tick, _nextMob = 1000;
     private double _nextWave = 3;
 
-    public MobaArena(MobaPlan plan, ulong seed, string? record = null, IReadOnlyList<ulong>?[]? people = null, TuningProfile? tuning = null)
+    public MobaArena(MobaPlan plan, ulong seed, string? record = null, IReadOnlyList<ulong>?[]? people = null, TuningProfile? tuning = null, LiveInspector? inspector = null)
     {
         Plan = plan;
         _dice = new Random((int)(seed % int.MaxValue));
@@ -141,7 +141,11 @@ public sealed class MobaArena : IDisposable
         for (int side = 0; side < 2; side++)
         {
             if (side == 0 || !plan.StandIns)
-                Worlds[side] = new World(side + 1, Manifest, Map, new BrainOptions { Seed = seed * 2 + (ulong)side, ForceFullFidelity = true, RecordDirectory = record, Tuning = tuning });
+            {
+                BrainOptions options = new() { Seed = seed * 2 + (ulong)side, ForceFullFidelity = true, RecordDirectory = record, Tuning = tuning };
+                inspector?.Stream(options, side + 1, Manifest, Map.Id);
+                Worlds[side] = new World(side + 1, Manifest, Map, options);
+            }
             for (int i = 0; i < plan.PerSide; i++)
             {
                 Hero h = new() { Side = side, Slot = i, Entity = (uint)(1 + 10 * side + i), At = Bases[side] + 3 * Turn(i * MathF.Tau / plan.PerSide), Yaw = side == 0 ? 0 : MathF.PI };

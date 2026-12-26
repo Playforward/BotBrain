@@ -7,9 +7,9 @@ in a match and carries out what the brain asks. The other guides:
 [adding things bots can do](ADDING-CAPABILITIES.md). The wire format is in
 [ATTACH-PROTOCOL.md](ATTACH-PROTOCOL.md).
 
-MAG is the one game done so far and is the worked example throughout. Its
-body is three files in `Plugin.MagGameServer/Battle/`: `BotGame.cs`,
-`MagGameComponent.Bots.cs` and `BotMath.cs`.
+Two games have been done. Examples marked "the reference game" come from the first, a large
+team shooter whose game server moves the bots. Its body lives in that server, not in this
+repository; what it consists of is in section 7.
 
 ## 1. Can the brain play this game today?
 
@@ -37,15 +37,15 @@ player's character is and whether its shots hit?**
 
 | Who decides | Kind of body | What you write | Example |
 |---|---|---|---|
-| Each player's own client (the server relays and trusts it) | **Server-side.** A bot is a seat with no connection. | The server moves each bot, checks its shots against the level, and sends the clients what a real client would have sent. | MAG. Built. |
+| Each player's own client (the server relays and trusts it) | **Server-side.** A bot is a seat with no connection. | The server moves each bot, checks its shots against the level, and sends the clients what a real client would have sent. | The reference game. Built. |
 | A dedicated server that simulates everyone from their inputs | **Server-side, lighter.** | Feed the bot's stick and buttons in where a client's input arrives. The game does the rest. | None yet. |
-| One console hosts the match (peer to peer, PS3 or RPCS3), and a small agent can be patched into the host's game | **In-host.** A bot is a seat the host's own server adds; the PC bridge walks it and sends the messages a real console would. | A C seat hook in `BotAgent/games/<game>/` (open a seat, deliver a message as from that seat) and an `IGameAdapter` in `BotAgent/bridge/Adapters/` (the game's actions, teams and message layouts). The bridge does the rest (section 5.8). | Gotham City Impostors. Built. |
+| One console hosts the match (peer to peer, a console or its emulator), and a small agent can be patched into the host's game | **In-host.** A bot is a seat the host's own server adds; the PC bridge walks it and sends the messages a real console would. | A C seat hook in `BotAgent/games/<game>/` (open a seat, deliver a message as from that seat) and an `IGameAdapter` in `BotAgent/bridge/Adapters/` (the game's actions, teams and message layouts). The bridge does the rest (section 5.8). | The second game. Built. |
 | One player's machine hosts, or it is peer to peer, on PC | **Real client.** One running copy of the game per bot, driven through a virtual pad by the shim. | Read the game's state from memory, write pad input. | None yet. Fits small-lobby PC titles. |
 | As above, but a game copy per bot is too heavy | **Headless client.** A program that speaks the game's network protocol as a player. | The game's whole client protocol, plus movement and shots. | None yet. The most work. |
 
 Count the cost of the first row honestly: a server-side body for a game
 whose clients own their characters has to do the game's movement and
-shooting itself. For MAG that is about 700 lines, and it still cannot
+shooting itself. For the reference game that is about 700 lines, and it still cannot
 jump, crouch or climb.
 
 ## 3. What you need from the game
@@ -93,15 +93,15 @@ triangles           3 × i32 each: indices into the vertices
 ```
 
 in the **brain's axes: metres, z up, x and y on the ground.** Convert from
-the game's axes here, once (MAG is y-up, so brain x = MAG X, brain y =
-MAG Z, brain z = MAG Y). Use the collision geometry, not the drawn
+the game's axes here, once (a game that is y-up: brain x = its X, brain y =
+its Z, brain z = its Y). Use the collision geometry, not the drawn
 geometry, if the game has both. Place every object where it stands in the
 level; a common mistake is to export models un-placed at the origin.
 
 **The spawn points**, as JSON, in the same axes:
 
 ```json
-{ "level": "mag_sver_sup_final",
+{ "level": "old_harbour",
   "points": [
     { "kind": "spawn",  "team": 0, "id": 0, "x": 182.9, "y": 391.2, "z": 124.0 },
     { "kind": "supply",                      "x": 201.5, "y": 240.0 } ] }
@@ -131,7 +131,7 @@ ledges, wall ends and building edges. The tool
 says whether it found routes between the two sides; if it did not, the
 sides do not connect, or the spawn teams are wrong.
 
-What usually goes wrong, from MAG:
+What usually goes wrong:
 
 - *Only the spawn buildings are walkable:* the terrain was missing from
   the export, or spawns stand on platforms above the ground (the builder
@@ -151,10 +151,8 @@ bots. If the game keeps those in separate render data, adding them to the
 sight mesh only (not the walking grid) is what would fix it; nothing does
 that yet.
 
-MAG's exporter is GameDataTools' `mag/collision.py soup` (MAG's `mag/build_maps.py` runs the whole chain for every level).
-Gotham City Impostors' (LithTech Jupiter EX) is GameDataTools' `gci/wld.py soup`; it reads the
-level's own physics mesh, which is already in metres.
-Each engine needs its own.
+Each engine needs an exporter of its own. The best source is the level's own physics mesh: it is
+what the game's players collide with, and often already in metres.
 
 ### 4.1 Try the level at the game's pace (sandbox profile)
 
@@ -173,13 +171,12 @@ dotnet run --project BotBrain.Sandbox -c Release -- --map-file <level>.bbmap \
 ```
 
 The map tool's `--max-drop` (default 4 m) is how far a body may step off a
-ledge; set it to the game's own (MAG: 5.5 m, where its fall damage starts),
+ledge; set it to the game's own (the height where its fall damage starts is a good one),
 or spawns on higher platforms become places bots cannot leave.
 
 Write a game's profile from its own data, and say in its `note` which
-numbers are read and which are guesses. Gotham City Impostors' comes from
-its database: GameDataTools' `gci/sandboxprofile.py` (written as a profile JSON); MAG's from its scripts and the server
-plugin's tables: GameDataTools' `mag/sandboxprofile.py`. A profile tests the brain against a
+numbers are read and which are guesses. A game's own
+database or scripts are the place to look. A profile tests the brain against a
 game's time-to-kill, ranges and speeds; it does not show that the game's
 own features work. That takes the real body.
 
@@ -195,7 +192,7 @@ link to the brain, the human-like foot motor on the map package, velocity
 estimates for people, coordinate conversion and the game's profile. With it,
 a server-side body is the game's own parts only: its manifest, filling
 OBSERVE from the game's players, and carrying out shots, items and verbs the
-game's way. MAG's body is built this way (`Plugin.MagGameServer/Battle/`).
+game's way. The reference game's body is built this way.
 
 ### 5.1 The conversation
 
@@ -223,8 +220,7 @@ payload. The one-off messages are JSON with snake_case names. `OBSERVE`,
 whatever controls have arrived. If the brain is slow or gone, the game
 carries on, and bots whose controls are more than a quarter of a second
 old should go to neutral. The sandbox's `BodyLink.cs` is the smallest
-complete example (about 150 lines); MAG's `BotGame.Start`, `TickLoop` and
-`ReadLoop` are the real one.
+complete example (about 150 lines).
 
 ### 5.2 The manifest
 
@@ -256,7 +252,7 @@ Every tick, one record for **every** player in the match, people included,
 in the brain's axes:
 
 - **id:** stable for the match and **never 0** (0 means "unknown" in
-  events). MAG uses the character index plus one.
+  events). The reference game uses the character index plus one.
 - **flags:** `Alive`, and `Human` on people. Bots treat everyone alike;
   `Human` only decides which bots get full effort.
 - **position** of the feet, **velocity** (estimate it from position
@@ -274,8 +270,8 @@ Send the truth, including enemies behind walls. Hiding what a bot should
 not know is the brain's job, done the same way for every game.
 
 **Getting the angles right is the commonest source of bugs.** Write the
-conversions once, with a test, in one file (MAG: `BotMath.cs`), and
-calibrate against the real game: MAG's yaw convention was read off 17,000
+conversions once, with a test, in one file (`BodyKit` has the usual ones), and
+calibrate against the real game: the reference game's yaw convention was read off 17,000
 logged steps of sprinting players, by comparing which way they were moving
 with the yaw the client sent.
 
@@ -299,7 +295,7 @@ the stick going through the game's own dead zone and response curve.
 - **A server-side body** must turn them into movement itself. Each tick,
   per bot:
   1. **Turn:** apply the same dead zone and curve you declared in the
-     manifest to axes 2 and 3 (`BotMath.StickCurve`), times the top turn
+     manifest to axes 2 and 3, times the top turn
      rate, times the tick length.
   2. **Move:** rotate axes 0 and 1 by the bot's yaw, scale by run or
      sprint speed, and step with `GridMap.Move(from, to)`, which stops at
@@ -312,15 +308,8 @@ the stick going through the game's own dead zone and response curve.
   4. **Tell the clients:** send what a real client would send about its
      character, at the rate a real client sends it.
 
-  MAG's `Turn`, `Walk`, `Weapon`, `Fire` and `Replicate` in `BotGame.cs`
-  are exactly these four steps. The sandbox's `Simulation.cs` has the same
-  logic with no game attached.
-
-**The shared "body kit" is not built.** The spec plans one library for
-steps 1 to 3 so each server-side body only translates to its game. Today
-that code lives in MAG's `BotGame.cs` and the sandbox. The second
-server-side body should pull it out into a shared project instead of
-copying it.
+  `BotBrain.BodyKit` does steps 1 and 2, and helps with 3. The sandbox's `Simulation.cs` has the
+  same logic with no game attached.
 
 ### 5.5 Events
 
@@ -334,19 +323,19 @@ Send these as they happen; the brain's sense of danger depends on them.
 | `Objective` | A = objective id, B = new owning team | Squads are re-spread. |
 
 Send `Shot` for people as well as bots if the game tells you when a person
-fires. MAG's server only learns of a person's shot when it hits, so bots
-there are deaf to a person's misses.
+fires. A server that only learns of a person's shot when it hits has bots
+that are deaf to a person's misses.
 
 ### 5.6 The rest of a player's life
 
 Things a person's client does that a bot's body must do for it:
 
 - **Joining:** create the player when `SEAT_TAKE` arrives, with the name
-  the brain gave. Decide how many bots to ask for (MAG: fill each team up
-  to `FillPerTeam`).
+  the brain gave. Decide how many bots to ask for (say, fill each team up
+  to a number).
 - **Choices the game expects:** team, class, loadout, spawn point, "ready".
   The protocol has messages for letting the brain choose; they are not
-  built, so the body picks (MAG: default kit, spawn points shared out).
+  built, so the body picks (say, the default kit, spawn points shared out).
 - **Respawning:** ask to respawn after a pause of a few seconds, as a
   person reading the death screen would, not at once.
 - **Leaving:** remove the bots when the last person leaves or the match
@@ -355,7 +344,7 @@ Things a person's client does that a bot's body must do for it:
 ### 5.7 Where the brain runs
 
 - **In the game server's process** (C# only): create a `BrainServer` on a
-  loopback port and connect to it, as `MagGameComponent.Bots.cs` does.
+  loopback port and connect to it.
   Nothing else to start. The bodies still talk to it over the protocol.
 - **As its own process:** `dotnet run --project BotBrain.Host -- --port
   24800 --maps maps --record recordings`. Any language can attach, and one
@@ -368,7 +357,7 @@ Either way the brain and the body must be given the same map package.
 For a peer-to-peer console game, `BotAgent` already is the body; a game adds
 two small pieces:
 
-1. **The seat hook** (`BotAgent/games/<game>/`, C, built into an RPCS3 patch
+1. **The seat hook** (`BotAgent/games/<game>/`, C, built into a patch
    by `tools/build.py`): `game.json` gives the hook, the world record's fields
    (where each player's position, team, health and weapon are) and the
    messages' writer methods; `seat.c` opens and closes a seat and delivers a
@@ -386,7 +375,7 @@ two small pieces:
 `Match` does everything else for every game: seats on the adapter's teams,
 walking on the map with the body kit's motor (crouch, prone and aim when the
 adapter declares them), OBSERVE, the shots, damage and deaths the brain hears,
-and the health line. `GciAdapter.cs` is the worked example. Test a new adapter
+and the health line. The adapter that comes with it is the worked example. Test a new adapter
 offline first with `tools/fakeagent.py` (it speaks the relay, `--loss` drops
 packets) and a test like `BridgeAdapterTests`' fake three-team game.
 
@@ -407,8 +396,8 @@ Each step catches a different class of mistake, cheapest first.
    still": high numbers mean a map problem.
 3. **An automated test of your body** with a test client, if the game's
    server has one: bots are seated, appear, spawn, move, and damage works
-   both ways. MAG's is `Plugin.MagGameServer.Tests/BotTests.cs`.
-4. **Live, with few bots** (MAG started with four a side), recording on.
+   both ways.
+4. **Live, with few bots** (four a side is a good start), recording on.
    A game client can refuse or crash on a player nobody is behind; find
    that out with four before trying sixty.
 5. **Check by eye what no test can:** are bots standing on the ground, not
@@ -420,16 +409,16 @@ Each step catches a different class of mistake, cheapest first.
 
 ## 7. What a finished body consists of
 
-For orientation, MAG's:
+For orientation, the reference game's:
 
-| Piece | Where | Size |
-|---|---|---|
-| Level export to triangles and spawn points | GameDataTools' `mag/collision.py` | 225 lines of Python, after working out the file format |
-| Axis and angle conversions | `Battle/BotMath.cs` | 60 lines |
-| The link, the tick, movement, shooting, replication | `Battle/BotGame.cs` | 700 lines |
-| Seating, showing, removing and damaging bots in the game's own terms | `Battle/MagGameComponent.Bots.cs`, small edits in `MagGameComponent.cs` | 250 lines |
-| Settings | `MagBotSettings` in Plugin.Medius | 30 lines |
-| Test | `Plugin.MagGameServer.Tests/BotTests.cs` | 250 lines |
+| Piece | Size |
+|---|---|
+| Level export to triangles and spawn points | 225 lines of Python, after working out the file format |
+| Axis and angle conversions | 60 lines |
+| The link, the tick, movement, shooting, replication | 700 lines |
+| Seating, showing, removing and damaging bots in the game's own terms | 250 lines |
+| Settings | 30 lines |
+| Test | 250 lines |
 
 The export and the two "in the game's own terms" pieces are the
 game-specific research. The rest is the same for every server-side body

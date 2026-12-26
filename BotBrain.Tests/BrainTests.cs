@@ -671,7 +671,7 @@ public class BrainTests
             {
                 int players = Count(team, Role.Defender) + Count(team, Role.Attacker);
                 int major = Math.Max(Count(team, Role.Defender), Count(team, Role.Attacker));
-                // Team 1 owns every objective: 80% defend (2026-12-03, Domination's defenders hung back in the middle).
+                // Team 1 owns every objective: 80% defend (2026-12-03, one mode's defenders hung back in the middle).
                 // Team 0 owns nothing it can lose: no rear guard (owner, 2026-12-21; ShooterModule.Objectives.cs
                 // RebalanceStakes), so from 51% (an uplink of its own still at risk) to all of them attack.
                 (float low, float high) = team == 1 ? (0.8f, 0.8f) : (0.51f, 1f);
@@ -877,7 +877,7 @@ public class BrainTests
     /// <summary>
     /// a whole side heading for one objective used to run
     /// through each other and ball up at its stand (9.2% of a bot's life
-    /// inside another player in the Syr Darya match). Bodies keep apart now.
+    /// inside another player in one match). Bodies keep apart now.
     /// </summary>
     [Fact]
     public void Bots_heading_for_the_same_objective_keep_out_of_each_other()
@@ -2669,7 +2669,7 @@ public class BrainTests
     /// parties of 2–4 of one team, solos −1, the lone-wolf flags as seated.
     /// The draw is seeded, so the first seed here that seats a party of two
     /// or more seats the same one every run; the body-side squad check rides
-    /// MAG's own fixture (BotTests), which boots a real link.
+    /// the reference game's own fixture (BotTests), which boots a real link.
     /// </summary>
     [Fact]
     public void The_party_roster_snapshot_copies_the_seated_agents_and_an_unknown_world_reads_null()
@@ -4218,7 +4218,7 @@ public class BrainTests
     /// with a whole team defending one objective, the ring
     /// round it holds a few and the rest take posts out along the routes the
     /// enemy walks in. Before, every defender's post was 6–22 m from it
-    /// (Syr Darya: a median 18 of 31 inside 25 m of C).
+    /// (one match: a median 18 of 31 inside 25 m of C).
     /// </summary>
     /// <summary>
     /// reshaped by
@@ -4318,7 +4318,7 @@ public class BrainTests
         }
     }
 
-    // ---- 2026-11-23, a Kennicott match: attackers guarding A never engaged a defender retaking it ----
+    // ---- 2026-11-23, a sabotage match: attackers guarding A never engaged a defender retaking it ----
 
     /// <summary>
     /// Bots holding an objective notice an enemy who walks onto it: guards

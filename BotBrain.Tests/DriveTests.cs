@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Numerics;
 using BotBrain.Core;
 using BotBrain.Maps;
@@ -14,21 +15,18 @@ namespace BotBrain.Tests;
 public sealed class DriveTests
 {
     /// <summary>
-    /// Where MAG's built map packages are: <c>BOTBRAIN_MAG_MAPS</c> if set, else
-    /// <c>RE-Work/mag/v212/maps</c> beside this checkout. The real-level tests
-    /// skip when the folder or the level's package is not there.
+    /// A real level to drive on, for those who have one: a JSON file named by <c>BOTBRAIN_DRIVE_LEVEL</c>, or
+    /// <c>maps/drive-test.json</c> in this checkout. Its paths are from the file's own folder:
+    /// <code>{ "package": "level.bbmap", "objectives": "level.objectives.json", "vehicle": { "class": 0, "team": 0, "x": 1, "y": 2, "z": 3, "yaw_deg": 45, "eye_m": 2.6 }, "driver": [1, 2] }</code>
     /// </summary>
-    private static readonly string Maps = Environment.GetEnvironmentVariable("BOTBRAIN_MAG_MAPS") is { Length: > 0 } dir
-        ? dir
-        : Path.Combine(CheckoutParent(), "RE-Work", "mag", "v212", "maps");
-
-    /// <summary>The folder that holds this checkout (the one with BotBrain.slnx), or the test's own folder.</summary>
-    private static string CheckoutParent()
+    private static string? LevelFile()
     {
+        if (Environment.GetEnvironmentVariable("BOTBRAIN_DRIVE_LEVEL") is { Length: > 0 } named)
+            return named;
         for (DirectoryInfo? d = new(AppContext.BaseDirectory); d is not null; d = d.Parent)
             if (File.Exists(Path.Combine(d.FullName, "BotBrain.slnx")))
-                return d.Parent?.FullName ?? d.FullName;
-        return AppContext.BaseDirectory;
+                return Path.Combine(d.FullName, "maps", "drive-test.json") is { } own && File.Exists(own) ? own : null;
+        return null;
     }
 
     private static readonly GroundVehicle.Handling Apc = new(15, 5, 3, 6, 8, 50 * MathF.PI / 180, 3.15f, 1.5f);
@@ -78,25 +76,25 @@ public sealed class DriveTests
         return world;
     }
 
-    private static string? Level(string level) =>
-        Directory.Exists(Path.Combine(Maps, "v3")) ? Directory.GetFiles(Path.Combine(Maps, "v3"), level + "-*.bbmap").FirstOrDefault() : null;
-
     /// <summary>
-    /// On Interdiction Sver: a bot at the wheel of its side's APC on the
+    /// On a real level: a bot at the wheel of its side's APC on the
     /// spawn line, the three posts nobody's, drives it a long way forward
     /// and parks short of a post, then gets out (or takes the gun).
     /// </summary>
     [Fact]
     public void A_bot_drives_its_sides_APC_from_the_spawn_line_to_short_of_a_post()
     {
-        string? package = Level("mag_interdiction_sver_final");
-        if (package is null)
-            return; // the level's package is not on this machine
-        GridMap map = GridMap.Deserialize(File.ReadAllBytes(package));
-        Simulation sim = new(map, 3) { Interacts = new InteractObjectives(Path.Combine(Maps, "mag_interdiction_sver_final.objectives.json")) };
-        sim.Vehicles = Vehicles(sim, """{ "class": 0, "team": 0, "x": 108.69, "y": 433.75, "z": 39.65, "yaw_deg": 45.13, "eye_m": 2.6 }""");
+        string? file = LevelFile();
+        Assert.SkipWhen(file is null, "no real level to drive on here (see LevelFile)");
+        JsonNode level = JsonNode.Parse(File.ReadAllText(file!))!;
+        string At(string name) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file!))!, (string)level[name]!);
+        string packagePath = At("package"), objectivesPath = At("objectives");
+        Assert.SkipWhen(!File.Exists(packagePath) || !File.Exists(objectivesPath), "the real level files named in drive-test.json are not accessible here");
+        GridMap map = GridMap.Deserialize(File.ReadAllBytes(packagePath));
+        Simulation sim = new(map, 3) { Interacts = new InteractObjectives(objectivesPath) };
+        sim.Vehicles = Vehicles(sim, level["vehicle"]!.ToJsonString());
         SandboxVehicles.SimVehicle apc = sim.Vehicles.All[0];
-        SimPlayer driver = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(110, 433));
+        SimPlayer driver = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2((float)level["driver"]![0]!, (float)level["driver"]![1]!));
         SandboxVehicles.Put(driver, apc, 0);
         Vector3 home = apc.Position;
         string log = "";
@@ -197,7 +195,7 @@ public sealed class DriveTests
     }
 
     /// <summary>
-    /// A driven vehicle hits a body on foot at speed: hurt by MAG's rule (35 a
+    /// A driven vehicle hits a body on foot at speed: hurt by the reference game's rule (35 a
     /// m/s over 7), once a second at most, and pushed out of the hull; below
     /// 7 m/s only pushed.
     /// </summary>

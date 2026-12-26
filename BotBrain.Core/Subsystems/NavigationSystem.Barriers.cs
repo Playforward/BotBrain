@@ -17,7 +17,7 @@ internal sealed partial class NavigationSystem
     private const float RepairTouchM = 1.5f;
 
     /// <summary>
-    /// Whether a repair tool reaches this structure from here. The owner, 2026-12-21: a gate, roadblock or
+    /// Whether a repair tool reaches this structure from here. 2026-12-21: a gate, roadblock or
     /// bridge is repaired at any point of it the tool touches; the wiki says the same of bridges. Its middle
     /// cannot be reached at all when the thing blocks the way to it (a bridge that is down).
     /// </summary>

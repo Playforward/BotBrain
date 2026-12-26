@@ -134,7 +134,7 @@ public sealed class RacingArena : IDisposable
     private bool _green;
 
     /// <param name="people">Who drives, by seed; null for whoever comes.</param>
-    public RacingArena(RacePlan plan, ulong seed, string? record = null, IReadOnlyList<ulong>? people = null, TuningProfile? tuning = null)
+    public RacingArena(RacePlan plan, ulong seed, string? record = null, IReadOnlyList<ulong>? people = null, TuningProfile? tuning = null, LiveInspector? inspector = null)
     {
         (Plan, _dice) = (plan, new Random((int)seed));
         Track = new SplineTrackMap(plan.Centre, plan.Closed);
@@ -182,7 +182,9 @@ public sealed class RacingArena : IDisposable
                 : [],
             GoalKinds = [GoalKinds.CourseRace],
         };
-        World = new World(1, Manifest, new BrainOptions { Seed = seed, ForceFullFidelity = true, RecordDirectory = record, Tuning = tuning });
+        BrainOptions options = new() { Seed = seed, ForceFullFidelity = true, RecordDirectory = record, Tuning = tuning };
+        inspector?.Stream(options, 1, Manifest, plan.Name);
+        World = new World(1, Manifest, options);
         int[] places = [.. Enumerable.Range(0, plan.Cars)];
         _dice.Shuffle(places);
         Cars = new Car[plan.Cars];

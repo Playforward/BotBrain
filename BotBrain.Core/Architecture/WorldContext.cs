@@ -162,7 +162,7 @@ internal sealed partial class WorldContext
             Roster = new RosterStore(options.RosterPath, options.RosterSize, options.RosterSeed);
             OwnsRoster = true;
         }
-        Tuning = options.Tuning ?? TuningProfile.Load(options.TuningPath, manifest.Title);
+        Tuning = options.Tuning ?? TuningPresets.Load(options.Preset, options.TuningPath, manifest.Title);
         TuningHash = Tuning.ComputeHash();
         MeasureGame(); // the ground and the guns (WorldContext.Rulers.cs)
         Body = BodyHeights.Of(mode?.Body);

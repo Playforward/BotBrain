@@ -118,7 +118,7 @@ internal sealed partial class Simulation
     public const int TickHz = 30;
     public const float Dt = 1f / TickHz;
     public const float Eye = 1.6f, BodyHeight = 1.8f, HeadHeight = 1.5f;
-    /// <summary>Crouched and prone: how tall, where the head begins and where the gun is, metres [guess, as MAG's body].</summary>
+    /// <summary>Crouched and prone: how tall, where the head begins and where the gun is, metres [guess, as the reference game's body].</summary>
     private const float CrouchBody = 1.2f, CrouchHead = 0.95f, CrouchEye = 1.1f, ProneBody = 0.5f, ProneHead = 0.38f, ProneEye = 0.35f;
 
     internal static float EyeOf(SimPlayer p) => p.Vehicle is not null ? Eye : p.Prone ? ProneEye : p.Crouched ? CrouchEye : Eye;
@@ -199,7 +199,7 @@ internal sealed partial class Simulation
     public readonly List<ChoiceMessage> PendingChoices = [];
     public readonly List<PhaseMessage> PendingPhases = [];
     public readonly List<BarrierSpec> Barriers = [];
-    /// <summary>Each side's play area: its players and vehicles are held to it, as MAG's are. Said in the manifest unless <see cref="PlayAreasUntold"/> (the brain before it knew of them).</summary>
+    /// <summary>Each side's play area: its players and vehicles are held to it, as the reference game's are. Said in the manifest unless <see cref="PlayAreasUntold"/> (the brain before it knew of them).</summary>
     public readonly Dictionary<int, PlayArea> PlayAreas = [];
     public bool PlayAreasUntold;
     /// <summary>Ticks players spent pushing at their border and getting less than half the step they asked for.</summary>
@@ -210,7 +210,7 @@ internal sealed partial class Simulation
     /// <summary>Barriers that follow a demolition structure: true for a bridge (in the way while down), false for a gate or roadblock (while whole).</summary>
     private readonly Dictionary<int, bool> _structureBarriers = [];
 
-    /// <summary>MAG's gates, roadblocks and bridges from the map's barrier shapes, as the MAG body's BotBarriers; how many.</summary>
+    /// <summary>The reference game's gates, roadblocks and bridges from the map's barrier shapes, as that game's body sends them; how many.</summary>
     public int AddStructureBarriers()
     {
         if (Map.Barriers is not { } shapes || Interacts?.Demolition is not { } structures)
@@ -232,7 +232,7 @@ internal sealed partial class Simulation
         return _structureBarriers.Count;
     }
 
-    /// <summary>[guess] A repair tool's reach from a barrier's outside, m: the MAG body's.</summary>
+    /// <summary>[guess] A repair tool's reach from a barrier's outside, m: that game's body's.</summary>
     private const float RepairReachM = 2f;
 
     private bool TouchesBarrier(int id, Vector3 feet)
@@ -286,7 +286,7 @@ internal sealed partial class Simulation
 
     private NavOverlay? _bodyOverlay;
 
-    /// <summary>The barriers as bodies walk among them: the overlay the MAG body gives its motor (2026-12-22; without it, walls only the live game had went unseen here).</summary>
+    /// <summary>The barriers as bodies walk among them: the overlay the reference game's body gives its motor (2026-12-22; without it, walls only the live game had went unseen here).</summary>
     private NavOverlaySnapshot? BodyOverlay()
     {
         if (Barriers.Count == 0)
@@ -425,7 +425,7 @@ internal sealed partial class Simulation
             : [
                 new ItemSheet
                 {
-                    Id = 1, Class = "rifle", Fire = "auto", Mag = Magazine, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 80], // as the MAG server declares its rifle: at the brain's own reference
+                    Id = 1, Class = "rifle", Fire = "auto", Mag = Magazine, ReloadS = 2.4f, RoundsPerS = 10, RangeM = [5, 80], // as the reference game's server declares its rifle: at the brain's own reference
                     RecoilPitchDeg = ExtendedVerbs ? RifleRecoilPitchDeg : 0f,
                     RecoilYawDeg = ExtendedVerbs ? RifleRecoilYawDeg : 0f,
                     RecoilRecoverS = ExtendedVerbs ? RifleRecoilRecoverS : 0f,

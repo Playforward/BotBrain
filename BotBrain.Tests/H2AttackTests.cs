@@ -321,7 +321,7 @@ public sealed class H2AttackTests
     /// <summary>
     /// the manner label rides the agent block (the additive-JSON pattern of
     /// `party`), so the live report can read the rush/middle/hang-back mix
-    /// that darien's respawn walk hides from the median-distance classes.
+    /// that a long respawn walk hides from the median-distance classes.
     /// Every bot's block carries its manner, and it is MannerOf's.
     /// </summary>
     [Fact]

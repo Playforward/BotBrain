@@ -59,14 +59,19 @@ public sealed class BrainOptions
 
     /// <summary>Seconds of frames the live inspector keeps for a viewer that joins late (and can rewind through).</summary>
     public double InspectWindowSeconds { get; set; } = 120;
+    /// <summary>The license the inspector shows. It has no say in how anything plays.</summary>
+    public Licensing.LicenseState License { get; set; } = new(Licensing.LicenseInfo.Unlicensed);
 
     /// <summary>The world's live stream, set by the server for each world it opens.</summary>
     internal LiveFeed? Live { get; set; }
 
+    /// <summary>One of <see cref="TuningPresets"/> by name, beneath the file at <see cref="TuningPath"/>: what that file sets wins. Null for the brain's own numbers.</summary>
+    public string? Preset { get; set; }
+
     /// <summary>Optional path to a JSON <see cref="TuningProfile"/> file (M6).</summary>
     public string? TuningPath { get; set; }
 
-    /// <summary>Optional in-memory <see cref="TuningProfile"/> (takes precedence over <see cref="TuningPath"/>).</summary>
+    /// <summary>Optional in-memory <see cref="TuningProfile"/> (takes precedence over <see cref="TuningPath"/> and <see cref="Preset"/>).</summary>
     public TuningProfile? Tuning { get; set; }
 
     /// <summary>Optional shared cross-title SQLite roster path (null/empty keeps matches stateless).</summary>

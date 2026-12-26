@@ -617,7 +617,7 @@ public sealed class BeliefMemorySideQuestTests
 
     // ---- Off ----
 
-    /// <summary>That whole matches then play as before is measured against the build from before (iteration/sims/v2f-2026-12-24); here, that nothing of it stirs.</summary>
+    /// <summary>That whole matches then play as before is measured against the build from before (2026-12-21); here, that nothing of it stirs.</summary>
     [Fact]
     public void With_all_four_off_nobody_knows_remembers_or_is_up_to_anything()
     {

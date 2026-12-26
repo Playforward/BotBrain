@@ -343,7 +343,7 @@ public sealed class HabitsTests
         // Team 0 holds 0 and 1 (its defenders' business, equally urgent); team 1 holds 2 and 3. Objective 3 is
         // locked and unlocked again and again: news, but no more urgent business for team 0's defenders. Before
         // 2026-12-21 every such event had every bot draw its objective again (8,000-8,900 switches in 600 s on
-        // the Domination levels); now a defender keeps its own.
+        // one mode's levels); now a defender keeps its own.
         Crowd crowd = new(12, (i, team) => team == 0 ? new Vector2(30 + 3 * i, 64) : new Vector2(100, 10 + 4 * i));
         crowd.World.SetGoals(new GoalsMessage
         {

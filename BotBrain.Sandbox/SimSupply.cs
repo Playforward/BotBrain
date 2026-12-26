@@ -11,7 +11,7 @@ namespace BotBrain.Sandbox;
 /// <para><b>Resupply points</b> (<c>--supply</c>): one pickup by each of a
 /// team's first few spawn points, described to the brain by an item with the
 /// effect <c>resupply</c> and its <c>area_m</c>. Standing within it refills a
-/// tenth of a full reserve a second, primary and sidearm, as MAG's supply
+/// tenth of a full reserve a second, primary and sidearm, as the reference game's supply
 /// points do (percentRefreshRate 10, tickRate 1 [data]); anyone of the team
 /// may use it.</para>
 ///
@@ -134,7 +134,7 @@ internal sealed partial class Simulation
         List<(ForwardSpawnSpec? Drop, SandboxVehicles.SimVehicle? Vehicle)> offer = [(null, null), .. open.Select(f => ((ForwardSpawnSpec?)f, (SandboxVehicles.SimVehicle?)null)), .. vehicles.Select(v => ((ForwardSpawnSpec?)null, (SandboxVehicles.SimVehicle?)v))];
         List<MapPoint> main = OpenSpawns(Math.Min((int)p.Team, TeamCount - 1));
         Vector3 home = main.Count > 0 ? Map.PointAt(main[0]) : default;
-        // Drawn as the MAG body draws it: a vehicle at the front by its share, else a drop.
+        // Drawn as the reference game's body draws it: a vehicle at the front by its share, else a drop.
         int current;
         if (vehicles.Count > 0 && _rng.NextFloat() < Vehicles!.File.ForwardSpawnShare)
             current = 1 + open.Count + _rng.NextInt(vehicles.Count);

@@ -35,7 +35,7 @@ internal sealed class InteractSpec
     /// <summary>Opening, it locks the objectives it requires so they can no longer change hands (Sabotage locks A and B once C opens).</summary>
     [JsonPropertyName("locks_requires")] public bool LocksRequires { get; set; }
     /// <summary>
-    /// A vehicle to bring here (2026-12-02, MAG's Acquisition arrivals): not
+    /// A vehicle to bring here (2026-12-02, the reference game's vehicle arrivals): not
     /// worked by hand; won when the vehicle placed at <see cref="CarrySpec.CarryPoint"/>
     /// comes within <see cref="Radius"/> driven by a team that may work it
     /// (its <see cref="Requires"/> held). The brain is told primitive "carry"
@@ -44,7 +44,7 @@ internal sealed class InteractSpec
     [JsonPropertyName("carry")] public CarrySpec? Carry { get; set; }
     /// <summary>
     /// Shut until one team holds, settled, <see cref="OpensWhenHeld"/> of
-    /// these (MAG's Escalation D): then they lock and it opens as that
+    /// these (an objective that opens for whoever holds the others): then they lock and it opens as that
     /// team's. Taken by another team, they reset to nobody's and it shuts.
     /// Not sent to the brain as requires: only its lock and owner are.
     /// </summary>
@@ -61,7 +61,7 @@ internal sealed class CarrySpec
     [JsonPropertyName("score")] public int Score { get; set; }
 }
 
-/// <summary>Spawn waves per team, as MAG runs them: the first so many seconds after the start, then one every so many.</summary>
+/// <summary>Spawn waves per team, as the reference game runs them: the first so many seconds after the start, then one every so many.</summary>
 internal sealed class WaveSpec
 {
     [JsonPropertyName("first")] public List<float> First { get; set; } = [];
@@ -69,9 +69,9 @@ internal sealed class WaveSpec
 }
 
 /// <summary>
-/// A spawn point that opens with an objective, as MAG's Sabotage opens the
+/// A spawn point that opens with an objective, as the reference game's Sabotage opens the
 /// attackers' drop zones once both uplinks are held: the same moment the
-/// final objective opens (gametype_64.lua, ObjectiveControl). Its height is
+/// final objective opens. Its height is
 /// the point's own; one in the air is a parachute drop.
 /// </summary>
 internal sealed class ForwardSpawnSpec
@@ -85,8 +85,8 @@ internal sealed class ForwardSpawnSpec
 }
 
 /// <summary>
-/// A points race by held objectives, as MAG's Interdiction runs it
-/// (gametype_128_int.lua): every so many seconds each team loses the points
+/// A points race by held objectives, as the reference game's command-post mode runs it
+///: every so many seconds each team loses the points
 /// for how many of the listed objectives the other side holds, settled. A
 /// team at 0, or the clock run out, ends the match: the most points win.
 /// </summary>
@@ -102,35 +102,35 @@ internal sealed class BleedSpec
     [JsonPropertyName("clock")] public float Clock { get; set; } = 1200f;
     /// <summary>Optional: only these teams' holdings count (Domination: the attackers' lettered stations). Absent: every team's.</summary>
     [JsonPropertyName("holders")] public List<int>? Holders { get; set; }
-    /// <summary>Optional: points each team loses a second whatever is held (MAG's attackers' clock in Domination and Acquisition).</summary>
+    /// <summary>Optional: points each team loses a second whatever is held (the reference game's attackers' clock in Domination and the vehicle-stealing mode).</summary>
     [JsonPropertyName("flat")] public List<float> Flat { get; set; } = [];
-    /// <summary>"other" (default): a team loses by what the others hold. "self": by what it holds itself (Escalation's meter).</summary>
+    /// <summary>"other" (default): a team loses by what the others hold. "self": by what it holds itself (the three-team mode's meter).</summary>
     [JsonPropertyName("bleeds")] public string Bleeds { get; set; } = "other";
-    /// <summary>Optional: per tick, the points an objective's holder loses for it besides the count (Escalation's D), by objective id.</summary>
+    /// <summary>Optional: per tick, the points an objective's holder loses for it besides the count (the three-team mode's D), by objective id.</summary>
     [JsonPropertyName("post_points")] public Dictionary<string, int> PostPoints { get; set; } = [];
-    /// <summary>The fewest points win, and the first to 0 wins outright (Escalation).</summary>
+    /// <summary>The fewest points win, and the first to 0 wins outright (the three-team mode).</summary>
     [JsonPropertyName("lowest_wins")] public bool LowestWins { get; set; }
 }
 
 internal sealed class InteractFile
 {
-    /// <summary>How many teams play (Escalation 3); 2 when absent.</summary>
+    /// <summary>How many teams play (the three-team mode 3); 2 when absent.</summary>
     [JsonPropertyName("teams")] public int Teams { get; set; } = 2;
-    /// <summary>Optional: a points race by held objectives (Interdiction).</summary>
+    /// <summary>Optional: a points race by held objectives (the command-post mode).</summary>
     [JsonPropertyName("bleed")] public BleedSpec? Bleed { get; set; }
     [JsonPropertyName("objectives")] public List<InteractSpec> Objectives { get; set; } = [];
     /// <summary>Optional: spawn waves for the mode (Sabotage: attackers' first at 35 s, defenders' at 20 s, then every 20 s).</summary>
     [JsonPropertyName("waves")] public WaveSpec? Waves { get; set; }
     /// <summary>Optional: spawn points that open with an objective (Sabotage's attacker drop zones).</summary>
     [JsonPropertyName("forward_spawns")] public List<ForwardSpawnSpec> ForwardSpawns { get; set; } = [];
-    /// <summary>The share of respawns that take an open forward spawn (the MAG body's ForwardShare, a [guess]).</summary>
+    /// <summary>The share of respawns that take an open forward spawn (the reference game's body's ForwardShare, a [guess]).</summary>
     [JsonPropertyName("forward_share")] public float ForwardShare { get; set; } = 0.75f;
-    /// <summary>Optional: structures the other side destroys and the owners repair (Interdiction's mortar batteries; SandboxDemolition.cs).</summary>
+    /// <summary>Optional: structures the other side destroys and the owners repair (the mortar batteries; SandboxDemolition.cs).</summary>
     [JsonPropertyName("structures")] public List<DemolitionSpec> Structures { get; set; } = [];
 }
 
 /// <summary>
-/// Objectives worked by hand for the sandbox, the way MAG's Sabotage
+/// Objectives worked by hand for the sandbox, the way the reference game's Sabotage
 /// works them: settled, the other side holds interact for a few seconds to
 /// start a claim; a claim runs down while the owners can undo it by holding
 /// interact; run down, it settles in the claimers' hands. The rules are this
@@ -270,11 +270,11 @@ internal sealed class InteractObjectives
 
     /// <summary>
     /// Nobody can work it now: locked, or taken for good (its first owners may not take it back: a hacked
-    /// transport's console, until the transport is destroyed). The MAG body says the same.
+    /// transport's console, until the transport is destroyed). The reference game's body says the same.
     /// </summary>
     private static bool Shut(State s) => s.Locked || !s.Spec.Retake && s.Spec.Carry is null && s.Owner != s.Spec.Owner && s.Progress >= 1f;
 
-    /// <summary>A transport destroyed: its hack goes back to its first owners (MAG's LoseTransport), unless it is locked.</summary>
+    /// <summary>A transport destroyed: its hack goes back to its first owners (the reference game's LoseTransport), unless it is locked.</summary>
     public void Lose(int id, List<EventRecord> events)
     {
         if (ById(id) is not { } s || s.Locked || s.Done || s.Owner == s.Spec.Owner)
@@ -479,7 +479,7 @@ internal sealed class InteractObjectives
         if (s.Owner == team)
             return false;
         if (team == s.Spec.Owner)
-            return s.Spec.Retake; // its first owners take it back whatever the chain says (2026-12-02: MAG's Domination stations)
+            return s.Spec.Retake; // its first owners take it back whatever the chain says (2026-12-02: the reference game's Domination stations)
         return Workable(s, team);
     }
 

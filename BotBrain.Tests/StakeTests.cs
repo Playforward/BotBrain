@@ -7,7 +7,7 @@ using BotBrain.Sandbox;
 namespace BotBrain.Tests;
 
 /// <summary>
-/// The owner, 2026-12-21, after the live Unalaska Domination of 2026-12-20
+/// 2026-12-21, after the live match of 2026-12-20
 /// (the attacking side kept 43-49% of its objective players as defenders of
 /// nothing, a median 151 m from their objective): "if all bunkers are
 /// destroyed there is no need to defend the back unless the enemies managed
@@ -79,7 +79,7 @@ public sealed class StakeTests
     }
 
     /// <summary>
-    /// The owner, 2026-12-21, on structures: "some people will seek out those objectives themselves while
+    /// A player, 2026-12-21, on structures: "some people will seek out those objectives themselves while
     /// others will join in when tagged". A gate draws a bot that is neither a scout nor tagged only when it
     /// stands between the bot and the objective it plays (ShooterModule.Armour.cs ChargeScore): live, every gate
     /// within 45 m drew bots off the push.

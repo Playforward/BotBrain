@@ -15,7 +15,7 @@ namespace BotBrain.Sandbox;
 /// stands, and the sandbox's own numbers for the guns (damage, refire,
 /// spread) that the brain is not told. Without the option there are no
 /// vehicles and the sandbox plays exactly as before. A vehicle with a
-/// driver moves by <see cref="GroundVehicle"/> (the kinematic model the MAG
+/// driver moves by <see cref="GroundVehicle"/> (the kinematic model the reference game
 /// body uses too), from the driver's wheel (axis 0) and pedals (axis 1), and
 /// runs people over by the file's <c>run_over</c> numbers.
 /// <code>
@@ -37,14 +37,14 @@ internal sealed partial class SandboxVehicles
         public List<string> WheelActions { get; set; } = [];
         public Dictionary<string, GunSim> GunsSim { get; set; } = [];
         public List<Placed> Placed { get; set; } = [];
-        /// <summary>What a vehicle does to someone it hits (MAG's numbers by default [data: server.zpr, character_gameplay.zpr]).</summary>
+        /// <summary>What a vehicle does to someone it hits (the reference game's numbers by default [data]).</summary>
         public RunOverSim RunOver { get; set; } = new();
         /// <summary>The share of respawns that go into a vehicle players spawn into that has been driven forward, while one is [guess: people chose the APC nearest the fight].</summary>
         public float ForwardSpawnShare { get; set; } = 0.6f;
         /// <summary>A vehicle this far from where it was placed counts as driven forward, metres [guess].</summary>
         public float ForwardM { get; set; } = 40f;
         /// <summary>
-        /// Vehicle damage (2026-12-01): each class's armour by class id, MAG's
+        /// Vehicle damage (2026-12-01): each class's armour by class id, the reference game's
         /// rule (VehicleArmor.Reduce: damage up to the rating is stopped by the
         /// prevention share, above it the coverage share is) [data, the rule a
         /// guess]; the vehicle damage of a gear blast by item id at its centre;
@@ -57,7 +57,7 @@ internal sealed partial class SandboxVehicles
         /// <summary>One repairer brings a vehicle from destroyed-low to whole in this many seconds, more go faster, never under the minimum [guess: the wiki's "short" repairs, about 20 s, vehicles among them].</summary>
         public float RepairS { get; set; } = 20f;
         public float MinRepairS { get; set; } = 8f;
-        /// <summary>A teammate's share of a blast or a bullet on a vehicle (MAG's FriendlyFireDamageMultiplier 0.5 [data]).</summary>
+        /// <summary>A teammate's share of a blast or a bullet on a vehicle (the reference game's FriendlyFireDamageMultiplier 0.5 [data]).</summary>
         public float FriendlyFire { get; set; } = 0.5f;
     }
 
@@ -71,7 +71,7 @@ internal sealed partial class SandboxVehicles
             damage <= Rating ? damage * (1 - Prevention) : damage * (1 - (Coverage.Count > 0 ? Coverage[^1] : 0));
     }
 
-    /// <summary>A hull as bullets and blasts meet it: a ball this far round a point this far above the vehicle's position [guess, as the MAG body's].</summary>
+    /// <summary>A hull as bullets and blasts meet it: a ball this far round a point this far above the vehicle's position [guess, as that game's body's].</summary>
     public const float HullRadius = 2.4f, HullMiddle = 1.3f;
 
     public sealed class RunOverSim
@@ -82,7 +82,7 @@ internal sealed partial class SandboxVehicles
         public float TeamCap { get; set; } = 50f;
     }
 
-    /// <summary>A gun weapon's damage to a person, refire, and its shot cone as the rifle's (GunSpread: MAG's weapon spread, read the same way).</summary>
+    /// <summary>A gun weapon's damage to a person, refire, and its shot cone as the rifle's (GunSpread: the reference game's weapon spread, read the same way).</summary>
     public sealed class GunSim
     {
         public float Damage { get; set; } = 30;
@@ -124,9 +124,9 @@ internal sealed partial class SandboxVehicles
         public string? Note { get; set; }
         /// <summary>The level's spawn point it stands at (2026-12-02): what a carry objective names it by.</summary>
         public int? Point { get; set; }
-        /// <summary>The squads (their numbers within the side) that may respawn in it when it is driven forward (MAG: an APC's point is its squad's); absent: the whole side.</summary>
+        /// <summary>The squads (their numbers within the side) that may respawn in it when it is driven forward (the reference game: an APC's point is its squad's); absent: the whole side.</summary>
         public List<int>? Squads { get; set; }
-        /// <summary>Shut until its team holds this objective, settled (MAG's Acquisition transport and its hack); its loss undoes the hack.</summary>
+        /// <summary>Shut until its team holds this objective, settled (a transport to be stolen and its hack); its loss undoes the hack.</summary>
         public int? OpensWith { get; set; }
     }
 
@@ -189,7 +189,7 @@ internal sealed partial class SandboxVehicles
     public int Delivered;
 
     public const uint IdBase = 0x60000000;
-    /// <summary>The default look curve of a gun: on-foot top turn, a little faster pitch, steeper curve (MAG's numbers, all [guess]).</summary>
+    /// <summary>The default look curve of a gun: on-foot top turn, a little faster pitch, steeper curve (the reference game's numbers, all [guess]).</summary>
     public static readonly LookSpec DefaultTurretLook = new() { MaxTurnDegS = 220, MaxPitchDegS = 168, Deadzone = 0.1f, CurveExponent = 3 };
 
     public readonly VehiclesFile File;
@@ -198,7 +198,7 @@ internal sealed partial class SandboxVehicles
 
     // The sandbox's own tally, independent of the brain's.
     public int SeatTakes, SeatRefusals, GunShots, GunHits, GunKills, Overheats, SpawnedIn, GetOffs;
-    /// <summary>Hulls are in the way of people on foot, as a game's are (the MAG body refuses a step into one). Off: only a moving hull pushes them, as the recorded matches were played.</summary>
+    /// <summary>Hulls are in the way of people on foot, as a game's are (the reference game's body refuses a step into one). Off: only a moving hull pushes them, as the recorded matches were played.</summary>
     public bool SolidOnFoot { get; set; }
 
     /// <summary>A step on foot kept out of the hulls: along them where it can, else none at all. One already inside may walk out.</summary>
@@ -293,7 +293,7 @@ internal sealed partial class SandboxVehicles
         MapPoint[] enemy = [.. map.PointsOf(MapPointKind.Spawn).Where(s => s.Team != team)];
         Vector2 toward = enemy.Length == 0 ? Vector2.UnitX
             : Vector2.Normalize(enemy.OrderBy(s => Vector2.DistanceSquared(s.Position, at)).First().Position - at);
-        // On the lowest floor there (the ground outside, where MAG's bunkers stand), not an upper storey.
+        // On the lowest floor there (the ground outside, where the reference game's bunkers stand), not an upper storey.
         Vector3 want = new(at + toward * offset, o.Z - 60f);
         if (map.Nav is { } nav && nav.Floor(want, out _, out Vector3 floor, across: 8f, below: 10f, above: 120f))
             return (floor.X, floor.Y, floor.Z);
@@ -343,8 +343,8 @@ internal sealed partial class SandboxVehicles
         if (p.Vehicle is null)
         {
             float flat = Vector2.Distance(p.Position, new Vector2(v.Position.X, v.Position.Y));
-            // Up and down as MAG's body allows (BotVehicles: 4 m up or down). Before 2026-12-21 3 m for all, and bunkers
-            // refused 115-1,815 seats a match. One with doors (MAG's bunker) is got into only at a door, as MAG's body
+            // Up and down as the reference game's body allows (4 m up or down). Before 2026-12-21 3 m for all, and bunkers
+            // refused 115-1,815 seats a match. One with doors (the reference game's bunker) is got into only at a door, as the reference game's body
             // does since 2026-12-21.
             float up = v.Spec.Moves ? 4f : 6f;
             if (p.Team != v.Team)
@@ -383,7 +383,7 @@ internal sealed partial class SandboxVehicles
             Refuse(seat < 0 || seat >= v.Seats.Length ? "no such seat" : v.Seats[seat] is not null ? "seat taken" : "driver's seat");
             return;
         }
-        // A gun is manned from inside (MAG's body since 2026-12-21): from on foot, in by a free passenger seat, then
+        // A gun is manned from inside (the reference game's body since 2026-12-21): from on foot, in by a free passenger seat, then
         // over to the gun 0.6-1.2 s later.
         if (p.Vehicle is null && v.Gun[seat] >= 0 && seat != v.DriverSeat)
         {
@@ -409,7 +409,7 @@ internal sealed partial class SandboxVehicles
             WheelTakes++;
     }
 
-    /// <summary>Riders who got in by a door, moving to the gun they came for (MAG's body: in, then a seat change).</summary>
+    /// <summary>Riders who got in by a door, moving to the gun they came for (the reference game's body: in, then a seat change).</summary>
     private readonly List<(SimPlayer P, SimVehicle V, int Seat, float Due)> _switches = [];
 
     public int SeatSwitches, DoorEntries, DoorExits;
@@ -438,7 +438,7 @@ internal sealed partial class SandboxVehicles
         }
     }
 
-    /// <summary>A door's floor (MAG's bunker: a dismount point, its offset [forward, left, up] turned by the yaw), or null.</summary>
+    /// <summary>A door's floor (the reference game's bunker: a dismount point, its offset [forward, left, up] turned by the yaw), or null.</summary>
     private static Vector3? DoorFloor(SimVehicle v, int door, GridMap map)
     {
         if ((uint)door >= (uint)v.Spec.Doors.Count)
@@ -500,7 +500,7 @@ internal sealed partial class SandboxVehicles
         p.Seat = -1;
         GetOffs++;
         _switches.RemoveAll(w => w.P == p);
-        // Out by the door it picked (MAG's body since 2026-12-21: a bunker's dismount point).
+        // Out by the door it picked (the reference game's body since 2026-12-21: a bunker's dismount point).
         if (DoorFloor(v, door, map) is { } byDoor)
         {
             p.Position = new Vector2(byDoor.X, byDoor.Y);
@@ -515,8 +515,8 @@ internal sealed partial class SandboxVehicles
         Vector2 at = new Vector2(v.Position.X, v.Position.Y) + side * 2.5f;
         float z = v.Position.Z;
         p.Polygon = 0;
-        // A fixed gun on a structure (MAG's bunker, the gun on its roof): out 8-10 m on the ground that leads to
-        // the side's spawn, as MAG's bunker dismount points lie 6-10 m off [data]; not on the roof (2026-12-05).
+        // A fixed gun on a structure (the reference game's bunker, the gun on its roof): out 8-10 m on the ground that leads to
+        // the side's spawn, as the reference game's bunker dismount points lie 6-10 m off [data]; not on the roof (2026-12-05).
         if (!v.Spec.Moves && map.Nav is { } fixedNav
             && map.PointsOf(MapPointKind.Spawn).FirstOrDefault(s => s.Team == p.Team) is { Kind: MapPointKind.Spawn } home)
         {
@@ -527,7 +527,7 @@ internal sealed partial class SandboxVehicles
                 Vector2 out2 = new Vector2(v.Position.X, v.Position.Y) + new Vector2(MathF.Cos(yaw), MathF.Sin(yaw)) * (8f + k % 3);
                 for (float dz = -7f; dz <= 0f; dz += 1.5f)
                     // Joined: walkable to from the spawn (2026-12-21: from the spot to the spawn was asked before, and the
-                    // spawn floors on Canal and Baku are only ever walked down from, so every exit failed and the riders
+                    // spawn floors on some big levels are only ever walked down from, so every exit failed and the riders
                     // were put out at the bunker's own height, in the air beside it, with no walk anywhere).
                     if (fixedNav.Snap(new Vector3(out2, z + dz), 1.5f, out Vector3 ground) && map.FindPath(map.PointAt(home), ground, route, 20000))
                     {
@@ -544,7 +544,7 @@ internal sealed partial class SandboxVehicles
             // Before 2026-12-21 one miss put the bot on the grid's ground (0 on mesh-only levels: Panama's riders
             // came out under the map and stood there, looking 80 degrees up, for the rest of the match).
             Vector2 c = new(v.Position.X, v.Position.Y), fwd = new(MathF.Cos(v.Yaw), MathF.Sin(v.Yaw));
-            // Only a spot joined to the side's spawn: a scrap of floor under a bunker kept a Voz gunner there all match.
+            // Only a spot joined to the side's spawn: a scrap of floor under a bunker kept a gunner there all match.
             Vector2[] tries = [c + side * 2.5f, c - side * 2.5f, c - fwd * 4f, c + fwd * 4f, c + side * 4f, c - side * 4f,
                 c + side * 7f, c - side * 7f, c - fwd * 8f, c + fwd * 8f, c];
             MapPoint? spawn = map.PointsOf(MapPointKind.Spawn).Cast<MapPoint?>().FirstOrDefault(s => s!.Value.Team == p.Team);
@@ -590,7 +590,7 @@ internal sealed partial class SandboxVehicles
 
     /// <summary>
     /// Inside a hull: bullets and blasts do not reach them, only what destroys the vehicle
-    /// (the MAG body skips riders the same way). An unshielded gunner is outside it.
+    /// (the reference game's body skips riders the same way). An unshielded gunner is outside it.
     /// </summary>
     public static bool Enclosed(SimPlayer q) => q.Vehicle is { } v && (v.Gun[q.Seat] < 0 || v.Shielded[q.Seat]);
 
@@ -677,7 +677,7 @@ internal sealed partial class SandboxVehicles
     /// <summary>
     /// One tick of every drivable vehicle, before the players': its driver's
     /// wheel and pedals through the kinematic model (no driver: it rolls to a
-    /// stop), then anyone on foot it runs into: hurt by its speed as MAG
+    /// stop), then anyone on foot it runs into: hurt by its speed as the reference game
     /// does it, and pushed out of the hull.
     /// </summary>
     public void StepVehicles(List<SimPlayer> players, float now, float dt, GridMap map, IReadOnlyList<Vector2> objectives, Action<SimPlayer, SimPlayer, float> damage, Func<Vector3, float, bool>? barrierBlocked = null)
@@ -687,8 +687,8 @@ internal sealed partial class SandboxVehicles
         Span<GroundVehicle.Hull> others = stackalloc GroundVehicle.Hull[All.Count];
         foreach (SimVehicle v in All)
         {
-            // MAG's transport is not there until its console is hacked, and once lost not before the next hack
-            // (the MAG server's HeldBack, 2026-12-22); parked ones used to stand there to be shot at.
+            // the reference game's transport is not there until its console is hacked, and once lost not before the next hack
+            // (the reference game's server's HeldBack, 2026-12-22); parked ones used to stand there to be shot at.
             bool shut = v.OpensWith is { } opens && Opened?.Invoke(opens, v.Team) == false;
             if (shut && v.Alive && v.Seats.All(p => p is null))
             {
@@ -729,7 +729,7 @@ internal sealed partial class SandboxVehicles
             }
             if (PlayAreas is { } areas && areas.TryGetValue(v.Team, out PlayArea? area) && area.Leaves(before, new Vector2(m.Position.X, m.Position.Y)))
             {
-                (m.Position, m.Speed, m.Blocked, m.BlockedBy) = (prevPos, 0f, true, "boundary"); // stopped at its side's border, as MAG's are
+                (m.Position, m.Speed, m.Blocked, m.BlockedBy) = (prevPos, 0f, true, "boundary"); // stopped at its side's border, as the reference game's are
             }
             v.Position = m.Position;
             v.Yaw = m.Yaw;
@@ -908,7 +908,7 @@ internal sealed partial class SandboxVehicles
         Hurt(v, through, by, events, damage);
     }
 
-    /// <summary>A gear blast on every vehicle near it, by the distance from the hull, through the armour (as the MAG server's Blast).</summary>
+    /// <summary>A gear blast on every vehicle near it, by the distance from the hull, through the armour (as that game's server does it).</summary>
     public void Blast(SimPlayer by, ItemSheet spec, Vector3 at, List<EventRecord> events, Action<SimPlayer, SimPlayer, float> damage)
     {
         if (!File.BlastVehicleSim.TryGetValue(spec.Id.ToString(), out float centre) || spec.BlastM <= 0)

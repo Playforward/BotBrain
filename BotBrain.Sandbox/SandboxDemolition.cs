@@ -7,7 +7,7 @@ namespace BotBrain.Sandbox;
 /// <summary>
 /// A structure the other side destroys and its own side repairs, as written
 /// in an <c>--objectives</c> file's <c>structures</c> list (2026-12-01):
-/// MAG's demolition objectives (Interdiction's mortar batteries, class
+/// The reference game's demolition objectives (the mortar batteries, class
 /// ObjectiveDemolitionStructural [data]). The times are the level's
 /// (activate, complete, deactivate, repair, minRepair [data]).
 /// </summary>
@@ -30,7 +30,7 @@ internal sealed class DemolitionSpec
     [JsonPropertyName("min_repair_s")] public float MinRepairS { get; set; } = 10f;
     /// <summary>A leader's strike landing within this of it destroys it [guess: the commentary says a strike can; how is not known]; 0 never.</summary>
     [JsonPropertyName("strike_m")] public float StrikeM { get; set; }
-    /// <summary>While it is down its side's leaders cannot call strikes (Interdiction's mortar batteries, tactical_asset_control_128_int.lua [data]).</summary>
+    /// <summary>While it is down its side's leaders cannot call strikes (the mortar batteries [data]).</summary>
     [JsonPropertyName("strikes_off_when_down")] public bool StrikesOffWhenDown { get; set; }
     /// <summary>What it is worth to its side, 0-1 (GoalSpec.Value); absent: none sent.</summary>
     [JsonPropertyName("value")] public float? Value { get; set; }
@@ -144,7 +144,7 @@ internal sealed class SandboxDemolition
                 foreach (SimPlayer p in players)
                 {
                     if (p.Alive && !p.Downed && p.Vehicle is null && p.Team == spec.Team && (p.Held & Simulation.BitUseItem) != 0 && now >= p.BusyUntil
-                        // At its middle, or touching any part of it (the owner, 2026-12-21).
+                        // At its middle, or touching any part of it (2026-12-21).
                         && (Vector2.Distance(p.Position, at) <= spec.Radius + 0.5f && MathF.Abs(p.Z - spec.Z) < 3f
                             || Touches?.Invoke(spec.Id, new Vector3(p.Position, p.Z)) == true)
                         && p.Gear.Any(g => g.Spec.Use == "structure" && g.Spec.Effects?.Contains("repair") == true))

@@ -719,7 +719,7 @@ public sealed class NavBarriersTests
 
     /// <summary>
     /// A bridge that is down is in the way to its own middle: a bot with a repair kit at its end starts there, where the
-    /// tool touches it (the owner, 2026-12-21), and one further off does not.
+    /// tool touches it (2026-12-21), and one further off does not.
     /// </summary>
     [Theory]
     [InlineData(62.8f, true)]

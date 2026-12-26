@@ -14,6 +14,7 @@
     <ProjectReference Include="../BotBrain.Sandbox/BotBrain.Sandbox.csproj" />
     <ProjectReference Include="../BotBrain.MapTool/BotBrain.MapTool.csproj" />
     <ProjectReference Include="../BotBrain.Host/BotBrain.Host.csproj" />
+    <ProjectReference Include="../tools/license-keygen/LicenseKeygen.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

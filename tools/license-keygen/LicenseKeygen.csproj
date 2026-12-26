@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- For whoever issues licenses. Not part of a release: tools/package-release.sh packs projects by name. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>keygen</AssemblyName>
+    <RootNamespace>LicenseKeygen</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../BotBrain.Core/BotBrain.Core.csproj" />
+  </ItemGroup>
+</Project>

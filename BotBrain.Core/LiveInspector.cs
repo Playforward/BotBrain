@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using BotBrain.Core.Licensing;
 
 namespace BotBrain.Core;
 
@@ -18,7 +19,8 @@ namespace BotBrain.Core;
 /// assembly), <c>GET /worlds</c> lists the matches being played, and
 /// <c>/live?world=N</c> is a WebSocket that streams one match in the very
 /// format of a <c>.bbrec</c> recording, uncompressed (World.Recording.cs),
-/// plus the live-only thought block (kind 15).
+/// plus the live-only thought block (kind 15). <c>GET /info</c> says what program this is, and <c>/license</c> what license it runs
+/// under (<c>POST</c> enters a key).
 /// <para>A viewer that joins late is sent the recording's start, every
 /// block that describes the match (agents, objectives, moods, edges, gear,
 /// contacts...), and the last <see cref="WindowSeconds"/> of frames, so it
@@ -46,6 +48,9 @@ public sealed class LiveInspector : IDisposable
     /// <summary>Seconds of frames kept for a viewer that joins late.</summary>
     public double WindowSeconds { get; }
 
+    /// <summary>What <c>/license</c> shows and changes. Nothing else asks for it.</summary>
+    public LicenseState License { get; init; } = new(LicenseInfo.Unlicensed);
+
     /// <summary>The port it listens on, once started.</summary>
     public int Port { get; private set; }
 
@@ -61,6 +66,13 @@ public sealed class LiveInspector : IDisposable
 
     /// <summary>The matches being streamed now.</summary>
     public IReadOnlyCollection<int> WorldIds => _feeds.Keys.ToArray();
+
+    /// <summary>
+    /// Streams a match that no <see cref="BrainServer"/> plays: call it with the options its <see cref="World"/> is about to be made
+    /// from. The stream ends when that world closes.
+    /// </summary>
+    public void Stream(BrainOptions options, int worldId, Protocol.Manifest manifest, string mapId) =>
+        options.Live = Open(worldId, manifest.Title, manifest.Build, mapId);
 
     internal LiveFeed Open(int worldId, string title, string build, string mapId)
     {
@@ -96,7 +108,7 @@ public sealed class LiveInspector : IDisposable
             try
             {
                 NetworkStream stream = client.GetStream();
-                (string method, string target, Dictionary<string, string> headers)? request = await ReadRequest(stream);
+                (string method, string target, Dictionary<string, string> headers, byte[] body)? request = await ReadRequest(stream);
                 if (request is not { } r)
                     return;
                 string path = r.target, query = "";
@@ -105,6 +117,11 @@ public sealed class LiveInspector : IDisposable
                 {
                     query = path[(q + 1)..];
                     path = path[..q];
+                }
+                if (path == "/license")
+                {
+                    await ServeLicense(stream, r.method, r.headers, r.body);
+                    return;
                 }
                 if (r.method != "GET")
                 {
@@ -118,6 +135,16 @@ public sealed class LiveInspector : IDisposable
                         break;
                     case "/3d.html":
                         await RespondResource(stream, "viewer/3d.html", "text/html; charset=utf-8");
+                        break;
+                    case "/info":
+                        await Respond(stream, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            product = ProductBrand.DisplayName,
+                            slug = ProductBrand.Slug,
+                            version = ProductBrand.Version,
+                            purchaseUrl = ProductBrand.PurchaseUrl,
+                            commercialUrl = ProductBrand.CommercialUrl,
+                        }));
                         break;
                     case "/worlds":
                         await Respond(stream, 200, "application/json", WorldsJson());
@@ -140,11 +167,69 @@ public sealed class LiveInspector : IDisposable
         }
     }
 
+    /// <summary>
+    /// The license, for this inspector's own page and for programs. Other web sites are kept out: they may not read who it is licensed to
+    /// (no permission header), nor enter a key (a browser says where it comes from, and asks first before it sends JSON elsewhere).
+    /// </summary>
+    private async Task ServeLicense(NetworkStream stream, string method, Dictionary<string, string> headers, byte[] body)
+    {
+        if (method == "GET")
+        {
+            await Respond(stream, 200, "application/json", License.ToJson(), anySite: false);
+            return;
+        }
+        if (method != "POST")
+        {
+            await Respond(stream, 405, "text/plain", "GET or POST only"u8.ToArray(), anySite: false);
+            return;
+        }
+        if (headers.TryGetValue("origin", out string? origin)
+            && !(Uri.TryCreate(origin, UriKind.Absolute, out Uri? from) && headers.TryGetValue("host", out string? host) && from.Authority.Equals(host, StringComparison.OrdinalIgnoreCase)))
+        {
+            await Error(403, "a key can only be entered on this program's own page");
+            return;
+        }
+        if (!headers.TryGetValue("content-type", out string? type) || !type.StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            await Error(400, "send JSON: { \"key\": \"...\" }");
+            return;
+        }
+        if (headers.ContainsKey("transfer-encoding"))
+        {
+            await Error(411, "say how long it is (Content-Length)");
+            return;
+        }
+        string? key = null;
+        try
+        {
+            using JsonDocument json = JsonDocument.Parse(body);
+            key = json.RootElement.GetProperty("key").GetString();
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+        }
+        if (key is null)
+        {
+            await Error(400, "send JSON: { \"key\": \"...\" }");
+            return;
+        }
+        LicenseInfo found = License.Activate(key, out bool kept);
+        if (!found.IsLicensed)
+        {
+            await Error(400, found.ErrorDetail ?? "the key is not valid");
+            return;
+        }
+        Log?.Invoke(LicenseNotice.AtStart(found));
+        await Respond(stream, 200, "application/json", License.ToJson(kept), anySite: false);
+
+        Task Error(int status, string error) => Respond(stream, status, "application/json", JsonSerializer.SerializeToUtf8Bytes(new { error }), anySite: false);
+    }
+
     private byte[] WorldsJson() => JsonSerializer.SerializeToUtf8Bytes(new
     {
         inspector = 1,
         window_s = WindowSeconds,
-        worlds = _feeds.Values.OrderBy(f => f.WorldId).Select(f => new
+        worlds = _feeds.Values.Where(f => f.CanBeWatched).OrderBy(f => f.WorldId).Select(f => new
         {
             id = f.WorldId,
             title = f.Title,
@@ -162,14 +247,14 @@ public sealed class LiveInspector : IDisposable
             if (part.StartsWith("world=", StringComparison.Ordinal) && int.TryParse(part.AsSpan(6), out int id))
                 asked = id;
         // No world asked for: the newest match.
-        LiveFeed? feed = asked is { } wanted ? _feeds.GetValueOrDefault(wanted) : _feeds.Values.MaxBy(f => f.WorldId);
+        LiveFeed? feed = asked is { } wanted ? _feeds.GetValueOrDefault(wanted) : _feeds.Values.Where(f => f.CanBeWatched).MaxBy(f => f.WorldId);
         if (!headers.TryGetValue("sec-websocket-key", out string? key)
             || !headers.TryGetValue("upgrade", out string? upgrade) || !upgrade.Contains("websocket", StringComparison.OrdinalIgnoreCase))
         {
             await Respond(stream, 400, "text/plain", "WebSocket only"u8.ToArray());
             return;
         }
-        if (feed is null)
+        if (feed is not { CanBeWatched: true })
         {
             await Respond(stream, 404, "text/plain", "no such match"u8.ToArray());
             return;
@@ -268,7 +353,7 @@ public sealed class LiveInspector : IDisposable
         }
     }
 
-    private static async Task<(string, string, Dictionary<string, string>)?> ReadRequest(NetworkStream stream)
+    private static async Task<(string, string, Dictionary<string, string>, byte[])?> ReadRequest(NetworkStream stream)
     {
         byte[] buffer = new byte[16 * 1024];
         int length = 0;
@@ -295,15 +380,25 @@ public sealed class LiveInspector : IDisposable
                 if (colon > 0)
                     headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
             }
-            return (first[0], first[1], headers);
+            byte[] body = [];
+            if (headers.TryGetValue("content-length", out string? told))
+            {
+                if (!int.TryParse(told, System.Globalization.NumberStyles.None, null, out int size) || size > buffer.Length)
+                    return null;
+                body = new byte[size];
+                int have = Math.Min(size, length - end - 4);
+                buffer.AsSpan(end + 4, have).CopyTo(body);
+                await stream.ReadExactlyAsync(body.AsMemory(have), limit.Token);
+            }
+            return (first[0], first[1], headers, body);
         }
     }
 
-    private static async Task Respond(NetworkStream stream, int status, string type, byte[] body)
+    private static async Task Respond(NetworkStream stream, int status, string type, byte[] body, bool anySite = true)
     {
-        string reason = status switch { 200 => "OK", 400 => "Bad Request", 404 => "Not Found", 405 => "Method Not Allowed", _ => "Error" };
+        string reason = status switch { 200 => "OK", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 411 => "Length Required", _ => "Error" };
         string head = $"HTTP/1.1 {status} {reason}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n"
-            + "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+            + "Cache-Control: no-store\r\n" + (anySite ? "Access-Control-Allow-Origin: *\r\n" : "") + "Connection: close\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
         await stream.WriteAsync(body);
     }
@@ -394,6 +489,8 @@ internal sealed class LiveFeed
     public DateTime StartedUtc { get; } = DateTime.UtcNow;
     public int ViewerCount => Volatile.Read(ref _viewerCount);
     public bool HasViewers => ViewerCount > 0;
+    /// <summary>Whether its start (the header and the map) is there. Somebody let in before that would never be sent it.</summary>
+    public bool CanBeWatched => Volatile.Read(ref _preamble).Length > 0;
 
     /// <summary>The recording's start: magic, version, header, the map from above, and its floors block if any.</summary>
     public void SetPreamble(byte[] preamble)

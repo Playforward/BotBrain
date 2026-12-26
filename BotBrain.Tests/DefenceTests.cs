@@ -433,7 +433,7 @@ public sealed class DefenceTests
     /// 2026-11-24: a drawn post spot is one a route reaches, and
     /// the walk out to it arrives. The ring draws checked only the stand
     /// spot's straight line and the objective's field; on the navmesh maps
-    /// (darien's second bench) spots the field does not reach wedged the
+    /// (measured once) spots the field does not reach wedged the
     /// crowd — Objective stucks 158 → 572–706, 566–703 no-route steps. Here
     /// a slab wall stands between the defender's spawn and the objective, so
     /// the straight line to the posts it draws (facing the enemy's side) is
