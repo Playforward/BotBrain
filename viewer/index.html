@@ -29,7 +29,8 @@ main { display: grid; grid-template-columns: 1fr 380px; min-height: 0; }
 #drop { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; color: var(--dim); padding: 24px; }
 #drop.over { outline: 2px dashed var(--accent); outline-offset: -12px; color: var(--text); }
 #drop h2 { margin: 0; color: var(--text); font-weight: 600; }
-aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; min-height: 0; }
+aside { background: var(--panel); border-left: 1px solid var(--line); overflow: hidden auto; min-height: 0; }
+#board { overflow-x: auto; }
 aside section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 aside h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
 .name { font-size: 16px; font-weight: 600; }
@@ -38,6 +39,7 @@ aside h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transfo
 .kv div { min-width: 0; }
 .kv span { display: block; color: var(--dim); font-size: 11px; }
 .kv b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kv div[style] b { white-space: normal; }
 .pad { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
 .pad canvas { width: 64px; height: 64px; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -76,6 +78,32 @@ body.live #goLive { display: inline-block; }
 .score span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .think { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .think.stale { opacity: .5; }
+#follow { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); max-width: calc(100% - 40px); display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 16px; background: rgba(14,17,22,.88); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+#follow.on { border-color: var(--accent); }
+#follow > span { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#follow button { border-radius: 12px; padding: 2px 10px; }
+#drawer { position: absolute; right: 10px; top: 10px; bottom: 88px; width: 320px; max-width: calc(100% - 20px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+#drawer header { padding: 8px 10px; gap: 8px; border-radius: 8px 8px 0 0; background: none; }
+#drawer header strong { flex: 1; }
+#hlChips { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+#hlChips .chip { cursor: pointer; background: none; font: inherit; font-size: 11px; padding: 1px 8px; }
+#hlChips .chip.on { background: #23364d; color: var(--text); border-color: var(--accent); }
+#hlRows { overflow-y: auto; min-height: 0; flex: 1; }
+#hlRows button { display: grid; grid-template-columns: 44px 8px 1fr; gap: 8px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; border-bottom: 1px solid rgba(42,50,61,.5); padding: 4px 10px; font-size: 12px; }
+#hlRows button:hover { background: var(--panel2); }
+#hlRows button.now { background: #23364d; }
+#hlRows time { color: var(--dim); font-variant-numeric: tabular-nums; }
+#hlRows i { width: 8px; height: 8px; border-radius: 2px; }
+#hlRows .empty { padding: 10px; }
+#find { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font: inherit; }
+#found button { display: flex; gap: 6px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; padding: 3px 6px; }
+#found button:hover, #found button.at { background: #23364d; }
+#found em { color: var(--dim); font-style: normal; margin-left: auto; font-size: 11px; }
+.rel { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.rel button { padding: 1px 8px; border-radius: 9px; font-size: 11px; }
+.meter { display: inline-block; vertical-align: middle; width: 60px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--warn); }
+details > summary { cursor: pointer; color: var(--dim); font-size: 11px; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -92,6 +120,12 @@ body.live #goLive { display: inline-block; }
     <canvas id="view"></canvas>
     <div id="feed"></div>
     <div id="hint"></div>
+    <div id="follow" hidden><span id="followText"></span><button id="followGo"></button></div>
+    <div id="drawer" hidden>
+      <header><strong id="hlTitle">Highlights</strong><label title="Keep whoever a highlight is about in the middle once it is jumped to"><input type="checkbox" id="hlFollow" checked> follow</label><button id="hlClose" title="H">✕</button></header>
+      <div class="chips" id="hlChips"></div>
+      <div id="hlRows"></div>
+    </div>
     <div id="drop">
       <h2>Drop a recording or map here</h2>
       <div>A <code>.bbrec</code> recording or <code>.bbmap</code> map package, or use “Open…”.</div>
@@ -100,6 +134,7 @@ body.live #goLive { display: inline-block; }
     </div>
   </div>
   <aside>
+    <section id="search" hidden><input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Find a player: name, kind, team…  ( / )" aria-label="Find a player"><div id="found"></div></section>
     <section id="selected"><h3>Player</h3><div class="empty">Click a player on the map or in the table.</div></section>
     <section id="charts" hidden>
       <div class="row"><h3 style="margin:0;flex:1">Around this moment (±6 s)</h3>
@@ -137,7 +172,10 @@ body.live #goLive { display: inline-block; }
     <button id="goLive" title="L: jump to now and stay there">● Live</button>
     <select id="soloPick" title="One-bot review: keep only this bot bright and filter the feed to its events; the camera stays free"><option value="">One bot: all</option></select>
     <span class="spacer"></span>
-    <button id="tFollow" class="on" title="F: keep the selected player in the middle">Follow</button>
+    <button id="hlPrev" title="[ : the highlight before this moment, two seconds early">⟨</button>
+    <button id="tHl" title="H: moments worth a look, by kind">Highlights</button>
+    <button id="hlNext" title="] : the next highlight, two seconds early">⟩</button>
+    <button id="tFollow" title="F: keep the selected player in the middle, from one life to the next">Follow</button>
     <button id="tCones" class="on" title="What each player can see in front of them">View cones</button>
     <button id="tNames" title="Show names next to players">Names</button>
     <button id="tTrail" class="on" title="Where the selected player has been in the last 15 seconds">Trail</button>
@@ -168,7 +206,7 @@ let cur = 0;             // playback time, seconds from the first frame
 let playing = false, dirty = true, lastStamp = 0;
 let sel = null, cmp = null;
 let cam = { x: 0, y: 0, zoom: 2 };
-let opts = { follow: true, cones: true, names: false, trail: true, points: true, rel: false, flow: false, conceal: true, gear: true, floor: 'all', solo: false };
+let opts = { follow: false, cones: true, names: false, trail: true, points: true, rel: false, flow: false, conceal: true, gear: true, floor: 'all', solo: false };
 let half = 0.1;
 let detailFrame = -1, detail = new Map();
 
@@ -215,7 +253,7 @@ function parse(bytes, cut, name) {
   header.items = flatItems(header);
   let o = 12 + hl;
   const raster = bytes.subarray(o, o + m.width * m.height); o += m.width * m.height;
-  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = [], barriers = [], lifecycles = [], flows = [], travs = []; let objectives = [], lower = null, travLinks = null, conceal = null, playAreas = null;
+  const frameAt = [], ticks = [], times = [], agents = {}, players = {}, events = [], contacts = [], hunts = [], camps = [], roles = [], moods = [], edges = [], gears = [], leads = [], thoughts = [], barriers = [], lifecycles = [], flows = [], travs = [], tells = [], calls = []; let objectives = [], lower = null, travLinks = null, conceal = null, playAreas = null;
   while (o + 5 <= bytes.length) {
     const kind = bytes[o], len = u32(o + 1), p = o + 5;
     if (p + len > bytes.length) { cut = true; break; }
@@ -231,6 +269,8 @@ function parse(bytes, cut, name) {
     else if (kind === 13) leads.push(JSON.parse(text(p, len)));
     else if (kind === 14) { const pl = JSON.parse(text(p, len)); players[pl.entity] = pl; }
     else if (kind === 15) thoughts.push(JSON.parse(text(p, len)));
+    else if (kind === 16) tells.push(JSON.parse(text(p, len)));
+    else if (kind === 21) calls.push(JSON.parse(text(p, len)));
     else if (kind === 17) barriers.push(JSON.parse(text(p, len)));
     else if (kind === 18) lifecycles.push(JSON.parse(text(p, len)));
     else if (kind === 19) flows.push(JSON.parse(text(p, len)));
@@ -303,6 +343,9 @@ function parse(bytes, cut, name) {
   for (const b of thoughts) { b.t = t[frameOfTick(b.tick)]; b.bySlot = new Map(b.agents.map(x => [x.slot, x])); }
   for (const b of barriers) b.t = t[frameOfTick(b.tick)];
   for (const b of lifecycles) b.t = t[frameOfTick(b.tick)];
+  // What a bot did of its own (kind 16), and calls heard and made (kind 21).
+  for (const b of tells) b.t = t[frameOfTick(b.tick)];
+  for (const b of calls) b.t = t[frameOfTick(b.tick)];
   for (const b of flows) b.t = t[frameOfTick(b.tick)];
   for (const b of travs) b.t = t[frameOfTick(b.tick)];
   travs.sort((p, q) => p.t - q.t);
@@ -327,7 +370,7 @@ function parse(bytes, cut, name) {
     for (const p of m.points) p.y += p.z || 0;
     for (const o of objectives) if (o.y !== undefined) o.y += o.z || 0;
   }
-  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, travs, travLinks, conceal, playAreas, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
+  return { name, header, map: m, raster, lower, bytes, dv, frameAt, agentsAt, ticks, t, t0: times[0], F, step, duration: t[F - 1], agents, thoughts, barriers, lifecycles, flows, travs, travLinks, conceal, playAreas, objectives, events, contacts, hunts, camps, roles, moods, edges, gears, leads, tells, calls, loadouts: gears.filter(g => g.what === 'loadout'), uses: gears.filter(g => g.what === 'use' || g.what === 'fire'), itemById: new Map((header.items || []).map(i => [i.id, i])), moodsBySlot, edgesBySlot, botBySlot, ents, byId, cut,
     players: ents.filter(e => e.kind === 0 || header.track && (e.bot || e.human)), deaths: events.filter(e => e.kind === EV_DEATH), fireBit: 1 << Math.max(0, (header.actions || []).indexOf('fire')) };
 }
 
@@ -374,6 +417,206 @@ function measure() {
     if (ev.kind === EV_DEATH) { if (a && a.stats) a.stats.deaths++; if (b && b.stats && b !== a) b.stats.kills++; }
   }
 }
+
+// ---------- highlights and following ----------
+// From here to the end mark nothing touches the page: it takes an open recording and gives back plain data (names as they
+// are: whoever shows them escapes them), so that it can be run and tested on its own.
+//<director>
+const PRE_ROLL = 2;                 // a highlight is jumped to this long before it, to see it come
+const STREAK_GAP = 10, STREAK_KILLS = 3, STRONG = 0.6, STUCK = 3, QUIET_M = 10, QUIET_S = 6, IDLE_S = 4, FEW_DEATHS = 40;
+const CATS = {
+  human: { label: 'Humans', colour: '#f8fafc' }, quest: { label: 'Side-Quests', colour: '#c084fc' }, mood: { label: 'Mood/Rivals', colour: '#f472b6' },
+  call: { label: 'Callouts', colour: '#38bdf8' }, goal: { label: 'Objectives', colour: '#2dd4bf' }, fight: { label: 'Combat', colour: '#fb923c' }, debug: { label: 'Debug', colour: '#facc15' },
+};
+const QUESTS = { Revenge: 'goes back for its killer', Avenge: 'goes after a friend\'s killer', Gunfire: 'heads for gunfire it heard', Vehicle: 'goes after an enemy vehicle', SpawnPress: 'pushes up to the enemy spawn' };
+const TELLS = { grudge_end: 'lets a grudge go', panic: 'panics', collapse: 'gives in late in the match', pause: 'stops for a moment', startle: 'is startled by a teammate', startle_shot: 'shoots in fright', quest: 'has something of its own to do', quest_end: 'is done with its own thing', left: 'leaves the match', nod: 'nods to a friend' };
+const words = w => String(w == null ? '' : w).replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+
+/** Who an entity is, for finding the same one again: a bot by its seat, a person by the account or the name. */
+function identityOf(e) {
+  if (!e) return null;
+  if (e.agent) return 's' + e.agent.slot;
+  if (e.accountId) return 'a' + e.accountId;
+  return e.human && e.name ? 'n' + e.name : 'e' + e.id;
+}
+
+/** The entity that is somebody at a frame: the same one while it is there, else the one the game gave them since. */
+function reacquire(rec, e, f) {
+  if (!e || e.seen[f] && (e.flags[f] & 1)) return e;
+  const who = identityOf(e); let there = null;
+  for (const o of rec.players) {
+    if (o === e || !o.seen[f] || identityOf(o) !== who) continue;
+    if (o.flags[f] & 1) return o;
+    there = there || o;
+  }
+  return e.seen[f] ? e : there || e;
+}
+
+const preRoll = (t, duration) => Math.max(0, Math.min(duration, t - PRE_ROLL));
+
+/** The next highlight after a moment (dir 1) or the one before it (dir -1), or null. Having jumped to one, "next" is the one after it. */
+function stepHighlight(list, now, dir) {
+  const here = now + PRE_ROLL;
+  if (dir > 0) return list.find(h => h.t > here + 0.05) || null;
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].t < here - 0.05) return list[i];
+  return null;
+}
+
+/** Highlights of one kind; all but the debug ones for 'all'. */
+const ofKind = (list, cat) => cat === 'all' ? list.filter(h => h.cats[0] !== 'debug') : list.filter(h => h.cats.includes(cat));
+
+/** Everything worth stopping for, by time: { t, cats, text, who, other, x, y }. who and other are entity ids (0: nobody). */
+function highlightsOf(rec) {
+  const out = [], byId = rec.byId, goals = rec.header.goals || [];
+  const frame = time => { let lo = 0, hi = rec.F - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rec.t[mid] <= time) lo = mid; else hi = mid - 1; } return lo; };
+  const THING = { 2: 'a vehicle', 3: 'a gun', 7: 'a structure', 9: 'one of a wave' };
+  const name = e => !e ? 'somebody' : e.kind === 0 || e.bot || e.human ? e.name : THING[e.kind] || 'something';
+  const seat = slot => rec.botBySlot.get(slot) || null;
+  const add = (t, cat, text, who, other, at) => {
+    if (!Number.isFinite(t)) return;
+    const h = { t, cats: [cat], text, who: who ? who.id : 0, other: other ? other.id : 0 };
+    if ((who && who.human || other && other.human) && cat !== 'debug') h.cats.push('human');
+    if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) { h.x = at.x; h.y = at.y; }
+    out.push(h);
+  };
+
+  // Fights: what a person had to do with, runs of kills, revives, vehicles and structures lost, and who got out in time.
+  const runs = new Map(), closeRun = r => { if (r.n >= STREAK_KILLS) add(r.t, 'fight', `${name(r.who)}: ${r.n} kills in ${Math.max(1, Math.round(r.last - r.t))} s`, r.who, null); };
+  const owner = new Map((rec.objectives || []).map(o => [o.id, o.owner_team])); let leader = 0, most = 0;
+  const outs = [], few = rec.deaths.length <= FEW_DEATHS, shoots = rec.events.some(ev => ev.kind === 3); let home = 0;
+  for (const ev of rec.events) {
+    const a = byId.get(ev.a), b = byId.get(ev.b);
+    if (ev.kind === 2 && a) {
+      const player = a.kind === 0 || a.bot || a.human;
+      if (!player) {
+        if (a.kind === 2) { add(ev.t, 'fight', b ? `${name(b)} destroys a vehicle` : 'a vehicle is destroyed', b || a, b ? a : null, posOf(a, ev.f)); for (const o of outs) if (o.car === a.id && ev.t - o.t <= 6) add(o.t, 'fight', `${name(o.who)} gets out of a vehicle just before it goes`, o.who, a); }
+        else if (a.kind === 7 || a.kind === 3) add(ev.t, 'goal', b ? `${name(b)} brings down ${name(a)}` : `${name(a)} is brought down`, b || a, b ? a : null, posOf(a, ev.f));
+        continue;
+      }
+      if (few || a.human || b && b.human) add(ev.t, 'fight', b && b !== a ? `${name(b)} kills ${name(a)}` : `${name(a)} dies`, b && b !== a ? (a.human ? a : b) : a, b && b !== a ? (a.human ? b : a) : null);
+      if (b && b !== a) {
+        let r = runs.get(b.id);
+        if (r && ev.t - r.last > STREAK_GAP) { closeRun(r); r = null; }
+        if (!r) runs.set(b.id, r = { who: b, t: ev.t, n: 0, last: 0 });
+        r.n++; r.last = ev.t;
+      }
+      if (a.bot) idleDeath(ev, a);
+    }
+    else if (ev.kind === 9 && a) add(ev.t, 'fight', `${name(b)} gets ${name(a)} back up`, b || a, b ? a : null);
+    else if (ev.kind === 10 && a && !ev.b) { const car = rideOf(a, ev.f); if (car) outs.push({ t: ev.t, who: a, car: car.id }); }
+    else if (ev.kind === 5) {
+      const was = owner.get(ev.a), ob = (rec.objectives || []).find(o => o.id === ev.a);
+      if (was !== undefined && was !== ev.b) add(ev.t, 'goal', ev.b === 255 ? `objective ${ev.a} is nobody's now` : `team ${ev.b} takes objective ${ev.a}`, null, null, ob);
+      owner.set(ev.a, ev.b);
+    }
+    else if (ev.kind === 16 && a) {
+      const ob = (rec.objectives || []).find(o => o.id === ev.c), all = ob && ob.points ? ob.points.length * (ob.laps || 1) : 0;
+      if (all && ev.b === all) add(ev.t, 'goal', `${name(a)} finishes, number ${++home}`, a, null);
+      if (ev.b > most) { if (leader && leader !== a.id) add(ev.t, 'goal', `${name(a)} takes the lead from ${name(byId.get(leader))}`, a, byId.get(leader)); leader = a.id; most = ev.b; }
+    }
+  }
+  for (const r of runs.values()) closeRun(r);
+
+  // Something of their own.
+  for (const h of rec.hunts) if (QUESTS[h.reason] && (h.reason !== 'Gunfire' || h.via)) add(h.t, 'quest', `${name(seat(h.slot))} ${QUESTS[h.reason]}${h.via ? ', round the side' : ''}`, seat(h.slot), null);
+  for (const b of rec.tells) {
+    const who = seat(b.slot);
+    if (b.what === 'feeling') { if (b.value !== 'settled') add(b.t, 'mood', `${name(who)} ${words(b.value)}${b.note ? ': ' + b.note.replace(/ \(.*\)$/, '') : ''}`, who, null); }
+    else if (b.what === 'grudge') { const on = byId.get(+b.value) || null; add(b.t, 'quest', `${name(who)} has a grudge against ${name(on)}${b.note ? ' (' + b.note + ')' : ''}`, who, on); }
+    else if (TELLS[b.what]) add(b.t, 'quest', `${name(who)} ${TELLS[b.what]}${b.what.startsWith('startle') || b.what === 'nod' || !b.value ? '' : ': ' + words(b.value)}${b.note ? ' (' + b.note + ')' : ''}`, who, null);
+  }
+
+  // Moods, and who has become a friend or a rival.
+  for (const b of rec.moods) if (b.mood !== 'Steady' && b.mood !== 'WarmUp') add(b.t, 'mood', `${name(seat(b.slot))} is ${words(b.mood)}${b.cause ? ': ' + b.cause : ''}`, seat(b.slot), null);
+  const last = new Map();
+  for (const b of rec.edges) {
+    if (b.kind !== 'friend' && b.kind !== 'anger') continue;
+    const k = b.slot + ':' + b.about + ':' + b.kind, was = last.get(k); last.set(k, b.value);
+    // The first value written of a pair is how they came in, not something that happened, unless it is anger.
+    if (b.value < STRONG || was !== undefined && was >= STRONG || was === undefined && b.kind === 'friend') continue;
+    const about = byId.get(b.about) || null;
+    add(b.t, 'mood', b.kind === 'friend' ? `${name(seat(b.slot))} and ${name(about)} are friends now` : `${name(seat(b.slot))} has it in for ${name(about)}`, seat(b.slot), about);
+  }
+
+  // Calls, orders and strikes.
+  const called = new Set();
+  for (const c of rec.calls) {
+    const who = byId.get(c.caller) || seat(c.slot), key = `${c.tick}:${c.kind}:${who ? who.id : c.slot}`;
+    if (called.has(key)) continue; // told of when made and again when heard
+    called.add(key);
+    add(c.t, 'call', `${name(who)} calls: ${words(c.kind)}`, who, byId.get(c.target) || null, c);
+  }
+  for (const l of rec.leads) {
+    if (l.what !== 'strike' && l.kind === 0) continue;
+    const who = seat(l.slot);
+    add(l.t, 'call', l.what === 'strike' ? `${name(who)} calls in ${l.label || 'a strike'}` : `${name(who)} orders ${l.what === 'platoon_order' ? 'the platoon' : 'squad ' + l.squad}${l.site >= 0 ? ' to objective ' + l.site : ''}`, who, null, l);
+  }
+
+  // For whoever looks for faults: stuck, standing before an enemy without a shot, killed while idle.
+  const stuck = new Map(), quiet = new Map();
+  for (const b of rec.thoughts) for (const th of b.agents) {
+    const who = seat(th.slot), n = th.stuck || 0, was = stuck.get(th.slot) || 0;
+    if (n >= STUCK && was < STUCK) add(b.t, 'debug', `${name(who)} is stuck (${n})${th.goal && th.goal !== 'None' ? ', ' + words(th.goal) : ''}`, who, null);
+    stuck.set(th.slot, n);
+    if (!who || !shoots) continue;
+    const f = frame(b.t), near = (who.flags[f] & 64) ? null : (th.tracks || []).find(q => { const o = byId.get(q.entity); return q.state === 'Visible' && o && o.kind === 0 && o.team !== who.team && o.seen[f] && (o.flags[f] & 1) && !(o.flags[f] & 64) && Math.hypot(o.x[f] - who.x[f], o.y[f] - who.y[f]) < QUIET_M; });
+    const q = quiet.get(th.slot);
+    if (!near) quiet.delete(th.slot);
+    else if (!q || q.with !== near.entity) quiet.set(th.slot, { with: near.entity, t: b.t, told: false });
+    else if (!q.told && b.t - q.t >= QUIET_S) { q.told = true; add(q.t, 'debug', `${name(who)} and ${name(byId.get(near.entity))} look at each other and nobody shoots`, who, byId.get(near.entity)); }
+  }
+  function idleDeath(ev, a) {
+    const f0 = frame(ev.t - IDLE_S); let moved = 0;
+    for (let f = f0 + 1; f <= ev.f; f++) { if (!a.seen[f] || !(a.flags[f - 1] & 1)) { if (f < ev.f) return; break; } if (a.flags[f] & 64) return; if (a.flags[f] & 1) moved = Math.max(moved, Math.hypot(a.x[f] - a.x[f0], a.y[f] - a.y[f0])); }
+    const g = a.goal ? goals[a.goal[Math.max(0, ev.f - 1)]] : '';
+    if (ev.t >= IDLE_S && moved < 1) add(ev.t, 'debug', `${name(a)} dies standing still${g && g !== 'None' ? ', ' + words(g) : ''}`, a, byId.get(ev.b) || null);
+  }
+  function posOf(e, f) { return e.seen[f] ? { x: e.x[f], y: e.y[f] } : null; }
+  /** The vehicle somebody just got out of: the nearest one, within a few metres. */
+  function rideOf(e, f) {
+    let best = null, d = 8;
+    for (const o of rec.ents) if (o.kind === 2 && o.seen[f] && e.seen[f]) { const q = Math.hypot(o.x[f] - e.x[f], o.y[f] - e.y[f]); if (q < d) { d = q; best = o; } }
+    return best;
+  }
+  return out.sort((p, q) => p.t - q.t);
+}
+
+/** What sort of player a bot is, from its first thought (a recording without thoughts: its persona): archetype, how it thinks. */
+function kindsOf(rec) {
+  const out = new Map(), want = rec.players.filter(e => e.agent).length;
+  for (const b of rec.thoughts) {
+    for (const th of b.agents) if (th.archetype && !out.has(th.slot)) out.set(th.slot, { archetype: th.archetype, thinks: th.cognitive_style || '' });
+    if (out.size >= want) break;
+  }
+  return out;
+}
+
+/** The options a bot weighed last, best first: { goal, score, share (of the best), won }. */
+function topScores(th, n = 3) {
+  const list = Object.entries((th && th.scores) || {}).filter(q => Number.isFinite(q[1])).sort((p, q) => q[1] - p[1]);
+  const best = Math.max(0.01, list.length ? list[0][1] : 0);
+  return list.slice(0, n).map(([goal, score]) => ({ goal, score, share: Math.max(0.02, Math.min(1, score / best)), won: goal === th.goal }));
+}
+
+/** Its friends and its grudges, strongest first, from the edges as they stand: [{ about, kind, value }] in, two short lists out. */
+function closest(edges, n = 4) {
+  const of = kind => edges.filter(e => e.kind === kind && e.value >= 0.05).sort((p, q) => q.value - p.value).slice(0, n);
+  return { friends: of('friend'), grudges: of('anger') };
+}
+
+/** Players whose name, tag, kind or side fits what was typed: every word of it somewhere. Whole names first, then beginnings. */
+function findPlayers(rec, typed) {
+  const parts = String(typed).toLowerCase().split(/\s+/).filter(Boolean);
+  if (!parts.length) return [];
+  const rows = [];
+  for (const e of rec.players) {
+    const a = e.agent || {}, p = a.persona || {}, k = e.agent && rec.kinds && rec.kinds.get(a.slot) || {}, name = String(e.name).toLowerCase();
+    const text = [name, a.clan_tag, p.style, k.archetype && words(k.archetype), k.archetype, words(k.thinks), a.manner, a.agenda && words(a.agenda), e.human ? 'human person' : e.bot ? 'bot' : '', 'team ' + e.team, 'team' + e.team].filter(Boolean).join(' ').toLowerCase();
+    if (parts.every(w => text.includes(w))) rows.push({ e, rank: name === parts.join(' ') ? 0 : name.startsWith(parts[0]) ? 1 : name.includes(parts[0]) ? 2 : 3 });
+  }
+  return rows.sort((p, q) => p.rank - q.rank || String(p.e.name).localeCompare(q.e.name)).map(r => r.e);
+}
+//</director>
 
 // ---------- the open recording ----------
 
@@ -432,7 +675,7 @@ function parseMap2D(buffer, name) {
     mapOnly: true, name, header: { title: 'map', build: 'v' + version, map: m, items: [], actions: [], goals: [], track_states: [], tiers: [] },
     map: m, raster, lower: null, F: 0, step: 1, duration: 0, t: new Float64Array(0),
     agents: {}, thoughts: [], barriers: [], lifecycles: [], flows: [], travs: [], travLinks: null, conceal,
-    objectives: [], events: [], contacts: [], hunts: [], camps: [], roles: [], moods: [], edges: [], gears: [], leads: [],
+    objectives: [], events: [], contacts: [], hunts: [], camps: [], roles: [], moods: [], edges: [], gears: [], leads: [], tells: [], calls: [],
     loadouts: [], uses: [], itemById: new Map(), moodsBySlot: new Map(), edgesBySlot: new Map(), botBySlot: new Map(), ents: [], byId: new Map(), cut: false,
     players: [], deaths: [], fireBit: 1,
   };
@@ -449,7 +692,7 @@ async function openBlob(blob, name) {
       cur = 0; playing = false; sel = null; detailFrame = -1;
       mapImage = buildMapImage();
       $('drop').hidden = true;
-      $('board').hidden = true; $('charts').hidden = true; $('histBox').hidden = true;
+      $('board').hidden = true; $('charts').hidden = true; $('histBox').hidden = true; $('search').hidden = true; opts.hl = false; buildHighlights();
       $('meta').textContent = `${R.map.id} · map package v${R.map.version} · ${R.map.width}×${R.map.height} (${R.map.cell} m)` + (R.conceal.length ? ` · ${R.conceal.length.toLocaleString()} foliage volumes` : '');
       document.title = name + ' · BotBrain map';
       opts.solo = false;
@@ -467,7 +710,8 @@ async function openBlob(blob, name) {
   $('meta').textContent = `${h.title} ${h.build} · ${R.map.id} · ${fmt(R.duration)} · ${bots} ${bots === 1 ? 'bot' : 'bots'}, ${people} ${people === 1 ? 'person' : 'people'} · ${Math.round(1 / R.step)} frames a second` + (R.cut ? ' · the file ends early (match still running, or the server was stopped)' : '');
   document.title = name + ' · BotBrain replay';
   opts.solo = false;
-  buildBoard(); buildCompare(); buildSoloPick(); showSelected(); fit(); syncButtons(); dirty = true;
+  R.highlights = highlightsOf(R); R.kinds = kindsOf(R);
+  buildBoard(); buildCompare(); buildSoloPick(); buildHighlights(); showSelected(); fit(); syncButtons(); dirty = true;
 }
 
 const fmt = s => { const tenths = Math.round(Math.max(0, s) * 10), m = Math.floor(tenths / 600); return m + ':' + ((tenths - m * 600) / 10).toFixed(1).padStart(4, '0'); };
@@ -487,10 +731,11 @@ function buildBoard() {
     const s = e.stats, tr = document.createElement('tr');
     tr.dataset.id = e.id;
     tr.innerHTML = `<td title="${esc(e.name)}${e.human ? ' (a person)' : ''}"><span class="dot${e.human ? ' human' : ''}" style="background:${TEAM[e.team % TEAM.length]}"></span>${esc(e.name)}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.shots || '–'}</td><td>${pct(s.hits, s.shots)}</td><td>${pct(s.still, s.alive)}</td><td>${s.alive ? (s.distance / s.alive).toFixed(1) : '–'}</td><td>${s.turnN ? Math.round(s.turn / s.turnN) : '–'}</td>`;
-    tr.onclick = () => { if (!opts.solo) { opts.follow = true; syncButtons(); } select(e); };
+    tr.onclick = () => { select(e); if (!opts.solo) setFollow(true); };
     rows.appendChild(tr);
   }
-  $('board').hidden = false;
+  $('board').hidden = false; $('search').hidden = false;
+  if ($('find').value) buildFound();
 }
 
 function buildCompare() {
@@ -531,26 +776,35 @@ function select(e) {
   showSelected();
 }
 
+/** A number from a recording, or a dash where it has none. */
+const num = (v, digits = 2, unit = '', by = 1) => typeof v === 'number' && Number.isFinite(v) ? (v * by).toFixed(digits) + unit : '–';
+const cell = (name, value, title, wide) => `<div${wide ? ' style="grid-column:1 / -1"' : ''}${title ? ` title="${esc(title)}"` : ''}><span>${name}</span>${value}</div>`;
+
+let moreOpen = false;            // whether the panel's further details are open: kept from one player to the next
 function showSelected() {
   const box = $('selected');
   $('charts').hidden = $('histBox').hidden = !sel;
   if (!sel) { box.innerHTML = '<h3>Player</h3><div class="empty">Click a player on the map or in the table.</div>'; return; }
-  const p = sel.agent && sel.agent.persona, s = sel.stats;
-  let html = `<h3>Player</h3><div><span class="dot${sel.human ? ' human' : ''}" style="background:${TEAM[sel.team % TEAM.length]}"></span><span class="name">${esc(sel.name)}</span><span class="tag">${sel.bot ? 'bot' : sel.human ? 'person' : 'unknown'}</span><span class="tag">team ${sel.team}</span></div>`;
-  html += `<div class="kv"><div><span>Now</span><b id="vState">–</b></div><div><span>Health</span><b id="vHealth">–</b></div><div><span>Speed</span><b id="vSpeed">–</b></div><div><span>Turning</span><b id="vTurn">–</b></div>${R.lower ? '<div style="grid-column:1 / -1" title="Height of the feet, and which floor where the place has two"><span>Floor</span><b id="vFloor">–</b></div>' : ''}</div>`;
-  if (sel.bot) {
-    html += `<div class="kv"><div style="grid-column:1 / -1"><span>Doing</span><b id="vGoal">–</b></div><div><span>Target</span><b id="vTarget">–</b></div><div><span>Effort</span><b id="vTier">–</b></div><div style="grid-column:1 / -1" title="Objective modes: what this bot is in the match for, and the objective it plays"><span>Role</span><b id="vRole">–</b></div></div>`;
+  const a = sel.agent || {}, p = a.persona, s = sel.stats, bot = sel.bot;
+  let html = `<h3>${bot ? 'Mind' : 'Player'}</h3><div><span class="dot${sel.human ? ' human' : ''}" style="background:${TEAM[sel.team % TEAM.length]}"></span>${a.clan_tag ? `<span class="tag" style="margin:0 6px 0 0" title="Clan tag">${esc(a.clan_tag)}</span>` : ''}<span class="name">${esc(sel.name)}</span><span class="tag">${bot ? 'bot' : sel.human ? 'person' : 'unknown'}</span><span class="tag">team ${sel.team}</span></div>`;
+  if (bot) html += '<div id="vWho"></div>';
+  html += `<div class="kv">${cell('Now', '<b id="vState">–</b>')}${cell('Health', '<b id="vHealth">–</b>')}${cell('Speed', '<b id="vSpeed">–</b>')}${cell('Turning', '<b id="vTurn">–</b>')}${R.lower ? cell('Floor', '<b id="vFloor">–</b>', 'Height of the feet, and which floor where the place has two', true) : ''}</div>`;
+  if (bot) {
+    html += `<div class="kv">${cell('Doing', '<b id="vGoal">–</b>', '', true)}${cell('Target', '<b id="vTarget">–</b>')}${cell('Effort', '<b id="vTier">–</b>')}</div>`;
+    if (R.live || R.thoughts.length || R.moods.length) html += '<div class="think" id="vThink"></div>';
+    if (R.edges.length || R.live) html += '<div class="think"><h3>Friends and grudges</h3><div id="vEdges"></div></div>';
     html += `<div class="pad"><canvas id="pMove" title="Move stick"></canvas><canvas id="pLook" title="Look stick"></canvas><div><div class="chips" id="vHeld"></div><div class="legend" style="margin:6px 0 0">move stick · look stick · <span id="vAmmo"></span></div></div></div>`;
-    if (p) html += `<div class="kv" title="This bot's persona: fixed for the match"><div style="grid-column:1 / -1"><span>Style</span><b>${typeof p.style === 'string' ? p.style : '—'}</b></div><div><span>Boldness</span><b>${typeof p.boldness === 'number' ? p.boldness.toFixed(2) : '—'}</b></div><div><span>Patience</span><b>${typeof p.patience === 'number' ? p.patience.toFixed(2) : '—'}</b></div><div><span>Discipline</span><b>${typeof p.discipline === 'number' ? p.discipline.toFixed(2) : '—'}</b></div><div><span>Curiosity</span><b>${typeof p.curiosity === 'number' ? p.curiosity.toFixed(2) : '—'}</b></div><div><span>Composure</span><b>${typeof p.composure === 'number' ? p.composure.toFixed(2) : '—'}</b></div><div><span>Skill</span><b>${p.skill.toFixed(1)}</b></div><div><span>Reaction</span><b>${Math.round(p.reaction * 1000)} ms</b></div><div><span>Aim time</span><b>${Math.round(p.aim_time_constant * 1000)} ms</b></div><div><span>Aim error</span><b>${Math.round(p.aim_noise * 100)}%</b></div><div><span>Aggression</span><b>${p.aggression.toFixed(2)}</b></div><div><span>Strafing</span><b>${p.strafe_habit.toFixed(2)}</b></div><div><span>Memory</span><b>${p.memory_seconds.toFixed(0)} s</b></div><div><span>Likes range</span><b>${p.preferred_range.toFixed(0)} m</b></div></div>`;
-    const total = Object.values(s.goals).reduce((a, b) => a + b, 0);
-    if (total > 0) html += `<div class="legend" style="margin-top:8px">${R.live ? 'Last ' + Math.round(R.duration) + ' s' : 'Whole match'}: ${Object.entries(s.goals).sort((a, b) => b[1] - a[1]).map(([g, v]) => `<i style="background:${GOAL[g] || '#888'};height:8px"></i>${GOAL_TEXT[g] || g} ${Math.round(100 * v / total)}%`).join('')}</div>`;
-    // Mood (kind 10) and edges (kind 11), filled in per frame by drawPanel; absent on older recordings.
-    if (R.loadouts.length) html += `<div class="legend" style="margin-top:8px" title="Loadout picked at the last spawn (World.Gear.cs)">Loadout: <b id="vLoadout">–</b></div>`;
-    if (R.live || R.thoughts.length) html += `<div class="think" id="vThink"><h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div class="empty">waiting for the brain…</div></div>`;
-    if (R.moods.length || R.edges.length) html += `<div style="margin-top:10px">${R.moods.length ? '<span class="tag" id="vMood" style="margin-left:0;vertical-align:middle" title="">–</span>' : ''}${R.edges.length ? '<div id="vEdges" class="legend" style="margin:6px 0 0"></div>' : ''}</div>`;
+    html += `<details id="vMoreBox"${moreOpen ? ' open' : ''}><summary>More: how it gets there, what it knows, how it was made</summary><div id="vMore"></div>`;
+    html += `<div class="kv">${cell('Role', '<b id="vRole">–</b>', 'What this bot is in the match for, and the objective it plays', true)}</div>`;
+    if (p) html += `<div class="kv" title="How this bot was made: fixed for the match">${cell('Style', `<b>${esc(typeof p.style === 'string' ? p.style : '–')}</b>`, '', true)}${[['Boldness', num(p.boldness)], ['Patience', num(p.patience)], ['Discipline', num(p.discipline)], ['Curiosity', num(p.curiosity)], ['Composure', num(p.composure)], ['Skill', num(p.skill, 1)], ['Reaction', num(p.reaction, 0, ' ms', 1000)], ['Aim time', num(p.aim_time_constant, 0, ' ms', 1000)], ['Aim error', num(p.aim_noise, 0, '%', 100)], ['Aggression', num(p.aggression)], ['Strafing', num(p.strafe_habit)], ['Memory', num(p.memory_seconds, 0, ' s')], ['Likes range', num(p.preferred_range, 0, ' m')]].map(q => cell(q[0], `<b>${q[1]}</b>`)).join('')}</div>`;
+    const total = Object.values(s.goals).reduce((x, y) => x + y, 0);
+    if (total > 0) html += `<div class="legend" style="margin-top:8px">${R.live ? 'Last ' + Math.round(R.duration) + ' s' : 'Whole match'}: ${Object.entries(s.goals).sort((x, y) => y[1] - x[1]).map(([g, v]) => `<i style="background:${GOAL[g] || '#888'};height:8px"></i>${esc(GOAL_TEXT[g] || g)} ${Math.round(100 * v / total)}%`).join('')}</div>`;
+    if (R.loadouts.length) html += '<div class="legend" style="margin-top:8px" title="Loadout picked at the last spawn">Loadout: <b id="vLoadout">–</b></div>';
+    html += '</details>';
   }
   box.innerHTML = html;
-  $('stickBox').hidden = $('lgCmd').hidden = !sel.bot;
+  const more = $('vMoreBox'); if (more) more.ontoggle = () => { if (more.isConnected) { moreOpen = more.open; dirty = true; } };
+  $('stickBox').hidden = $('lgCmd').hidden = !bot;
   $('lgSel').textContent = sel.name;
   resizeAll();
 }
@@ -740,7 +994,6 @@ function drawMap() {
   if (!R) return;
   const f = R.mapOnly ? 0 : frameAtTime(cur), a = !R.mapOnly && f + 1 < R.F ? Math.min(1, (cur - R.t[f]) / Math.max(1e-6, R.t[f + 1] - R.t[f])) : 0;
   const z = cam.zoom, m = R.map;
-  if (opts.follow && sel) { const p = at(sel, f, a); if (p) { cam.x = p.x; cam.y = p.y; } }
   vx.imageSmoothingEnabled = z < 2;
   if (R.header.course) drawCourse(f, a);
   else if (R.header.track) drawTrack();
@@ -1269,22 +1522,8 @@ function drawPanel() {
       const lo = lastFor(R.loadouts, sel, cur);
       $('vLoadout').textContent = lo ? `${lo.label || ''} (${(lo.items || []).map(itemText).join(', ')})` : '–';
     }
-    if ($('vMood')) {
-      const mb = moodAt(sel.agent.slot, cur);
-      $('vMood').textContent = mb ? 'mood: ' + mb.mood : 'no mood yet';
-      $('vMood').title = mb ? mb.cause : '';
-      $('vMood').style.color = mb ? (MOOD_COLOUR[mb.mood] || '') : '';
-    }
-    if ($('vEdges')) {
-      const now = edgesOf(sel.agent.slot, cur).slice(0, 8);
-      $('vEdges').innerHTML = now.length ? now.map(e => {
-        const other = R.byId.get(e.about);
-        const col = e.kind === 'friend' ? '#4ade80' : e.kind === 'anger' ? '#f87171' : '#c9a648';
-        return `<span style="color:${col}">${e.kind} ${esc(other ? other.name : 'entity ' + e.about)} ${e.value.toFixed(2)}</span>`;
-      }).join(' · ') : '<span style="color:var(--dim)">no edges yet</span>';
-    }
+    drawMind(alive);
     $('vAmmo').textContent = d ? d.ammo + ' rounds' : '';
-    if ($('vThink')) drawThought(alive);
     stick($('pMove'), sel.mx[f] / 32767, sel.my[f] / 32767, '#4ade80');
     stick($('pLook'), sel.lx[f] / 32767, sel.ly[f] / 32767, '#6cb6ff');
     $('vHeld').innerHTML = (R.header.actions || []).map((name, i) => `<span class="chip${sel.held[f] & (1 << i) ? ' on' : ''}">${esc(name)}</span>`).join('');
@@ -1322,10 +1561,147 @@ function drawTimeline() {
     const v = R.byId.get(ev.a), mine = sel && (ev.a === sel.id || ev.b === sel.id);
     g.fillStyle = sel && ev.b === sel.id && ev.a !== sel.id ? '#4ade80' : sel && ev.a === sel.id ? '#f87171' : v ? TEAM[v.team % TEAM.length] : '#888';
     g.globalAlpha = mine ? 1 : sel ? 0.35 : 0.8;
-    g.fillRect(X(ev.t) - 1, mine ? 2 : 8, 2, mine ? h - 13 : h - 19);
+    g.fillRect(X(ev.t) - 1, mine ? 7 : 10, 2, mine ? h - 18 : h - 21);
   }
+  // Highlights of the kind asked for: a row of marks along the top.
+  g.globalAlpha = hlList.length > 600 ? 0.6 : 0.95;
+  for (const p of hlList) { g.fillStyle = CATS[p.cats[0]].colour; g.fillRect(X(p.t) - 1, 0, 2, 6); }
   g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(X(cur) - 1, 0, 2, h);
 }
+
+// ---------- the director: following, highlights, finding somebody ----------
+
+let camEased = 0;
+const touch = () => { dirty = true; };
+const lookAt = (x, y) => { cam.x = x; cam.y = y; };
+
+/** Who is followed is somebody, not an entity: a game may give them a new one with each life. */
+function followStep(dt) {
+  if (!R || R.mapOnly || !sel) return;
+  const f = frameAtTime(cur), now = reacquire(R, sel, f);
+  if (now !== sel && now.seen[f]) { const kept = opts.follow; select(now); opts.follow = kept; }
+  if (!opts.follow) return;
+  const a = f + 1 < R.F ? Math.min(1, (cur - R.t[f]) / Math.max(1e-6, R.t[f + 1] - R.t[f])) : 0, p = at(sel, f, a);
+  if (!p) return;                                    // between lives: the camera waits where it is
+  const dx = p.x - cam.x, dy = p.y - cam.y, far = Math.hypot(dx, dy) * cam.zoom, k = 1 - Math.exp(-dt / 0.12);
+  if (far < 0.3) { if (far > 0) { cam.x = p.x; cam.y = p.y; } return; }
+  // Eases in, but whoever is followed never gets further from the middle than a quarter of the view while it plays.
+  const most = 0.25 * Math.min(vw, vh), keep = playing && far > most && performance.now() - camEased > 600 ? most / far : 1 - k;
+  cam.x = p.x - dx * Math.min(keep, 1 - k); cam.y = p.y - dy * Math.min(keep, 1 - k); dirty = true;
+}
+function setFollow(on) { opts.follow = on && !!sel; camEased = performance.now(); syncButtons(); dirty = true; }
+
+//<deck>
+// The controls both viewers have: the line about who is followed, the highlights, finding somebody. The page round it has
+// select, seek, setFollow, lookAt (a place) and touch (draw again); 3d.html holds the same text, and a test keeps them the same.
+let hlCat = 'all', hlList = [], hlAt = -1, foundAt = 0;
+
+function drawFollow() {
+  const box = $('follow'); box.hidden = !R || R.mapOnly || !sel; if (box.hidden) return;
+  const f = frameAtTime(cur), alive = aliveAt(sel, f), v = speedAt(sel, f, span(0.15)), th = sel.bot ? thoughtAt(sel, cur) : null, d = sel.bot ? details(f).get(sel.id) : null;
+  const goal = d ? R.header.goals[d.goal] : null, mood = sel.bot ? moodAt(sel.agent.slot, cur) : null, persona = sel.agent && sel.agent.persona;
+  const kind = sel.human ? 'person' : th && th.archetype ? words(th.archetype) : persona && persona.style ? words(persona.style) : sel.bot ? 'bot' : 'not one of ours';
+  const parts = [`${opts.follow ? 'Following: ' : ''}${sel.name} [${kind}]`];
+  if (!sel.seen[f]) parts.push('not on the map'); else if (!alive) parts.push('dead');
+  else {
+    if (th && th.doing) parts.push(th.doing); else if (goal && goal !== 'None') parts.push(GOAL_TEXT[goal] || words(goal));
+    if (mood) parts.push(words(mood.mood));
+    parts.push(`${isNaN(v) ? '–' : v.toFixed(1)} m/s`, `${Math.round(sel.health[f] / 254 * 100)}%`);
+  }
+  $('followText').textContent = parts.join(' · ');
+  $('followGo').textContent = opts.follow ? 'Unfollow (Esc)' : 'Follow (F)';
+  box.classList.toggle('on', opts.follow);
+}
+
+function buildHighlights() {
+  const all = (R && R.highlights) || [], chips = $('hlChips');
+  $('hlTitle').textContent = 'Highlights'; chips.textContent = '';
+  for (const cat of ['all', ...Object.keys(CATS)]) {
+    const n = ofKind(all, cat).length, b = document.createElement('button');
+    b.className = 'chip' + (cat === hlCat ? ' on' : ''); b.dataset.cat = cat;
+    b.textContent = `${cat === 'all' ? 'All' : CATS[cat].label} ${n}`;
+    if (cat !== 'all') b.style.borderBottom = '2px solid ' + CATS[cat].colour;
+    if (cat === 'debug') b.title = 'Stuck, standing before an enemy without a shot, killed while idle: not among All';
+    chips.appendChild(b);
+  }
+  hlList = ofKind(all, hlCat); hlAt = -2;
+  $('drawer').hidden = !opts.hl || !R || !!R.mapOnly;
+  drawHighlights();
+}
+
+/** The rows round this moment; a long match has thousands, so only some hundred of them are on the page. */
+const HL_ROWS = 240;
+let hlFrom = 0;
+function drawHighlights() {
+  if ($('drawer').hidden) return;
+  let i = 0, hi = hlList.length; while (i < hi) { const mid = (i + hi) >> 1; if (hlList[mid].t <= cur + PRE_ROLL + 0.05) i = mid + 1; else hi = mid; }
+  i--;
+  if (i === hlAt) return;
+  const box = $('hlRows'), fresh = hlAt === -2 || i < hlFrom + 20 && hlFrom > 0 || i > hlFrom + HL_ROWS - 20 && hlFrom + HL_ROWS < hlList.length;
+  hlAt = i;
+  if (fresh) {
+    hlFrom = Math.max(0, Math.min(i - HL_ROWS / 3 | 0, hlList.length - HL_ROWS));
+    const some = document.createDocumentFragment();
+    if (hlFrom > 0) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = `${hlFrom} earlier`; some.appendChild(e); }
+    hlList.slice(hlFrom, hlFrom + HL_ROWS).forEach((h, k) => {
+      const b = document.createElement('button'), t = document.createElement('time'), c = document.createElement('i'), s = document.createElement('span');
+      b.dataset.i = hlFrom + k; t.textContent = fmt(h.t).replace(/\.\d$/, ''); c.style.background = CATS[h.cats[0]].colour; s.textContent = h.text;
+      b.append(t, c, s); some.appendChild(b);
+    });
+    const later = hlList.length - hlFrom - HL_ROWS;
+    if (later > 0 || !hlList.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = hlList.length ? `${later} later` : 'Nothing of this kind.'; some.appendChild(e); }
+    box.replaceChildren(some);
+  }
+  for (const b of box.querySelectorAll('button.now')) b.classList.remove('now');
+  const at = box.querySelector(`button[data-i="${i}"]`);
+  if (at) { at.classList.add('now'); if (playing || fresh) at.scrollIntoView({ block: 'nearest' }); }
+}
+
+/** To a highlight: two seconds before it, whoever it is about chosen, and followed when that is asked for. */
+function toHighlight(h) {
+  if (!h) return;
+  seek(preRoll(h.t, R.duration));
+  const who = R.byId.get(h.who);
+  if (who && R.players.includes(who)) { if (opts.solo && !who.bot) opts.solo = false; select(reacquire(R, who, frameAtTime(cur))); if ($('hlFollow').checked) setFollow(true); }
+  else if (h.x !== undefined) { setFollow(false); lookAt(h.x, h.y); }
+  touch();
+}
+
+function buildFound() {
+  const box = $('found'), typed = $('find').value, list = R && !R.mapOnly ? findPlayers(R, typed) : [];
+  foundAt = 0; box.textContent = '';
+  for (const e of list.slice(0, 8)) {
+    const b = document.createElement('button'), dot = document.createElement('span'), n = document.createElement('span'), more = document.createElement('em');
+    b.dataset.id = e.id; dot.className = 'dot' + (e.human ? ' human' : ''); dot.style.background = TEAM[e.team % TEAM.length]; n.textContent = e.name;
+    more.textContent = `${e.human ? 'person' : e.agent && e.agent.persona && e.agent.persona.style ? words(e.agent.persona.style) : e.bot ? 'bot' : 'not one of ours'} · team ${e.team}`;
+    b.append(dot, n, more); box.appendChild(b);
+  }
+  if (typed.trim() && !list.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = 'Nobody fits.'; box.appendChild(d); }
+  if (list.length > 8) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = `and ${list.length - 8} more`; box.appendChild(d); }
+  markFound();
+  const fits = typed.trim() ? new Set(list.map(e => e.id)) : null;
+  for (const tr of $('rows').children) tr.hidden = !!fits && !fits.has(+tr.dataset.id);
+}
+function markFound() { [...$('found').querySelectorAll('button')].forEach((b, i) => b.classList.toggle('at', i === foundAt)); }
+function goTo(e) { if (!e) return; if (opts.solo && !e.bot) opts.solo = false; select(e); setFollow(true); }
+
+$('followGo').onclick = () => setFollow(!opts.follow);
+$('tHl').onclick = $('hlClose').onclick = () => { opts.hl = !opts.hl; buildHighlights(); syncButtons(); };
+$('hlPrev').onclick = () => { if (R && !R.mapOnly) toHighlight(stepHighlight(hlList, cur, -1)); };
+$('hlNext').onclick = () => { if (R && !R.mapOnly) toHighlight(stepHighlight(hlList, cur, 1)); };
+$('hlChips').onclick = e => { const b = e.target.closest('button'); if (b) { hlCat = b.dataset.cat; buildHighlights(); touch(); } };
+$('hlRows').onclick = e => { const b = e.target.closest('button'); if (b) toHighlight(hlList[+b.dataset.i]); };
+$('found').onclick = e => { const b = e.target.closest('button'); if (b) goTo(R.byId.get(+b.dataset.id)); };
+$('find').oninput = buildFound;
+$('find').onkeydown = e => {
+  const list = [...$('found').querySelectorAll('button')];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); foundAt = Math.max(0, Math.min(list.length - 1, foundAt + (e.key === 'ArrowDown' ? 1 : -1))); markFound(); }
+  else if (e.key === 'Enter') { if (list[foundAt]) list[foundAt].click(); $('find').blur(); }
+  else if (e.key === 'Escape') { $('find').value = ''; buildFound(); $('find').blur(); }
+};
+// Somebody named in the panel is a button: to them.
+$('selected').addEventListener('click', e => { const b = e.target.closest('button[data-go]'); if (b && R) goTo(R.byId.get(+b.dataset.go)); });
+//</deck>
 
 // ---------- running ----------
 
@@ -1344,18 +1720,22 @@ function frame(stamp) {
   }
   if (dirty) {
     dirty = false;
-    drawMap(); drawFeed(); drawTimeline(); drawPanel();
+    followStep(dt);
+    drawMap(); drawFeed(); drawTimeline(); drawPanel(); drawFollow(); drawHighlights();
     if (R) $('clock').textContent = R.mapOnly ? 'map only' : R.live ? (live && live.edge ? 'live' : '−' + Math.max(0, R.duration - cur).toFixed(1) + ' s') + ' · last ' + fmt(R.duration) : fmt(cur) + ' / ' + fmt(R.duration);
-    $('hint').textContent = !R ? '' : R.mapOnly ? 'drag to move · wheel to zoom · toggle Map points or Foliage' : 'drag to move · wheel to zoom · click a player · space plays · ← → step · o one bot' + (R.live ? ' · l back to live' : '');
+    $('hint').textContent = !R ? '' : R.mapOnly ? 'drag to move · wheel to zoom · toggle Map points or Foliage' : 'drag to move · wheel to zoom · click a player · f follows · [ ] highlights · / finds · space plays · ← → step · o one bot' + (R.live ? ' · l back to live' : '');
   }
   requestAnimationFrame(frame);
 }
 
-function seek(time) { if (!R || R.mapOnly) return; cur = Math.max(0, Math.min(R.duration, time)); if (live && R.live) { live.edge = false; syncButtons(); } dirty = true; }
+function seek(time) { if (!R || R.mapOnly) return; camEased = performance.now(); cur = Math.max(0, Math.min(R.duration, time)); if (live && R.live) { live.edge = false; syncButtons(); } dirty = true; }
 function stepFrames(n) { if (!R || R.mapOnly) return; playing = false; syncButtons(); const f = Math.max(0, Math.min(R.F - 1, frameAtTime(cur + 1e-6) + n)); seek(R.t[f]); }
 function syncButtons() {
   $('play').textContent = playing ? 'Pause' : 'Play';
   $('goLive').classList.toggle('on', !!(live && live.edge));
+  $('tHl').textContent = 'Highlights' + (R && R.highlights ? ` (${ofKind(R.highlights, 'all').length})` : '');
+  $('tHl').classList.toggle('on', !!opts.hl);
+  for (const id of ['tHl', 'hlPrev', 'hlNext']) $(id).hidden = !R || !!R.mapOnly;
   for (const [id, key] of [['tFollow', 'follow'], ['tCones', 'cones'], ['tNames', 'names'], ['tTrail', 'trail'], ['tPoints', 'points'], ['tRel', 'rel'], ['tFlow', 'flow'], ['tConceal', 'conceal'], ['tGear', 'gear']]) $(id).classList.toggle('on', opts[key]);
   const nc = R && R.conceal ? R.conceal.length : 0;
   $('tConceal').hidden = !nc;
@@ -1372,7 +1752,7 @@ $('live').onclick = () => { const id = +$('worldPick').value; if (id) connectLiv
 $('worldPick').onchange = e => { if (+e.target.value) connectLive(+e.target.value); };
 $('back').onclick = () => stepFrames(-1); $('fwd').onclick = () => stepFrames(1);
 $('tFloors').onclick = () => { if (!R || !R.lower) return; opts.floor = { all: 'upper', upper: 'lower', lower: 'all' }[opts.floor]; mapImage = buildMapImage(); syncButtons(); dirty = true; };
-$('tFollow').onclick = () => toggle('follow'); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel'); $('tFlow').onclick = () => toggle('flow'); $('tConceal').onclick = () => toggle('conceal'); $('tGear').onclick = () => toggle('gear');
+$('tFollow').onclick = () => setFollow(!opts.follow); $('tCones').onclick = () => toggle('cones'); $('tNames').onclick = () => toggle('names'); $('tTrail').onclick = () => toggle('trail'); $('tPoints').onclick = () => toggle('points'); $('tRel').onclick = () => toggle('rel'); $('tFlow').onclick = () => toggle('flow'); $('tConceal').onclick = () => toggle('conceal'); $('tGear').onclick = () => toggle('gear');
 $('fit').onclick = fit;
 $('soloPick').onchange = e => setSolo(e.target.value);
 $('smooth').onchange = e => { half = +e.target.value; dirty = true; };
@@ -1414,15 +1794,26 @@ view.addEventListener('wheel', e => {
 const timeline = $('timeline'); let scrub = false;
 const scrubTo = e => { const box = timeline.getBoundingClientRect(); seek((e.clientX - box.left) / box.width * R.duration); };
 timeline.addEventListener('pointerdown', e => { if (!R || R.mapOnly) return; scrub = true; timeline.setPointerCapture(e.pointerId); scrubTo(e); });
-timeline.addEventListener('pointermove', e => { if (scrub) scrubTo(e); });
+timeline.addEventListener('pointermove', e => {
+  if (scrub) { scrubTo(e); return; }
+  if (!R || R.mapOnly) return;
+  const box = timeline.getBoundingClientRect(), t = (e.clientX - box.left) / box.width * R.duration, near = 4 / box.width * R.duration;
+  let best = null; for (const h of hlList) if (Math.abs(h.t - t) < (best ? Math.abs(best.t - t) : near)) best = h;
+  timeline.title = best ? `${fmt(best.t)} ${best.text}` : fmt(t);
+});
 timeline.addEventListener('pointerup', () => { scrub = false; });
 
 addEventListener('keydown', e => {
-  if (!R || R.mapOnly || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (!R || R.mapOnly || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
   if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
   else if (e.code === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? seek(cur - 1) : stepFrames(-1); }
   else if (e.code === 'ArrowRight') { e.preventDefault(); e.shiftKey ? seek(cur + 1) : stepFrames(1); }
-  else if (e.key === 'f') toggle('follow');
+  else if (e.key === 'f' || e.key === 'F') setFollow(!opts.follow);
+  else if (e.key === 'Escape') { if (opts.follow) setFollow(false); else if (opts.hl) $('hlClose').click(); }
+  else if (e.key === '[') $('hlPrev').click();
+  else if (e.key === ']') $('hlNext').click();
+  else if (e.key === 'h') $('tHl').click();
+  else if (e.key === '/') { e.preventDefault(); $('find').focus(); $('find').select(); }
   else if (e.key === 'l' && R.live) goLive();
   else if (e.key === 'o') { if (sel) setSolo(opts.solo ? '' : String(sel.id)); }
   else if (e.key === 'n' || e.key === 'p') {
@@ -1535,7 +1926,7 @@ function liveRebuild(L) {
   try { next = parse(bytes, false, `${L.header.title} live`); }
   catch (e) { if (!R || !R.live) $('status').textContent = e.message === 'This recording has no frames in it yet.' ? 'Connected. Waiting for the first frames…' : e.message; return; }
   const first = !R || !R.live || R.liveWorld !== L.worldId;
-  const absolute = R && R.live && !first ? R.t0 + cur : null;
+  const absolute = R && R.live && !first ? R.t0 + cur : null, followed = sel, before = R;
   const selId = sel ? sel.id : null, cmpValue = $('compare').value, soloValue = $('soloPick').value;
   next.live = true; next.liveWorld = L.worldId;
   R = next;
@@ -1552,11 +1943,14 @@ function liveRebuild(L) {
     if (L.edge) { const target = Math.max(0, R.duration - LIVE_LAG); if (Math.abs(cur - target) > 0.6) cur = target; playing = true; }
   }
   // The table, the pickers and the panel are rebuilt every two seconds, or when someone joins or leaves.
+  R.highlights = before && !first && performance.now() - L.board <= 2000 ? before.highlights.map(h => ({ ...h, t: h.t + before.t0 - R.t0 })).filter(h => h.t >= 0) : highlightsOf(R);
+  hlList = ofKind(R.highlights, hlCat); R.kinds = kindsOf(R);
   const rebuildLists = first || roster !== L.roster || performance.now() - L.board > 2000;
-  sel = selId != null ? R.byId.get(selId) || null : null;
+  sel = selId != null ? R.byId.get(selId) || R.players.find(e => identityOf(e) === identityOf(followed)) || null : null;
+  if (!sel) opts.follow = false;
   if (rebuildLists) {
     L.board = performance.now(); L.roster = roster;
-    buildBoard(); buildCompare(); buildSoloPick();
+    buildBoard(); buildCompare(); buildSoloPick(); buildHighlights();
     if ([...$('compare').options].some(x => x.value === cmpValue)) { $('compare').value = cmpValue; $('compare').onchange({ target: $('compare') }); }
     if (soloValue && R.byId.get(+soloValue)) $('soloPick').value = soloValue; else if (opts.solo) opts.solo = false;
     for (const tr of $('rows').children) tr.classList.toggle('sel', !!sel && +tr.dataset.id === sel.id);
@@ -1592,38 +1986,65 @@ function knowsAt(e, time) {
   return null;
 }
 
-const WHY_GOAL = g => GOAL_TEXT[g] || g;
-function drawThought(alive) {
-  const box = $('vThink'), th = alive ? thoughtAt(sel, cur) : null;
-  if (!th) { box.className = 'think'; box.innerHTML = `<h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div class="empty">${alive ? (R.live ? 'waiting for the brain…' : 'no thought recorded yet') : 'dead: nothing to think about'}</div>`; return; }
-  box.className = 'think' + (th.age > 1.5 ? ' stale' : '');
-  let html = `<h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div><b style="color:${GOAL[th.goal] || 'inherit'}">${esc(WHY_GOAL(th.goal))}</b> <span class="empty">because</span> ${esc(th.why || '—')} <span class="empty">· decided ${th.decided_s.toFixed(1)} s ago</span></div>`;
-  if (th.doing) html = `<h3>${R.live ? 'Thinking (live)' : 'Thinking'}</h3><div><b>${esc(th.doing)}</b> <span class="empty">· ${esc(th.module || '')}</span></div>`;
-  if (th.scores) {
-    const list = Object.entries(th.scores).sort((p, q) => q[1] - p[1]), top = Math.max(0.01, list[0] ? list[0][1] : 0);
-    html += `<div style="margin-top:6px" title="When it last weighed its options: each option's score (the current goal is favoured a little, so it does not flip on small changes)">`;
-    for (const [g, v] of list) html += `<div class="score${g === th.goal ? ' win' : ''}"><span>${esc(g)}</span><i style="width:${Math.max(2, 100 * v / top)}%;background:${GOAL[g] || '#888'};opacity:${v > 0 ? 1 : 0.25}"></i><b>${v.toFixed(2)}</b></div>`;
-    html += '</div>';
+/** Puts text in a box when it has changed, so that a button in it stays the same button between two frames. */
+function put(box, html) { if (box && box.shown !== html) { box.shown = html; box.innerHTML = html; } }
+
+/** The selected bot's mind: who it is, what it is about and why, how it feels, who matters to it. */
+function drawMind(alive) {
+  const a = sel.agent, slot = a.slot, th = alive ? thoughtAt(sel, cur) : null, last = th || thoughtAt(sel, cur), kind = R.kinds && R.kinds.get(slot), persona = a.persona || {};
+  const kindName = last && last.archetype || kind && kind.archetype || persona.style, thinks = last && last.cognitive_style || kind && kind.thinks;
+  const session = last && last.session || a.session, agenda = last && last.agenda || a.agenda, knows = typeof a.familiarity === 'number' && Number.isFinite(a.familiarity) ? a.familiarity : null;
+  put($('vWho'), [kindName, thinks].some(Boolean) || session ? `<div class="legend" style="margin:4px 0 0;color:var(--text)" title="The kind of player, and how it thinks">${[kindName && `<b>${esc(words(kindName))}</b>`, thinks && esc(words(thinks))].filter(Boolean).join(' · ')}</div>`
+    + (session || agenda || knows !== null ? `<div class="kv">${session ? cell('Tonight', `<b>${esc(words(session))}</b>`, 'How it feels tonight: drifts from match to match') : ''}${agenda ? `<div style="grid-column:span 2" title="What it wants out of this match"><span>Wants</span><b>${esc(words(agenda))}</b></div>` : ''}${knows !== null ? cell('Knows map', `<b>${Math.round(100 * knows)}%</b>`, 'How well it knows this map') : ''}</div>` : '') : '');
+
+  const mood = moodAt(slot, cur), box = $('vThink');
+  if (box) {
+    box.className = 'think' + (th && th.age > 1.5 ? ' stale' : '');
+    let html = `<h3>${R.live ? 'Live mind' : 'Its mind now'}</h3>`;
+    if (!th) html += `<div class="empty">${alive ? (R.live ? 'waiting for the brain…' : 'no thought recorded yet') : 'dead: nothing to think about'}</div>`;
+    else {
+      html += th.doing ? `<div><b>${esc(th.doing)}</b> <span class="empty">· ${esc(th.module || '')}</span></div>`
+        : `<div><b style="color:${GOAL[th.goal] || 'inherit'}">${esc(GOAL_TEXT[th.goal] || words(th.goal))}</b> <span class="empty">because</span> ${esc(th.why || '–')} <span class="empty">· decided ${num(th.decided_s, 1, ' s')} ago</span></div>`;
+      const top = topScores(th);
+      if (top.length) html += `<div style="margin-top:6px" title="When it last weighed its options: the best three (the current goal is favoured a little, so it does not flip on small changes)">${top.map(q => `<div class="score${q.won ? ' win' : ''}"><span>${esc(words(q.goal))}</span><i style="width:${(100 * q.share).toFixed(0)}%;background:${GOAL[q.goal] || '#888'}"></i><b>${num(q.score)}</b></div>`).join('')}</div>`;
+    }
+    const line = (name, html, title) => `<div class="legend" style="margin:6px 0 0"${title ? ` title="${esc(title)}"` : ''}>${name}: ${html}</div>`;
+    if (mood) html += line('Mood', `<b style="color:${MOOD_COLOUR[mood.mood] || 'inherit'}">${esc(words(mood.mood))}</b>${mood.cause ? ' · ' + esc(mood.cause) : ''}`);
+    if (th) {
+      const side = [th.quest && words(th.quest), th.quest_note, HUNT_TEXT[th.hunt]].filter(Boolean);
+      if (side.length) html += line('On the side', `<b style="color:#c084fc">${side.map(esc).join(' · ')}</b>`, 'Something of its own it is up to, or whom it is after');
+      if (Number.isFinite(th.suppression)) { const pinned = th.suppPinned != null && th.suppression >= th.suppPinned; html += line('Under fire', `<span class="meter"><i style="width:${Math.max(0, Math.min(100, 100 * th.suppression / th.suppMax)).toFixed(0)}%${pinned ? ';background:var(--bad)' : ''}"></i></span> ${num(th.suppression, 1)}${pinned ? ' <b style="color:var(--bad)">pinned</b>' : ''}`, `How rattled by fire, 0 to ${th.suppMax}; at ${th.suppPinned ?? '?'} or more it stays in cover`); }
+      if (th.session_note) html += line('Right now', `<b style="color:var(--warn)">${esc(th.session_note)}</b>`, 'Standing still on purpose, not stuck');
+    }
+    put(box, html);
   }
-  const tracked = (th.tracks || []).map(t => { const o = R.byId.get(t.entity); return `<span style="color:${t.state === 'Visible' ? '#ef4444' : t.state === 'Noticing' ? '#fbbf24' : 'var(--dim)'}">${esc(o ? o.name : 'entity ' + t.entity)} ${t.state.toLowerCase()}${t.state === 'Noticing' ? ' ' + Math.round(t.awareness * 100) + '%' : t.state === 'Lost' ? ' ' + t.seen_s.toFixed(0) + ' s ago' : ''}</span>`; });
-  html += `<div class="legend" style="margin:6px 0 0">Knows of: ${tracked.length ? tracked.join(' · ') : 'nobody'}</div>`;
-  html += `<div class="kv"><div><span>Route</span><b title="path: a planned route (drawn on the map); flow: following a flow field toward its goal">${th.via}${th.path && th.path.length ? ' · ' + th.path.length + ' pts' : ''}</b></div><div><span>Stuck</span><b>${th.stuck}</b></div><div><span>Suppressed</span><b title="How rattled by fire, on the brain's own scale (0 to ${th.suppMax}); at ${th.suppPinned ?? '?'} or more it stays in cover"${th.suppPinned != null && th.suppression >= th.suppPinned ? ' style="color:var(--warn)"' : ''}>${th.suppression.toFixed(1)} / ${th.suppMax}${th.suppPinned != null && th.suppression >= th.suppPinned ? ' pinned' : ''}</b></div><div><span>Mood</span><b>${esc(th.mood)}</b></div>`
-    + (th.session ? `<div><span>Tonight</span><b title="How it feels tonight (the session): drifts from match to match through a night">${esc(th.session)}</b></div><div><span>Agenda</span><b title="What it wants out of this match">${esc(th.agenda || '–')}${th.motivation ? ' · under it: ' + esc(th.motivation) : ''}</b></div>` : '')
-    + (th.feelings ? `<div style="grid-column:span 2"><span>Feels</span><b title="How angry, scared and pleased with itself it is, 0 to 1; a strong push or fright moves how it attacks and defends a step (its manner now)">anger ${th.feelings.anger.toFixed(2)} · fear ${th.feelings.fear.toFixed(2)} · pride ${th.feelings.pride.toFixed(2)}${th.feelings.restless != null ? ' · restless ' + th.feelings.restless.toFixed(2) : ''} · ${esc(th.feelings.manner)}${th.feelings.shift > 0 ? ' (pushing)' : th.feelings.shift < 0 ? ' (shrinking back)' : ''}</b></div>` : '')
+
+  if ($('vEdges')) {
+    const near = closest(edgesOf(slot, cur)), f = frameAtTime(cur);
+    const buttons = (list, colour) => list.map(e => { const o = R.byId.get(e.about); return `<button data-go="${o ? o.id : ''}"${o && R.players.includes(o) ? '' : ' disabled'} style="border-color:${colour}" title="${o && !aliveAt(o, f) ? 'Not alive at this moment. ' : ''}Go to them">${esc(o ? o.name : 'entity ' + e.about)} ${num(e.value)}</button>`; }).join('');
+    put($('vEdges'), near.friends.length || near.grudges.length ? `${near.friends.length ? `<div class="legend" style="margin:0">Friends<div class="rel">${buttons(near.friends, '#4ade80')}</div></div>` : ''}${near.grudges.length ? `<div class="legend" style="margin:6px 0 0">Grudges<div class="rel">${buttons(near.grudges, '#f87171')}</div></div>` : ''}` : '<div class="empty">Nobody in particular yet.</div>');
+  }
+  if (moreOpen) drawMore(th);
+}
+
+/** The rest of a thought, for whoever opens it. */
+function drawMore(th) {
+  if (!th) { put($('vMore'), ''); return; }
+  const tracked = (th.tracks || []).map(t => { const o = R.byId.get(t.entity), state = String(t.state || ''); return `<span style="color:${state === 'Visible' ? '#ef4444' : state === 'Noticing' ? '#fbbf24' : 'var(--dim)'}">${esc(o ? o.name : 'entity ' + t.entity)} ${esc(state.toLowerCase())}${state === 'Noticing' ? ' ' + num(t.awareness, 0, '%', 100) : state === 'Lost' ? ' ' + num(t.seen_s, 0) + ' s ago' : ''}</span>`; });
+  let html = `<div class="legend" style="margin:6px 0 0">Knows of: ${tracked.length ? tracked.join(' · ') : 'nobody'}</div>`;
+  html += `<div class="kv">${cell('Route', `<b>${esc(th.via || '–')}${th.path && th.path.length ? ' · ' + th.path.length + ' pts' : ''}</b>`, 'path: a planned route (drawn on the map); flow: following a flow field toward its goal')}${cell('Stuck', `<b>${esc(String(th.stuck ?? 0))}</b>`)}${cell('Under it', `<b>${esc(words(th.motivation || '–'))}</b>`, 'What it wants from playing at all')}`
+    + (th.feelings ? `<div style="grid-column:span 2"><span>Feels</span><b title="How angry, scared and pleased with itself it is, 0 to 1; a strong push or fright moves how it attacks and defends a step (its manner now)">anger ${num(th.feelings.anger)} · fear ${num(th.feelings.fear)} · pride ${num(th.feelings.pride)}${th.feelings.restless != null ? ' · restless ' + num(th.feelings.restless) : ''} · ${esc(th.feelings.manner)}${th.feelings.shift > 0 ? ' (pushing)' : th.feelings.shift < 0 ? ' (shrinking back)' : ''}</b></div>` : '')
     + (th.plan ? `<div style="grid-column:span 2"><span>Plan</span><b title="What it is set on for the next minute or two, because of what it wants from the match">${esc(th.plan)}${th.plan_note ? ' · ' + esc(th.plan_note) : ''}</b></div>` : '')
-    + (th.archetype ? `<div style="grid-column:span 2"><span>Who it is</span><b title="The kind of player, how it likes to fight first and second, and how it thinks">${[th.archetype, th.primary_style && `fights by ${th.primary_style}, then ${th.second_style}`, th.cognitive_style].filter(Boolean).map(esc).join(' · ')}</b></div>` : '')
     + (th.ways_note ? `<div style="grid-column:span 2"><span>Its way</span><b style="color:#fbbf24" title="What it just did about a moment others would have taken otherwise">${esc(th.ways_note)}</b></div>` : '')
-    + (th.quest || th.quest_note ? `<div style="grid-column:span 2"><span>On the side</span><b style="color:#c084fc" title="Something of its own it is up to for a minute, step by step">${[th.quest, th.quest_note].filter(Boolean).map(esc).join(' · ')}</b></div>` : '')
     + (th.team_role ? `<div style="grid-column:span 2"><span>Its side wants</span><b title="What its side has asked of it, as far as it has noticed, or that it goes its own way">${esc(th.team_role)}${th.team_goal != null ? ' · objective ' + esc(String(th.team_goal)) : ''}</b></div>` : '')
     + (th.part ? `<div><span>With friends</span><b title="Its part among its friends at this fight">${esc(th.part)}</b></div>` : '')
     + (th.fight ? `<div><span>Fighting</span><b title="How it is going about this fight">${esc(th.fight)}</b></div>` : '')
     + (th.hand ? `<div><span>Hands</span><b title="How its thumbs work the pad">${esc(th.hand)}</b></div>` : '')
     + `<div><span>Eyes from</span><b title="Which part of the brain is steering the look stick">${esc(th.gaze)}</b></div><div><span>Feet from</span><b title="Which part of the brain is steering the move stick">${esc(th.move)}</b></div><div><span>Ammo</span><b>${th.ammo}/${th.reserve}</b></div><div><span>Seat</span><b>${esc(th.seat)}</b></div>`
     + (th.role !== 'None' ? `<div style="grid-column:span 2"><span>Role</span><b>${esc(th.role)}${th.site >= 0 ? ' · objective ' + th.site : ''}</b></div>` : '')
-    + (th.hunt !== 'None' ? `<div style="grid-column:span 2"><span>Hunt</span><b>${esc(th.hunt)}</b></div>` : '')
     + (th.session_note ? `<div style="grid-column:span 2"><span>Right now</span><b style="color:#fbbf24" title="Standing still on purpose, not stuck">${esc(th.session_note)}</b></div>` : '')
     + (th.agenda_note ? `<div style="grid-column:span 2"><span>Agenda</span><b style="color:#fbbf24">${esc(th.agenda_note)}</b></div>` : '') + '</div>';
-  box.innerHTML = html;
+  put($('vMore'), html);
 }
 
 /** Lists the matches the inspector is streaming; connects to the newest when asked to. */
