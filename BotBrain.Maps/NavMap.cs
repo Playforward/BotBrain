@@ -78,10 +78,11 @@ public sealed partial class NavMap
     /// Switches off every polygon that cannot be walked to from any of
     /// <paramref name="starts"/> (roofs, closed rooms, the hills outside the
     /// play area), so nothing routes onto them. Returns how many stay on.
+    /// <paramref name="never"/>: polygons left off, and not walked through, whatever leads to them (<see cref="BuriedFloor"/>).
     /// </summary>
-    public int KeepReachable(IEnumerable<Vector3> starts)
+    public int KeepReachable(IEnumerable<Vector3> starts, IReadOnlySet<long>? never = null)
     {
-        HashSet<long> reached = Reach(starts);
+        HashSet<long> reached = Reach(starts, never);
         int kept = 0;
         for (int t = 0; t < Mesh.GetMaxTiles(); t++)
         {
@@ -132,7 +133,7 @@ public sealed partial class NavMap
     }
 
     /// <summary>Every polygon a walk (drop links included) reaches from the floors under <paramref name="starts"/>.</summary>
-    private HashSet<long> Reach(IEnumerable<Vector3> starts)
+    private HashSet<long> Reach(IEnumerable<Vector3> starts, IReadOnlySet<long>? never = null)
     {
         HashSet<long> reached = [];
         Stack<long> open = new();
@@ -140,15 +141,15 @@ public sealed partial class NavMap
         {
             // The floor under that point (1.5 m down at most), not merely the nearest: a spawn on a
             // platform must not start from the ground under it.
-            if (Floor(start, out long polygon, out _, across: 3f, below: 1.5f, above: 1f) && reached.Add(polygon))
+            if (Floor(start, out long polygon, out _, across: 3f, below: 1.5f, above: 1f) && never?.Contains(polygon) != true && reached.Add(polygon))
                 open.Push(polygon);
         }
-        Flood(reached, open);
+        Flood(reached, open, never);
         return reached;
     }
 
     /// <summary>Adds to <paramref name="reached"/> everything the polygons in <paramref name="open"/> lead to.</summary>
-    private void Flood(HashSet<long> reached, Stack<long> open)
+    private void Flood(HashSet<long> reached, Stack<long> open, IReadOnlySet<long>? never = null)
     {
         while (open.Count > 0)
         {
@@ -157,7 +158,7 @@ public sealed partial class NavMap
             for (int link = poly.firstLink; link != DtDetour.DT_NULL_LINK; link = tile.links[link].next)
             {
                 long next = tile.links[link].refs;
-                if (next != 0 && reached.Add(next))
+                if (next != 0 && never?.Contains(next) != true && reached.Add(next))
                     open.Push(next);
             }
         }

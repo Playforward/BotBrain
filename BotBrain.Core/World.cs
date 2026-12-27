@@ -515,7 +515,7 @@ public sealed partial class World : BrainPart
                 agent.ResetForSpawn();
                 agent.Alive = true;
                 agent.Work.DownedAt = agent.Work.WaveAt = double.NaN;
-                agent.Work.GaveUp = false;
+                agent.Work.GaveUp = agent.Work.WaitedForMedic = false;
                 if (agent.Work.RevivePending)
                     Shooter.OnAgentRevived(agent); // got up where it fell, its gear as it was (ShooterModule.Gear.cs)
                 else

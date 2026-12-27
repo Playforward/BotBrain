@@ -733,7 +733,7 @@ something in them.
 | yaw, pitch | 2 × f32 | Where it is looking. |
 | appearance | u16 | Character class or model; for a vehicle its class id, for other things their `things` id. |
 | held_item | u16 | A `kit_catalog` id. |
-| health | u8 | 0 to 255 as a fraction, 255 if unknown. |
+| health | u8 | 0 to 255 as a fraction, 255 if unknown. A vehicle or fixed gun that is alive with health 0 is knocked out and still standing: nobody asks for a fixed gun's seat then, until it is whole again. Send 0 only for that; a sliver of health is 1. |
 | parent, seat | u32, u8 | Vehicle or turret occupied, if any. |
 
 **Agents** (private state for each agent on this link):

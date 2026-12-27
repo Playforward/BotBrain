@@ -71,7 +71,7 @@ internal sealed partial class WorldContext
     internal readonly uint BitFire, BitSprint, BitReload, BitInteract, BitUseItem, BitGiveUp;
     internal readonly uint BitAim, BitCrouch, BitProne, BitJump, BitMelee, BitSwapWeapon, BitVault, BitClimb;
     internal readonly HashSet<string> UsedNames = new(StringComparer.OrdinalIgnoreCase);
-    internal readonly float MaxTurn, MaxPitch, Deadzone, InverseExponent, SprintHeard;
+    internal readonly float MaxTurn, MaxPitch, Deadzone, InverseExponent, SprintHeard, SprintMs;
 
     internal double Now;
     internal float TickDt = 1f / 30f;
@@ -197,6 +197,7 @@ internal sealed partial class WorldContext
         // Faster than halfway between the game's walk and sprint is a sprint,
         // heard as footsteps: for bodies that flag only some sprinters.
         SprintHeard = (move.WalkMS + move.SprintMS) / 2f;
+        SprintMs = MathF.Max(1f, move.SprintMS);
         MaxPitch = look.MaxPitchDegS * MathF.PI / 180f;
         Deadzone = look.Deadzone;
         InverseExponent = 1f / MathF.Max(0.1f, look.CurveExponent);

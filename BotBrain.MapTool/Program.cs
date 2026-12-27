@@ -11,6 +11,7 @@ using BotBrain.Maps;
 // "to": [x, y, z]}, brain axes) the game's own exporter found (e.g. launch pads to where their arc lands): they join
 // the navigation mesh like its drops. --jump up,gravity,accel,max adds jump links (a game's jump: speed up m/s,
 // gravity m/s2, steering across in the air from a standstill m/s2 and top m/s).
+// --cell-height metres (default 0.05): how finely the navigation mesh tells heights apart (NavMeshBuild.CellHeight).
 // --vault looks for vault links over low cover (for a game whose bodies vault: manifest action "vault");
 // --traversal file adds a game's exported ladders and water:
 //   {"ladders": [{"bottom": [x, y, z], "top": [x, y, z], "facing_yaw": radians, "bidirectional": true}],
@@ -50,6 +51,8 @@ for (int i = 4; i < args.Length; i++)
     else
     if (args[i] == "--cell")
         options.CellSize = float.Parse(args[++i]);
+    else if (args[i] == "--cell-height")
+        BotBrain.MapTool.NavMeshBuild.CellHeight = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
     else if (args[i] == "--radius")
         options.PlayRadius = float.Parse(args[++i]);
     else if (args[i] == "--bounds")
@@ -183,7 +186,10 @@ if (navmesh)
     }
     // Only floors someone can get to from a spawn or a landing count; roofs and sealed rooms are switched off.
     Console.WriteLine($"  {BotBrain.MapTool.NavMeshBuild.CrossTileLinks} links cross from one tile of the mesh to the next");
-    int kept = nav.KeepReachable(ground.Concat(landings));
+    HashSet<long> buried = nav.BuriedFloor(mesh, out List<(Vector3 Middle, float Area)> buriedPatches);
+    foreach ((Vector3 middle, float area) in buriedPatches.OrderByDescending(u => u.Area).Take(6))
+        Console.WriteLine($"  {area:F0} m2 of floor under the level round ({middle.X:F0}, {middle.Y:F0}, {middle.Z:F1}) switched off (a flat sheet with other ground above it)");
+    int kept = nav.KeepReachable(ground.Concat(landings), buried);
     if (options.PlayAreas is { Count: > 0 } playAreas)
     {
         int outside = nav.KeepWithin(playAreas);

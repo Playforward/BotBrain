@@ -467,6 +467,87 @@ public sealed class GunTests
     }
 
     /// <summary>
+    /// Four riders spawned into a bunker, as the test above, with what the brain is told of the bunker's health set by
+    /// <paramref name="health"/> (by tick) and, with <paramref name="refuse"/>, no gun seat ever given. How often each
+    /// asked for the gun, and what became of them.
+    /// </summary>
+    private static (Dictionary<int, int> Asks, World World, Simulation Sim) RidersAt(Func<int, byte> health, bool refuse, int seconds, ulong seed)
+    {
+        Simulation sim = Field(seed);
+        sim.Vehicles = Bunker(sim, 40, 32, team: 1, spawnShare: 1);
+        for (int i = 0; i < 4; i++)
+            sim.AddPlayer(PlayerKind.Bot, 1);
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
+        foreach (SeatInfo seat in sim.BuildSeats().Slots)
+            world.AddAgent(seat.Slot, seat.Team);
+        world.SetGoals(Defended(36, 30));
+        ObserveFrame observe = new();
+        ActFrame act = new();
+        EventBatch events = new();
+        Dictionary<int, int> asks = [];
+        for (int t = 0; t < seconds * Simulation.TickHz; t++)
+        {
+            sim.Step();
+            sim.FillObserve(observe);
+            for (int i = 0; i < observe.EntityCount; i++)
+                if (observe.Entities[i].Kind == EntityKind.Vehicle)
+                    observe.Entities[i].Health = health(t);
+            sim.FillEvents(events);
+            world.OnEvents(events);
+            world.Tick(observe, act);
+            int kept = 0;
+            for (int i = 0; i < act.CommandCount; i++)
+            {
+                CommandRecord c = act.Commands[i];
+                bool gun = c.Kind == CommandKind.Seat && c.TargetEntity != 0 && c.X == 0;
+                if (gun)
+                    asks[c.Slot] = asks.GetValueOrDefault(c.Slot) + 1;
+                if (!gun || !refuse)
+                    act.Commands[kept++] = c;
+            }
+            act.CommandCount = kept;
+            sim.ApplyAct(act);
+        }
+        return (asks, world, sim);
+    }
+
+    /// <summary>
+    /// 2026-12-26: a bunker whose gun is shot out still stands, with no health left. Nobody asks for that gun, riders get
+    /// out, and it stays out while it is being repaired, until it is whole. Live, defenders asked for such guns 949 times.
+    /// </summary>
+    [Fact]
+    public void Nobody_asks_for_a_guns_seat_while_the_gun_is_knocked_out()
+    {
+        const int WholeAt = 20 * Simulation.TickHz;
+        int askedWhole = 0;
+        for (ulong seed = 1; seed <= 3; seed++)
+        {
+            (Dictionary<int, int> asks, World world, Simulation sim) = RidersAt(t => t < 2 ? (byte)0 : (byte)Math.Min(253, t / 3), refuse: false, seconds: 20, seed);
+            Assert.Empty(asks);
+            Assert.All(sim.Players, p => Assert.Null(p.Vehicle));
+            Assert.Equal(0, world.Stats.Faults);
+            (asks, _, _) = RidersAt(t => t < 2 ? (byte)0 : t < WholeAt ? (byte)200 : (byte)254, refuse: false, seconds: 60, seed);
+            askedWhole += asks.Values.Sum();
+        }
+        Assert.True(askedWhole > 0, "nobody took the gun once it was whole again");
+    }
+
+    /// <summary>A game that will not give the gun, for whatever reason of its own: asked once a sitting, then out, not asked for ever after from inside.</summary>
+    [Fact]
+    public void A_rider_refused_the_gun_gets_out_instead_of_asking_again()
+    {
+        int asked = 0;
+        for (ulong seed = 1; seed <= 5; seed++)
+        {
+            (Dictionary<int, int> asks, _, Simulation sim) = RidersAt(_ => 254, refuse: true, seconds: 8, seed);
+            asked += asks.Count;
+            Assert.All(asks, k => Assert.Equal(1, k.Value));
+            Assert.All(sim.Players, p => Assert.Null(p.Vehicle));
+        }
+        Assert.True(asked > 0);
+    }
+
+    /// <summary>
     /// On foot: defenders by an objective with a free bunker of their own
     /// side walk to it and take its gun; the other side never asks for it.
     /// </summary>

@@ -57,6 +57,63 @@ public class NavMapTests
     }
 
     /// <summary>
+    /// A steep stair (a smooth ramp in a level's collision) is walked from end to end, however steep a stair people build and
+    /// wherever it falls on the mesh's cells. With heights told apart by 0.2 m, until 2026-12-26, each of these had a gap
+    /// across it every few metres, and what stood at the top could not be reached.
+    /// </summary>
+    [Theory]
+    [InlineData(38f, 0f)]
+    [InlineData(40f, 0f)]
+    [InlineData(40f, 30f)]
+    [InlineData(41.5f, 0.1f)]
+    public void A_steep_stair_is_walked_from_end_to_end(float degrees, float turned)
+    {
+        const float Rise = 7f;
+        float run = Rise / MathF.Tan(degrees * MathF.PI / 180f), turn = turned * MathF.PI / 180f;
+        Vector3 At(float x, float y, float z) => new(30 + MathF.Cos(turn) * x - MathF.Sin(turn) * y, 30 + MathF.Sin(turn) * x + MathF.Cos(turn) * y, z);
+        Vector3[] v =
+        [
+            new(0, 0, 0), new(60, 0, 0), new(60, 60, 0), new(0, 60, 0),
+            At(0, -1.5f, 0), At(run, -1.5f, Rise), At(run, 1.5f, Rise), At(0, 1.5f, 0),              // the stair
+            At(run, -4, Rise), At(run + 8, -4, Rise), At(run + 8, 4, Rise), At(run, 4, Rise),        // the floor it leads to
+        ];
+        NavMap nav = NavMeshBuild.Build(new TriangleMesh(v, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11]), NavMeshBuild.Default, out _);
+        float up = nav.WalkLength(At(-5, 0, 0), At(run + 4, 0, Rise));
+        Assert.InRange(up, run + 9f, run + 20f);
+    }
+
+    /// <summary>
+    /// A sheet of water that goes on under a hill: the part below the hill is no floor, though one could walk in at its
+    /// side. The open part is, and so is what lies under a bridge.
+    /// </summary>
+    [Fact]
+    public void A_flat_sheet_is_no_floor_where_it_goes_on_under_a_hill()
+    {
+        List<Vector3> v = [];
+        List<int> t = [];
+        void Flat(float x0, float y0, float x1, float y1, float z)
+        {
+            int i = v.Count;
+            v.AddRange([new(x0, y0, z), new(x1, y0, z), new(x1, y1, z), new(x0, y1, z)]);
+            t.AddRange([i, i + 1, i + 2, i, i + 2, i + 3]);
+        }
+        Flat(0, 0, 120, 120, 0);     // two triangles of 7200 m2
+        Flat(60, 0, 120, 120, 5);    // the hill over half of it, open at its side
+        Flat(15, 40, 25, 80, 5);     // a bridge
+        TriangleMesh mesh = new([.. v], [.. t]);
+        NavMap nav = NavMeshBuild.Build(mesh, NavMeshBuild.Default, out _);
+        Vector3 start = new(5, 5, 0), hidden = new(100, 60, 0), bridge = new(20, 60, 0), open = new(50, 100, 0);
+        nav.KeepReachable([start]);
+        Assert.True(float.IsFinite(nav.WalkLength(start, hidden)), "without the rule one walks in under the hill");
+        HashSet<long> buried = nav.BuriedFloor(mesh, out List<(Vector3 Middle, float Area)> patches);
+        nav.KeepReachable([start], buried);
+        Assert.InRange(Assert.Single(patches).Area, 6000, 7500);
+        Assert.True(float.IsPositiveInfinity(nav.WalkLength(start, hidden)));
+        Assert.True(float.IsFinite(nav.WalkLength(start, bridge)));
+        Assert.True(float.IsFinite(nav.WalkLength(start, open)));
+    }
+
+    /// <summary>
     /// Feet on the ground under the upper floor, asked with a tall reach
     /// upward: the floor is the one under the feet, not the one nearer the
     /// middle of the reach. Detour's nearest-polygon query measures from that

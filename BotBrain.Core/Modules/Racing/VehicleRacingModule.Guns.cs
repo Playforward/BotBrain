@@ -109,6 +109,8 @@ internal sealed partial class VehicleRacingModule
                 v.DriveSite = -1; // destroyed: back home when it comes back
             if (e.Vx * e.Vx + e.Vy * e.Vy > MovingSpeed * MovingSpeed)
                 v.MovingAt = _now;
+            if (!v.Class.Spec.Moves)
+                v.GunOut = (e.Flags & EntityFlags.Alive) != 0 && (e.Health == 0 || (v.GunOut && e.Health < 254));
             NoteLosses(v); // VehicleRacingModule.BailOut.cs
             if (v.Class.Spec.Moves)
                 LeaveTrail(v); // VehicleRacingModule.Clearing.cs
@@ -267,6 +269,8 @@ internal sealed partial class VehicleRacingModule
     /// <summary>The first free seat with a gun the brain can work, -1 none.</summary>
     private static int FreeGunSeat(VehicleState v)
     {
+        if (v.GunOut)
+            return -1;
         for (int s = 0; s < v.Occupant.Length; s++)
             if (v.Occupant[s] < 0 && v.Class.Gun[s] >= 0 && v.Class.Mode[s] == ControlMode.Turret)
                 return s;
@@ -653,6 +657,8 @@ internal sealed partial class VehicleRacingModule
             return false;
         if (a.Vehicle.MountSeat < 0)
             return FreeRide(v); // any passenger seat
+        if (v.GunOut)
+            return false; // knocked out on the way to it
         return (uint)a.Vehicle.MountSeat < (uint)v.Occupant.Length && (v.Occupant[a.Vehicle.MountSeat] < 0 || v.Occupant[a.Vehicle.MountSeat] == a.EntityIndex);
     }
 
@@ -804,12 +810,14 @@ internal sealed partial class VehicleRacingModule
                     want *= GunT.IdleTake + (1f - GunT.IdleTake) * a.Mind.Camper;
                 // One roll per seat: a no stands.
                 bool take = a.SimRng.NextFloat() < want;
+                // Asked once: a seat the game will not give it is not asked for again, and it gets out after its beat.
+                // (2026-12-26: a wrecked bunker gun was asked for every 1.6 s, one bot 93 times, sat in there all the while.)
+                a.Vehicle.RideBeat = -a.Vehicle.RideBeat;
                 if (take)
                 {
                     AskSeat(a, v.Id, seat);
                     return;
                 }
-                a.Vehicle.RideBeat = -a.Vehicle.RideBeat; // decided: not the gun this time
             }
             double since = Math.Max(a.Vehicle.SeatedAt, a.Vehicle.RideMovingAt);
             // With a driver aboard, or one climbing in, it waits a while for the vehicle to go [guess].

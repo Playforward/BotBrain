@@ -583,6 +583,45 @@ public sealed class GearTests
             Assert.True(covered.Alive && !covered.Downed, "the bot with a medic beside it was not got up");
     }
 
+    /// <summary>
+    /// The next wave is close, and a medic is already running to it: it waits for the medic. Without one on the way it
+    /// goes with the wave, a medic standing near or not.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void With_the_wave_close_a_downed_bot_waits_only_for_a_medic_already_on_the_way(bool coming)
+    {
+        SandboxGear gear = Gear("""
+            { "regen": false, "downed": { "bleed_s": 30 },
+              "items": [ { "id": 11, "use": "ally", "effects": ["heal", "revive"], "cooldown_s": 7, "use_s": 1, "effect_s": 8, "heal_share": 1, "reach_m": 2 } ],
+              "loadouts": [ { "label": "medic", "items": [1, 11] } ] }
+            """);
+        Simulation sim = new(MapGenerator.Generate(5, 64, buildings: false), 5) { Gear = gear };
+        SimPlayer hurt = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10, 30), yaw: 0);
+        SimPlayer medic = sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(18, 30), yaw: 0);
+        World world = Run(sim, 5 * Simulation.TickHz, (s, w) =>
+        {
+            if (s.Tick < 5)
+                return;
+            Agent doctor = w.Agents.First(a => a.Slot == medic.Slot), patient = w.Agents.First(a => a.Slot == hurt.Slot);
+            if (s.Tick == 5)
+            {
+                hurt.Alive = false;
+                hurt.Downed = true;
+                hurt.Health = 0;
+                hurt.BleedAt = s.Tick / 30f + 30f;
+                w.OnPhase(new PhaseMessage { Phase = "downed", Slot = hurt.Slot, RespawnInS = 4f });
+            }
+            // The medic's mind is made up for it, and it is held where it stands: only what the patient makes of it is looked at.
+            doctor.Goal = coming ? Goal.Assist : Goal.Hold;
+            doctor.Work.AssistEntity = coming ? patient.EntityId : 0;
+            medic.Position = new Vector2(18, 30);
+        });
+        Assert.Equal(coming ? 0 : 1, world.Stats.GaveUp);
+        Assert.Equal(coming ? 0 : 1, world.Stats.GaveUpForWave);
+    }
+
     /// <summary>With no gear the sandbox offers no loadout and the brain never makes a gear state (the baseline is untouched).</summary>
     [Fact]
     public void Without_gear_nothing_is_offered_and_nothing_is_used()

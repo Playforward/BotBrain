@@ -174,6 +174,14 @@ The map tool's `--max-drop` (default 4 m) is how far a body may step off a
 ledge; set it to the game's own (the height where its fall damage starts is a good one),
 or spawns on higher platforms become places bots cannot leave.
 
+Heights are told apart by 0.05 m (`--cell-height`). Packages built before 2026-12-26 used 0.2 m, which left a gap across
+every stair of about 40 degrees: whole upper floors could not be walked to. Build such a package again if its level has
+steep stairs. Look for `no floor within reach of it` in the build log: an objective nobody can get to.
+
+Water, or a plate the level stands on, is often one or two giant flat triangles that run on under the hills. The tool
+leaves the hidden part out (`NavMap.BuriedFloor`) and says so in the build log: `m2 of floor under the level`. Check that
+the places it names are not real rooms with a very large flat floor.
+
 Write a game's profile from its own data, and say in its `note` which
 numbers are read and which are guesses. A game's own
 database or scripts are the place to look. A profile tests the brain against a

@@ -30,6 +30,15 @@ public static class NavMeshBuild
     /// <summary>The steepest floor a body stands on, degrees (as the grid's MinLevelness 0.64).</summary>
     public static float MaxSlopeDeg = 50f;
 
+    /// <summary>
+    /// How finely heights are told apart, metres. Recast takes a cell for a ledge, and leaves it out, when the floor on
+    /// its two sides differs by more than a step (0.45 m), counted in whole units of this. At 0.2 m, until 2026-12-26, a
+    /// stair of 40 degrees rose two units a cell now and then, and every such stair had a gap across it each few
+    /// metres: whole upper floors could not be walked to (one objective of a level among them). At 0.05 m stairs up to
+    /// 42 degrees stay whole (a step of 0.45 m in two 0.25 m cells).
+    /// </summary>
+    public static float CellHeight = 0.05f;
+
     /// <summary>The body the clearances below were set for; another's are in proportion.</summary>
     private const float UsualHeight = 1.8f;
 
@@ -161,10 +170,13 @@ public static class NavMeshBuild
         RcNavMeshBuildSettings settings = new()
         {
             cellSize = body.CellSize,
-            cellHeight = 0.2f,
+            cellHeight = CellHeight,
             agentHeight = body.Height,
             agentRadius = body.Radius,
-            agentMaxClimb = body.Climb,
+            // The body's own step and no more. Two units to spare (0.55 m) opened kerbs and barricades higher than
+            // the body's step, and on two attack levels attackers got to their objectives half as often (12 matches
+            // each, 2026-12-26). The half unit only keeps the step whole through the division's rounding.
+            agentMaxClimb = body.Climb + 0.5f * CellHeight,
             agentMaxSlope = MaxSlopeDeg,
             minRegionSize = 8,
             mergedRegionSize = 20,
@@ -189,7 +201,7 @@ public static class NavMeshBuild
             geometry.AddOffMeshConnection(NavMap.ToRecast(from), NavMap.ToRecast(to), 0.3f, false, NavMap.DropArea, 8);
         // The same floors again, with the links in: only the tiles are made anew.
         TileNavMeshBuilder builder = new();
-        List<DtMeshData> tiles = builder.BuildMeshData(geometry, settings.cellSize, settings.cellHeight, settings.agentHeight, settings.agentRadius, settings.agentMaxClimb, first.RecastBuilderResults);
+        List<DtMeshData> tiles = builder.BuildMeshData(geometry, settings.cellSize, settings.cellHeight, settings.agentHeight, settings.agentRadius, body.Climb, first.RecastBuilderResults);
         CrossTileLinks = LinkRoom.Make(tiles);
         DtNavMesh linked = builder.BuildNavMesh(geometry, tiles, settings.cellSize, settings.tileSize, settings.vertsPerPoly);
         seconds = clock.Elapsed.TotalSeconds;

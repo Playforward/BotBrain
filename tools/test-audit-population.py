@@ -672,6 +672,8 @@ class AuditTests(unittest.TestCase):
         self.assertGreater(seen["samples"], 200)
         self.assertEqual(seen["clear_line"], seen["samples"])
         self.assertGreater(seen["quiet_share_clear_line"], 0.3)
+        self.assertGreater(seen["lasting_share_clear_line"], 0.3)      # they stand there for minutes
+        self.assertLess(seen["lasting_share_clear_line"], seen["quiet_share_clear_line"])      # but nothing is lasting as it begins
         # the same two, the same distance, a wall between: nothing is held against the person, and it is still told
         self.assertGreater(walled["samples"], 200)
         self.assertEqual(walled["clear_line"], 0)

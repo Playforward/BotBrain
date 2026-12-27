@@ -1116,6 +1116,8 @@ internal sealed partial class ShooterModule
     /// <summary>How close the next wave must be to give up for it, s [guess]; how near a teammate who can revive must be to wait for them [guess].</summary>
     private const float WaveCloseS = 5f;
     private float MedicNearM => Scaled(40f);
+    /// <summary>[guess] Someone running to it who can be there within this many seconds is waited for, wave or no wave.</summary>
+    private const float ComingS = 6f;
 
     /// <summary>Downed phase handler (MindSystem.Lifecycle.cs routes "downed" here).</summary>
     internal void OnDownedPhase(PhaseMessage phase)
@@ -1124,7 +1126,7 @@ internal sealed partial class ShooterModule
             return;
         a.Work.DownedAt = _now;
         a.Work.WaveAt = phase.RespawnInS is float s ? _now + s : double.NaN;
-        a.Work.GaveUp = false;
+        a.Work.GaveUp = a.Work.WaitedForMedic = false;
         a.Work.DownedThinkAt = _now + a.Mind.Own("downed_think", 1f, 3f);
     }
 
@@ -1134,7 +1136,10 @@ internal sealed partial class ShooterModule
     /// revive it is near, as people played: "give up when downed if
     /// respawn timer is close to spawning or if not a single medic is
     /// near". Otherwise it waits, and thinks again every second (the wave
-    /// comes closer, a medic leaves). Holds give_up once it decides.
+    /// comes closer, a medic leaves). Somebody already running to it and a few
+    /// seconds away is waited for even then: live 2026-12-26 half of the downed
+    /// were gone in 2.5 s, and three rescues in four ended with nobody left to
+    /// rescue. Holds give_up once it decides.
     /// </summary>
     internal void DownedThink(Agent a, ActFrame act)
     {
@@ -1147,15 +1152,19 @@ internal sealed partial class ShooterModule
         if (!a.Work.GaveUp && _now >= a.Work.DownedThinkAt)
         {
             bool waveClose = !double.IsNaN(a.Work.WaveAt) && a.Work.WaveAt - _now <= WaveCloseS;
-            if (waveClose || !ReviverNear(a))
+            bool coming = RescuerComing(a);
+            if (!coming && (waveClose || !ReviverNear(a)))
             {
                 a.Work.GaveUp = true;
                 Stats.GaveUp++;
+                if (waveClose)
+                    Stats.GaveUpForWave++;
             }
             else
             {
-                if (_now - a.Work.DownedAt < 1.5)
+                if (!a.Work.WaitedForMedic)
                     Stats.WaitedForMedic++;
+                a.Work.WaitedForMedic = true;
                 a.Work.DownedThinkAt = _now + 1;
             }
         }
@@ -1188,6 +1197,20 @@ internal sealed partial class ShooterModule
                 return true;
         }
         return PersonNear(a.Team, at, MedicNearM);
+    }
+
+    /// <summary>Whether a teammate has set out to get it up and can be there within <see cref="ComingS"/>.</summary>
+    private bool RescuerComing(Agent a)
+    {
+        Vector2 at = PositionOf(a.EntityIndex);
+        float reach = Ctx.SprintMs * ComingS;
+        foreach (Agent o in _agents)
+        {
+            if (o.Goal == Goal.Assist && o.Work.AssistEntity == a.EntityId && o.Alive && o.Team == a.Team && o.EntityIndex >= 0
+                && Vector2.Distance(PositionOf(o.EntityIndex), at) <= reach)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Whether a living person (not a bot) of <paramref name="team"/> is within <paramref name="range"/> of <paramref name="at"/>.</summary>

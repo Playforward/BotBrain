@@ -1185,6 +1185,8 @@ internal struct WorkState
     public double WaveAt = double.NaN;
     public double DownedThinkAt;
     public bool GaveUp;
+    /// <summary>It has once decided to lie and wait (counted once a down).</summary>
+    public bool WaitedForMedic;
     public double JobAt = double.NegativeInfinity;
     public double RepairWorkAt = double.NegativeInfinity;
     public int RepairWatchSite = -1;

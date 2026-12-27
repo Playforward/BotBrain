@@ -356,6 +356,8 @@ class Player:
         self.reactions, self.no_turn = [], 0       # [(rt, t, x, y)]
         self.near10 = self.standoff = self.near5 = self.blind5 = 0
         self.near10_all = self.quiet10_all = 0     # by distance alone, a wall between or not
+        self.standoff_long = 0                     # of the standoffs, those with that enemy in clear view for as long already
+        self.clear_since = {}                      # that enemy -> when the clear view of it began
         self.decisions = []                        # [(situation, choice, t)]
         self.unseen_since = None                   # no enemy in view since
         self.att_prev = None                       # (objective id, distance) at the last sample
@@ -825,9 +827,16 @@ class Analyzer:
                     else:
                         clear = slot_j is not None and eid in (agents[slot_j][4] or ())
                     if clear:
+                        since = p.clear_since.get(enemy[0], t)
+                        p.clear_since = {enemy[0]: since}
                         p.near10 += 1
                         if quiet:
                             p.standoff += 1
+                            p.standoff_long += t - since >= STANDOFF_QUIET_S
+                    else:
+                        p.clear_since = {}
+                else:
+                    p.clear_since = {}
                 if p.is_bot and nd < BLIND_M:
                     ex, ey = enemy[1][4], enemy[1][5]
                     if not any(seg_near(x, y, ex, ey, cx, cy, CLOUD_R) for cx, cy in clouds):
@@ -1373,6 +1382,7 @@ def standoffs(rows):
     quiet_clear = sum(r["player"].standoff for r in rows)
     return {"samples": near, "clear_line": clear, "clear_line_share": (clear / near) if near else None,
             "quiet_share_clear_line": (quiet_clear / clear) if clear else None,
+            "lasting_share_clear_line": (sum(r["player"].standoff_long for r in rows) / clear) if clear else None,
             "quiet_share_no_proof_of_a_line": ((quiet - quiet_clear) / (near - clear)) if near > clear else None,
             "quiet_share_by_distance_alone": (quiet / near) if near else None}
 
@@ -2001,9 +2011,11 @@ def markdown(s, cmp=None):
             for who, so in (s.get("standoffs") or {}).items():
                 if so and so["samples"]:
                     L.append("- **Within 10 m of an enemy, %s:** %d samples, a clear line shown in %s of them. Quiet: %s with a "
-                             "clear line (the standoff), %s without proof of one (walls, or nobody looking), %s by distance alone." % (
+                             "clear line (the standoff; %s with the enemy in clear view for %.1f s and more already, the rest only "
+                             "just seen), %s without proof of one (walls, or nobody looking), %s by distance alone." % (
                                  who, so["samples"], fmt(so["clear_line_share"], "share"),
-                                 fmt(so["quiet_share_clear_line"], "share"), fmt(so["quiet_share_no_proof_of_a_line"], "share"),
+                                 fmt(so["quiet_share_clear_line"], "share"), fmt(so["lasting_share_clear_line"], "share"),
+                                 STANDOFF_QUIET_S, fmt(so["quiet_share_no_proof_of_a_line"], "share"),
                                  fmt(so["quiet_share_by_distance_alone"], "share")))
             L.append("")
             ol = s["outliers"]

@@ -42,6 +42,8 @@ internal sealed partial class WorldContext
         public double InTheWayAt = double.NegativeInfinity, ClearAgainAt = double.NegativeInfinity;
         /// <summary>Its health when last looked at, and the share of it lost lately (VehicleRacingModule.BailOut.cs).</summary>
         public float HealthWas = float.NaN, LostLately;
+        /// <summary>A fixed gun knocked out: it stands, with no health left. Nobody can man it until it has been made whole.</summary>
+        public bool GunOut;
     }
 
     internal readonly Dictionary<int, VehicleClass> VehicleClasses = [];

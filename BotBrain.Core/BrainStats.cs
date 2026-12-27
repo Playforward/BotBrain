@@ -81,7 +81,7 @@ public sealed class BrainStats
     public long VehicleRepairsStarted, VehicleRepairTicks, RocketsAtVehicles, ChargesStarted, ChargesUnreached, DefusesStarted, ChargeTicks, StructureStrikes;
     public double GunVehicleSeconds, GunVehicleFireSeconds;
     /// <summary>Items 4–8: agents blinded by a flash; times a bot decided to get clear of a grenade, gas or a mine, and the updates spent running that step.</summary>
-    public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, WaitedForMedic;
+    public long Blinded, Dodges, DodgeTicks, RocketsFired, GaveUp, GaveUpForWave, WaitedForMedic;
     /// <summary>ShooterModule.Finishing.cs: downed enemies a bot set about finishing; parachutists taken as a target.</summary>
     public long FinishesStarted, ChuteTargets;
     /// <summary>NavigationSystem.Traversal.cs: canopy landings and the metres steered across under them; ladder climbs, bail-outs, give-ups and ticks queued; vaults and cautious holds before one; ticks swimming and escapes to shore under fire.</summary>
@@ -375,7 +375,7 @@ public sealed class BrainStats
                 + (RocketsFired > 0 ? $"; {RocketsFired} rockets" : "")
                 + (FragsAtClump + FragsAtOurObjective + FragsAtPushObjective > 0
                     ? $"; frag aims {FragsAtClump} clump ({FragsAtClumpNearObjective} in an objective's area), {FragsAtOurObjective} our objective, {FragsAtPushObjective} push objective" : "")
-                + (GaveUp + WaitedForMedic > 0 ? $"; downed: {GaveUp} gave up, {WaitedForMedic} waited for a medic" : ""));
+                + (GaveUp + WaitedForMedic > 0 ? $"; downed: {GaveUp} gave up ({GaveUpForWave} with the next wave close), {WaitedForMedic} waited for a medic" : ""));
         if (GunnerSeats + RideSeats + MountsStarted > 0)
             s.AppendLine($"  guns       {MountsStarted} walks to a gun ({MountsOtherFloor} left for floor too far up or down, {MountsNoDoor} for no door to walk to), {DoorExits} exits by a chosen door, {SeatAsks} seat asks, {GunnerSeats} gunner and {RideSeats} passenger seats taken; "
                 + $"{GunSeconds:F0} s at guns ({GunFightSeconds:F0} s fighting, {GunFireSeconds:F0} s wanting to fire), {RideSeconds:F0} s riding (agent-seconds); {GunKills} kills from guns, {GunOverheats} overheats; left: "
