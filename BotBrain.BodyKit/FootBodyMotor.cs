@@ -257,6 +257,57 @@ public sealed class FootBodyMotor(FootMotorConfig config)
         return Vector2.Distance(oldPos, flat);
     }
 
+    /// <summary>
+    /// Whether a body stands where the navigation mesh cannot take it on: no floor of it under the feet, or a scrap of floor
+    /// with no way to the main ground (<see cref="NavMap.LeadsToMainGround"/>), such as a roof. There
+    /// <see cref="WalkOffMesh"/> moves it, as <see cref="WalkOnMesh"/> would hold it on the spot for good.
+    /// </summary>
+    public static bool OffTheMesh(GridMap map, Vector2 position, float height, long polygon) =>
+        map is { Nav: { } nav, Mesh: not null }
+        && !((polygon != 0 || nav.PolygonAt(new Vector3(position, height), out polygon, out _)) && nav.LeadsToMainGround(polygon));
+
+    /// <summary>
+    /// One tick of walking on the level's own collision, for a body the mesh has no way for (<see cref="OffTheMesh"/>): along
+    /// the wall it meets, up what it can step on, and over an edge, falling to what is below, as a person walks off a roof.
+    /// </summary>
+    public float WalkOffMesh(GridMap map, ref Vector2 position, ref Vector2 velocity, ref float height,
+        ref float fallSpeed, ref long polygon, Vector2 target, float dt)
+    {
+        if (map.Mesh is not { } mesh || map.Nav is not { } nav)
+            return 0;
+        Vector2 from = position;
+        float z = height;
+        bool Open(Vector2 to)
+        {
+            Vector2 way = to - from;
+            float length = way.Length();
+            if (length < 1e-5f)
+                return true;
+            Vector3 reach = new(way / length * (length + map.BodyRadius), 0);
+            foreach (float up in (ReadOnlySpan<float>)[Config.StepUpHeight + 0.05f, 1.4f])
+                if (!mesh.LineOfSight(new Vector3(from, z + up), new Vector3(from, z + up) + reach))
+                    return false;
+            return mesh.Raycast(new Vector3(to, z + Config.StepUpHeight), -Vector3.UnitZ, 400f) < 400f; // never out over nothing
+        }
+        Vector2 alongX = new(target.X, from.Y), alongY = new(from.X, target.Y);
+        position = Open(target) ? target : Open(alongX) ? alongX : Open(alongY) ? alongY : from;
+        if (dt > 1e-5f && position != target)
+            velocity = (position - from) / dt;
+        float down = mesh.Raycast(new Vector3(position, height + Config.StepUpHeight), -Vector3.UnitZ, 400f);
+        float ground = down < 400f ? height + Config.StepUpHeight - down : height;
+        if (height > ground + Config.StepTolerance || fallSpeed < 0)
+        {
+            fallSpeed += Config.Gravity * dt;
+            height -= fallSpeed * dt;
+            if (fallSpeed > 0 && height <= ground)
+                (height, fallSpeed) = (ground, 0);
+        }
+        else
+            (height, fallSpeed) = (ground, 0);
+        polygon = nav.Floor(new Vector3(position, height), out long under, out _, across: 0.3f, below: 0.4f, above: 0.4f) ? under : 0;
+        return Vector2.Distance(from, position);
+    }
+
     public float WalkOnGrid(GridMap map, ref Vector2 position, ref Vector2 velocity, ref float height,
         ref float fallSpeed, Vector2 target, float dt, float dropTolerance = 0.15f, NavOverlaySnapshot? overlay = null)
     {
@@ -305,8 +356,10 @@ public sealed class FootBodyMotor(FootMotorConfig config)
     /// it centred, on the way the body faces when <paramref name="glideByDefault"/> (nobody hangs still
     /// under a chute) or straight down when not. With a map, no glide into a wall, a hillside or what
     /// <paramref name="blocked"/> refuses (out of bounds, a vehicle): straight down from there; the
-    /// landing follows the floor under wherever the body is. Returns true on the tick it lands
-    /// (its velocity then capped to a run).
+    /// landing follows the floor under wherever the body is. On a map with a navigation mesh it does
+    /// not come down on a roof or a ledge with no way off (<see cref="GridMap.OpenLanding"/>): in time
+    /// it turns to the nearest place it can land, and slides off what it touches first. Returns true on
+    /// the tick it lands (its velocity then capped to a run).
     /// </summary>
     public bool StepParachute(GridMap? map, ref Vector2 position, ref Vector2 velocity, ref float height,
         ref float landHeight, ref long landPolygon, float moveX, float moveY, float yaw, float dt,
@@ -319,13 +372,34 @@ public sealed class FootBodyMotor(FootMotorConfig config)
         Vector2 wanted = magnitude >= Config.MoveDeadzone
             ? (right * stick.X + forward * stick.Y) / stick.Length() * magnitude * Config.ParachuteGlide
             : glideByDefault ? forward * Config.ParachuteGlide : Vector2.Zero;
+        // Over a roof or a ledge with no way off: the stick has its way while there is height enough to be off it before the
+        // canopy is down, and then the body makes for the nearest place it can land.
+        bool steps = map is { Nav: not null, Mesh: not null }, makesFor = false;
+        if (steps && !map!.OpenLanding(new Vector3(position, height), out _, out _, out float surface))
+        {
+            float left = height - (float.IsNaN(surface) ? landHeight : surface);
+            if (left < CanopyWatchM && map.NearestOpenLanding(new Vector3(position, height), CanopyReachM, velocity / MathF.Max(1f, Config.ParachuteGlide),
+                blocked, out Vector3 place, out _))
+            {
+                Vector2 way = new(place.X - position.X, place.Y - position.Y);
+                if (left / Config.ParachuteDescent < way.Length() / Config.ParachuteGlide + CanopySpareS)
+                {
+                    wanted = way / MathF.Max(0.01f, way.Length()) * Config.ParachuteGlide;
+                    makesFor = true;
+                }
+            }
+        }
         velocity = StepVelocity(velocity, wanted, dt);
         Vector2 next = position + velocity * dt;
         if (map is not null && velocity.LengthSquared() > 1e-4f)
         {
             Vector3 from = new(position, height), to = new(next, height);
-            if (blocked?.Invoke(next) == true || !map.LandingUnder(to, out float land, out long polygon) || land > height - 0.5f
-                || (map.Mesh is not null && !map.LineOfSight(from, to, overlay)))
+            // Sliding along the roof to its edge, it goes over what stands on it: the start looks down from above that.
+            Vector3 over = makesFor ? to + new Vector3(0, 0, CanopyStepM) : to;
+            bool known = map.LandingUnder(over, out float land, out long polygon);
+            // Low, it no longer flies out over what it could not land on: thin things would take it back as it slides off them.
+            bool shut = steps && !makesFor && !map.OpenLanding(to, out _, out _, out float top) && !(height - top > Config.ParachuteDescent * CanopySpareS);
+            if (!known || shut || !makesFor && (blocked?.Invoke(next) == true || land > height - 0.5f || (map.Mesh is not null && !map.LineOfSight(from, to, overlay))))
             {
                 velocity = default;
                 next = position;
@@ -338,13 +412,31 @@ public sealed class FootBodyMotor(FootMotorConfig config)
         }
         position = next;
         height -= Config.ParachuteDescent * dt;
+        bool open = true;
+        if (steps && height <= landHeight + 1f)
+        {
+            open = map!.OpenLanding(new Vector3(position, MathF.Max(height, landHeight)), out Vector3 floor, out long under);
+            if (open)
+                (landHeight, landPolygon) = (floor.Z, under);
+        }
         if (height > landHeight)
             return false;
         height = landHeight;
+        if (makesFor && !open)
+            return false; // on its feet on a roof, and on its way off it
         if (velocity.Length() > Config.WalkSpeed)
             velocity = Vector2.Normalize(velocity) * Config.WalkSpeed;
         return true;
     }
+
+    /// <summary>Under a canopy over ground with no way off: from this high above it a place to land is looked for, metres [guess].</summary>
+    private const float CanopyWatchM = 30f;
+    /// <summary>How far off such a place may be, metres [guess].</summary>
+    private const float CanopyReachM = 60f;
+    /// <summary>The height kept in hand to get there, in seconds of falling [guess].</summary>
+    private const float CanopySpareS = 1f;
+    /// <summary>What the body goes over as it slides off a roof, metres [guess].</summary>
+    private const float CanopyStepM = 3f;
 
     /// <summary>
     /// A ladder at the feet the body may get on: one starting within

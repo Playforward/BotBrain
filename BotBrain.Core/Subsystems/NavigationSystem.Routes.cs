@@ -66,7 +66,7 @@ internal sealed partial class NavigationSystem
         if (!RoutesOn)
             return false;
         TickPart was = Stats.Turn(TickPart.Navigation);
-        bool steers = SteerOwnWay(a, position, to, toZ, direct, hurried, breach);
+        bool steers = SteerOwnWay(a, position, to, toZ, direct, hurried, breach) || WaitsForOwnWay(a, position);
         Stats.Turn(was);
         return steers;
     }

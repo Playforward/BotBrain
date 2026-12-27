@@ -495,6 +495,12 @@ public sealed partial class NavMap
     public bool PolygonAt(Vector3 feet, out long polygon, out Vector3 floor) =>
         Floor(feet, out polygon, out floor, across: 1f, below: 1.5f, above: 2f);
 
+    /// <summary>
+    /// Whether one can walk (drops and all) from a polygon to the main ground: the largest part of the map that can be gone
+    /// about in both ways. False on an island and in a pit.
+    /// </summary>
+    public bool LeadsToMainGround(long polygon) => _graph.Value is { } g && g.Index.TryGetValue(polygon, out int place) && g.LeadsToMain[place];
+
     /// <summary>Whether a body could stand at a point: there is a floor right under it, near that height.</summary>
     public bool Standable(Vector3 feet) => Standable(feet, null);
 
@@ -1020,6 +1026,8 @@ public sealed partial class NavMap
         /// Bay such a search covered the mesh for 1.4–2.5 s in one tick.
         /// </summary>
         public readonly int[] Group;
+        /// <summary>Whether each polygon has a way to the largest group by floor (<see cref="LeadsToMainGround"/>).</summary>
+        public readonly bool[] LeadsToMain;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
         public Graph(NavMap nav)
@@ -1145,6 +1153,24 @@ public sealed partial class NavMap
                     further[(to, sides[k])] = OutSlot[k] = Slots++;
             }
             Group = Tarjan(Refs.Length, OutStart, OutTo);
+            LeadsToMain = new bool[Refs.Length];
+            if (Refs.Length == 0)
+                return;
+            int main = Group.GroupBy(g => g).MaxBy(g => g.Count())!.Key;
+            Queue<int> reached = new();
+            for (int i = 0; i < Refs.Length; i++)
+                if (Group[i] == main)
+                {
+                    LeadsToMain[i] = true;
+                    reached.Enqueue(i);
+                }
+            while (reached.TryDequeue(out int at))
+                for (int k = InStart[at]; k < InStart[at + 1]; k++)
+                    if (!LeadsToMain[InFrom[k]])
+                    {
+                        LeadsToMain[InFrom[k]] = true;
+                        reached.Enqueue(InFrom[k]);
+                    }
         }
 
         /// <summary>Strongly connected groups, iteratively (no recursion on a 60,000-polygon mesh), numbered in the order they finish.</summary>

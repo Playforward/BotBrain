@@ -95,7 +95,7 @@ internal sealed partial class ShooterModule
             Nav.RunLadder(a, ref me, position);
             return true;
         }
-        return false;
+        return RunStranded(a, ref me, position); // ShooterModule.Stranded.cs
     }
 
     // ---- Canopy ----
@@ -113,7 +113,8 @@ internal sealed partial class ShooterModule
             m.LzPicks = 0;
         }
         Vector3 feet = new(position, me.Z);
-        float landZ = _map.LandingUnder(feet, out float under, out _) ? under : me.Z - 40f;
+        bool landable = _map.OpenLanding(feet, out _, out _, out float surface);
+        float landZ = float.IsNaN(surface) ? me.Z - 40f : surface;
         float altitude = MathF.Max(0f, me.Z - landZ);
         float descent = Nav.MoveSpec.ParachuteDescentMS > 0 ? Nav.MoveSpec.ParachuteDescentMS : me.Vz < -0.5f ? -me.Vz : t.FallbackDescentMS;
         float glide = Nav.MoveSpec.ParachuteGlideMS > 0 ? Nav.MoveSpec.ParachuteGlideMS : descent * t.FallbackGlideRatio;
@@ -121,6 +122,9 @@ internal sealed partial class ShooterModule
         float reach = glide * timeLeft;
 
         if (!m.HasLz)
+            PickLandingZone(a, position, me.Z, reach);
+        // Over a roof or a ledge, and the place it was making for is out of reach: another at once.
+        else if (!landable && Vector2.Distance(position, Flat(m.Lz)) > reach + 2f && _now >= m.LzReviewAt - t.LzReviewS + LzRepickS)
             PickLandingZone(a, position, me.Z, reach);
         else if (_now >= m.LzReviewAt)
         {
@@ -214,6 +218,12 @@ internal sealed partial class ShooterModule
         return sum / mates;
     }
 
+    /// <summary>A landing zone has room round it, so that a gust or a late hand does not put the bot beside it: this much, metres, on four sides, each short one costing this.</summary>
+    private const float LzMarginM = 1.75f, LzEdgeCost = 0.25f;
+    /// <summary>At least this between two picks while over ground it cannot land on, seconds [guess].</summary>
+    private const double LzRepickS = 0.5;
+    private static readonly Vector2[] LzSides = [new(1, 0), new(0, 1), new(-1, 0), new(0, -1)];
+
     /// <summary>Samples the glide footprint (and the role's ring round the objective inside it) and keeps the best landing zone.</summary>
     private void PickLandingZone(Agent a, Vector2 position, float z, float reach)
     {
@@ -245,19 +255,22 @@ internal sealed partial class ShooterModule
         Vector3 bestAt = new(position, z - 10f);
         foreach (Vector2 c in candidates)
         {
-            if (!_map.LandingUnder(new Vector3(c, z), out float floorZ, out _) || floorZ > z - 1f)
-                continue;
-            Vector3 lz = new(c, floorZ);
-            if (!Nav.MapStandable(lz, team: a.Team))
+            // Under the open sky, on floor with a way on to the main ground: never a roof, a ledge or a room below one.
+            if (!_map.OpenLanding(new Vector3(c, z), out Vector3 lz, out _) || lz.Z > z - 1f || !Nav.MapStandable(lz, team: a.Team))
                 continue;
             float score = ScoreLandingZone(a, lz, position, z, anchor, anchorZ);
+            foreach (Vector2 side in LzSides)
+                if (!Nav.MapStandable(new Vector3(Flat(lz) + side * LzMarginM, lz.Z), team: a.Team))
+                    score -= LzEdgeCost;
             if (score > best)
             {
                 best = score;
                 bestAt = lz;
             }
         }
-        if (best == float.MinValue && _map.LandingUnder(new Vector3(position, z), out float straightDown, out _))
+        if (best == float.MinValue && _map.NearestOpenLanding(new Vector3(position, z), r, default, null, out Vector3 near, out _))
+            bestAt = near;
+        else if (best == float.MinValue && _map.LandingUnder(new Vector3(position, z), out float straightDown, out _))
             bestAt = new Vector3(position, straightDown);
         m.Lz = bestAt;
         m.LzScore = best == float.MinValue ? 0f : best;

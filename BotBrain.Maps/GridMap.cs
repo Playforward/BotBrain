@@ -989,8 +989,9 @@ public sealed class GridMap
     /// use) within 1.5 m, with that floor's polygon. Collision with none, such as a
     /// leaning tree trunk or a pole, does not hold it: it slides off and keeps falling,
     /// as a game's physics pushes a person off. With no such floor anywhere below it takes
-    /// the first collision (polygon 0); on a package without a mesh, the grid's ground.
-    /// False when nothing at all is under the point.
+    /// the first collision (polygon 0): a height, and no place to land; on a package without
+    /// a mesh, the grid's ground. False when nothing at all is under the point.
+    /// Where a parachutist may touch down is <see cref="OpenLanding"/>.
     /// </summary>
     public bool LandingUnder(Vector3 at, out float height, out long polygon)
     {
@@ -1025,6 +1026,80 @@ public sealed class GridMap
             return false;
         height = first;
         return true;
+    }
+
+    /// <summary>How far over a falling body still counts as sky, metres: what stands higher than it is no floor to it.</summary>
+    private const float SkyM = 60f;
+    /// <summary>Rings of points tried round a body for a place to land: how far apart, and how many points on each.</summary>
+    private const float LandingRingM = 2.5f;
+    private const int LandingRays = 12;
+
+    /// <summary>
+    /// Whether a body coming down at <paramref name="at"/> (under a canopy) may touch down there: the first thing under the
+    /// open sky is floor a body can walk, with a way on from it to the main ground. False on a roof or a ledge with no way
+    /// off, and over a room, whose floor is under a roof. (2026-12-27: fifteen players of one match landed on such roofs and
+    /// stood there to the end of it.)
+    /// </summary>
+    public bool OpenLanding(Vector3 at, out Vector3 floor, out long polygon) => OpenLanding(at, out floor, out polygon, out _);
+
+    /// <summary>As the other, with the height of the first thing under the open sky, floor or not; not a number where there is nothing.</summary>
+    public bool OpenLanding(Vector3 at, out Vector3 floor, out long polygon, out float surface)
+    {
+        polygon = 0;
+        Vector2 p = new(at.X, at.Y);
+        if (Mesh is not { } mesh || Nav is not { } nav)
+        {
+            floor = new Vector3(p, GroundAt(p));
+            surface = floor.Z;
+            return !IsBlocked(p);
+        }
+        floor = default;
+        surface = float.NaN;
+        float down = mesh.Raycast(at + new Vector3(0, 0, SkyM), -Vector3.UnitZ, 400f + SkyM);
+        if (down >= 400f + SkyM)
+            return false;
+        Vector3 hit = at + new Vector3(0, 0, SkyM - down);
+        surface = hit.Z;
+        return hit.Z <= at.Z + 0.6f
+            && nav.Floor(hit, out polygon, out floor, across: 0.4f, below: 0.6f, above: 0.6f)
+            && nav.LeadsToMainGround(polygon);
+    }
+
+    /// <summary>
+    /// The nearest place to <paramref name="at"/> where a falling body may touch down (<see cref="OpenLanding"/>), within
+    /// <paramref name="reach"/>: one with nothing between if there is any, among those as near the one the body is already
+    /// moving toward. What <paramref name="refuse"/> says no to (out of bounds, a vehicle) is none.
+    /// </summary>
+    public bool NearestOpenLanding(Vector3 at, float reach, Vector2 moving, Func<Vector2, bool>? refuse, out Vector3 floor, out long polygon)
+    {
+        floor = default;
+        polygon = 0;
+        Vector2 p = new(at.X, at.Y);
+        Vector3 chest = at + new Vector3(0, 0, 1f);
+        bool any = false;
+        for (float r = LandingRingM; r <= reach; r += LandingRingM)
+        {
+            float best = float.MinValue;
+            bool clear = false;
+            for (int k = 0; k < LandingRays; k++)
+            {
+                (float sin, float cos) = MathF.SinCos(k * MathF.Tau / LandingRays);
+                Vector2 way = new(cos, sin), there = p + way * r;
+                if (refuse?.Invoke(there) == true || !OpenLanding(new Vector3(there, at.Z), out Vector3 f, out long q))
+                    continue;
+                bool open = Mesh is not { } mesh || mesh.LineOfSight(chest, new Vector3(there, chest.Z));
+                if (any && !open)
+                    continue; // one behind something is known already, and nearer
+                float score = (open ? 100f : 0f) + Vector2.Dot(way, moving);
+                if (score <= best)
+                    continue;
+                (best, clear, floor, polygon) = (score, open, f, q);
+            }
+            if (clear)
+                return true;
+            any |= best > float.MinValue;
+        }
+        return any;
     }
 
     /// <summary>The height of the floor at a point nearest a given height (on the grid there is only the one).</summary>

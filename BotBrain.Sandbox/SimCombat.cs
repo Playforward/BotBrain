@@ -300,4 +300,20 @@ internal sealed partial class Simulation
         attacker.Kills++;
         Events.Add(new EventRecord { Kind = EventKind.Death, A = victim.Id, B = attacker.Id, C = 1 });
     }
+
+    /// <summary>Players who gave up on their feet, stranded with no way on, and came back in.</summary>
+    public int GaveUpStanding { get; private set; }
+
+    /// <summary>A player on its feet gives up: out by its own hand, and back in with the next spawn.</summary>
+    private void GiveUpStanding(SimPlayer p)
+    {
+        GaveUpStanding++;
+        p.Alive = false;
+        p.Velocity = default;
+        SandboxVehicles.Vacate(p);
+        p.RespawnTimer = Profile?.File.RespawnS ?? 5f;
+        p.Deaths++;
+        OfferSpawn(p); // SimSupply.cs
+        Events.Add(new EventRecord { Kind = EventKind.Death, A = p.Id, B = p.Id, C = 0 });
+    }
 }

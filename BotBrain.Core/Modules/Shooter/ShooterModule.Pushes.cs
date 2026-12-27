@@ -115,24 +115,48 @@ internal sealed partial class ShooterModule
         return -1;
     }
 
-    private void CueSiteAttackers(byte team, int site, PushTrigger trigger, int throwerEntityIndex = -1)
+    private void CueSiteAttackers(byte team, int site, PushTrigger trigger, int throwerEntityIndex = -1, bool together = false)
     {
-        float hear2 = CommitT.CueHearM * CommitT.CueHearM;
+        CommitTuning ct = CommitT;
+        float hear2 = ct.CueHearM * ct.CueHearM, near2 = ct.PushTogetherM * ct.PushTogetherM;
+        int need = !together ? 0 : trigger == PushTrigger.Smoke ? ct.PushTogetherSmoke : ct.PushTogether, going = 0;
+        _mightPush.Clear();
         foreach (Agent a in _agents)
         {
             if (!a.Alive || a.EntityIndex < 0 || a.Team != team || a.Objectives.Role != Role.Attacker || a.Objectives.Site != site)
                 continue;
-            if (Vector2.DistanceSquared(PositionOf(a.EntityIndex), _sites[site].Stand) > hear2)
+            float d2 = Vector2.DistanceSquared(PositionOf(a.EntityIndex), _sites[site].Stand);
+            if (d2 > hear2)
                 continue;
             bool isThrower = throwerEntityIndex >= 0 && a.EntityIndex == throwerEntityIndex;
+            if (Ctx.Pushing(a) && (isThrower || d2 <= near2))
+                going++;
             if (isThrower && Ctx.Pushing(a))
                 continue;
             float answer = PushAnswerChance(a, trigger, isThrower);
-            if (answer <= 0f || HabitFloat(a) >= answer)
+            if (answer <= 0f)
                 continue;
-            GrantPushCue(a, site, trigger, isThrower);
+            if (HabitFloat(a) < answer)
+            {
+                going += d2 <= near2 ? 1 : 0;
+                GrantPushCue(a, site, trigger, isThrower);
+            }
+            else if (need > 0 && d2 <= near2 && !Ctx.Pushing(a) && a.Combat.Suppression < SuppressionPinned && _entities[a.EntityIndex].Health >= ct.PushBreakOffHealth * 254f)
+                _mightPush.Add((a, answer - MathF.Sqrt(d2) / ct.PushTogetherM));
         }
+        if (need <= 0 || going >= need || _mightPush.Count == 0)
+            return;
+        // Nobody goes in alone: the most willing and nearest of those who stayed come with them.
+        _mightPush.Sort(static (x, y) => y.Score != x.Score ? y.Score.CompareTo(x.Score) : x.Agent.Slot.CompareTo(y.Agent.Slot));
+        for (int k = 0; k < _mightPush.Count && going < need; k++, going++)
+        {
+            Stats.PushTogethers++;
+            GrantPushCue(_mightPush[k].Agent, site, trigger);
+        }
+        _mightPush.Clear();
     }
+
+    private readonly List<(Agent Agent, float Score)> _mightPush = [];
 
     /// <summary>
     /// Ordnance went off (PerceptionSystem.Looking.cs OnEvents): blast, smoke, flash, or gas
@@ -150,7 +174,8 @@ internal sealed partial class ShooterModule
         int site = FindTakeSiteNear(team, at, area);
         if (site < 0)
             return;
-        CueSiteAttackers(team, site, trigger, thrower);
+        // A rocket was meant for a gun or a vehicle: only what is thrown by hand is there to clear the way in.
+        CueSiteAttackers(team, site, trigger, thrower, together: CommitT.PushBehindRockets || item is { Use: GearUse.Throw });
     }
 
     /// <summary>Gives the thrower itself a strong chance to follow its own offensive throw or smoke onto the site.</summary>
@@ -232,7 +257,7 @@ internal sealed partial class ShooterModule
                 continue;
             int site = FindTakeSiteNear(se.Team, new Vector2(se.X, se.Y), CommitT.SmokeSurgeRadiusM);
             if (site >= 0)
-                CueSiteAttackers(se.Team, site, PushTrigger.Smoke);
+                CueSiteAttackers(se.Team, site, PushTrigger.Smoke, together: true);
         }
         foreach (Agent a in _agents)
         {

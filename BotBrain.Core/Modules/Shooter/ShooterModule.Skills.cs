@@ -848,6 +848,7 @@ internal sealed partial class ShooterModule
         // never reached. Step to the nearest spot beside it that has one.
         if (length < 0.05f)
         {
+            a.Nav.NoWayAt = _now; // ShooterModule.Stranded.cs
             // With no such spot, its goal may have no route from here while
             // another has one: choose again (once a second).
             // A step off that has not freed it twice running is not tried

@@ -575,8 +575,16 @@ internal sealed partial class ShooterModule
                 score *= 1.35f;
             if (HelpsSooner(a) is var sooner and not 1f) // ShooterModule.Tiers.cs
                 score *= sooner;
-            if (Dangerous(a, new Vector2(e.X, e.Y)))
-                score *= friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
+            // Close by, and nobody known to stand over the body: a rescue to see through.
+            GearTuning rescue = _tuning.Gear;
+            bool sure = rescue.SureRescues && downed && d <= rescue.SureRescueM && BelievedEnemies(a, new Vector2(e.X, e.Y), OverBodyM, 3f) == 0;
+            if (sure)
+                score *= rescue.SureRescueWorth;
+            if (Dangerous(a, new Vector2(e.X, e.Y)) && !(sure && FriendlySmokeNear(a.Team, new Vector2(e.X, e.Y), 0f)))
+            {
+                float nerve = friend > 0f ? Math.Clamp(g.Habits.UnderFire + 0.45f * friend, 0f, 1f) : g.Habits.UnderFire;
+                score *= sure ? MathF.Max(nerve, rescue.SureRescueNerve) : nerve;
+            }
             if (downed)
             {
                 // Kill first, near not deep (as good medics do): an enemy it knows is standing over the
@@ -591,7 +599,7 @@ internal sealed partial class ShooterModule
             }
             // A job begun is kept: a fight on the way interrupts it, it does not cancel it.
             if (a.Work.AssistEntity == e.Id && _now - a.Work.JobAt < _tuning.Gear.JobMemoryS)
-                score *= 1.8f;
+                score *= sure ? rescue.SureRescueKeep : 1.8f;
             if (score > best)
             {
                 best = score;
@@ -609,6 +617,8 @@ internal sealed partial class ShooterModule
     private bool SupportGoesFirst(Agent a, Vector2 position, float nearestVisible, out uint patient)
     {
         patient = 0;
+        if (SeesRescueThrough(a, position, nearestVisible, out patient))
+            return true;
         if (a.Gear is not { } g || g.Kit.Role != KitRole.Supporter)
             return false;
         if (AssistScore(a, position, out patient) <= 0 || !_entityIndex.TryGetValue(patient, out int i))
@@ -620,10 +630,35 @@ internal sealed partial class ShooterModule
         return d <= 4f && nearestVisible >= 10f && BelievedEnemies(a, new Vector2(e.X, e.Y), OverBodyM, 3f) == 0;
     }
 
+    /// <summary>
+    /// A rescue goes on, or a medic sets out on one close by, with an enemy in sight (2026-12-27: any enemy in view, however far,
+    /// ended it, and in a big fight there is always one). Not with one near either of them, and not while it is being hit.
+    /// </summary>
+    private bool SeesRescueThrough(Agent a, Vector2 position, float nearestVisible, out uint patient)
+    {
+        patient = 0;
+        GearTuning t = _tuning.Gear;
+        if (!t.SureRescues || a.Gear is not { Forgot: false } g || nearestVisible < t.SureRescueClearM || a.Combat.Suppression >= SuppressionPinned
+            || _now - a.Combat.LastAttackedAt < t.SureRescueUnhitS || Ctx.AllyKit(g, ready: false) < 0)
+            return false;
+        if (AssistScore(a, position, out patient) <= 0 || !_entityIndex.TryGetValue(patient, out int i) || (_entities[i].Flags & EntityFlags.Downed) == 0)
+            return false;
+        // One it is on already, or a medic by habit: the more of one, the further it sets out.
+        bool begun = a.Work.AssistEntity == patient && _now - a.Work.JobAt < t.JobMemoryS;
+        float reach = begun ? t.SureRescueM : g.Kit.Role == KitRole.Supporter ? t.SureRescueM * g.Habits.Medic : 0f;
+        Vector2 body = PositionOf(i);
+        if (Vector2.DistanceSquared(position, body) > reach * reach || BelievedEnemies(a, body, OverBodyM, 3f) > 0)
+            return false;
+        Stats.RescuesSeenThrough++;
+        return true;
+    }
+
     /// <summary>An enemy this close to a downed body is "standing over it", metres; several this close put the body deep in their ground [guess, both].</summary>
     private const float OverBodyM = 10f, DeepM = 25f;
     /// <summary>This close to what it came to work on (a patient, a structure, a supply point) a player stops running and has eyes on it: the last few steps, the same on any map.</summary>
     private const float LastStepsM = 10f;
+    /// <summary>And on the same floor: over or under it there is a walk still to go, with the eyes on that, metres.</summary>
+    private const float LastStepsHighM = 2.5f;
 
     /// <summary>
     /// How many enemies this agent believes are within <paramref name="reach"/>
@@ -1052,7 +1087,7 @@ internal sealed partial class ShooterModule
         if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f && !Nav.TouchesBarrier(r.Id, Feet(a)))
         {
             Travel(a, ref me, position);
-            if (d < LastStepsM)
+            if (d < LastStepsM && MathF.Abs(r.Height - me.Z) < LastStepsHighM)
             {
                 a.Intent.HasLook = true;
                 a.Intent.LookPoint = new Vector3(r.Position, r.Height + 1f);

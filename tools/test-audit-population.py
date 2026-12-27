@@ -48,6 +48,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -371,7 +372,7 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
     return path
 
 
-def write_scene(path, seconds, where, happens, hz=30, objective=None):
+def write_scene(path, seconds, where, happens, hz=30, objective=None, health=lambda entity, t: 100, flags=lambda entity, t: 1):
     """A small scene told frame by frame: where(t) gives {entity: (team, x, y, yaw_deg)}, happens(tick) the events of that
     tick as (kind, a, b, c, x, y, z, value). Entities 100 and up are bots, slot by slot."""
     header = {"title": "scene", "tick_hz": hz, "actions": ACTIONS, "items": [], "goals": GOALS,
@@ -391,7 +392,7 @@ def write_scene(path, seconds, where, happens, hz=30, objective=None):
         for tick in range(int(seconds * hz)):
             t = tick / hz
             now = where(t)
-            ents = b"".join(struct.pack("<IBBHfffffB", e, 0, team, 1, x, y, 0.0, math.radians(yaw), 0.0, 100) for e, (team, x, y, yaw) in now.items())
+            ents = b"".join(struct.pack("<IBBHfffffB", e, 0, team, flags(e, t), x, y, 0.0, math.radians(yaw), 0.0, health(e, t)) for e, (team, x, y, yaw) in now.items())
             agents = b"".join(struct.pack("<HIBBI", e - 100, e, 0, 0, 0) + struct.pack("<hhhhIH", 0, 0, 0, 0, 0, 30) + struct.pack("<fffffff", *([0.0] * 7))
                               + b"\0" for e in now)
             block(3, struct.pack("<II", tick, int(t * 1000)) + struct.pack("<H", len(now)) + ents + struct.pack("<H", len(now)) + agents)
@@ -818,6 +819,57 @@ class AuditTests(unittest.TestCase):
             self.assertGreater(row["att_median"], 15.0)
             self.assertGreater(row["att_near_s"], 40)
             self.assertEqual(row["att_near_median"] < 15.0, rusher, row["att_near_median"])
+
+    def test_15_circling_and_standing_stranded(self):
+        fires = lambda tick: [(3, 104, 0, 0, 0.0, 0.0, 0.0, 0.0)] if tick % 20 == 0 else []
+
+        def where(t):
+            loop = 2 * math.pi * t / 2.8                                      # once round a 1 m circle in 2.8 s
+            return {100: (0, 50 + math.cos(loop), 50 + math.sin(loop), math.degrees(loop) + 90),      # circles
+                    101: (0, 100 + 3.5 * math.sin(2 * math.pi * t / 3), 50.0, 0.0),                    # paces to and fro
+                    102: (0, 150.0, 50.0, 10.0),                                                      # left on a roof
+                    103: (0, 200.0, 50.0, 25 * t),                                                    # a guard, looking about
+                    105: (0, 10 + 4 * t, 90.0, 0.0)}                                                  # goes somewhere
+        players = self.scene("nowhere", 60, where, fires, hz=10)
+        loops = {s: Counter(kind for (_g, kind), n in p.circles.items() for _ in range(n)) for s, p in players.items()}
+        self.assertGreater(loops[0]["round"], 10, loops)
+        self.assertGreater(loops[1]["to and fro"], 10, loops)
+        for quiet in (2, 3, 5):
+            self.assertEqual(sum(loops[quiet].values()), 0, loops)
+        self.assertEqual([s for s, p in players.items() if p.stranded], [2])
+        t0, seconds, x, y, _goal = players[2].stranded[0]
+        self.assertLess(t0, 1.0)
+        self.assertGreater(seconds, 55)
+        self.assertEqual((round(x), round(y)), (150, 50))
+
+    def test_16_a_death_or_a_ride_ends_the_stay(self):
+        an = ap.Analyzer(0, "x", {"goals": ["Objective"], "actions": ["interact"]}, 0.5)
+        p = ap.Player("k", 0, True, {})
+
+        def stay(t0, t1, flags=1, held=0):
+            for i in range(int((t1 - t0) * 2)):
+                an.on_feet(p, t0 + i / 2, (1, 0, 0, flags, 5.0, 5.0, 0.0, 0.0, 0.0, 100), "Objective", held, None)
+        stay(0, 25)
+        an.end_life(p, 25, True)
+        stay(30, 55)
+        stay(55, 90, flags=1 | 512)       # aboard a vehicle
+        stay(90, 130, held=1)             # at work
+        an.end_life(p, 130, True)
+        self.assertEqual(p.stranded, [])
+        stay(200, 240)
+        an.end_life(p, 240, True)
+        self.assertEqual(len(p.stranded), 1)
+
+    def test_17_up_at_health_0_is_up(self):
+        # Stops for 4 s and is left a sliver of health, told as 0; then runs on: neither dead nor left standing.
+        players = self.scene("sliver", 60, lambda t: {100: (0, 50.0 + 4 * max(0.0, t - 4), 50.0, 0.0), 101: (1, 300.0, 300.0, 0.0)}, lambda tick: [],
+                             health=lambda e, t: 0 if e == 100 and 2 <= t < 50 else 100)
+        self.assertEqual((players[0].deaths, players[0].stranded), (0, []))
+
+    def test_18_who_lies_downed_is_not_left_standing(self):
+        players = self.scene("downed", 60, lambda t: {100: (0, 50.0, 50.0, 0.0), 101: (1, 300.0, 300.0, 0.0)}, lambda tick: [],
+                             health=lambda e, t: 0 if e == 100 and 15 <= t < 50 else 100, flags=lambda e, t: 4 if e == 100 and 15 <= t < 50 else 1)
+        self.assertEqual((players[0].deaths, players[0].stranded), (1, []))
 
     # 7
     def test_7_real_recording_smoke(self):

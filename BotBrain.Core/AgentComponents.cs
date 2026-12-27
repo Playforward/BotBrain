@@ -172,6 +172,14 @@ internal struct CombatState
     }
 }
 
+/// <summary>One bot's last seven half-second steps: where it was and which way it faced.</summary>
+[System.Runtime.CompilerServices.InlineArray(Steps)]
+internal struct LoopTrail
+{
+    public const int Steps = 7;
+    private (Vector2 At, float Yaw) _first;
+}
+
 internal struct NavState
 {
     public FlowField? Flow;
@@ -257,6 +265,27 @@ internal struct NavState
     public double RouteFailUntil;
     public int RouteFailStreak;
 
+    /// <summary>
+    /// Stranded (ShooterModule.Stranded.cs): since when it has had no way on and since when it has not got anywhere, when that
+    /// is next looked at, whether its floor itself has no way off, and the place it makes for to get down.
+    /// </summary>
+    public double StrandedSince, StrandedStill, StrandedLookAt, StrandedPickAt, GiveUpUntil, NoWayAt;
+    public Vector2 StrandedFrom;
+    public Vector3 StrandedTo;
+    public bool StrandedOff, StrandedShut, StrandedHasTo, StrandedCounted;
+    public int StrandedTries;
+
+    /// <summary>
+    /// Going nowhere (NavigationSystem.Circling.cs): the last three seconds in half-second steps, and when the next step is
+    /// taken; when it last turned back the way it came; until when it keeps to what it is on after a loop.
+    /// </summary>
+    public LoopTrail Loop;
+    public int LoopCount, LoopNext;
+    public double LoopAt, TurnedBackAt, WentRoundAt, SettledUntil;
+    /// <summary>How far its glances have carried its eyes round one way, radians, and when that was last reckoned (ShooterModule.Flow.cs).</summary>
+    public float GlanceTurn;
+    public double GlanceTurnAt;
+
     public NavState() { }
 
     public void ResetForSpawn()
@@ -284,6 +313,13 @@ internal struct NavState
         SprintRestUntil = 0;
         RouteFailUntil = 0;
         RouteFailStreak = 0;
+        StrandedSince = StrandedLookAt = GiveUpUntil = NoWayAt = 0;
+        StrandedOff = StrandedShut = StrandedHasTo = StrandedCounted = false;
+        StrandedTries = 0;
+        LoopCount = LoopNext = 0;
+        LoopAt = SettledUntil = GlanceTurnAt = 0;
+        TurnedBackAt = WentRoundAt = double.NegativeInfinity;
+        GlanceTurn = 0;
     }
 }
 
@@ -316,6 +352,10 @@ internal struct ObjectiveState
     public double OverrunNextAt;
     public int WayInSite = -1;
     public bool HasWayIn;
+    /// <summary>The bearing it went round in circles on, on its way in, and until when it leaves that one alone.</summary>
+    public int AvoidWaySite = -1;
+    public float AvoidWayBearing;
+    public double AvoidWayUntil;
     public Vector3 WayIn;
     public bool WayInLeg;
     public float WayInBearing;

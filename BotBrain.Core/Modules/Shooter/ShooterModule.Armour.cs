@@ -730,7 +730,7 @@ internal sealed partial class ShooterModule
                 return;
             }
             Travel(a, ref me, position);
-            if (d < LastStepsM)
+            if (d < LastStepsM && MathF.Abs(r.Height - me.Z) < LastStepsHighM)
             {
                 a.Intent.HasLook = true;
                 a.Intent.LookPoint = new Vector3(r.Position, r.Height + 1f);

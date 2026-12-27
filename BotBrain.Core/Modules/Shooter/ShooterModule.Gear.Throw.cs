@@ -247,7 +247,7 @@ internal sealed partial class ShooterModule
             Vector3? target = null;
             BlastAim aim = BlastAim.None;
             float chance = 0;
-            bool nemesisBlast = false;
+            bool nemesisBlast = false, rescue = false;
             if ((fx & GearEffect.Blast) != 0)
             {
                 // Never inside its own blast: a step beyond the edge (and no
@@ -277,6 +277,8 @@ internal sealed partial class ShooterModule
             {
                 target = SmokeTarget(a, feet, reach, MathF.Max(1f, c.Item.Spec.AreaM));
                 chance = 0.08f + 0.19f * g.Habits.Smoker;
+                if (RescueSmoke(a, feet, reach, MathF.Max(1f, c.Item.Spec.AreaM)) is { } over)
+                    (target, chance, rescue) = (over, _tuning.Gear.RescueSmoke + _tuning.Gear.RescueSmokeHabit * g.Habits.Smoker, true);
             }
             if (target is not { } point)
                 continue;
@@ -309,6 +311,8 @@ internal sealed partial class ShooterModule
             // the wall in front of you [guess].
             if ((fx & GearEffect.Blast) != 0 && !ThrowLaneClear(feet, throwAt))
                 continue;
+            if (rescue)
+                Stats.RescueSmokes++;
             g.ThrowItem = k;
             g.ThrowAt = throwAt;
             g.ThrowAimUntil = _now + 0.7;
@@ -608,6 +612,43 @@ internal sealed partial class ShooterModule
         if (SmokeThere(a, at, area))
             return null;
         return new Vector3(at, feet.Z);
+    }
+
+    /// <summary>Smoke lands this far, at most, from the body toward who has it in view, metres [guess]; and nobody stops to throw it for a body nearer than this.</summary>
+    private const float RescueSmokeOut = 4f, RescueSmokeFrom = 6f;
+
+    /// <summary>
+    /// Where smoke hides a downed teammate it is on its way to from an enemy who has the body in view, or null. Between the two
+    /// and close to the body, so that the rescue is done behind it.
+    /// </summary>
+    private Vector3? RescueSmoke(Agent a, Vector3 feet, float reach, float area)
+    {
+        if (!_tuning.Gear.SureRescues || a.Goal != Goal.Assist || PatientIndex(a) is not (int i and >= 0) || (_entities[i].Flags & EntityFlags.Downed) == 0)
+            return null;
+        Vector2 body = PositionOf(i);
+        float far = Vector2.Distance(Flat(feet), body);
+        if (far < RescueSmokeFrom || far > reach + 0.5f * area)
+            return null;
+        Vector3 chest = new(body, _entities[i].Z + 0.4f);
+        Vector2? threat = null;
+        float best = float.MaxValue;
+        for (int t = 0; t < MaxTracks; t++)
+        {
+            ref Track track = ref a.Perception.Tracks[t];
+            float d = Vector2.Distance(body, track.Position);
+            if (track.State is not (TrackState.Visible or TrackState.Lost) || _now - track.SeenAt > SmokeThreatS || d < OverBodyM || d > Ctx.ByGun(90f) || d >= best
+                || !Nav.MapLineOfSight(new Vector3(track.Position, track.Height + EyeHeight), chest))
+                continue;
+            (best, threat) = (d, track.Position);
+        }
+        if (threat is not { } enemy)
+            return null;
+        Vector2 at = body + Vector2.Normalize(enemy - body) * MathF.Min(RescueSmokeOut, 0.35f * best);
+        // No further than it can throw: short of the body, the cloud covers it all the same.
+        Vector2 lane = at - Flat(feet);
+        if (lane.Length() > 0.95f * reach)
+            at = Flat(feet) + Vector2.Normalize(lane) * 0.95f * reach;
+        return Vector2.Distance(at, body) > 0.6f * area || SmokeThere(a, at, area) ? null : new Vector3(at, _entities[i].Z);
     }
 
     /// <summary>Whether a smoke cloud, a smoke grenade on its way or about to go off, or a teammate's throw just made already covers this spot (clouds closer than 0.6 of their two sizes overlap too much [guess]).</summary>

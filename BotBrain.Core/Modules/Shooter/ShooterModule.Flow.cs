@@ -511,6 +511,9 @@ internal sealed partial class ShooterModule
         return MathF.Sqrt(-2f * MathF.Log(u1)) * MathF.Cos(MathF.Tau * u2);
     }
 
+    /// <summary>[guess] A glance further off than this is a far one; eyes that have gone further round one way than this go back the other; and how long that is remembered, seconds.</summary>
+    private const float GlanceFarRad = 110f * MathF.PI / 180f, GlanceRoundRad = 200f * MathF.PI / 180f, GlanceTurnFadeS = 4f;
+
     /// <summary>
     /// Shared smart sweep across 24 sectors weighted by visible enemy flow within weapon reach,
     /// open doorways/lanes when flow is absent, proximity to <paramref name="centerYaw"/> and current scan,
@@ -522,6 +525,7 @@ internal sealed partial class ShooterModule
     {
         FlowTuning ft = FlowT;
         Vector3 eye = new(position, me.Z + EyeHeight);
+        float facing = me.Yaw;
         Span<float> flow = stackalloc float[FlowSectors];
         bool hasFlow = FlowView(a.Team, eye, minRange, maxRange, flow);
         bool rearOpen = IsRearOpen(a, position, centerYaw);
@@ -548,6 +552,15 @@ internal sealed partial class ShooterModule
                 if (fbDiff <= maxSpreadRad && (rearOpen || fbDiff <= 2f * MathF.PI / 3f) && Nav.WallClearAt(eye, fb, ft.WallClearanceM))
                     return fb;
             }
+        }
+
+        // Eyes do not go round and round: far swings are rare, and one that would carry them right round is rarer (2026-12-27).
+        bool steady = Nav.CirclingOn;
+        float turnedSoFar = steady ? a.Nav.GlanceTurn * MathF.Exp(-(float)(_now - a.Nav.GlanceTurnAt) / GlanceTurnFadeS) : 0f;
+        float Swing(float yaw)
+        {
+            float turn = WrapAngle(yaw - facing);
+            return (MathF.Abs(turn) > GlanceFarRad ? 0.35f : 1f) * (MathF.Abs(turnedSoFar + turn) > GlanceRoundRad ? 0.1f : 1f);
         }
 
         Span<float> weights = stackalloc float[FlowSectors];
@@ -592,6 +605,8 @@ internal sealed partial class ShooterModule
                 w = 0.25f + MathF.Exp(-(fromScan * fromScan) / 0.8f);
             }
 
+            if (steady)
+                w *= Swing(yaw);
             if (w <= 0.001f)
                 continue;
 
@@ -658,7 +673,11 @@ internal sealed partial class ShooterModule
             float saccade = (useMainRng ? a.SimRng.Gaussian() : FlowGaussian(a)) * ft.GlanceSaccadeRad;
             float yaw = WrapAngle(YawOfSector(chosen) + saccade);
             if (Nav.WallClearAt(eye, yaw, ft.WallClearanceM))
+            {
+                a.Nav.GlanceTurn = turnedSoFar + WrapAngle(yaw - facing);
+                a.Nav.GlanceTurnAt = _now;
                 return yaw;
+            }
             Stats.GlanceWallBlocked++;
             weights[chosen] = 0f;
             total = 0f;

@@ -1996,6 +1996,13 @@ internal sealed partial class ShooterModule
         // walker, 137 stuck seconds).
         if (a.Mind.MannerNow != AttackManner.Rush && !a.Objectives.WayInLeg && Vector2.Distance(position, at) > WayInFromFor(a))
             return false;
+        // The field has brought it past the point it was to come in by: it goes on in, not back out to it.
+        if (Nav.CirclingOn && !a.Objectives.WayInLeg && Nav.IsBehind(a, position, at))
+        {
+            Stats.WaysInPassed++;
+            a.Objectives.HasWayIn = false;
+            return false;
+        }
         a.Objectives.WayInLeg = true;
         if (Vector2.DistanceSquared(position, at) < WayInReached * WayInReached
             || !RouteTo(a, position, at, a.Objectives.WayIn.Z))
@@ -2076,6 +2083,9 @@ internal sealed partial class ShooterModule
             // A switch tries a different way in: the bearing it died on is out.
             if (switchAway && MathF.Abs(WrapAngle(ways[k].Bearing - a.Objectives.LastWayBearing)) < SameWaySector)
                 continue;
+            if (_now < a.Objectives.AvoidWayUntil && a.Objectives.AvoidWaySite == a.Objectives.Site
+                && MathF.Abs(WrapAngle(ways[k].Bearing - a.Objectives.AvoidWayBearing)) < SameWaySector)
+                continue; // it went round in circles there (ShooterModule.Circling.cs)
             int taken = 0;
             foreach (Agent other in _agents)
             {
@@ -2185,7 +2195,7 @@ internal sealed partial class ShooterModule
                 for (float r = radius; r <= WayInRadius + 0.1f; r += 2.5f)
                 {
                     if (Nav.MapSnapToFloor(new Vector3(s.Stand + dir * r, s.StandZ), out Vector3 floor)
-                        && Nav.MapStandable(floor, team: a.Team) && MathF.Abs(floor.Z - s.StandZ) <= 3f)
+                        && Nav.MapStandable(floor, team: a.Team) && MathF.Abs(floor.Z - s.StandZ) <= 3f && LeadsIn(s, floor))
                     {
                         at = floor;
                         break;
@@ -2257,17 +2267,28 @@ internal sealed partial class ShooterModule
         for (int k = 0; k < BearingWayCount; k++)
         {
             float bearing = k * MathF.Tau / BearingWayCount;
-            Vector2 at = s.Stand + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * bearingRadius;
-            if (!Nav.MapSnapToFloor(new Vector3(at, s.StandZ), out Vector3 floor) || !Nav.MapStandable(floor))
-                continue;
-            if (MathF.Abs(floor.Z - s.StandZ) > 3f)
-                continue; // another floor entirely: not a way round the stand
-            found.Add((floor, bearing, 0f));
+            // From 20 m out, or as near as the ground on that side leads in: behind a wall is no way in (2026-12-27).
+            for (float share = 1f; share > 0.3f; share -= 0.3f)
+            {
+                Vector2 at = s.Stand + new Vector2(MathF.Cos(bearing), MathF.Sin(bearing)) * (bearingRadius * share);
+                if (Nav.MapSnapToFloor(new Vector3(at, s.StandZ), out Vector3 floor) && Nav.MapStandable(floor)
+                    && MathF.Abs(floor.Z - s.StandZ) <= 3f // another floor entirely: not a way round the stand
+                    && LeadsIn(s, floor))
+                {
+                    found.Add((floor, bearing, 0f));
+                    break;
+                }
+                if (!Nav.CirclingOn)
+                    break;
+            }
         }
         var result = found.Count >= 2 ? found.ToArray() : [];
         _bearingWays[site] = result;
         return result;
     }
+
+    /// <summary>Whether the objective's own field leads in from here without the long way round, as for the ways in (<see cref="WaysIn"/>).</summary>
+    private bool LeadsIn(in Site s, Vector3 floor) => !Nav.CirclingOn || s.Flow.DistanceFrom(floor) <= 2.2f * WayInRadius;
 
     /// <summary>The enemy's routes in to an objective, each from the objective outward.</summary>
     private Vector3[][] ApproachRoutes(byte team, int site)

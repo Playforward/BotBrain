@@ -510,6 +510,8 @@ internal sealed partial class Simulation
                 p.BleedAt = Now;
                 GaveUp++;
             }
+            else if (p.Alive && !p.Downed && !p.Parachuting && (r.Held & BitGiveUp) != 0)
+                GiveUpStanding(p);
         }
         for (int i = 0; i < act.CommandCount; i++)
         {

@@ -25,6 +25,17 @@ public sealed class BrainStats
     public const int RouteTeams = 4;
     public readonly long[] RouteAsksTeam = new long[RouteTeams], RouteFailsTeam = new long[RouteTeams];
     public long RouteStarved, RouteHeldBack, RouteNoWalk;
+    /// <summary>Bots with no way on that made for the nearest place to get down to, that dropped what they could not reach, and that gave up there and came back in.</summary>
+    public long StrandedEscapes, StrandedDrops, StrandedRedeploys;
+    /// <summary>Loops of three seconds that got nowhere, by goal; own ways not taken up because they led back; ways in passed by because they lay behind.</summary>
+    public readonly long[] CirclingRecoveries = new long[Enum.GetValues<Goal>().Length];
+    public long OwnWayWaits, WaysInPassed, TurnedBack;
+    /// <summary>Smoke put over a downed teammate before the rescue.</summary>
+    public long RescueSmokes;
+    /// <summary>Times a player in the middle of a rescue looked again with an enemy in sight, and went on.</summary>
+    public long RescuesSeenThrough;
+    /// <summary>Those who went in behind a blast or smoke because too few would have alone.</summary>
+    public long PushTogethers;
     /// <summary>Repair trips given up for no way to the site (ShooterModule.Gear.cs NoteRepairNoRoute, 2026-12-21).</summary>
     public long RepairNoRoutes;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
@@ -343,6 +354,12 @@ public sealed class BrainStats
             s.AppendLine("  routes     failed/asked by goal: " + string.Join(" ", RouteAsks.Select((c, i) => c == 0 ? null : $"{(Goal)i} {RouteFails[i]}/{c}").Where(x => x is not null))
                 + "; by team: " + string.Join(" ", RouteAsksTeam.Select((c, i) => c == 0 ? null : $"{i} {RouteFailsTeam[i]}/{c}").Where(x => x is not null))
                 + $"; {RouteStarved} waits for the tick's budget, {RouteHeldBack} held back after failing, {RouteNoWalk} objective searches skipped (no walk on its field)");
+        if (StrandedEscapes + StrandedDrops + StrandedRedeploys > 0)
+            s.AppendLine($"  stranded   {StrandedEscapes} made for the nearest way down, {StrandedRedeploys} times gave up and came back in, {StrandedDrops} dropped what they had no way to");
+        if (CirclingRecoveries.Sum() + WaysInPassed > 0)
+            s.AppendLine($"  circling   {CirclingRecoveries.Sum()} second loops running broken ("
+                + string.Join(", ", CirclingRecoveries.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null))
+                + $"), {TurnedBack} times turned back, {WaysInPassed} ways in left because they led back, {OwnWayWaits} looks walking on while its own way was worked out");
         s.AppendLine($"  belief     {Noticed} enemies noticed, {Alerts} alerts from hits and gunfire, {WallsFelt} walls felt and slid along, {StuckEvents} stuck recoveries ("
             + string.Join(", ", GoalStuck.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null)) + ")");
         s.AppendLine($"  hunting    {Hunts[1]} revenge, {Hunts[2]} toward gunfire, {Hunts[3]} avenging a mate or friend, {Hunts[4]} after an enemy vehicle, {Hunts[5]} to a contested objective, {Hunts[6]} to the enemy spawn, {Hunts[8]} catching up with a friend ({CompanyWaits} waits for one); {Flanks} of them round the side; {Camps} camps");
@@ -369,7 +386,7 @@ public sealed class BrainStats
                     + string.Join("/", Enumerable.Range(0, 3).Select(m => $"{MannerDeaths[m * 4]}/{MannerDeaths[m * 4 + 1]}/{MannerDeaths[m * 4 + 2]}/{MannerDeaths[m * 4 + 3]}")) : ""));
         if (GearUses.Count > 0 || LoadoutChanges > 0)
             s.AppendLine($"  gear       {string.Join(", ", GearUses.Select(u => $"{u.Value} {u.Key}"))}; {LoadoutChanges} loadout picks, {GearForgottenLives} lives with the gear forgotten, {GearHealsInFight} heals in the fight, {CoverHeals} healed down in cover"
-                + (AssistsStarted > 0 || RevivesReceived > 0 ? $"; {AssistsStarted} assists set off, {Revives} revives and {AllyHeals} heals given, {RevivesReceived} revives received" : "")
+                + (AssistsStarted > 0 || RevivesReceived > 0 ? $"; {AssistsStarted} assists set off, {Revives} revives ({RescueSmokes} smokes for one, gone on with {RescuesSeenThrough} times in sight of the enemy) and {AllyHeals} heals given, {RevivesReceived} revives received" : "")
                 + (RepairsStarted > 0 ? $"; {RepairsStarted} repairs set off, {RepairTicks} updates at work" : "")
                 + (Blinded > 0 || Dodges > 0 ? $"; {Blinded} blinded, {Dodges} times getting clear ({DodgeTicks} updates)" : "")
                 + (RocketsFired > 0 ? $"; {RocketsFired} rockets" : "")
@@ -392,7 +409,7 @@ public sealed class BrainStats
                 + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called, {StrikesLanded} landed: "
                 + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
         if (FinishesStarted + ChuteTargets + PushCues + Flocks + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
-            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes ({PushOrdnance} ordnance, {PushSmoke} smoke, {PushKill} kill, {PushWave} wave), {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
+            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes ({PushOrdnance} ordnance, {PushSmoke} smoke, {PushKill} kill, {PushWave} wave, {PushTogethers} of them so that nobody goes alone), {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
                 + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived; out of rounds in a fight: {DryToSupply} broke off for one, {DryToCover} for cover); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
         if (InteractStuck + InteractBailed + AssaultAdvanceTicks > 0)
             s.AppendLine($"  commit     {InteractStuck} stick-interact holds, {InteractBailed} bailed to fight, {AssaultAdvanceTicks} assault-advance ticks");

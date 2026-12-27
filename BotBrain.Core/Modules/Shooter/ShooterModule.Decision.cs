@@ -496,6 +496,7 @@ internal sealed partial class ShooterModule
         if (carrying) // ShooterModule.HandCarry.cs
             candidates[8] = new GoalCandidate { Goal = Goal.Carry, Score = HandCarryScore(a, position, out int thing), IntPayload = thing };
 
+        CountTurningBack(a, position, candidates, remembered); // ShooterModule.Circling.cs
         int winnerIdx = DecisionEngine.PickBest(candidates, a.Goal, a.Bias.Hysteresis);
         for (int c = 0; c < candidates.Length && c < a.Trace.ScoreGoals.Length; c++)
         {

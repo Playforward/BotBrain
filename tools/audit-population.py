@@ -31,7 +31,7 @@ read up to where it ends. The file is streamed block by block, so a
 frames for everything but hit reactions, which are timed on every frame.
 
 Definitions (every threshold not from a band file is marked [guess]):
-- A player is alive while health > 0 and not downed. A down or a death is
+- A player is alive while up with health > 0 (or flagged alive) and not downed. A down or a death is
   a "death" for K/D (the scoreboards' convention [guess]); the kill goes to
   the last player who damaged the victim in the 6 s before. A life ends
   when the player is dead (health 0, neither downed nor alive) or its
@@ -80,6 +80,12 @@ Definitions (every threshold not from a band file is marked [guess]):
 - Engagement distance: while firing, the distance to the bot's target when
   the agent record names a living one, else to the nearest living enemy
   within 45 degrees of its facing.
+- Circling: over 3 s, less than 2.5 m gained, though turned 250 degrees one
+  way round or walked 5 m; on foot, nobody in sight, not firing, not camping
+  or holding. "Round" is
+  a loop whose view or path went right round, the rest is to and fro.
+- Stranded: 30 s and more within 3 m of one spot, on foot, neither firing nor
+  holding interact nor looking about, with a goal that is not to stand there.
 - Objectives: an objective is in play when not locked and every objective
   it requires is held by the team attacking it;
   a team attacks the objectives it does not own.
@@ -127,6 +133,7 @@ assert ENT.size == 29
 AGENT_HEAD = struct.Struct("<HIBBI")
 PLAYER, DEPLOYABLE = 0, 5
 F_ALIVE, F_HUMAN, F_DOWNED, F_CROUCH, F_PRONE, F_AIM, F_FIRE, F_SPRINT = 1, 2, 4, 8, 16, 32, 64, 128
+F_CARRIED = 512 | 1024 | 2048 | 4096        # in a seat, on a ladder, swimming, under a canopy: not on its own feet
 EV_DAMAGE, EV_DEATH, EV_SHOT, EV_EXPLOSION, EV_OBJECTIVE, EV_REVIVE = 1, 2, 3, 4, 5, 9
 
 # BotBrain persona enums (Persona.cs), game-agnostic.
@@ -157,6 +164,12 @@ FIGHT_RECENT_S = 3.0
 OBJ_WORK_SLACK_M = 1.0
 BURST_OBJ_M, BURST_IN_M, BURST_WAIT_S = 10.0, 5.0, 20.0
 STILL_MS = 0.3
+CIRCLE_S, CIRCLE_NET_M = 3.0, 2.5           # going nowhere: this long, and no further off at the end of it ...
+CIRCLE_TURN_DEG, CIRCLE_WALK_M = 250.0, 5.0 # ... having turned this far one way round, or walked this much
+CIRCLE_STEP_M = 0.3                         # a step shorter than this has no direction to turn [guess]
+STRANDED_S, STRANDED_M = 30.0, 3.0          # stranded: this long within this of one spot, neither firing nor working ...
+STRANDED_TURN_DEG_S = 8.0                   # ... nor looking about: a guard turns 15-45 deg/s [measured, two live matches 2026-12-26]
+STANDING_GOALS = {"Camp", "Hold", "Cover", "Engage", "Repair", "Gun", "Ride", "Drive"}   # standing (or working) is the point of these
 PACE_MIN_MS = 1.0          # "pace" = mean speed over samples at walking speed or faster [guess]
 LOOKBACK_SPEED, LOOKBACK_DEG = 1.5, 120.0
 SKILL_LOW, SKILL_HIGH = -0.5, 0.5
@@ -202,8 +215,9 @@ DEFAULT_MIN_N = {
     "life_length_p10_s": 10, "life_length_p50_s": 10, "life_length_p90_s": 10,
     "kd_p90_div_p10": 5, "kills_best_div_median": 1, "low_kill_bot_share": 8,
     "standoff_10m_share": 20, "blind_5m_no_smoke_share": 20, "stuck_recoveries_per_bot_min": 3,
+    "stranded_bot_share": 3, "circling_per_bot_min": 3,
     "idle_at_objective_attacker_share": 20, "work_at_objective_attacker_share": 20,
-    "unfollowed_objective_burst_share": 3, "skill_kills_spearman_rho": 8, "support_low_div_mid_ratio": 6,
+    "unfollowed_objective_burst_share": 3, "unfollowed_thrown_burst_share": 3, "skill_kills_spearman_rho": 8, "support_low_div_mid_ratio": 6,
     "fingerprint_loo_accuracy": 6, "archetype_separation_d": 1, "clone_cluster_max_share": 4,
 }
 NICHE_MIN_BOTS = 8
@@ -248,6 +262,11 @@ def spearman(xs, ys):
     dx = math.sqrt(sum((a - mx) ** 2 for a in rx))
     dy = math.sqrt(sum((b - my) ** 2 for b in ry))
     return num / (dx * dy) if dx > 0 and dy > 0 else None
+
+
+def wrap(a):
+    """An angle in radians as the shorter way round."""
+    return (a + math.pi) % (2 * math.pi) - math.pi
 
 
 def ang_diff_deg(a, b):
@@ -378,6 +397,11 @@ class Player:
         self.moved = False
         self.lookback_on = False
         self.near_prev = None     # (enemy entity, distance)
+        self.trail = deque(maxlen=64)               # the last CIRCLE_S on its feet: (t, x, y, yaw, step's heading, busy)
+        self.circles = Counter()                   # (goal, "round" or "to and fro") -> loops
+        self.first_circle = None                   # (t, x, y)
+        self.spot = None                           # standing about: [t0, x, y, turned (rad), last yaw, goals]
+        self.stranded = []                         # [(t0, seconds, x, y, goal)]
 
     # merged over lives
     def alive_s(self):
@@ -415,6 +439,7 @@ class Analyzer:
         self.pair_d = {}           # (e, enemy) -> (t, distance) at the last sample, enemies within NEAR_M
         self.bursts = []           # explosions at uncrowded in-play objectives, waiting for an attacker [obj id, team, t0]
         self.burst_followed, self.burst_unfollowed, self.burst_crowded = 0, 0, 0
+        self.thrown_followed, self.thrown_unfollowed = 0, 0
         self.prev_stuck = {}
         self.fight = {}            # slot -> (t, fight style) from the latest thought
         self.has_thought = False
@@ -536,7 +561,7 @@ class Analyzer:
                         if crowded:
                             self.burst_crowded += 1
                         else:
-                            self.bursts.append([o["id"], team, t])
+                            self.bursts.append([o["id"], team, t, ((self.items.get(c) or {}).get("throw_ms") or 0) > 0])
         elif kind == EV_OBJECTIVE:
             o = self.obj_by_id.get(a)
             if o is not None:
@@ -635,12 +660,75 @@ class Analyzer:
         p.still_run = 0.0
         p.moved = False
         p.deciding, p.att_prev, p.unseen_since = [], None, None
+        p.trail.clear()
 
     def end_life(self, p, t, completed):
+        self.leave_spot(p, t)
         if p.cur is not None:
             p.cur.t1 = t
             p.cur.done = completed
             p.cur = None
+
+    # ---- going nowhere: loops, and bots left where nothing can get them off
+    def leave_spot(self, p, t):
+        """The end of a stay on one spot: long, and neither a post nor work, it was stranded there."""
+        s, p.spot = p.spot, None
+        if s is None:
+            return
+        long = t - s[0]
+        goal = s[5].most_common(1)[0][0] if s[5] else None
+        if long >= STRANDED_S and goal not in STANDING_GOALS and math.degrees(s[3]) / long < STRANDED_TURN_DEG_S:
+            last = p.stranded[-1] if p.stranded else None
+            if last and s[0] - (last[0] + last[1]) <= STRANDED_S and math.hypot(last[2] - s[1], last[3] - s[2]) <= 2 * STRANDED_M:
+                p.stranded[-1] = (last[0], t - last[0], last[2], last[3], last[4])      # a shot fired or a step taken in between
+            else:
+                p.stranded.append((s[0], long, s[1], s[2], goal))
+
+    def on_feet(self, p, t, e, goal, held, sees):
+        """One sample of a living bot: is it going round in circles, or left standing?"""
+        x, y, yaw, flags = e[4], e[5], e[7], e[3]
+        if flags & F_CARRIED:
+            p.trail.clear()
+            self.leave_spot(p, t)
+            return
+        firing = bool(flags & F_FIRE)
+        trail = p.trail
+        heading = None
+        if trail:
+            dx, dy = x - trail[-1][1], y - trail[-1][2]
+            if math.hypot(dx, dy) >= CIRCLE_STEP_M:
+                heading = math.atan2(dy, dx)
+        trail.append((t, x, y, yaw, heading, firing or bool(sees)))
+        while t - trail[0][0] > CIRCLE_S + 1e-6:
+            trail.popleft()
+        if t - trail[0][0] >= CIRCLE_S - 0.5 * self.dt and math.hypot(x - trail[0][1], y - trail[0][2]) < CIRCLE_NET_M \
+                and goal not in ("Camp", "Hold") and not any(s[5] for s in trail):
+            turned = went = walked = 0.0
+            before = trail[0]
+            for s in list(trail)[1:]:
+                walked += math.hypot(s[1] - before[1], s[2] - before[2])
+                turned += wrap(s[3] - before[3])
+                if s[4] is not None and before[4] is not None:
+                    went += wrap(s[4] - before[4])
+                before = s
+            if math.degrees(abs(turned)) >= CIRCLE_TURN_DEG or walked >= CIRCLE_WALK_M:
+                round_ = math.degrees(max(abs(turned), abs(went))) >= CIRCLE_TURN_DEG
+                p.circles[(goal, "round" if round_ else "to and fro")] += 1
+                if p.first_circle is None:
+                    p.first_circle = (trail[0][0], x, y)
+                trail.clear()          # the next loop is counted from here
+        working = self.interact_bit is not None and bool(held & self.interact_bit)
+        s = p.spot
+        if s is not None and (firing or working or math.hypot(x - s[1], y - s[2]) >= STRANDED_M):
+            self.leave_spot(p, t)
+            s = None
+        if s is None:
+            if not firing and not working:
+                p.spot = [t, x, y, 0.0, yaw, Counter({goal: 1})]
+        else:
+            s[3] += abs(wrap(yaw - s[4]))
+            s[4] = yaw
+            s[5][goal] += 1
 
     def seen(self, p, t):
         if p.first_seen is None:
@@ -688,12 +776,15 @@ class Analyzer:
         new_state = {}
         for eid, e, p in players:
             flags, health = e[3], e[9]
-            is_alive = health > 0 and not (flags & F_DOWNED)
+            # up at health 0 is up: a sliver of health rounds to 0 (2026-12-27, a game server that left some; they counted as stranded)
+            is_alive = (health > 0 or flags & F_ALIVE) and not (flags & F_DOWNED)
             is_dead = health == 0 and not (flags & (F_DOWNED | F_ALIVE))
             prev = self.state.get(eid)
             was_alive = prev[0] if prev else False
             if was_alive and not is_alive:            # a down or a death
                 p.deaths += 1
+                self.leave_spot(p, t)                 # who lies waiting for a medic is not left standing
+                p.trail.clear()
                 dmg = self.last_damager.get(eid)
                 if dmg and t - dmg[1] <= KILL_WINDOW_S + dt:
                     kk = self.entity_key.get(dmg[0])
@@ -907,6 +998,10 @@ class Analyzer:
                     else:
                         p.at_obj["idle"] += 1
             if p.is_bot:
+                slot = ent_slot.get(eid)
+                if slot is not None:
+                    a = agents[slot]
+                    self.on_feet(p, t, e, self.goals[a[1]] if a[1] < len(self.goals) else None, a[3], a[4])
                 self.decide(p, life, t, eid, e, ent_slot.get(eid), agents, ents, att_cache.get(team), x, y)
         # objective bursts: did an attacker go in?
         if self.bursts:
@@ -921,8 +1016,10 @@ class Analyzer:
                         e[2] == b[1] and math.hypot(e[4] - o["x"], e[5] - o["y"]) <= BURST_IN_M for _eid, e, _p in alive)
                 if inside:
                     self.burst_followed += 1
+                    self.thrown_followed += b[3]
                 elif t - b[2] > BURST_WAIT_S:
                     self.burst_unfollowed += 1
+                    self.thrown_unfollowed += b[3]
                 else:
                     keep.append(b)
             self.bursts = keep
@@ -1328,6 +1425,9 @@ def population_metrics(rows, analyzers, durations, for_bots=True):
         mins = sum(r["alive_s"] for r in th_rows) / 60.0
         out["stuck_recoveries_per_bot_min"] = ((sum(r["player"].stuck_rises for r in th_rows) / mins) if mins > 0 else None,
                                                len(th_rows))
+        out["stranded_bot_share"] = ((sum(bool(r["player"].stranded) for r in rows) / len(rows)) if rows else None, len(rows))
+        mins = sum(r["alive_s"] for r in rows) / 60.0
+        out["circling_per_bot_min"] = ((sum(sum(r["player"].circles.values()) for r in rows) / mins) if mins > 0 else None, len(rows))
         at = Counter()
         for r in rows:
             at.update(r["player"].at_obj)
@@ -1337,6 +1437,9 @@ def population_metrics(rows, analyzers, durations, for_bots=True):
         fol = sum(a.burst_followed for a in analyzers)
         unf = sum(a.burst_unfollowed for a in analyzers)
         out["unfollowed_objective_burst_share"] = ((unf / (fol + unf)) if fol + unf else None, fol + unf)
+        # Rockets at a bunker or a vehicle by an objective are no call to go in: what was thrown by hand, on its own.
+        fol, unf = sum(a.thrown_followed for a in analyzers), sum(a.thrown_unfollowed for a in analyzers)
+        out["unfollowed_thrown_burst_share"] = ((unf / (fol + unf)) if fol + unf else None, fol + unf)
         sk_rows = [r for r in rows if isinstance(r["player"].info.get("skill"), (int, float))
                    and r["alive_s"] >= thr(SEATED_KD_S, r) and r["kills_per_alive_min"] is not None]
         out["skill_kills_spearman_rho"] = (spearman([r["player"].info["skill"] for r in sk_rows],
@@ -1372,6 +1475,23 @@ def survival_percentile(ended, cut_off, p):
                 return x
         left -= ends[x] + cuts[x]
     return None
+
+
+def going_nowhere(rows):
+    """Who was stranded, where and for how long, and how the loops divide by goal."""
+    loops, minutes = defaultdict(Counter), sum(r["alive_s"] for r in rows) / 60.0
+    for r in rows:
+        for (goal, kind), n in r["player"].circles.items():
+            loops[goal or "None"][kind] += n
+    stranded = [{"bot": p.info.get("name"), "slot": p.info.get("slot"), "recording": p.rec, "seconds": round(sum(s[1] for s in p.stranded), 1),
+                 "stays": [{"t": round(s[0], 1), "seconds": round(s[1], 1), "x": round(s[2], 1), "y": round(s[3], 1), "goal": s[4]} for s in p.stranded]}
+                for p in (r["player"] for r in rows) if p.stranded]
+    worst_ = sorted((r["player"] for r in rows if r["player"].circles), key=lambda p: -sum(p.circles.values()))[:5]
+    return {"stranded": sorted(stranded, key=lambda s: -s["seconds"]), "loops": sum(sum(c.values()) for c in loops.values()),
+            "round": sum(c["round"] for c in loops.values()), "bot_minutes": round(minutes, 1),
+            "by_goal": {g: dict(c) for g, c in sorted(loops.items(), key=lambda x: -sum(x[1].values()))},
+            "most_loops": [{"bot": p.info.get("name"), "slot": p.info.get("slot"), "recording": p.rec, "loops": sum(p.circles.values()),
+                            "where": list(p.first_circle)} for p in worst_]}
 
 
 def standoffs(rows):
@@ -1851,6 +1971,7 @@ def audit(paths, baselines_path, min_life=20.0, step_s=0.5, base="http://127.0.0
         "niches": ni,
         "decisions": decisions(bots_all),
         "moments": moments(analyzers),
+        "going_nowhere": going_nowhere(bots_all),
         "standoffs": {"bots": standoffs(bots_all), "people": standoffs(humans) if humans else None},
         "outliers": [dict(o, flags=[dict(f, where=list(f["where"]) if f["where"] else None) for f in o["flags"]])
                      for o in ol[:25]],
@@ -2017,6 +2138,21 @@ def markdown(s, cmp=None):
                                  fmt(so["quiet_share_clear_line"], "share"), fmt(so["lasting_share_clear_line"], "share"),
                                  STANDOFF_QUIET_S, fmt(so["quiet_share_no_proof_of_a_line"], "share"),
                                  fmt(so["quiet_share_by_distance_alone"], "share")))
+            go = s.get("going_nowhere")
+            if go:
+                L.append("- **Circling:** %d loops of %g s in %s bot-minutes with no enemy in sight, %d of them going round, the rest to and fro. "
+                         "By goal (round / to and fro): %s." % (go["loops"], CIRCLE_S, fmt(go["bot_minutes"]), go["round"], ", ".join(
+                             "%s %d / %d" % (k, c.get("round", 0), c.get("to and fro", 0)) for k, c in list(go["by_goal"].items())[:8]) or "none"))
+                for w in go["most_loops"][:3]:
+                    L.append("  - most: %s (slot %s), %d loops, the first%s" % (
+                        w["bot"], w["slot"], w["loops"], viewer_link(base, s["recordings"][w["recording"]]["path"], w["where"])))
+                L.append("- **Stranded:** %s" % ("nobody." if not go["stranded"] else "%d bots, %.0f s in all." % (
+                    len(go["stranded"]), sum(x["seconds"] for x in go["stranded"]))))
+                for x in go["stranded"]:
+                    a = x["stays"][0]
+                    L.append("  - **%s** (slot %s) %.0f s, at (%.0f, %.0f), goal %s%s" % (
+                        x["bot"], x["slot"], x["seconds"], a["x"], a["y"], a["goal"],
+                        viewer_link(base, s["recordings"][x["recording"]]["path"], (a["t"], a["x"], a["y"]))))
             L.append("")
             ol = s["outliers"]
             L += ["### Top uncanny outliers", ""]

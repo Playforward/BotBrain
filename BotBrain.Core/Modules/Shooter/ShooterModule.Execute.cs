@@ -18,6 +18,7 @@ internal sealed partial class ShooterModule
         if (RunTraversal(a, ref me, position, dt))
             return;
 
+        BreakLoops(a, ref me, position); // ShooterModule.Circling.cs
         TakeNewsIn(a); // ShooterModule.Timing.cs
         double now = _now;
         MotorTuning motor = _tuning.Motor;

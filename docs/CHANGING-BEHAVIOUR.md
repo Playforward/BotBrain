@@ -534,6 +534,7 @@ the squad's point; each bot picks its own when it arrives
   - *Parachutists* (same file): an enemy `airborne` and falling faster than 1 m/s, or 3 m above the floor under it. Held aim error × `ChuteAimSpread` 2.8, walked in `ChuteWalkInSlower` 2.5 × slower. Marksman kits, campers and holders fire at one out to 150 m past their hold-fire range.
   - *Lying downed* (`DownedThink`, same file): after 1-3 s of thought it gives up when its next wave is under 5 s off or nobody who could revive it is within 40 m. Since 2026-12-26 a teammate already running to it who can be there in `ComingS` 6 s is waited for, wave or no wave.
   - *Medics* (`ShooterModule.Gear.cs` `AssistScore`): an enemy believed within `OverBodyM` 10 m of a downed teammate (seen, or lost under 3 s) scales the revive by `UnderFire`²; two or more within `DeepM` 25 m (lost under 8 s) by 0.6 × `UnderFire`. A supporter never revives first with an enemy over the body.
+  - *A rescue seen through* (`SeesRescueThrough`, `RescueSmoke`, same files; `gear.sure_rescues`, 2026-12-27): a downed teammate within `SureRescueM` 25 m with no enemy known within `OverBodyM` of the body is worth × 1.5, a rescue begun is kept × 3 (else × 1.8), and shooting near the body takes off at most 30%. It also goes on with an enemy in sight, while that enemy is `SureRescueClearM` 20 m off or more and the medic has not been hit for 2 s; before, any enemy in view, however far, ended it. A medic by habit sets out that way too. On the way it may put smoke between the body and whoever has it in view (0.3, + 0.5 for a smoker by habit). In paired matches 1.4 to 1.7 times as many got up, with lives about as long.
   - *Push cue* (`ShooterModule.Pushes.cs`): a friendly blast within `CueAreaM` 18 m of an objective its side is taking; attackers of it within `CueHearM` 80 m answer with 0.45 + 0.35 × Rush + 0.15 × Boldness + 0.3 × (Aggression − 0.55) (0.1–0.95), pushing for 3–7 s: no hang-back hold, no staying in cover, objective × 1.6, hunt × 0.4, camp × 0.3, chase × 0.5.
   - *Flocking* (same file): on an enemy claim against one of its side's objectives, at most max(2, side / 8) bots go; each eligible one (not fighting or busy, no post unless Discipline ≤ −0.5, 12–160 m away) with 0.28 − 0.14 × Discipline + 0.12 × Boldness + 0.25 × (Aggression − 0.55) + 0.15 if idle − 0.25 × distance / 160 (0.02–0.7). Objective players switch site for 45 s (× 0.7–1.3); others hunt there (`HuntReason.Flock`, want 0.85 + 0.3 × Rush).
   - *Spawn push* (same file): "winning" = over the last `WinWindowS` 120 s at least `WinLeastKills` 8 kills on a side and `WinRatio` 1.6 × its kills back. Every 8–16 s a bot owing no objective and not camping or helping draws 0.1 + 0.2 × Boldness + 0.5 × (Aggression − 0.55) + 0.15 × Rush (0–0.55); the hunt (`HuntReason.SpawnPress`, want 0.6 + 0.4 × Rush, 45–90 s) goes to `SpawnEdgeM` 28 m + the spawn's radius short of the enemy spawn nearest it, 12 m either side.
@@ -964,6 +965,7 @@ No wire change. Fixes objective-play stalls where attackers stopped short of con
 
 - **Stick plant/defuse & refusal isolation (`ShooterModule.Decision.cs`, `ShooterModule.Objectives.cs`):** `StickInteract` keeps a worker holding `Interact` on `Stance.Take`/`Stop` against distant/occluded enemies or when teammates cover within `StickCoverRadiusM` (`12 m`), while keeping crouch/prone alert posture and glancing toward `StickThreatPoint`. Workers bail immediately to `Goal.Engage` when an enemy closes inside `StickBailRangeM` (`12 m`, persona-scaled `9–18 m`), deals fresh damage (`<= 1.2 s`) dropping health below `StickBailHealth` (`0.55`), fires in clear LOF without cover teammates, or when an uncovered `StatPadder`/`StatProtector` spots an enemy. Single-bot `GiveUpWorkSeconds` sets only a personal `InteractCooldownUntil`; `_refused` team-wide lockout requires `RefuseDistinctWorkers` (`2`) distinct workers within `RefuseWindowS` (`60 s`).
 - **Broadened push cues & coordinated wave entry (`ShooterModule.Pushes.cs`, `ShooterModule.Gear.Throw.cs`, `PerceptionSystem.Looking.cs`, `ShooterModule.Suppression.cs`):** Four triggers set distance-scaled `PushCueUntil` (`Clamp(dist / 3.5 + 3, 6, 14) s`): friendly ordnance (`blast`/`blind`/`gas`), friendly `smoke` clouds/throws (`SmokeSurgeRadiusM = 25 m`, `SmokeSurgeBehindM = 10 m`), teammate kills within `KillCueSiteRadiusM` (`20 m`) of a `Take` site (`KillCueHearM = 45 m`), and 1 Hz `ConsiderWavePush` when `>= 3` attackers are staged `12–60 m` outside an empty `Take` site for `WaveStallS` (`6 s`, `25 s` wave cooldown via `_lastWavePushAt`). Throwers follow their own throws (`0.75 + 0.20 * Boldness`). Active pushes suppress `ConsiderGun`, `VeteranBreakOff` / pinning unless health `< 0.30`, and sprint down to `4 m`. `IsOverwatchOnly` excludes `Camper`, `StatPadder`, `BacklineDuelist`, `StatProtector`, and `Marksman` kits.
+- **Going in together behind a grenade** (`CommitTuning.PushTogether`, `PushTogetherSmoke`; **off by default**, 2026-12-27): when fewer than so many of those waiting within `PushTogetherM` 45 m would follow a blast or a cloud, the most willing go with them. Built, measured and left off: over eight paired matches no more thrown blasts were followed up (better in three, worse in five), and the attackers worked 20-60% less at their objectives. Why is not known.
 - **Assault advance & cover-the-planter (`ShooterModule.Skills.cs`, `ShooterModule.Objectives.cs`):** Replaces binary mute `RusherDriving` with `AssaultAdvancing`: attackers that are `Pushing(a)`, `InSmokeSurge`, or `Rush` within `AssaultEngageRadiusM` (`45 m`) keep firing (`Goal.Engage`) while biasing `FightMove` along the objective flow field (`AssaultAdvanceBias = 1.25`), suppressing the `< 6 m` backpedal and `PreferredRange` standoff; `ShouldBypassSideSkirmish` lets `Rush`/`Breacher` pushers within `15 m` of an unworked console run onto it while hip-firing at distant (`> 20 m` off-line) skirmishers. When `someoneElse` is working a site, up to `CoverPlanterMax` (`2`) nearby attackers within `15 m` hold tight `4–9 m` flow-facing cover posts (`CoveringPlanter`) ready to step onto the console immediately. Low-Skill (`<= -0.5`) bots get `LowSkillSitePullBonus` (`0.25`) and `LowSkillPushBonus` (`0.15`) to keep the support rail `>= 1.0×`.
 - **Diagnostics (`BrainStats.cs`):** Breaks down `PushCues` into `PushOrdnance`/`PushSmoke`/`PushKill`/`PushWave` plus `InteractStuck`, `InteractBailed`, and `AssaultAdvanceTicks` (`commit` summary line).
 
@@ -1432,6 +1434,28 @@ A stuck recovery (`CheckStuck`) is the last resort: a second lost, then a step t
 
 A skill that asks `RouteTo` must walk to `a.Steer`, not straight at the place. Tests: `RoutesTests` (corners, walls, a
 field of blocks), `IndividualityTests.A_first_step_after_standing_still_is_no_stuck`.
+
+## Left standing, and going round (`NavigationTuning`, 2026-12-27)
+
+- **Where a canopy comes down** (`GridMap.OpenLanding`, the landing zones in `ShooterModule.Traversal.cs`): open sky, floor
+  one can walk, and a way on from it to the main ground (`NavMap.LeadsToMainGround`). The body steers off a roof in time
+  or slides off it (`FootBodyMotor.StepParachute`). Something under a roof is no landing place, whatever the map says.
+- **Left standing** (`ShooterModule.Stranded.cs`): after `StrandedEscapeS` with somewhere to go and no way there, straight
+  for the nearest ground that leads on, over an edge if need be; after `StrandedRedeployS`, `give_up`, on its feet. A body
+  that has left the mesh walks by the plain geometry (`WalkOffMesh`); before, it could never move again.
+- **Floor a gate has cut off:** a shut barrier closes every whole piece of floor it touches, so a scrap beside it may have
+  no way to anything though nothing solid is near. A bot there first drops what it wanted; if there is still no way, it goes
+  straight for the nearest floor that has one (`NearestWayOn`). The map alone calls such a spot good: ask the walking
+  field, not `LeadsToMainGround`.
+- **Going round** (`NavigationSystem.Circling.cs`, `ShooterModule.Circling.cs`): built, measured, and **off by default**
+  (`stop_circling`). Over eight paired matches loops came out level (0.63 -> 0.63 and 0.74 -> 0.75 a minute). There is no
+  one cause to take away: about four in ten are slow shuffling in a fight, a quarter a new job on the way, a tenth another
+  route, the rest looking for an enemy or going back for a friend. Only the height guard on a charge's or repair's last steps
+  (`LastStepsHighM`) is always on.
+- **An objective with no way in from far out** takes points near it instead, and only those that lead in (`BearingWays`).
+
+`tools/audit-population.py` counts both: `stranded_bot_share`, `circling_per_bot_min`, with names and times. Tests:
+`StrandedTests`, `CirclingTests`.
 
 ## Steady hands (`SteadinessTuning`, 2026-12-22)
 

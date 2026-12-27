@@ -132,5 +132,7 @@ internal sealed partial class ShooterModule
             Vehicles.BailOut(a);
         }
         MoveHands(a, ref act);
+        if (_now < a.Nav.GiveUpUntil)
+            act.Held |= Ctx.BitGiveUp; // stranded (ShooterModule.Stranded.cs)
     }
 }

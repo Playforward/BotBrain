@@ -242,7 +242,7 @@ public sealed class TraversalTests
         for (ticks = 0; ticks < 600 && !landed; ticks++)
             landed = motor.StepParachute(map, ref pos, ref vel, ref z, ref land, ref landPoly, 0f, 1f, 0f, 1f / 30, glideByDefault: false);
         Assert.True(landed);
-        Assert.InRange(pos.X - TraversalArena.Courtyard.X, 25f, 35f); // 30 m down at 5.5 m/s, 6 m/s across
+        Assert.InRange(pos.X - TraversalArena.Courtyard.X, 20f, 22f); // 30 m down at 5.5 m/s, 6 m/s across, and down beside the building at 42 m, not through its roof
         // Centred stick without the glide default: straight down.
         pos = TraversalArena.Courtyard;
         vel = default;

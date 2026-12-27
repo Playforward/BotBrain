@@ -361,7 +361,7 @@ and the body maps them to pad buttons or applies them directly.
 `fire`, `aim`, `reload`, `jump`, `crouch`, `prone`, `sprint`, `melee`,
 `interact`, `swap_weapon`, `throw`, `use_item`, `handbrake`, `boost`, `horn`,
 `enter_exit`, `lock_target`, `high_profile`, `ability_1` … `ability_8`,
-`taunt`, `vault`, `climb`.
+`taunt`, `vault`, `climb`, `give_up`.
 
 Each tick an action is either held or not. The brain produces the press and
 release timing. An action that needs a target (an ability aimed at an entity
@@ -369,6 +369,8 @@ or a point) is sent as a targeted command beside the held set.
 
 Optional `foot_shooter` verbs (all gracefully omitted when absent from
 the mode's `actions`):
+- `give_up`: ends this life and waits for the next. Held by a downed player with no help coming and, since 2026-12-27, by one on
+  its feet who has stood for a while where nothing leads on. A body that has no such thing for people leaves it out.
 - `aim`: ADS beyond hipfire range, while peeking cover, or camping (motor scales turn/pitch ceilings by `look.aim_scale`).
 - `crouch`: behind cover, while interacting/repairing, or crouched while braced/camping.
 - `prone`: long-range stationary camps or marksman holds (falls back to `crouch` if `prone` is absent).

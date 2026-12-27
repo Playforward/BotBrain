@@ -373,8 +373,10 @@ internal sealed partial class Simulation
             wantedPosition = solid.KeepOut(p.Position, wantedPosition);
         if (Map.Nav is { } nav)
         {
-            float walked = motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,
-                wantedPosition, Dt, applyVelocityProjection: true, immediateDrop: true, overlay: BodyOverlay());
+            float walked = FootBodyMotor.OffTheMesh(Map, p.Position, p.Z, p.Polygon)
+                ? motor.WalkOffMesh(Map, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon, wantedPosition, Dt)
+                : motor.WalkOnMesh(nav, ref p.Position, ref p.Velocity, ref p.Z, ref p.FallSpeed, ref p.Polygon,
+                    wantedPosition, Dt, applyVelocityProjection: true, immediateDrop: true, overlay: BodyOverlay());
             if (PointBlockedByBarrier(new Vector3(p.Position, p.Z), Map.BodyRadius) && !PointBlockedByBarrier(new Vector3(oldPosition, oldZ), Map.BodyRadius))
             {
                 p.Position = oldPosition;

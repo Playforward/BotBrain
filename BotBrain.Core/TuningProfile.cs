@@ -297,6 +297,25 @@ public sealed class GearTuning
     public float DownedKnownM { get; set; } = 40f;
     [ScalesWith(Ruler.Map)]
     public float SquadDownedKnownM { get; set; } = 70f;
+    /// <summary>
+    /// A downed teammate this near, with no enemy known to stand over the body, is a rescue to see through (2026-12-27: in a
+    /// live match 42 of 562 were got up): worth this much more to who has the kit, a rescue begun kept this hard, and the
+    /// shooting round it, which there always is where somebody has just been shot, keeps no more than this share away.
+    /// Off plays as before.
+    /// </summary>
+    public bool SureRescues { get; set; } = true;
+    [ScalesWith(Ruler.Map)]
+    public float SureRescueM { get; set; } = 25f;
+    public float SureRescueWorth { get; set; } = 1.5f;
+    public float SureRescueKeep { get; set; } = 3f;
+    public float SureRescueNerve { get; set; } = 0.7f;
+    /// <summary>With an enemy in sight, a rescue is only seen through while they are at least this far off, and it has not been hit for so long, seconds.</summary>
+    [ScalesWith(Ruler.Gun)]
+    public float SureRescueClearM { get; set; } = 20f;
+    public float SureRescueUnhitS { get; set; } = 2f;
+    /// <summary>Smoke over a body in the enemy's view before going to it: how often, by nobody and by a smoker by habit on top.</summary>
+    public float RescueSmoke { get; set; } = 0.3f;
+    public float RescueSmokeHabit { get; set; } = 0.5f;
     /// <summary>A throw's miss, metres (one standard deviation) a metre of range, for a middling player [guess; 0.07 until 2026-12-22]; and how much less a point of Skill makes it.</summary>
     public float ThrowScatter { get; set; } = 0.115f;
     public float ThrowSkill { get; set; } = 0.03f;
@@ -780,6 +799,24 @@ public sealed class NavigationTuning
     public float BreachableCostM { get; set; } = 200f;
     public float BarrierReplanRadiusM { get; set; } = 25f;
     public uint UrgentDriveRerouteTicks { get; set; } = 6;
+    /// <summary>Getting off a roof or any floor with no way on (ShooterModule.Stranded.cs); off plays as before 2026-12-27.</summary>
+    public bool StrandedRescue { get; set; } = true;
+    /// <summary>This long with no way on, and it makes for the nearest place it can get down to; this long still on the spot, and it gives up there and comes back in. Seconds.</summary>
+    public float StrandedEscapeS { get; set; } = 4f;
+    public float StrandedRedeployS { get; set; } = 15f;
+    /// <summary>How far such a place may be, metres.</summary>
+    public float StrandedReachM { get; set; } = 25f;
+    /// <summary>Not pacing to and fro and not going round in circles (NavigationSystem.Circling.cs); off by default: over eight paired matches it made no fewer loops (2026-12-27).</summary>
+    public bool StopCircling { get; set; }
+    /// <summary>After going round in a loop it keeps to what it is on this long, and leaves that way in alone this long. Seconds.</summary>
+    public float CirclingSettleS { get; set; } = 8f;
+    /// <summary>A second loop within this of the last, seconds, is broken; one alone is only somebody turning round.</summary>
+    public float CirclingAgainS { get; set; } = 10f;
+    public float CirclingAvoidS { get; set; } = 12f;
+    /// <summary>What something behind its back is worth while it walks the other way, of its full worth; and that within <see cref="TurnBackAgainS"/> of having turned back once already.</summary>
+    public float TurnBackWorth { get; set; } = 0.8f;
+    public float TurnBackAgainWorth { get; set; } = 0.55f;
+    public float TurnBackAgainS { get; set; } = 10f;
 }
 
 /// <summary>Universal spawn choice, vote, ready, and rematch parameters. All [guess].</summary>
@@ -891,6 +928,18 @@ public sealed class CommitTuning
     public float WaveCooldownS { get; set; } = 25f;
     public int WavePusherMin { get; set; } = 2;
     public int WavePusherMax { get; set; } = 4;
+    /// <summary>
+    /// A blast or a cloud of smoke at an objective is no use to one alone (2026-12-27: two in three went unused live). When
+    /// fewer than this many of those waiting within <see cref="PushTogetherM"/> of it would go in of themselves, the most
+    /// willing go with them. 0, everyone for themselves, is the default: over eight paired matches no more blasts were followed
+    /// up, and the attackers did a fifth to three fifths less work at their objectives.
+    /// </summary>
+    public int PushTogether { get; set; }
+    public int PushTogetherSmoke { get; set; }
+    /// <summary>Behind a rocket as well, though it was most likely meant for a gun or a vehicle; not only behind what is thrown by hand.</summary>
+    public bool PushBehindRockets { get; set; }
+    [ScalesWith(Ruler.Map)]
+    public float PushTogetherM { get; set; } = 45f;
     [ScalesWith(Ruler.Map)]
     public float SmokeSurgeRadiusM { get; set; } = 25f;
     [ScalesWith(Ruler.Map)]
