@@ -138,7 +138,7 @@ internal sealed partial class VehicleRacingModule
     {
         if (a.Vehicle.WheelDecided || _now - a.Vehicle.SeatedAt < 0.3)
             return false;
-        if (!WheelFree(v) || !DriveWorth(v))
+        if (!WheelFree(v) || Wedged(v) || !DriveWorth(v))
             return false;
         a.Vehicle.WheelDecided = true;
         // [guess] Most rides with a free wheel find a driver soon: a few riders, each with this chance.
@@ -160,6 +160,8 @@ internal sealed partial class VehicleRacingModule
             return 0;
         if ((a.Quest.On(SideQuestKind.JoyrideImpulse) && a.Quest.Now.TargetEntity == v.Id) || ShutInBy(a, v))
             return 1f; // ShooterModule.SideQuests.cs
+        if (Wedged(v))
+            return 0;
         if (carry && distance > range && CalledToCarry(a, v, distance))
             return 0.9f;
         if (distance > range)
@@ -221,7 +223,7 @@ internal sealed partial class VehicleRacingModule
     }
 
     internal bool RideStandsFree(Agent a, uint vehicle) => Ctx.VehicleOf.TryGetValue(vehicle, out int k) && _vehicleList[k] is var v && v.EntityIndex >= 0
-        && _entities[v.EntityIndex].Team == a.Team && DriverSeat(v.Class) >= 0 && (WheelFree(v) || a.Vehicle.MountVehicle == v.Id) && Aboard(v) == 0 && CarrySiteOf(v) < 0
+        && _entities[v.EntityIndex].Team == a.Team && DriverSeat(v.Class) >= 0 && (WheelFree(v) || a.Vehicle.MountVehicle == v.Id) && !Wedged(v) && Aboard(v) == 0 && CarrySiteOf(v) < 0
         && !(v.Id == a.Vehicle.LeftVehicle && _now < a.Vehicle.LeftVehicleUntil) && DriveWorth(v);
 
     /// <summary>
@@ -271,7 +273,11 @@ internal sealed partial class VehicleRacingModule
                     RequestDrive(a, v);
                 // Nowhere worth going (or no way there): out again after a moment.
                 if (a.Vehicle.DriveJob is null && _now - a.Vehicle.SeatedAt > 3 && !NextErrand(a, v))
+                {
+                    if (a.Vehicle.DriveNoPlan && _now - a.Vehicle.SeatAskedAt >= 1.5)
+                        NoteGivenUp(a, v);
                     LeaveWheel(a, v);
+                }
                 return;
             case DrivePhase.Boarding:
                 if (_now >= a.Vehicle.DriveBoardUntil)
@@ -314,6 +320,7 @@ internal sealed partial class VehicleRacingModule
                 if (a.Vehicle.DriveStucks >= (CarrySiteOf(v) >= 0 ? CarryGiveUpStucks : GiveUpStucks))
                 {
                     Stats.DrivesGivenUp++;
+                    NoteGivenUp(a, v);
                     GiveUpDrive(a, v);
                     return;
                 }
@@ -355,6 +362,7 @@ internal sealed partial class VehicleRacingModule
                             }
                         }
                     }
+                    NoteGivenUp(a, v);
                     GiveUpDrive(a, v); // no way on to the next
                     return;
                 }
@@ -400,7 +408,7 @@ internal sealed partial class VehicleRacingModule
                 if (_now - a.Vehicle.DriveParkedAt < 1 + 2 * PatienceShare(a) || NextErrand(a, v))
                     return;
                 int gun = FreeGunSeat(v);
-                if (gun >= 0 && a.SimRng.NextFloat() < 0.6f * a.Mind.GunLove)
+                if (gun >= 0 && !Wedged(v) && a.SimRng.NextFloat() < 0.6f * a.Mind.GunLove)
                 {
                     AskSeat(a, v.Id, gun);
                     Stats.DriversToGun++;

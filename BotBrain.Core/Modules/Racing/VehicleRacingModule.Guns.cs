@@ -106,7 +106,10 @@ internal sealed partial class VehicleRacingModule
             v.At = new Vector2(e.X, e.Y);
             Array.Fill(v.Occupant, -1);
             if ((e.Flags & EntityFlags.Alive) == 0)
+            {
                 v.DriveSite = -1; // destroyed: back home when it comes back
+                Unwedge(v);
+            }
             if (e.Vx * e.Vx + e.Vy * e.Vy > MovingSpeed * MovingSpeed)
                 v.MovingAt = _now;
             if (!v.Class.Spec.Moves)
@@ -129,6 +132,9 @@ internal sealed partial class VehicleRacingModule
                     Callouts.OnPlayerBoardedVehicle(e.Id, v.Id);
             }
         }
+        foreach (VehicleState v in _vehicleList)
+            if (v.EntityIndex >= 0 && v.Class.Spec.Moves)
+                NoteStanding(v); // VehicleRacingModule.Wedged.cs
     }
 
     /// <summary>The agent's mode, seat and gun heat from its record; a change of mode starts or ends a seat.</summary>
@@ -557,7 +563,7 @@ internal sealed partial class VehicleRacingModule
                 best = v;
                 bestSeat = DriverSeat(v.Class);
             }
-            if (GunBitFire == 0 || d > CarryWheelSearchRange)
+            if (GunBitFire == 0 || d > CarryWheelSearchRange || Wedged(v))
                 continue;
             int seat = FreeGunSeat(v);
             bool buddyDriver = v.Class.Spec.Moves && HasBuddyOrRespectedDriver(a, v);
@@ -580,6 +586,8 @@ internal sealed partial class VehicleRacingModule
                 bool useful = FightNear(a.Team, at, reach, 30);
                 if (GuardsNothing(v))
                     (holds, defend, useful) = (false, false, GunHasWork(v));
+                else if (Parked(v))
+                    useful = GunHasWork(v); // a fight it cannot reach from where it stands is somewhere to go
                 if (!rideAlong && !defend && !useful)
                     continue;
                 // [guess throughout] riding with a person/buddy is the strongest pull, then a gun by its own objective.
@@ -782,7 +790,8 @@ internal sealed partial class VehicleRacingModule
             BailOut(a);
             return;
         }
-        bool underWay = _now - v.MovingAt < 1.0 && Ctx.HasDriver(v);
+        bool underWay = _now - v.MovingAt < 1.0 && Ctx.HasDriver(v) && !GoingNowhere(v);
+        bool parked = !underWay && Parked(v);
         if (!underWay && TakesWheelToClear(a, v))
             return; // VehicleRacingModule.Clearing.cs
         if (a.Vehicle.Mode != ControlMode.Turret)
@@ -800,7 +809,7 @@ internal sealed partial class VehicleRacingModule
                 return;
             // A gun free right there: the gun-lovers and the defenders take it [guess at the shares].
             int seat = FreeGunSeat(v);
-            if (seat >= 0 && _now - a.Vehicle.SeatedAt > 0.4 && a.Vehicle.RideBeat > 0)
+            if (seat >= 0 && _now - a.Vehicle.SeatedAt > 0.4 && a.Vehicle.RideBeat > 0 && (!parked || !Wedged(v) && (DriverComing(v) || GunHasWork(v))))
             {
                 Vector2 at = Flat(VehicleAt(v));
                 bool defend = !v.Class.Spec.Moves && DefendsNear(a, at, Scaled(60f));
@@ -821,7 +830,7 @@ internal sealed partial class VehicleRacingModule
             }
             double since = Math.Max(a.Vehicle.SeatedAt, a.Vehicle.RideMovingAt);
             // With a driver aboard, or one climbing in, it waits a while for the vehicle to go [guess].
-            float beat = MathF.Abs(a.Vehicle.RideBeat) + (DriverComing(v) ? 10f : 0f);
+            float beat = MathF.Abs(a.Vehicle.RideBeat) + (DriverComing(v) && !Wedged(v) ? 10f : 0f);
             // If a moving vehicle has been stalled in front of an enemy roadblock/gate, get out to clear it.
             if (v.Class.Spec.Moves && _now - since > 4 && Shooter.BlockingEnemyStructure(a.Team, Flat(VehicleAt(v)), 20f) >= 0)
             {
@@ -898,14 +907,18 @@ internal sealed partial class VehicleRacingModule
             return;
         }
         bool idle = GuardsNothing(v);
-        if (underWay || (idle ? GunHasWork(v) : FightNear(a.Team, position, reach, 10)))
+        if (underWay || (!parked && (idle ? GunHasWork(v) : FightNear(a.Team, position, reach, 10))))
             a.Vehicle.GunBusyAt = _now;
         // Useless: nothing to shoot at or hear for a while. Campers and gun-lovers sit longer [guess].
         double quiet = 20 + 40 * a.Mind.Camper + 25 * a.Mind.GunLove;
         if (idle) // the restless sooner, and nobody the same every time
             quiet = (GunT.IdleS + 45 * a.Mind.Camper * a.Mind.Camper + 10 * a.Mind.GunLove) * (1.2f - 0.7f * a.Mind.Restless) * a.Mind.Own("gun_quiet", 0.7f, 1.2f, a.Spawn.Lives);
+        if (parked) // VehicleRacingModule.Wedged.cs
+            quiet = ParkedQuiet(a, v);
         if (_now - a.Vehicle.GunBusyAt > quiet)
         {
+            if (parked && _now - a.Vehicle.SeatAskedAt >= 1.5)
+                _ = Wedged(v) ? Stats.LeftWedged++ : Stats.LeftParked++;
             GetOff(a, GunLeave.Quiet);
             return;
         }

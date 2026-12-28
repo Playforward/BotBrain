@@ -485,7 +485,7 @@ objectives. Each team draws a plan once a match:
 | `SeekerShareLow`, `High` | 6 to 14% of the team | Seekers: play for kills, ignore objectives (they roam and hunt as in a match with none). Until a chain end's requirements lock: then every seeker joins the play for it (a design rule, 2026-11-22; see the objectives part of 2.3, `CallEveryoneToTheEnd`). [guess] "A small number". a slayer is preferred for the role whenever the team can still take one (they play for kills), and an overwatch, anchor or objective bot never takes it while an objective seat is open — the count of seekers is unchanged. |
 | `MajorShareLow`, `High` | 51 to 57% of the rest | The team's natural side (defending for the team that starts with more objectives). Whole-number targets keep it a majority, never level. [guess] |
 | Stake (`HasStake`, `RebalanceStakes`, `ShooterModule.Objectives.cs`) | a side whose natural role is attack has **no defender seats** while it owns nothing it can lose (no settled objective of its own that an enemy can work: stance Hold, the Sabotage pre-empt included; a claim still running does not count, both roles guard their own claims); once it does, the seats come back in proportion to what it holds at risk against what it can still take (`StakeShare`: held ÷ (held + takeable) of the split above; all of it with nothing left to take), and go again when that locks | Owner, 2026-12-21, after live match (the attacking side kept 43-49% defenders a median 151 m from their objective): "if all bunkers are destroyed there is no need to defend the back unless the enemies managed to repair a bunker then that should be taken care of". Re-checked at every objective change; patient styles (Holder, camper, gearhead, medic) take the seats first and leave them last; a 0.4-2.5 s HUD beat (keyed draw). Stats: `seats moved with the stake` on the objectives line. A side whose natural role is defence is unchanged. |
-| Charges on the other side's structures (`ChargeScore`, `ShooterModule.Armour.cs`) | who goes: scouts on their own (`IsScout`, 5.5-30% by persona, reach 320 m × `ScoutReach`); the rest when they heed their leader's mark (`HeedChance` by `Obedience`), for one within 32 m, for a stopped friendly vehicle, or for a **barrier within 45 m only when it stands between the bot and the objective it plays** (`OnTheWay`: the detour by it at most a quarter plus 10 m [guess]); and anyone for a structure the other side **rebuilt** after it was down, within 120 m, worth ×1.4 (leaders' marks ×1.4 too) [guess] | Owner, 2026-12-21: "some people will seek out those objectives themselves while others will join in when tagged to get extra xp"; a repaired bunker "should be taken care of", and AA, radar and the like in the back still destroyed (scouts and marks). Before: every gate within 45 m drew bots off the push (live 2026-12-20: 30% of the attacking side's time in Charge, 70% of it 6-30 m short of a gate). |
+| Charges on the other side's structures (`ChargeScore`, `ShooterModule.Armour.cs`) | who goes: scouts on their own (`IsScout`, 5.5-30% by persona, reach 320 m × `ScoutReach`); the rest when they heed their leader's mark (a leader marks a gate only if it stops them or a vehicle of theirs, `GateWorthAMark`) (`HeedChance` by `Obedience`), for one within 32 m, for a stopped friendly vehicle, or for a **barrier within 45 m only when it stands between the bot and the objective it plays** (`OnTheWay`: the detour by it at most a quarter plus 10 m [guess]); and anyone for a structure the other side **rebuilt** after it was down, within 120 m, worth ×1.4 (leaders' marks ×1.4 too) [guess]. Since 2026-12-27 (`objectives.gates_only_in_the_way`) a **barrier** put up again draws only whom it stops, a barrier is in the way only if the walk round it is `gate_detour_m` 20 m longer than through it (the bot's walking field goes round every shut one), and an attacker within 120 m of an objective it can take leaves a rebuilt bunker further than 60 m off alone | Owner, 2026-12-21: "some people will seek out those objectives themselves while others will join in when tagged to get extra xp"; a repaired bunker "should be taken care of", and AA, radar and the like in the back still destroyed (scouts and marks). Before: every gate within 45 m drew bots off the push (live 2026-12-20: 30% of the attacking side's time in Charge, 70% of it 6-30 m short of a gate). |
 | `RoleWeight` | stop 3, guard 1.6, hold 1 (defenders), take 1 (attackers), calm 0.25 (defenders) | How much a role wants an objective in each stance. |
 | `FallbackWeight` | defenders take 1; attackers hold 1, calm 0.25 | With nothing of its own kind anywhere, the other kind's business. |
 | `ChooseSite` weighting | × 1 / (1 + teammates on it / its share) × 1 / (1 + walking distance / 150 m); the current one × 4. Its share = role players × its weight / all weights. | Spread over objectives in proportion to how much each matters (C before it opens gets a few), nearer likelier, sticky. One the map cannot stand anyone at (not workable) × 0.3 when it wants working. |
@@ -1456,6 +1456,39 @@ field of blocks), `IndividualityTests.A_first_step_after_standing_still_is_no_st
 
 `tools/audit-population.py` counts both: `stranded_bot_share`, `circling_per_bot_min`, with names and times. Tests:
 `StrandedTests`, `CirclingTests`.
+
+## Vehicles that go nowhere (`driving.leave_the_parked`, 2026-12-27)
+
+In a live match two crews sat in vehicles jammed in a corner for 28 and 23 minutes. `VehicleRacingModule.Wedged.cs`:
+
+- **Parked** is a vehicle that could go and does not: nobody at the wheel, or a bot there that has not got it a hull's length
+  further in `nowhere_s` (15 s), however it shuffles. A person at the wheel is trusted, and a vehicle to bring in is not counted.
+- **Its gunner** stays for what the gun can see and for `parked_quiet_s` to `parked_quiet_most_s` (12-25 s, by `Camper`,
+  `GunLove`, `Restless`) after; a fight the side has somewhere within the gun's reach no longer keeps it there. A driver on the
+  way buys 10 s, once. A rider takes the free gun, and someone on foot walks to it, only if it has work (`GunHasWork`).
+- **Wedged:** `wedged_after` (2) drivers gave it up within a hull's length: nobody takes it for `wedged_s` (45-90 s), and who
+  is aboard gets out in 3-6 s unless there is something to shoot at. Moved away, or destroyed, it is a vehicle like any other.
+
+The match report says how many left for that (`guns … quiet: n from a parked vehicle, n from a wedged one`);
+`tools/audit-population.py` counts what is left (`idle_vehicle_seat_share`: 60 s and more without a shot in a vehicle that stayed
+within 3 m, no person aboard). A mounted gun is a post and is not counted. Tests: `ParkedVehicleTests`.
+
+## A rocket minds its friends (`gear.rockets_mind_friends`, 2026-12-27)
+
+`FriendsInTheWay` (`ShooterModule.Gear.Throw.cs`) is asked when a launcher would be raised and again as it is fired: nobody of
+the shooter's side within 2 m of the line, no vehicle of theirs on it (its width and 1.5 m, where it is and where it will be when
+the rocket gets there), none within the blast and 3 m of the target. Raised already, the shot waits for them to pass, and the
+launcher is put away after its usual four seconds. Tests: `GateAndRocketTests`, `ArmourTests`.
+
+## A rocket minds the walls (`gear.rockets_mind_walls`, 2026-12-27)
+
+Bots fire at where an enemy went out of sight up to six seconds ago, so a wall is often in between. `WallInTheWay`
+(`ShooterModule.Gear.Throw.cs`), asked when a launcher would be raised, at people and at vehicles: no wall or shut gate within
+the least range (10 m, or 2.5 times the blast) from the eye or from the lower gun, nor one further than three quarters of the
+blast short of the point. A wall right by the enemy is left alone: that is the shot round its cover. A visible group whose feet
+are hidden is aimed at the chest. `WallBeforeTheBarrel` asks again as it is fired, with the shot's own miss and along the
+barrel; blocked, it waits and is put away after four seconds. A miss that goes low still goes into the ground.
+The match report says how many (`a wall in the way: n not raised, n not fired`). Tests: `RocketWallTests`.
 
 ## Steady hands (`SteadinessTuning`, 2026-12-22)
 

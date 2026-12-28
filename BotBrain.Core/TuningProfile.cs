@@ -288,11 +288,23 @@ public sealed class ObjectiveTuning
     public float HoldInner { get; set; } = 3f;
     public float HoldOuter { get; set; } = 12f;
     public float HolderDefuse { get; set; } = 3f;
+    /// <summary>
+    /// Off: a gate or roadblock the enemy has put up again draws attackers from 120 m whether or not it stands in their way, and any
+    /// gate close by takes one off an objective it could be at (live, 2026-12-27: a quarter of the attackers' time went on charges).
+    /// </summary>
+    public bool GatesOnlyInTheWay { get; set; } = true;
+    /// <summary>[guess] A gate is in the way only if the walk round it is this much longer than through it, metres. 0: whenever it stands on the straight line, more or less.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float GateDetourM { get; set; } = 20f;
 }
 
 public sealed class GearTuning
 {
     public double JobMemoryS { get; set; } = 12.0;
+    /// <summary>Off: a launcher is fired whoever of its own side is in the rocket's way (live, 2026-12-27: it hit their own vehicles).</summary>
+    public bool RocketsMindFriends { get; set; } = true;
+    /// <summary>Off: a launcher is fired at a point whatever wall stands before it.</summary>
+    public bool RocketsMindWalls { get; set; } = true;
     [ScalesWith(Ruler.Map)]
     public float DownedKnownM { get; set; } = 40f;
     [ScalesWith(Ruler.Map)]
@@ -373,6 +385,22 @@ public sealed class DrivingTuning
     public bool OwnReasons { get; set; } = true;
     /// <summary>Off: a driver leaves its vehicle wherever it gives up, a narrow way or not, and nobody on foot goes round a hull (VehicleRacingModule.Clearing.cs).</summary>
     public bool ClearTheWay { get; set; } = true;
+    /// <summary>
+    /// Off: a crew sits on in a vehicle that goes nowhere while there is a fight anywhere within its gun's reach, and one driver
+    /// after another tries the same hull in the same corner (VehicleRacingModule.Wedged.cs; live, 2026-12-27: 5.8 bot-hours of a match).
+    /// </summary>
+    public bool LeaveTheParked { get; set; } = true;
+    /// <summary>[guess] How long a gunner with nothing to shoot at stays at a parked vehicle's gun, seconds, by who it is; and in one that is wedged.</summary>
+    public float ParkedQuietS { get; set; } = 12f;
+    public float ParkedQuietMostS { get; set; } = 25f;
+    public float WedgedQuietS { get; set; } = 3f;
+    public float WedgedQuietMostS { get; set; } = 6f;
+    /// <summary>[guess] A vehicle with a driver that has not got a length further for this long is going nowhere, however it shuffles, seconds.</summary>
+    public float NowhereS { get; set; } = 15f;
+    /// <summary>[guess] Given up at one place this often, nobody takes a vehicle for so long, seconds: the least, and up to so much more.</summary>
+    public int WedgedAfter { get; set; } = 2;
+    public float WedgedS { get; set; } = 45f;
+    public float WedgedMoreS { get; set; } = 45f;
     /// <summary>[guess] How far ahead a driver steers, in seconds at the vehicle's top speed; never less than 14 m.</summary>
     public float SteerAheadS { get; set; } = 0.7f;
     /// <summary>[guess] How old news of an enemy may be for an armed driver or pilot to go after it, seconds.</summary>

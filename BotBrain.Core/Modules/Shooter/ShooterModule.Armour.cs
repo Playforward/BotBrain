@@ -160,6 +160,16 @@ internal sealed partial class ShooterModule
                 continue;
             if (TeammateNear(a, Flat(aim), blast + HullHalf(v) + 2f))
                 continue;
+            if (FriendsInTheWay(a, spec, position, aim))
+            {
+                Stats.RocketsWithheld++;
+                continue;
+            }
+            if (WallInTheWay(ref _entities[a.EntityIndex], aim, blast))
+            {
+                Stats.RocketsBlockedByWall++;
+                continue;
+            }
             float health = Ctx.VehicleHealth(v);
             float s = 2.2f + (float.IsNaN(health) ? 0 : 0.8f * (1f - health)) + (Ctx.HasDriver(v) ? 0.3f : 0f) - 0.004f * d;
             if (s > score)
@@ -570,7 +580,7 @@ internal sealed partial class ShooterModule
     /// leader marked the structure, or any attacker close to a standing structure
     /// or clearing a structure blocking a friendly vehicle.
     /// </summary>
-    private float ChargeScore(Agent a, Vector2 position, out int site, out bool defuse)
+    internal float ChargeScore(Agent a, Vector2 position, out int site, out bool defuse)
     {
         site = -1;
         defuse = false;
@@ -583,6 +593,7 @@ internal sealed partial class ShooterModule
         float chargeReach = ChargeRange * (saboteurs ? ScoutReach : 1f);
         Span<int> setting = stackalloc int[Math.Min(_repairs.Length, 256)], pulling = stackalloc int[setting.Length];
         ChargeCrews(a, setting, pulling);
+        bool strict = _tuning.Objectives.GatesOnlyInTheWay, openNear = strict && OpenSiteNear(a, position);
         for (int i = 0; i < _repairs.Length; i++)
         {
             ref RepairSiteState r = ref _repairs[i];
@@ -620,12 +631,17 @@ internal sealed partial class ShooterModule
                 // is heeded, or for one in their way. A barrier counts only when it stands between the bot and
                 // the objective it plays: live 2026-12-20, every gate within 45 m drew bots off the
                 // push (30% of the attacking side's time in Charge, 70% of it 6-30 m short of a gate).
-                bool barrierInWay = isBarrier && d <= Scaled(45f) && InWayToSite(a, position, r.Position);
+                bool barrierInWay = isBarrier && d <= Scaled(45f) && InWayToSite(a, position, r.Position) && (!strict || ShutsTheWay(a, r.Position, d));
                 // A structure the other side rebuilt after it was down is to be taken care of again (owner,
                 // 2026-12-21: "unless the enemies managed to repair a bunker then that should be taken care of").
                 bool rebuilt = !double.IsNaN(r.BrokeAt);
-                bool eligible = saboteurs || current || i == marked || (Nav.StaysAtLine(a) && a.Line.Site == i && d <= LineChargeReach) || (_sites.Length > 0 && d <= OpportunisticChargeRange) || barrierInWay || vehicleBlocked
-                    || (rebuilt && d <= RebuiltChargeReach);
+                // But a gate put up again is only a gate (2026-12-27: a quarter of the attackers' time went on them, mostly from 70 m
+                // off), and with an objective to take close by, the bunker the enemy mended waits until one passes it.
+                bool calls = rebuilt && (!strict || !isBarrier || saboteurs || i == marked || barrierInWay || vehicleBlocked);
+                float callsFrom = openNear && !saboteurs ? 0.5f * RebuiltChargeReach : RebuiltChargeReach;
+                bool chance = _sites.Length > 0 && d <= OpportunisticChargeRange && !(strict && isBarrier && openNear && (a.Goal == Goal.Objective || Ctx.Pushing(a)));
+                bool eligible = saboteurs || current || i == marked || (Nav.StaysAtLine(a) && a.Line.Site == i && d <= LineChargeReach) || chance || barrierInWay || vehicleBlocked
+                    || (calls && d <= callsFrom);
                 if (!eligible || (d > chargeReach && i != marked && !current) || (!current && (i < setting.Length ? setting[i] : ChargeCrewOn(a, i, false)) >= ChargeCrew))
                     continue;
                 // What it is worth to them, proximity/blocked-vehicle urgency, and whether it is where the fight is.
@@ -634,7 +650,7 @@ internal sealed partial class ShooterModule
                     * (a.Mind.Archetype == PlayArchetype.Flanker ? 1.55f : a.Mind.Archetype == PlayArchetype.Breacher ? 1.35f : 1f);
                 if (isBarrier)
                     s *= 1.35f;
-                if (rebuilt)
+                if (calls && (!openNear || isBarrier))
                     s *= RebuiltChargeBoost;
                 if (d < Scaled(25f))
                     s *= 1.45f;
@@ -661,6 +677,20 @@ internal sealed partial class ShooterModule
     /// <summary>[guess] How far a rebuilt enemy structure draws anyone (not only scouts or the tagged), and how much more it is worth.</summary>
     private const float RebuiltChargeBoost = 1.4f;
     private float RebuiltChargeReach => Scaled(120f);
+
+    /// <summary>An attacker with an objective to take that is open to its side and no further off than a structure put up again would draw it from.</summary>
+    private bool OpenSiteNear(Agent a, Vector2 position) => PlaysSite(a) && a.Objectives.Role == Role.Attacker
+        && StanceOf(a.Objectives.Site, a.Team) == Stance.Take && Vector2.Distance(position, _sites[a.Objectives.Site].Stand) <= RebuiltChargeReach;
+
+    /// <summary>Whether a shut gate really costs the bot a detour: its walk to its objective goes round every shut one, so it says how far that is.</summary>
+    private bool ShutsTheWay(Agent a, Vector2 gate, float toGate)
+    {
+        float detour = _tuning.Objectives.GateDetourM;
+        if (detour <= 0 || _map.Nav is null)
+            return true;
+        float through = toGate + Vector2.Distance(gate, _sites[a.Objectives.Site].Stand);
+        return Nav.SiteFlow(a.Objectives.Site, a.Team).DistanceFrom(Feet(a)) > 1.25f * through + detour;
+    }
 
     /// <summary>
     /// Whether a point lies roughly on the way from the bot to the objective it

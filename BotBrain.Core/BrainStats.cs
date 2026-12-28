@@ -249,6 +249,8 @@ public sealed class BrainStats
     public readonly long[] DriveLimits = new long[8];
     public double GunSeconds, RideSeconds, GunFightSeconds, GunFireSeconds;
     public readonly long[] GunLeaves = new long[8];
+    /// <summary>Of those that left for quiet: from a parked vehicle, and from a wedged one; vehicles found wedged; and rockets not raised, and raised and not fired, for a friend in the way.</summary>
+    public long LeftParked, LeftWedged, VehiclesWedged, RocketsWithheld, RocketsHeld, RocketsBlockedByWall, RocketsHeldByWall;
 
     internal void CountGearUse(GearUse use, GearEffect effects)
     {
@@ -389,14 +391,17 @@ public sealed class BrainStats
                 + (AssistsStarted > 0 || RevivesReceived > 0 ? $"; {AssistsStarted} assists set off, {Revives} revives ({RescueSmokes} smokes for one, gone on with {RescuesSeenThrough} times in sight of the enemy) and {AllyHeals} heals given, {RevivesReceived} revives received" : "")
                 + (RepairsStarted > 0 ? $"; {RepairsStarted} repairs set off, {RepairTicks} updates at work" : "")
                 + (Blinded > 0 || Dodges > 0 ? $"; {Blinded} blinded, {Dodges} times getting clear ({DodgeTicks} updates)" : "")
-                + (RocketsFired > 0 ? $"; {RocketsFired} rockets" : "")
+                + (RocketsFired > 0 ? $"; {RocketsFired} rockets" + (RocketsWithheld + RocketsHeld > 0 ? $" (friends in the way: {RocketsWithheld} not raised, {RocketsHeld} not fired)" : "")
+                + (RocketsBlockedByWall + RocketsHeldByWall > 0 ? $" (a wall in the way: {RocketsBlockedByWall} not raised, {RocketsHeldByWall} not fired)" : "") : "")
                 + (FragsAtClump + FragsAtOurObjective + FragsAtPushObjective > 0
                     ? $"; frag aims {FragsAtClump} clump ({FragsAtClumpNearObjective} in an objective's area), {FragsAtOurObjective} our objective, {FragsAtPushObjective} push objective" : "")
                 + (GaveUp + WaitedForMedic > 0 ? $"; downed: {GaveUp} gave up ({GaveUpForWave} with the next wave close), {WaitedForMedic} waited for a medic" : ""));
         if (GunnerSeats + RideSeats + MountsStarted > 0)
             s.AppendLine($"  guns       {MountsStarted} walks to a gun ({MountsOtherFloor} left for floor too far up or down, {MountsNoDoor} for no door to walk to), {DoorExits} exits by a chosen door, {SeatAsks} seat asks, {GunnerSeats} gunner and {RideSeats} passenger seats taken; "
                 + $"{GunSeconds:F0} s at guns ({GunFightSeconds:F0} s fighting, {GunFireSeconds:F0} s wanting to fire), {RideSeconds:F0} s riding (agent-seconds); {GunKills} kills from guns, {GunOverheats} overheats; left: "
-                + string.Join(", ", GunLeaves.Select((c, i) => c == 0 ? null : $"{c} {(GunLeave)i}".ToLowerInvariant()).Where(x => x is not null)));
+                + string.Join(", ", GunLeaves.Select((c, i) => c == 0 ? null : $"{c} {(GunLeave)i}".ToLowerInvariant()).Where(x => x is not null))
+                + (LeftParked + LeftWedged > 0 ? $" (quiet: {LeftParked} from a parked vehicle, {LeftWedged} from a wedged one)" : "")
+                + (VehiclesWedged > 0 ? $"; {VehiclesWedged} vehicles found wedged" : ""));
         if (DriverSeats + WheelAsksRiding + WheelAsksOnFoot > 0)
             s.AppendLine($"  driving    {WheelAsksRiding} asks for the wheel from a seat and {WheelAsksOnFoot} from on foot, {DriverSeats} at the wheel; {DrivesPlanned} drives planned ({CarryDrives} to bring a vehicle in), "
                 + $"{DrivesParked} parked where meant (on average {(DrivesParked > 0 ? ParkDistanceSum / DrivesParked : 0):F0} m short of the objective), {DrivesGivenUp} given up; "

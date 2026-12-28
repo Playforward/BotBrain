@@ -40,6 +40,12 @@ internal sealed partial class WorldContext
         /// <summary>Where it has driven, newest last; when somebody last could not get by it, and when moving it out of the way is worth trying again (VehicleRacingModule.Clearing.cs).</summary>
         public readonly List<Vector3> Trail = [];
         public double InTheWayAt = double.NegativeInfinity, ClearAgainAt = double.NegativeInfinity;
+        /// <summary>Where it last stood still and since when; when it last had nobody at the wheel; and how often drivers gave it up at one place, where, and until when nobody bothers with it (VehicleRacingModule.Wedged.cs).</summary>
+        public Vector2 StoodAt = new(float.NaN);
+        public double StoodSince, NoDriverAt = double.NegativeInfinity;
+        public int GiveUps;
+        public Vector2 GaveUpAt;
+        public double WedgedUntil = double.NegativeInfinity;
         /// <summary>Its health when last looked at, and the share of it lost lately (VehicleRacingModule.BailOut.cs).</summary>
         public float HealthWas = float.NaN, LostLately;
         /// <summary>A fixed gun knocked out: it stands, with no health left. Nobody can man it until it has been made whole.</summary>

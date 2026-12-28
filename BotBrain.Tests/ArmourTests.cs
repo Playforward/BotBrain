@@ -74,9 +74,9 @@ public sealed class ArmourTests
         return objectives;
     }
 
-    private static World Run(Simulation sim, int ticks, Action<int, Simulation, World>? eachTick = null, ulong seed = 1, bool leaders = false)
+    private static World Run(Simulation sim, int ticks, Action<int, Simulation, World>? eachTick = null, ulong seed = 1, bool leaders = false, TuningProfile? tuning = null)
     {
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = tuning ?? new TuningProfile() });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
         {
             Persona persona = world.AddAgent(seat.Slot, seat.Team);
@@ -183,6 +183,87 @@ public sealed class ArmourTests
         }
         Assert.True(fired >= 10, $"{fired} rockets fired");
         Assert.InRange(hit / (float)fired, 0.3f, 0.95f);
+    }
+
+    /// <summary>
+    /// An APC of its own stands between the launchers and the enemy's (2026-12-27: live, some rockets went into their own):
+    /// nobody fires through it. With the rule off some do. With the way clear they fire as before (the test above).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void No_rocket_is_fired_through_a_vehicle_of_its_own(bool rule)
+    {
+        int through = 0, withheld = 0;
+        for (ulong seed = 1; seed <= 4; seed++)
+        {
+            Simulation sim = Field(96, seed);
+            sim.Gear = Gear(Launchers);
+            sim.Vehicles = Apcs(sim, (76, 48, 1, 90), (40, 48, 0, 90));
+            for (int i = 0; i < 3; i++)
+                sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 44 + 4 * i), yaw: 0);
+            HashSet<uint> seen = [];
+            World world = Run(sim, 15 * Simulation.TickHz, (_, s, _) => through += ThroughOwn(s, seen, 0), seed: seed, tuning: Mind(rule));
+            withheld += (int)world.Stats.RocketsWithheld;
+        }
+        Assert.Equal(rule, through == 0);
+        Assert.Equal(rule, withheld > 0);
+    }
+
+    /// <summary>
+    /// An APC of its own drives into the way when the launcher is up already: the shot waits, and the launcher is put away.
+    /// Once it has gone by, they fire.
+    /// </summary>
+    [Fact]
+    public void A_raised_launcher_waits_for_a_vehicle_of_its_own_to_pass()
+    {
+        long held = 0;
+        int through = 0, fired = 0;
+        for (ulong seed = 1; seed <= 6; seed++)
+        {
+            Simulation sim = Field(96, seed);
+            sim.Gear = Gear(Launchers);
+            sim.Vehicles = Apcs(sim, (76, 48, 1, 90), (44, 8, 0, 90));
+            SandboxVehicles.SimVehicle own = sim.Vehicles.All[1];
+            for (int i = 0; i < 2; i++)
+                sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(12, 46 + 4 * i), yaw: 0);
+            HashSet<uint> seen = [];
+            int stands = 0;
+            World world = Run(sim, 30 * Simulation.TickHz, (_, s, w) =>
+            {
+                // Into the way as soon as one is up, once a match, for three seconds.
+                if (stands is 0 && w.Agents.Any(a => a.Gear is { RocketItem: >= 0, RocketFireUntil: 0 }) || stands is > 0 and < 90)
+                    stands++;
+                own.Position = own.Position with { Y = stands is > 0 and < 90 ? 48 : 8 };
+                if (own.Motion is { } motion)
+                    (motion.Position, motion.Speed) = (own.Position, 0f);
+                through += ThroughOwn(s, seen, 0);
+            }, seed: seed);
+            held += world.Stats.RocketsHeld;
+            fired += sim.Gear.RocketsFired;
+        }
+        Assert.Equal(0, through);
+        Assert.True(held >= 3, $"held {held} times");
+        Assert.True(fired >= 6, $"fired {fired}");
+    }
+
+    private static TuningProfile Mind(bool friends)
+    {
+        TuningProfile tuning = new();
+        tuning.Gear.RocketsMindFriends = friends;
+        return tuning;
+    }
+
+    /// <summary>Rockets just fired that go off at a vehicle of the shooter's side, or pass right through where it stands.</summary>
+    private static int ThroughOwn(Simulation sim, HashSet<uint> seen, byte team)
+    {
+        int n = 0;
+        foreach (SandboxGear.SimThrown rocket in sim.Gear!.Thrown)
+            if (rocket.Spec.Id == 15 && seen.Add(rocket.Id) && rocket.By.Team == team
+                && sim.Vehicles!.All.Any(v => v.Team == team && v.Alive && (Vector2.Distance(new(rocket.To.X, rocket.To.Y), new(v.Position.X, v.Position.Y)) < 4f
+                    || ShooterModule.Meets(rocket.From, rocket.To, v.Position, 1.5f, 2.5f))))
+                n++;
+        return n;
     }
 
     /// <summary>

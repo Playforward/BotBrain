@@ -254,6 +254,7 @@ internal sealed class GearState
     /// <summary>This shot's miss at a person (2026-12-15): where the hands put it off the point, drawn once per raise.</summary>
     public System.Numerics.Vector3 RocketMiss;
     public double RocketRaisedAt, RocketUntil, RocketFireUntil, NextRocketAt;
+    public bool RocketHeld;
     /// <summary>A command to send with this tick's controls.</summary>
     public bool HasCommand;
     public CommandRecord Command;

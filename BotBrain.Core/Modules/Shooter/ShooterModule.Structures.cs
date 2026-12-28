@@ -110,11 +110,13 @@ internal sealed partial class ShooterModule
                 need = 1f + 0.5f * Math.Clamp((float)(_now - r.BrokeAt) / 120f, 0f, 1f);
             else if (r.Home != NoTeam && Ctx.HostileTo(a.Team, (byte)r.Home) && r.Owner == r.Home && r.Integrity >= 1f)
             {
+                if (!GateWorthAMark(a, r))
+                    continue;
                 need = r.Value >= 0.85f ? 1.25f : 1f;
                 if (FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockReach(r)))
                     need *= 1.8f;
                 // Rebuilt by the other side after it was down: taken care of again (owner, 2026-12-21).
-                if (!double.IsNaN(r.BrokeAt))
+                if (!double.IsNaN(r.BrokeAt) && !(_tuning.Objectives.GatesOnlyInTheWay && Nav.IsBarrierObjective(r.Id)))
                     need *= RebuiltChargeBoost;
             }
             else
@@ -141,6 +143,21 @@ internal sealed partial class ShooterModule
             Kind = OrderKinds.Objective, Site = -1, Zone = -1, StructurePlusOne = best + 1,
             Point = _repairs[best].Stand, Z = _repairs[best].StandZ, At = _now, Issuer = a.EntityId,
         };
+    }
+
+    internal ref RepairSiteState Structure(int objectiveId) => ref _repairs[RepairSiteByObjectiveId(objectiveId)];
+
+    /// <summary>
+    /// Whether a structure of the other side is one a leader sends the squad to: a gate only if it stops them, on the way to the
+    /// leader's own objective or in front of a vehicle of theirs. Until 2026-12-27 any gate within some 230 m would do, and 40%
+    /// of the time attackers spent on gates was at their leader's word.
+    /// </summary>
+    internal bool GateWorthAMark(Agent a, in RepairSiteState r)
+    {
+        if (!_tuning.Objectives.GatesOnlyInTheWay || !Nav.IsBarrierObjective(r.Id) || FriendlyVehicleBlockedNear(a.Team, r.Position, VehicleBlockReach(r)))
+            return true;
+        Vector2 from = Flat(Feet(a));
+        return InWayToSite(a, from, r.Position) && ShutsTheWay(a, r.Position, Vector2.Distance(from, r.Stand));
     }
 
     /// <summary>

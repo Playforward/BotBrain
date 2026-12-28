@@ -372,9 +372,9 @@ def write_fixture(path, specs, minutes=12.0, hz=20, seed=1, human=False, squad_s
     return path
 
 
-def write_scene(path, seconds, where, happens, hz=30, objective=None, health=lambda entity, t: 100, flags=lambda entity, t: 1):
+def write_scene(path, seconds, where, happens, hz=30, objective=None, health=lambda entity, t: 100, flags=lambda entity, t: 1, vehicles=lambda t: {}):
     """A small scene told frame by frame: where(t) gives {entity: (team, x, y, yaw_deg)}, happens(tick) the events of that
-    tick as (kind, a, b, c, x, y, z, value). Entities 100 and up are bots, slot by slot."""
+    tick as (kind, a, b, c, x, y, z, value). Entities 100 and up are bots, slot by slot; vehicles(t) gives {entity: (team, x, y)}."""
     header = {"title": "scene", "tick_hz": hz, "actions": ACTIONS, "items": [], "goals": GOALS,
               "map": {"id": "scene", "width": 50, "height": 50, "cell": 8.0, "origin_x": 0.0, "origin_y": 0.0, "points": [], "floors": False}}
     who = where(0.0)
@@ -393,9 +393,11 @@ def write_scene(path, seconds, where, happens, hz=30, objective=None, health=lam
             t = tick / hz
             now = where(t)
             ents = b"".join(struct.pack("<IBBHfffffB", e, 0, team, flags(e, t), x, y, 0.0, math.radians(yaw), 0.0, health(e, t)) for e, (team, x, y, yaw) in now.items())
+            hulls = vehicles(t)
+            ents += b"".join(struct.pack("<IBBHfffffB", e, 2, team, 1, x, y, 0.0, 0.0, 0.0, 254) for e, (team, x, y) in hulls.items())
             agents = b"".join(struct.pack("<HIBBI", e - 100, e, 0, 0, 0) + struct.pack("<hhhhIH", 0, 0, 0, 0, 0, 30) + struct.pack("<fffffff", *([0.0] * 7))
                               + b"\0" for e in now)
-            block(3, struct.pack("<II", tick, int(t * 1000)) + struct.pack("<H", len(now)) + ents + struct.pack("<H", len(now)) + agents)
+            block(3, struct.pack("<II", tick, int(t * 1000)) + struct.pack("<H", len(now) + len(hulls)) + ents + struct.pack("<H", len(now)) + agents)
             events = happens(tick)
             if events:
                 block(4, struct.pack("<IH", tick, len(events)) + b"".join(struct.pack("<BIIIffff", *e) for e in events))
@@ -870,6 +872,38 @@ class AuditTests(unittest.TestCase):
         players = self.scene("downed", 60, lambda t: {100: (0, 50.0, 50.0, 0.0), 101: (1, 300.0, 300.0, 0.0)}, lambda tick: [],
                              health=lambda e, t: 0 if e == 100 and 15 <= t < 50 else 100, flags=lambda e, t: 4 if e == 100 and 15 <= t < 50 else 1)
         self.assertEqual((players[0].deaths, players[0].stranded), (1, []))
+
+    def test_19_a_crew_that_sits_in_a_vehicle_going_nowhere(self):
+        def hulls(t):
+            return {900: (0, 50.0 + 10 * min(t, 5), 50.0),                    # drives 50 m, then stands for good
+                    901: (0, 200.0 + 3 * t, 100.0),                           # under way all the while
+                    902: (0, 300.0, 300.0),                                   # a mounted gun: it never moves
+                    903: (0, 50.0 + 10 * min(t, 5), 200.0),
+                    904: (0, 50.0 + 10 * min(t, 5), 250.0),                   # so has this one's, told by its shots alone
+                    905: (0, 50.0 + 10 * min(t, 5), 280.0)}                   # this one's fires once, and then never again
+        # 903 stands too, but its gunner has something to shoot at
+        inside = {100: 900, 101: 901, 102: 902, 103: 903, 104: 900, 106: 904, 107: 905}
+
+        def shots(tick):
+            return [(3, e, 0, 0, 0.0, 0.0, 0.0, 0.0) for e, now in ((106, tick % 300 == 0), (107, tick == 200)) if now]
+
+        def where(t):
+            h = hulls(t)
+            return {**{e: h[v] + (0.0,) for e, v in inside.items()}, 105: (0, 100.0, 53.0, 0.0)}      # 105 stands beside it, on foot
+        players = self.scene("crew", 120, where, shots, hz=10, vehicles=hulls,
+                             flags=lambda e, t: 1 | (0 if e == 105 or e == 104 and t > 40 else 512) | (64 if e == 103 and int(t) % 20 == 0 else 0))
+        sat = {s: ap.idle_seats(p) for s, p in players.items()}
+        self.assertEqual([s for s, v in sat.items() if v], [0, 7], sat)                                  # 104 got out after 35 s of it
+        _t0, seconds, vehicle, x, y, _goal = sat[0][0]
+        self.assertEqual((vehicle, round(x), round(y)), (900, 100, 50))
+        self.assertGreater(seconds, 110)
+        self.assertAlmostEqual(sat[7][0][1], 100, delta=2)                                           # counted from its last shot
+
+    def test_20_with_a_person_aboard_the_crew_waits_for_them(self):
+        hulls = lambda t: {900: (0, 50.0 + 10 * min(t, 5), 50.0)}
+        players = self.scene("person", 120, lambda t: {100: hulls(t)[900] + (0.0,), 101: hulls(t)[900] + (0.0,)}, lambda tick: [], hz=10,
+                             vehicles=hulls, flags=lambda e, t: 1 | 512 | (2 if e == 101 else 0))
+        self.assertEqual(ap.idle_seats(players[0]), [])
 
     # 7
     def test_7_real_recording_smoke(self):

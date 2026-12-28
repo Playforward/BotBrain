@@ -853,7 +853,7 @@ internal sealed partial class ShooterModule
     /// never with a teammate near the point; by habit (throwers and anchors
     /// more), never every time.
     /// </summary>
-    private bool PlanRocket(Agent a, GearState g, ref EntityRecord me, Vector2 position)
+    internal bool PlanRocket(Agent a, GearState g, ref EntityRecord me, Vector2 position)
     {
         if (g.RocketItem >= 0 || _now < g.NextRocketAt || a.Objectives.Interacting || a.Intent.UseItem)
             return false;
@@ -883,7 +883,7 @@ internal sealed partial class ShooterModule
         }
         if (spec.Targets is { } forWhom && !forWhom.Contains("person"))
             return false;
-        float blast = MathF.Max(spec.BlastM, 1f), minRange = MathF.Max(10f, 2.5f * blast);
+        float blast = MathF.Max(spec.BlastM, 1f), minRange = RocketMinRange(blast);
         uint best = 0;
         Vector3 at = default;
         float bestScore = 0;
@@ -910,10 +910,26 @@ internal sealed partial class ShooterModule
                 continue;
             if (score > bestScore)
             {
+                if (FriendsInTheWay(a, spec, position, new Vector3(track.Position, track.Height + ChestHeight)))
+                {
+                    Stats.RocketsWithheld++;
+                    continue;
+                }
+                // At the feet for a blast round cover or among several, the chest for a direct hit, or over what hides the feet.
+                bool direct = visible && with == 0;
+                Vector3 aim = new(track.Position, track.Height + (direct ? ChestHeight : 0.4f));
+                if (WallInTheWay(ref me, aim, blast))
+                {
+                    aim.Z = track.Height + ChestHeight;
+                    if (direct || !visible || WallInTheWay(ref me, aim, blast))
+                    {
+                        Stats.RocketsBlockedByWall++;
+                        continue;
+                    }
+                }
                 bestScore = score;
                 best = track.Entity;
-                // At the feet for a blast round cover or among several, the chest for a direct hit.
-                at = new Vector3(track.Position, track.Height + (visible && with == 0 ? ChestHeight : 0.4f));
+                at = aim;
             }
         }
         float rocketeer = 0.35f * g.Habits.Thrower
@@ -927,6 +943,106 @@ internal sealed partial class ShooterModule
         // The miss this shot will have, as a person's: wider further out and with shakier hands.
         g.RocketMiss = RocketMissFor(a, g, position, at);
         return true;
+    }
+
+    /// <summary>Clear air a rocket is given past a friend's body, and past a friendly hull's side [guess], metres: as big in any game.</summary>
+    private const float RocketPersonM = 2f, RocketHullM = 1.5f;
+
+    /// <summary>
+    /// Whether a rocket at a point would meet its own side on the way, or go off beside a vehicle of theirs (2026-12-27, a live
+    /// match: some went into their own vehicles). A hull is looked for where it is and where it will be when the rocket gets there.
+    /// </summary>
+    private bool FriendsInTheWay(Agent a, ItemSpec spec, Vector2 position, Vector3 target)
+    {
+        if (!_tuning.Gear.RocketsMindFriends || (uint)a.EntityIndex >= (uint)Ctx.EntityCount)
+            return false;
+        Vector3 from = new(position, _entities[a.EntityIndex].Z + EyeHeight);
+        return FriendlyVehicleNear(a, Flat(target), MathF.Max(spec.BlastM, 1f) + 3f) || FriendlyOnRocketLine(a, from, target, spec.ProjectileMS);
+    }
+
+    /// <summary>A rocket is not fired at anything nearer than this: its own blast.</summary>
+    private static float RocketMinRange(float blast) => MathF.Max(10f, 2.5f * blast);
+
+    /// <summary>
+    /// Whether the level itself, or a shut gate, would stop a rocket too soon: in the shooter's face, or so far short of the
+    /// point that the blast does not get there. A wall close by the point is no matter: that is a shot round the cover. It is
+    /// asked of the eye and, close by, of the gun too, which is lower: a parapet one looks over catches the rocket. Before
+    /// 2026-12-27 nobody looked, and once a game's own server stopped rockets at walls one in six went off within 5 m.
+    /// </summary>
+    internal bool WallInTheWay(ref EntityRecord me, Vector3 target, float blast)
+    {
+        if (!_tuning.Gear.RocketsMindWalls)
+            return false;
+        Vector3 eye = new(me.X, me.Y, me.Z + EyeHeight), gun = eye with { Z = me.Z + MathF.Min(EyeHeight - 0.25f, Ctx.Body.GunOf(me.Flags)) };
+        float far = Vector3.Distance(eye, target), near = MathF.Min(RocketMinRange(blast), far);
+        if (far < 0.1f)
+            return false;
+        float hit = Nav.MapRaycast(eye, (target - eye) / far, far);
+        // A target nearer than the least range is the caller's business, not a wall.
+        return hit < near - 0.01f || hit < far - 0.75f * blast || Nav.MapRaycast(gun, Vector3.Normalize(target - gun), near) < near - 0.01f;
+    }
+
+    /// <summary>
+    /// The same as the trigger is about to be pulled: from where it stands now, with this shot's miss, and along the barrel as it
+    /// really points, for an aim that is only roughly on. A miss that goes low is let into the ground, as a person's does.
+    /// </summary>
+    private bool WallBeforeTheBarrel(GearState g, ref EntityRecord me, float blast)
+    {
+        if (!_tuning.Gear.RocketsMindWalls)
+            return false;
+        Vector3 aim = g.RocketAt + g.RocketMiss with { Z = MathF.Max(g.RocketMiss.Z, 0f) }, eye = new(me.X, me.Y, me.Z + EyeHeight);
+        if (WallInTheWay(ref me, aim, blast))
+            return true;
+        float near = MathF.Min(RocketMinRange(blast), Vector3.Distance(eye, g.RocketAt)), level = MathF.Cos(me.Pitch);
+        return Nav.MapRaycast(eye, new Vector3(level * MathF.Cos(me.Yaw), level * MathF.Sin(me.Yaw), MathF.Sin(me.Pitch)), near) < near - 0.01f;
+    }
+
+    private bool FriendlyVehicleNear(Agent a, Vector2 at, float radius)
+    {
+        foreach (VehicleState v in _vehicleList)
+            if (v.Class.Spec.Moves && Ctx.VehicleAlive(v) && _entities[v.EntityIndex].Team == a.Team && Vector2.DistanceSquared(v.At, at) < radius * radius)
+                return true;
+        return false;
+    }
+
+    private bool FriendlyOnRocketLine(Agent a, Vector3 from, Vector3 target, float speed)
+    {
+        foreach (VehicleState v in _vehicleList)
+        {
+            if (!v.Class.Spec.Moves || !Ctx.VehicleAlive(v))
+                continue;
+            ref EntityRecord e = ref _entities[v.EntityIndex];
+            if (e.Team != a.Team)
+                continue;
+            float wide = Ctx.DriveOf(v.Class).WidthM * 0.6f + RocketHullM;
+            Vector3 at = VehicleAt(v);
+            Vector3 then = speed > 0 ? at + new Vector3(e.Vx, e.Vy, 0) * (Vector3.Distance(from, at) / speed) : at;
+            if (Meets(from, target, at, wide, 3.5f) || Meets(from, target, then, wide, 3.5f))
+                return true;
+        }
+        for (int i = 0; i < Ctx.EntityCount; i++)
+        {
+            ref EntityRecord e = ref _entities[i];
+            if (i != a.EntityIndex && Ctx.EntitySeenTick[i] == _tick && e.Kind == EntityKind.Player && e.Team == a.Team && e.Parent == 0
+                && (e.Flags & (EntityFlags.Alive | EntityFlags.Downed)) != 0 && Meets(from, target, new Vector3(e.X, e.Y, e.Z), RocketPersonM, 2f))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether a straight shot passes this near a thing standing at a point, so high, on its way; one the shooter stands right beside only if the shot goes toward it.</summary>
+    internal static bool Meets(Vector3 from, Vector3 to, Vector3 thing, float near, float high)
+    {
+        Vector2 way = Flat(to) - Flat(from), out_ = Flat(thing) - Flat(from);
+        float length = way.Length(), off = out_.Length();
+        if (length < 0.1f)
+            return false;
+        way /= length;
+        float along = Vector2.Dot(out_, way);
+        if (along <= (off < near ? 0.5f * off : 0f) || along > length)
+            return false;
+        float z = from.Z + (to.Z - from.Z) * (along / length);
+        return z > thing.Z - 1f && z < thing.Z + high + 1f && Vector2.Distance(way * along, out_) < near;
     }
 
     private static Vector3 RocketMissFor(Agent a, GearState g, Vector2 position, Vector3 at)
@@ -945,6 +1061,7 @@ internal sealed partial class ShooterModule
         g.RocketRaisedAt = _now;
         g.RocketUntil = _now + 4;
         g.RocketFireUntil = 0;
+        g.RocketHeld = false;
         // Bring it up: the command names the item with no target and no point.
         g.Command = new CommandRecord { Slot = (ushort)a.Slot, Kind = CommandKind.UseItem, Id = (ushort)g.Carried[k].Item.Id, X = float.NaN, Y = float.NaN, Z = float.NaN };
         g.HasCommand = true;
@@ -957,7 +1074,7 @@ internal sealed partial class ShooterModule
     /// and squeeze once the raise is done and the aim is close; give up
     /// after a few seconds if it never lines up.
     /// </summary>
-    private bool RunRocket(Agent a, GearState g, ref EntityRecord me, Vector2 position)
+    internal bool RunRocket(Agent a, GearState g, ref EntityRecord me, Vector2 position)
     {
         if (g.RocketItem < 0)
             return false;
@@ -1000,6 +1117,22 @@ internal sealed partial class ShooterModule
         float pitchError = MathF.Abs(MathF.Atan2(d.Z, MathF.Sqrt(d.X * d.X + d.Y * d.Y)) - me.Pitch);
         if (_now - g.RocketRaisedAt >= RaiseS && yawError < RocketAimRad * (1 + a.Hands.AimNoise * 4) && pitchError < RocketAimRad * 2)
         {
+            // Somebody of its own has come into the way since it was raised: it waits for them to pass, and puts it away if they do not.
+            if (FriendsInTheWay(a, g.Carried[k].Item.Spec, position, g.RocketAt + g.RocketMiss))
+            {
+                if (!g.RocketHeld)
+                    Stats.RocketsHeld++;
+                g.RocketHeld = true;
+                return true;
+            }
+            // Nor into a wall: it has moved since, or the shot would miss into one.
+            if (WallBeforeTheBarrel(g, ref me, MathF.Max(g.Carried[k].Item.Spec.BlastM, 1f)))
+            {
+                if (!g.RocketHeld)
+                    Stats.RocketsHeldByWall++;
+                g.RocketHeld = true;
+                return true;
+            }
             g.RocketFireUntil = _now + 0.3; // hold the trigger a moment: the hand's delay
             // For the replay: where it fires from and at (the aim point it lined up on).
             Ctx.RecordGear(a, "fire", g.Carried[k].Item.Id, g.RocketEntity, g.RocketAt, null, null);

@@ -131,8 +131,9 @@ MAGIC, AGENT_FIXED, TRACK = bd.MAGIC, bd.AGENT_FIXED, bd.TRACK
 ENT = struct.Struct("<IBBHfffffB")          # one 29-byte entity record of a frame
 assert ENT.size == 29
 AGENT_HEAD = struct.Struct("<HIBBI")
-PLAYER, DEPLOYABLE = 0, 5
+PLAYER, VEHICLE, DEPLOYABLE = 0, 2, 5
 F_ALIVE, F_HUMAN, F_DOWNED, F_CROUCH, F_PRONE, F_AIM, F_FIRE, F_SPRINT = 1, 2, 4, 8, 16, 32, 64, 128
+F_SEATED = 512
 F_CARRIED = 512 | 1024 | 2048 | 4096        # in a seat, on a ladder, swimming, under a canopy: not on its own feet
 EV_DAMAGE, EV_DEATH, EV_SHOT, EV_EXPLOSION, EV_OBJECTIVE, EV_REVIVE = 1, 2, 3, 4, 5, 9
 
@@ -170,6 +171,8 @@ CIRCLE_STEP_M = 0.3                         # a step shorter than this has no di
 STRANDED_S, STRANDED_M = 30.0, 3.0          # stranded: this long within this of one spot, neither firing nor working ...
 STRANDED_TURN_DEG_S = 8.0                   # ... nor looking about: a guard turns 15-45 deg/s [measured, two live matches 2026-12-26]
 STANDING_GOALS = {"Camp", "Hold", "Cover", "Engage", "Repair", "Gun", "Ride", "Drive"}   # standing (or working) is the point of these
+CREW_S, CREW_M, ABOARD_M = 60.0, 3.0, 8.0   # an idle crew: aboard this long without a shot, the vehicle within this of one spot;
+                                            # a frame does not say which vehicle a player sits in: the nearest of its side within so much [guess]
 PACE_MIN_MS = 1.0          # "pace" = mean speed over samples at walking speed or faster [guess]
 LOOKBACK_SPEED, LOOKBACK_DEG = 1.5, 120.0
 SKILL_LOW, SKILL_HIGH = -0.5, 0.5
@@ -215,7 +218,7 @@ DEFAULT_MIN_N = {
     "life_length_p10_s": 10, "life_length_p50_s": 10, "life_length_p90_s": 10,
     "kd_p90_div_p10": 5, "kills_best_div_median": 1, "low_kill_bot_share": 8,
     "standoff_10m_share": 20, "blind_5m_no_smoke_share": 20, "stuck_recoveries_per_bot_min": 3,
-    "stranded_bot_share": 3, "circling_per_bot_min": 3,
+    "stranded_bot_share": 3, "circling_per_bot_min": 3, "idle_vehicle_seat_share": 60,
     "idle_at_objective_attacker_share": 20, "work_at_objective_attacker_share": 20,
     "unfollowed_objective_burst_share": 3, "unfollowed_thrown_burst_share": 3, "skill_kills_spearman_rho": 8, "support_low_div_mid_ratio": 6,
     "fingerprint_loo_accuracy": 6, "archetype_separation_d": 1, "clone_cluster_max_share": 4,
@@ -402,6 +405,10 @@ class Player:
         self.first_circle = None                   # (t, x, y)
         self.spot = None                           # standing about: [t0, x, y, turned (rad), last yaw, goals]
         self.stranded = []                         # [(t0, seconds, x, y, goal)]
+        self.seat = None                           # aboard a vehicle: [t0, vehicle, x, y, goal, shots, a person aboard too]
+        self.movers = set()                        # vehicles that moved at some time in the recording (Analyzer.finish)
+        self.seat_s = Counter()                    # vehicle -> time aboard it
+        self.idle_seat = []                        # [(t0, seconds, vehicle, x, y, goal)]
 
     # merged over lives
     def alive_s(self):
@@ -426,6 +433,7 @@ class Analyzer:
         self.meta = {}             # entity -> block 14 json
         self.players = {}          # key -> Player
         self.entity_key = {}       # entity -> key (latest)
+        self.vehicles, self.vehicle_home, self.vehicles_moved, self.with_person = [], {}, set(), set()
         self.driven = set()        # entities an agent has driven
         self.objectives = []       # [{id, x, y, z, radius, requires, owner, locked}]
         self.obj_by_id = {}
@@ -664,6 +672,7 @@ class Analyzer:
 
     def end_life(self, p, t, completed):
         self.leave_spot(p, t)
+        self.leave_seat(p, t)
         if p.cur is not None:
             p.cur.t1 = t
             p.cur.done = completed
@@ -683,6 +692,48 @@ class Analyzer:
                 p.stranded[-1] = (last[0], t - last[0], last[2], last[3], last[4])      # a shot fired or a step taken in between
             else:
                 p.stranded.append((s[0], long, s[1], s[2], goal))
+
+    def leave_seat(self, p, t):
+        """The end of a spell aboard a vehicle at one place without a shot: if it was long, the bot sat there for nothing."""
+        s, p.seat = p.seat, None
+        if s is not None and t - s[0] >= CREW_S and not s[5]:
+            p.idle_seat.append((s[0], t - s[0], s[1], s[2], s[3], s[4]))
+
+    def look_at_vehicles(self, ents):
+        """Where every vehicle stands this sample, which have ever moved (a mounted gun never does), and which have a person aboard."""
+        self.vehicles = [(eid, e[2], e[4], e[5]) for eid, e in ents.items() if e[1] == VEHICLE and e[9] > 0]
+        for eid, _team, x, y in self.vehicles:
+            home = self.vehicle_home.setdefault(eid, (x, y))
+            if eid not in self.vehicles_moved and math.hypot(x - home[0], y - home[1]) >= CREW_M:
+                self.vehicles_moved.add(eid)
+        self.with_person = set()
+        for eid, e in ents.items():
+            if e[1] == PLAYER and e[3] & F_HUMAN and e[3] & F_SEATED:
+                v = self.vehicle_of(e)
+                if v:
+                    self.with_person.add(v[0])
+
+    def vehicle_of(self, e):
+        near = [(math.hypot(v[2] - e[4], v[3] - e[5]), v) for v in self.vehicles if v[1] == e[2]]
+        d, v = min(near, default=(None, None))
+        return v if v and d <= ABOARD_M else None
+
+    def on_seat(self, p, t, eid, e, goal):
+        """One sample of a living bot in a seat, or not: does what it sits in go anywhere, and does the bot do anything there?"""
+        v = self.vehicle_of(e) if e[3] & F_SEATED else None
+        s = p.seat
+        # A shot begins a new spell. A frame's firing flag is not enough: a game may leave it out for a mounted gun (seen 2026-12-27).
+        fired = e[3] & F_FIRE or s is not None and self.last_shot.get(eid, -1e9) > s[0]
+        if s is not None and (v is None or fired or s[1] != v[0] or math.hypot(v[2] - s[2], v[3] - s[3]) >= CREW_M):
+            self.leave_seat(p, t)
+            s = None
+        if v is None:
+            return
+        p.seat_s[v[0]] += self.dt
+        if s is None:
+            s = p.seat = [t, v[0], v[2], v[3], goal, False]
+        s[4] = goal
+        s[5] = s[5] or v[0] in self.with_person
 
     def on_feet(self, p, t, e, goal, held, sees):
         """One sample of a living bot: is it going round in circles, or left standing?"""
@@ -783,6 +834,7 @@ class Analyzer:
             was_alive = prev[0] if prev else False
             if was_alive and not is_alive:            # a down or a death
                 p.deaths += 1
+                self.leave_seat(p, t)
                 self.leave_spot(p, t)                 # who lies waiting for a medic is not left standing
                 p.trail.clear()
                 dmg = self.last_damager.get(eid)
@@ -825,6 +877,7 @@ class Analyzer:
                         if j != i:
                             yield j
 
+        self.look_at_vehicles(ents)
         att_cache = {}     # team -> objectives it attacks now (ids), worked out once a sample
         for i, (eid, e, p) in enumerate(alive):
             life = p.cur
@@ -1001,6 +1054,7 @@ class Analyzer:
                 slot = ent_slot.get(eid)
                 if slot is not None:
                     a = agents[slot]
+                    self.on_seat(p, t, eid, e, self.goals[a[1]] if a[1] < len(self.goals) else None)
                     self.on_feet(p, t, e, self.goals[a[1]] if a[1] < len(self.goals) else None, a[3], a[4])
                 self.decide(p, life, t, eid, e, ent_slot.get(eid), agents, ents, att_cache.get(team), x, y)
         # objective bursts: did an attacker go in?
@@ -1080,6 +1134,7 @@ class Analyzer:
         for p in self.players.values():
             if p.cur is not None:
                 self.end_life(p, self.t_end, False)
+            p.movers = self.vehicles_moved
         for e, pend in self.pending_contacts.items():
             k = self.entity_key.get(e)
             if k:
@@ -1426,6 +1481,9 @@ def population_metrics(rows, analyzers, durations, for_bots=True):
         out["stuck_recoveries_per_bot_min"] = ((sum(r["player"].stuck_rises for r in th_rows) / mins) if mins > 0 else None,
                                                len(th_rows))
         out["stranded_bot_share"] = ((sum(bool(r["player"].stranded) for r in rows) / len(rows)) if rows else None, len(rows))
+        idle = sum(s[1] for r in rows for s in idle_seats(r["player"]))
+        aboard = sum(n for r in rows for v, n in r["player"].seat_s.items() if v in r["player"].movers)
+        out["idle_vehicle_seat_share"] = ((idle / aboard) if aboard > 0 else None, int(aboard))
         mins = sum(r["alive_s"] for r in rows) / 60.0
         out["circling_per_bot_min"] = ((sum(sum(r["player"].circles.values()) for r in rows) / mins) if mins > 0 else None, len(rows))
         at = Counter()
@@ -1477,8 +1535,13 @@ def survival_percentile(ended, cut_off, p):
     return None
 
 
+def idle_seats(p):
+    """The spells a bot sat in a vehicle that could go and did not, without a shot. A mounted gun, which never moves, is a post."""
+    return [s for s in p.idle_seat if s[2] in p.movers]
+
+
 def going_nowhere(rows):
-    """Who was stranded, where and for how long, and how the loops divide by goal."""
+    """Who was stranded, where and for how long, how the loops divide by goal, and who sat in a vehicle that went nowhere."""
     loops, minutes = defaultdict(Counter), sum(r["alive_s"] for r in rows) / 60.0
     for r in rows:
         for (goal, kind), n in r["player"].circles.items():
@@ -1486,8 +1549,11 @@ def going_nowhere(rows):
     stranded = [{"bot": p.info.get("name"), "slot": p.info.get("slot"), "recording": p.rec, "seconds": round(sum(s[1] for s in p.stranded), 1),
                  "stays": [{"t": round(s[0], 1), "seconds": round(s[1], 1), "x": round(s[2], 1), "y": round(s[3], 1), "goal": s[4]} for s in p.stranded]}
                 for p in (r["player"] for r in rows) if p.stranded]
+    crews = sorted(({"bot": p.info.get("name"), "slot": p.info.get("slot"), "recording": p.rec, "vehicle": s[2] & 0xFFFFFF, "goal": s[5],
+                     "t": round(s[0], 1), "seconds": round(s[1], 1), "x": round(s[3], 1), "y": round(s[4], 1)}
+                    for p in (r["player"] for r in rows) for s in idle_seats(p)), key=lambda c: -c["seconds"])
     worst_ = sorted((r["player"] for r in rows if r["player"].circles), key=lambda p: -sum(p.circles.values()))[:5]
-    return {"stranded": sorted(stranded, key=lambda s: -s["seconds"]), "loops": sum(sum(c.values()) for c in loops.values()),
+    return {"stranded": sorted(stranded, key=lambda s: -s["seconds"]), "idle_crews": crews, "loops": sum(sum(c.values()) for c in loops.values()),
             "round": sum(c["round"] for c in loops.values()), "bot_minutes": round(minutes, 1),
             "by_goal": {g: dict(c) for g, c in sorted(loops.items(), key=lambda x: -sum(x[1].values()))},
             "most_loops": [{"bot": p.info.get("name"), "slot": p.info.get("slot"), "recording": p.rec, "loops": sum(p.circles.values()),
@@ -2153,6 +2219,14 @@ def markdown(s, cmp=None):
                     L.append("  - **%s** (slot %s) %.0f s, at (%.0f, %.0f), goal %s%s" % (
                         x["bot"], x["slot"], x["seconds"], a["x"], a["y"], a["goal"],
                         viewer_link(base, s["recordings"][x["recording"]]["path"], (a["t"], a["x"], a["y"]))))
+                crews = go.get("idle_crews", [])
+                L.append("- **Sat in a vehicle that went nowhere** (%g s and more within %g m, no person aboard, no shooting): %s" % (
+                    CREW_S, CREW_M, "nobody." if not crews else "%d spells of %d bots, %.0f s in all." % (
+                        len(crews), len({(c["recording"], c["slot"]) for c in crews}), sum(c["seconds"] for c in crews))))
+                for c in crews[:10]:
+                    L.append("  - **%s** (slot %s) %.0f s, goal %s, in vehicle %d at (%.0f, %.0f)%s" % (
+                        c["bot"], c["slot"], c["seconds"], c["goal"], c["vehicle"], c["x"], c["y"],
+                        viewer_link(base, s["recordings"][c["recording"]]["path"], (c["t"], c["x"], c["y"]))))
             L.append("")
             ol = s["outliers"]
             L += ["### Top uncanny outliers", ""]
