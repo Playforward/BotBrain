@@ -53,22 +53,35 @@ public sealed partial class World
         }
         for (int i = 0; i < batch.Count; i++)
         {
-            ref EventRecord e = ref batch.Events[i];
-            switch (e.Kind)
+            try
             {
-                case EventKind.Score:
-                    Ctx.TeamScores[(byte)e.A] = e.Value;
-                    break;
-                case EventKind.Carries:
-                    Nav.OnCarries(e);
-                    break;
-                case EventKind.Callout:
-                    Callouts.OnCalloutEvent(ref e);
-                    break;
+                OnEvent(ref batch.Events[i]);
             }
-            foreach (IGenreModule m in Ctx.Modules)
-                m.OnEvent(Ctx, e);
+            catch (Exception fault)
+            {
+                // One event gone wrong is lost, not the match: it used to end the link, and every bot with it.
+                Stats.Faults++;
+                Ctx.LastFault = $"event {batch.Events[i].Kind} from {batch.Events[i].A}: {fault}";
+            }
         }
+    }
+
+    private void OnEvent(ref EventRecord e)
+    {
+        switch (e.Kind)
+        {
+            case EventKind.Score:
+                Ctx.TeamScores[(byte)e.A] = e.Value;
+                break;
+            case EventKind.Carries:
+                Nav.OnCarries(e);
+                break;
+            case EventKind.Callout:
+                Callouts.OnCalloutEvent(ref e);
+                break;
+        }
+        foreach (IGenreModule m in Ctx.Modules)
+            m.OnEvent(Ctx, e);
     }
 
     public MatchPhase CurrentPhase => Ctx.Phase;

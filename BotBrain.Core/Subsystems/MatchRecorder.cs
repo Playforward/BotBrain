@@ -127,11 +127,38 @@ internal sealed class MatchRecorder : IDisposable
         _recording?.Write(block);
     }
 
+    /// <summary>As the protocol's, but a number that is none (NaN, infinite) is written as null: a recording never stops a match.</summary>
+    private static readonly JsonSerializerOptions Recorded = new(Json.Options) { Converters = { new FiniteSingle(), new FiniteDouble() } };
+
+    private sealed class FiniteSingle : System.Text.Json.Serialization.JsonConverter<float>
+    {
+        public override float Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => reader.GetSingle();
+        public override void Write(Utf8JsonWriter writer, float value, JsonSerializerOptions options)
+        {
+            if (float.IsFinite(value))
+                writer.WriteNumberValue(value);
+            else
+                writer.WriteNullValue();
+        }
+    }
+
+    private sealed class FiniteDouble : System.Text.Json.Serialization.JsonConverter<double>
+    {
+        public override double Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => reader.GetDouble();
+        public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options)
+        {
+            if (double.IsFinite(value))
+                writer.WriteNumberValue(value);
+            else
+                writer.WriteNullValue();
+        }
+    }
+
     public void WriteJson(byte kind, object value)
     {
         if (!IsActive)
             return;
-        JsonSerializer.Serialize(StartJson(), value, Json.Options);
+        JsonSerializer.Serialize(StartJson(), value, Recorded);
         EndJson(kind);
     }
 

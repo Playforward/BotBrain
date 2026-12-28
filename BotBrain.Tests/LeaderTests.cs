@@ -69,9 +69,9 @@ public sealed class LeaderTests
     }
 
     private static World Run(Simulation sim, int ticks, GoalsMessage objectives, Action<int, Simulation, World>? eachTick = null, ulong seed = 1,
-        Action<World>? seated = null, Action<Simulation>? afterStep = null)
+        Action<World>? seated = null, Action<Simulation>? afterStep = null, string? recordTo = null)
     {
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = Fixtures.WithoutIndividuality() });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = seed, Tuning = Fixtures.WithoutIndividuality(), RecordDirectory = recordTo });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
         {
             Persona persona = world.AddAgent(seat.Slot, seat.Team);
@@ -152,6 +152,47 @@ public sealed class LeaderTests
         Vector2 stand = world.Shooter.SiteStandOf(b);
         int there = heeders.Count(a => Vector2.Distance(new Vector2(sim.Players[a.Slot + 1].Position.X, sim.Players[a.Slot + 1].Position.Y), stand) < 30f);
         Assert.True(there >= heeders.Count / 2, $"{there} of {heeders.Count} heeders within 30 m of B");
+    }
+
+    /// <summary>
+    /// A person takes their squad's mark away, as a body tells it: an order of no kind, no place (NaN). It ended the
+    /// recorded match's link, and all its bots with it (live 2026-12-27).
+    /// </summary>
+    [Fact]
+    public void Taking_an_order_back_neither_stops_a_recorded_match_nor_leaves_the_order()
+    {
+        Simulation sim = Field();
+        SimPlayer person = sim.AddPlayer(PlayerKind.Human, 0, new Vector2(20, 80));
+        List<SimPlayer> bots = [.. Enumerable.Range(0, 7).Select(_ => sim.AddPlayer(PlayerKind.Bot, 0))];
+        sim.HumansSit = true;
+        sim.Interacts = Posts(55, 125, 80);
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("bb-order-back-");
+        try
+        {
+            World world = Run(sim, 40, sim.BuildObjectives(), (t, s, w) =>
+            {
+                if (t == 0)
+                {
+                    s.Queue(Unit(person, 3, Ranks.SquadLeader));
+                    foreach (SimPlayer b in bots)
+                        s.Queue(Unit(b, 3, Ranks.Member));
+                }
+                if (t == 10)
+                    s.Queue(OrderTo(person, 3, 11));
+                if (t == 20)
+                    Assert.All(w.Agents, a => Assert.True(w.Shooter.SquadOrderSiteOf(a) >= 0));
+                if (t is 20 or 25) // twice: the second is the same again
+                    s.Queue(new() { Kind = EventKind.Order, A = person.Id, B = 3, X = float.NaN, Y = float.NaN, Z = float.NaN, Value = OrderKinds.Cancel });
+            }, recordTo: folder.FullName);
+            Assert.True(world.Stats.Faults == 0, world.LastFault);
+            Assert.Equal(2, world.Stats.Orders);
+            Assert.All(world.Agents, a => Assert.Equal(-1, world.Shooter.SquadOrderSiteOf(a)));
+            world.Close();
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
     }
 
     /// <summary>

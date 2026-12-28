@@ -349,6 +349,10 @@ internal sealed partial class ShooterModule
         }
         else if (kind == OrderKinds.Point && !float.IsFinite(point.X))
             o.Kind = OrderKinds.Cancel;
+        // An order taken back names no place, and a body says so with NaN. Kept, it could not be recorded (2026-12-27: a
+        // person cleared their squad's mark and the whole match lost its bots), and no such order was ever the same as the last.
+        if (!float.IsFinite(o.Point.X) || !float.IsFinite(o.Point.Y) || !float.IsFinite(o.Z))
+            (o.Point, o.Z) = (default, 0);
         return o;
     }
 
