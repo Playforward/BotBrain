@@ -601,10 +601,13 @@ public class BrainTests
 
         // Any other agent bug: the world counts it, resets the agent and goes on.
         Agent other = world.Agents.First(a => a != camper && a.Alive);
-        other.Goal = Goal.Engage;
-        other.TargetTrack = 99;
-        other.TargetEntity = 12345;
-        Step();
+        for (int t = 0; t < 8 && world.Stats.Faults == 0; t++) // on a tick it thinks again it would choose something else first
+        {
+            other.Goal = Goal.Engage;
+            other.TargetTrack = 99;
+            other.TargetEntity = 12345;
+            Step();
+        }
         Assert.Equal(1, world.Stats.Faults);
         Assert.Contains("IndexOutOfRange", world.LastFault);
         for (int t = 0; t < 5 * Simulation.TickHz; t++)

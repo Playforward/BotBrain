@@ -316,6 +316,80 @@ public sealed class LeaderTests
     }
 
     /// <summary>
+    /// When leaders with a clump of enemies in plain view ask for strikes, seconds. The wait after one is their
+    /// platoon's, or the side's where the game has none (2026-12-28; it was always the side's).
+    /// </summary>
+    private static List<(double At, int Leader)> StrikesOf(ulong seed, int seconds, params int[] platoons)
+    {
+        Simulation sim = new(MapGenerator.Generate(5, 64, buildings: false), 5);
+        sim.Leaders = new SandboxLeaders(2);
+        List<SimPlayer> leaders = [.. platoons.Select((_, i) => sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(10, 26 + 3 * i), yaw: 0))];
+        List<SimPlayer> clump = [.. Enumerable.Range(0, 5).Select(i => sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(34 + 2 * (i % 3), 30 + 2 * (i / 3)), yaw: MathF.PI))];
+        List<(double, int)> asked = [];
+        double[] seen = new double[platoons.Length];
+        World world = Run(sim, 30 * seconds, new GoalsMessage(), (t, s, w) =>
+        {
+            if (t == 0)
+                for (int i = 0; i < leaders.Count; i++)
+                    s.Queue(Unit(leaders[i], i, Ranks.PlatoonLeader, platoons[i]));
+            foreach (SimPlayer d in clump)
+                d.Health = 1000;
+            for (int i = 0; i < leaders.Count; i++)
+            {
+                // Their own reload is not what is asked here.
+                if (w.Agents[i].Social.StrikeAskedAt > seen[i])
+                    asked.Add((seen[i] = w.Agents[i].Social.StrikeAskedAt, i));
+                Array.Clear(w.Agents[i].Social.AbilityReadyAt);
+            }
+        }, seed: seed, afterStep: s =>
+        {
+            foreach (SimPlayer d in clump)
+                d.FiredThisTick = true;
+            foreach (SimPlayer l in leaders)
+                l.Health = 1000;
+        });
+        world.Close();
+        return asked;
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(0, 0)]
+    [InlineData(-1, -1)] // no platoons: the side's wait
+    public void A_platoon_waits_for_its_own_strikes_only(int one, int two)
+    {
+        int apart = 0, close = 0;
+        for (ulong seed = 1; seed <= 6; seed++)
+        {
+            List<(double At, int Leader)> asked = StrikesOf(seed, 120, one, two);
+            for (int i = 1; i < asked.Count; i++)
+                _ = asked[i].At - asked[i - 1].At < SandboxLeaders.SharedCooldownS - 0.1 ? close++ : apart++;
+        }
+        TestContext.Current.SendDiagnosticMessage($"platoons {one} and {two}: {close} strikes soon after the last, {apart} later");
+        if (one == two)
+            Assert.True(close == 0 && apart >= 6, $"{close} within the shared wait, {apart} after it");
+        else
+            Assert.True(close >= 3, $"only {close} strikes within another platoon's wait, {apart} after it");
+    }
+
+    /// <summary>Leaders waiting on the shared cooldown do not all call the moment it ends: the times between strikes spread (live 2026-12-27, 75 and 84 in a hundred came within 22 s of the last, with a wait of 20).</summary>
+    [Fact]
+    public void Strikes_do_not_come_by_the_clock()
+    {
+        List<double> gaps = [];
+        for (ulong seed = 1; seed <= 6; seed++)
+        {
+            List<(double At, int Leader)> asked = StrikesOf(seed, 300, 0, 0, 0, 0);
+            gaps.AddRange(Enumerable.Range(1, Math.Max(0, asked.Count - 1)).Select(i => asked[i].At - asked[i - 1].At));
+        }
+        int atOnce = gaps.Count(g => g <= SandboxLeaders.SharedCooldownS + 2);
+        TestContext.Current.SendDiagnosticMessage($"{gaps.Count} gaps, {atOnce} at once; median {gaps.Order().ElementAt(gaps.Count / 2):F1} s, {gaps.Order().ElementAt(gaps.Count / 10):F1} to {gaps.Order().ElementAt(gaps.Count * 9 / 10):F1}");
+        Assert.True(gaps.Count >= 24, $"only {gaps.Count} strikes after another");
+        Assert.True(atOnce <= gaps.Count * 0.45, $"{atOnce} of {gaps.Count} within 2 s of the wait's end");
+        Assert.True(gaps.Order().ElementAt(gaps.Count * 9 / 10) - gaps.Order().ElementAt(gaps.Count / 10) >= 5, "all much the same");
+    }
+
+    /// <summary>
     /// A whole fight, both sides with leaders: strikes get called and land on
     /// enemies, and the ones that land on the caller's own men are the careless
     /// strikers' (or men who walked in after the call) — rarely a careful one's.

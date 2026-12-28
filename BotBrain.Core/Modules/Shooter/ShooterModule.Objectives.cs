@@ -856,7 +856,9 @@ internal sealed partial class ShooterModule
             a.Objectives.SiteRecheckAt = _now + a.SimRng.Range(35f, 70f);
         NoticePlan(a);
         int before = a.Objectives.Site;
-        if (CompanySite(a) is var with and >= 0)
+        if (LentTo(a) is var lent and >= 0)
+            a.Objectives.Site = lent; // helping out there for a while (ShooterModule.Lending.cs)
+        else if (CompanySite(a) is var with and >= 0)
             a.Objectives.Site = with; // what its friend plays, it plays (ShooterModule.Company.cs)
         else if (PlannedSite(a) is var planned and >= 0)
             a.Objectives.Site = planned; // what its side wants of it (ShooterModule.TeamPlan.cs)
@@ -891,6 +893,13 @@ internal sealed partial class ShooterModule
             }
             a.Objectives.Site = pick;
         }
+        if (a.Objectives.Site != before && TurnsRoundFor(a, position, before, a.Objectives.Site))
+        {
+            // It is on its way to one and the other lies behind it: no more urgent, it goes on, and thinks again in a while (2026-12-28).
+            a.Objectives.Site = before;
+            a.Objectives.SiteReviewAt = _now + IndivRange(a, 5f, 12f);
+            Stats.SiteStays++;
+        }
         if (a.Objectives.Site == before)
             return;
         if (before >= 0)
@@ -904,6 +913,18 @@ internal sealed partial class ShooterModule
         if (a.Camping.Spot >= 0 && a.Objectives.Site >= 0 && StanceOf(a.Objectives.Site, a.Team) == Stance.Stop)
             Ctx.EndCamp(a);
         Ctx.RecordRole(a);
+    }
+
+    /// <summary>Whether another objective would turn it round on its way to one that is still its business, for nothing more urgent and no order.</summary>
+    private bool TurnsRoundFor(Agent a, Vector2 position, int on, int other)
+    {
+        if ((uint)on >= (uint)_sites.Length || (uint)other >= (uint)_sites.Length || LentTo(a) == other || OrderedSiteFor(a) == other
+            || StanceOf(other, a.Team) is Stance.Stop or Stance.Guard || !Nav.LeadsBack(a, position, Nav.SiteFlow(other, a.Team)))
+            return false;
+        (int was, a.Objectives.Site) = (a.Objectives.Site, on);
+        bool business = StillItsBusiness(a);
+        a.Objectives.Site = was;
+        return business;
     }
 
     /// <summary>
@@ -1341,6 +1362,7 @@ internal sealed partial class ShooterModule
             a.Objectives.PostDeep = false;
             a.Nav.Path.Clear();
         }
+        KeepPostOnTheWay(a, position); // ShooterModule.Circling.cs
         if (defending && (!a.Objectives.HasPost || _now >= a.Objectives.PostUntil) && _now >= a.Objectives.PostNextDrawAt && walk <= DeepChooseWalk)
         {
             // 2026-11-24: a post the bot stands on (or is a step or two
@@ -1997,7 +2019,7 @@ internal sealed partial class ShooterModule
         if (a.Mind.MannerNow != AttackManner.Rush && !a.Objectives.WayInLeg && Vector2.Distance(position, at) > WayInFromFor(a))
             return false;
         // The field has brought it past the point it was to come in by: it goes on in, not back out to it.
-        if (Nav.CirclingOn && !a.Objectives.WayInLeg && Nav.IsBehind(a, position, at))
+        if ((Nav.CirclingOn || _tuning.Navigation.KeepsItsWay) && !a.Objectives.WayInLeg && Nav.IsBehind(a, position, at))
         {
             Stats.WaysInPassed++;
             a.Objectives.HasWayIn = false;

@@ -317,6 +317,11 @@ internal sealed partial class ShooterModule
             // Out of rounds, nothing to fall back on: off for ammunition, or out of sight (ShooterModule.Supply.cs).
             if (DryBreakOff(a, position, ref held))
                 return;
+            if (Vehicles.DuckIn(a, position, held.Position)) // VehicleRacingModule.Refill.cs
+            {
+                a.Trace.Why = "badly hurt, getting inside";
+                return;
+            }
             byte hp = _entities[a.EntityIndex].Health;
             bool pushingHealthy = Ctx.Pushing(a) && (hp == 255 || hp / 254f >= CommitT.PushBreakOffHealth);
             if (ThinksBetterOfIt(a, new Vector3(held.Position, held.Height + ChestHeight), held.Entity, held.Distance)) // ShooterModule.Thinking.cs
@@ -483,8 +488,10 @@ internal sealed partial class ShooterModule
 
         float supply = SupplyScore(a, position, out uint supplyPoint); // ammunition (ShooterModule.Supply.cs)
 
+        float heal = Vehicles.HealWant(a, position, out uint shelter); // into a vehicle that heals (VehicleRacingModule.Refill.cs)
+
         bool carrying = Ctx.HandCarry.Length > 0;
-        Span<GoalCandidate> candidates = stackalloc GoalCandidate[carrying ? 9 : 8];
+        Span<GoalCandidate> candidates = stackalloc GoalCandidate[8 + (carrying ? 1 : 0) + (heal > 0 ? 1 : 0)];
         candidates[0] = new GoalCandidate { Goal = Goal.Repair, Score = repair, IntPayload = structure };
         candidates[1] = new GoalCandidate { Goal = Goal.Assist, Score = assist, EntityPayload = patient };
         candidates[2] = new GoalCandidate { Goal = Goal.Charge, Score = charge, IntPayload = chargeSite, FlagPayload = defuse };
@@ -495,9 +502,12 @@ internal sealed partial class ShooterModule
         candidates[7] = new GoalCandidate { Goal = Goal.Resupply, Score = supply, EntityPayload = supplyPoint };
         if (carrying) // ShooterModule.HandCarry.cs
             candidates[8] = new GoalCandidate { Goal = Goal.Carry, Score = HandCarryScore(a, position, out int thing), IntPayload = thing };
+        if (heal > 0)
+            candidates[^1] = new GoalCandidate { Goal = Goal.Mount, Score = heal, EntityPayload = shelter };
 
         CountTurningBack(a, position, candidates, remembered); // ShooterModule.Circling.cs
         int winnerIdx = DecisionEngine.PickBest(candidates, a.Goal, a.Bias.Hysteresis);
+        winnerIdx = KeepsAtIt(a, position, candidates, winnerIdx, remembered); // ShooterModule.Circling.cs
         for (int c = 0; c < candidates.Length && c < a.Trace.ScoreGoals.Length; c++)
         {
             a.Trace.ScoreGoals[c] = candidates[c].Goal;
@@ -521,9 +531,13 @@ internal sealed partial class ShooterModule
         if (chargeThink && winner.Goal != Goal.Charge && charge <= 0)
             a.Objectives.NextChargeThinkAt = _now + a.SimRng.Range(3f, 6f);
 
-        if (winner.Goal == Goal.Resupply)
+        if (winner.Goal is Goal.Resupply or Goal.Mount)
         {
-            StartSupply(a, winner.EntityPayload);
+            if (winner.Goal == Goal.Mount ? !Vehicles.StartRefill(a, winner.EntityPayload) : !StartSupply(a, winner.EntityPayload))
+            {
+                SetGoal(a, Goal.None); // no getting in there after all: something else, next time round
+                a.NeedsDecision = true;
+            }
             return;
         }
         if (winner.Goal == Goal.Carry)

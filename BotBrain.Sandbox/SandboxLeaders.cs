@@ -51,7 +51,8 @@ internal sealed class SandboxLeaders
     private readonly Dictionary<uint, Place> _places = [];
     private readonly Dictionary<int, float> _leadership = [];
     private readonly Dictionary<(uint, int), float> _readyAt = [];
-    private readonly float[] _teamReadyAt = new float[8];
+    /// <summary>When each platoon's shared wait after a strike is over, as the reference game counts it (2026-12-27).</summary>
+    private readonly Dictionary<(int Team, int Platoon), float> _platoonReadyAt = [];
     private Rng _rng;
     /// <summary>Per team, how its leaders are picked: by weighted chance (the default), or its best or worst by leadership (for comparing good and poor leadership).</summary>
     public readonly Dictionary<int, string> AppointBy = [];
@@ -207,13 +208,13 @@ internal sealed class SandboxLeaders
                 break;
             case EffectKinds.Damage:
             {
-                int team = Math.Min((int)p.Team, _teamReadyAt.Length - 1);
-                if (now < _teamReadyAt[team] || !float.IsFinite(c.X) || sim.Interacts?.Demolition?.StrikesOff(p.Team) == true)
+                (int, int) unit = (p.Team, place.Platoon);
+                if (now < _platoonReadyAt.GetValueOrDefault(unit) || !float.IsFinite(c.X) || sim.Interacts?.Demolition?.StrikesOff(p.Team) == true)
                 {
                     StrikesRefused++;
                     return;
                 }
-                _teamReadyAt[team] = now + SharedCooldownS;
+                _platoonReadyAt[unit] = now + SharedCooldownS;
                 _strikes.Add(new Strike { By = p, Spec = spec, At = new Vector3(c.X, c.Y, c.Z), LandAt = now + spec.DelayS });
                 sim.Queue(new EventRecord { Kind = EventKind.Strike, A = p.Id, C = id, X = c.X, Y = c.Y, Z = c.Z, Value = spec.RadiusM });
                 StrikesCalled++;

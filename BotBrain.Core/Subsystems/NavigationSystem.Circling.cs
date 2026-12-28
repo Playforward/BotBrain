@@ -1,4 +1,5 @@
 using System.Numerics;
+using BotBrain.Maps;
 
 namespace BotBrain.Core;
 
@@ -68,7 +69,7 @@ internal sealed partial class NavigationSystem
     /// </summary>
     internal bool WaitsForOwnWay(Agent a, Vector2 position)
     {
-        if (!CirclingOn || a.Way.Job is null || a.Way.Points.Count > 0 || _tick > a.Way.JobTick + OwnWayTicks)
+        if (!(CirclingOn || _tuning.Navigation.KeepsItsWay) || a.Way.Job is null || a.Way.Points.Count > 0 || _tick > a.Way.JobTick + OwnWayTicks)
             return false;
         // Only somebody walking, toward a point still ahead of it: anybody else sets off by the shared field.
         Vector2 going = new(_entities[a.EntityIndex].Vx, _entities[a.EntityIndex].Vy), to = a.Nav.Steer - position;
@@ -84,6 +85,53 @@ internal sealed partial class NavigationSystem
         Vector2 going = new(_entities[a.EntityIndex].Vx, _entities[a.EntityIndex].Vy), to = place - position;
         float speed = going.Length(), far = to.Length();
         return speed > WalkingMS && far > AtHandM && Vector2.Dot(going, to) < BackCos * speed * far;
+    }
+
+    /// <summary>Whether it is walking, and about that way.</summary>
+    internal bool WalksToward(Agent a, Vector2 way)
+    {
+        Vector2 going = new(_entities[a.EntityIndex].Vx, _entities[a.EntityIndex].Vy);
+        float speed = going.Length();
+        return speed > WalkingMS && Vector2.Dot(going, way) > 0.3f * speed * way.Length();
+    }
+
+    /// <summary>Whether a shared field would take somebody who is walking back the way it came, whichever way its end lies.</summary>
+    internal bool LeadsBack(Agent a, Vector2 position, FlowField field)
+    {
+        if (!_tuning.Navigation.KeepsItsWay)
+            return false;
+        Vector2 going = new(_entities[a.EntityIndex].Vx, _entities[a.EntityIndex].Vy);
+        float speed = going.Length();
+        if (speed < WalkingMS)
+            return false;
+        Vector2 to = field.SteerPoint(Feet(a)) - position;
+        return Vector2.Dot(going, to) < BackCos * speed * to.Length();
+    }
+
+    /// <summary>
+    /// Whether going to a place would turn somebody who is walking round: by the way there, not by where it lies, since the way to
+    /// something ahead may lead back (2026-12-28: judged as the crow flies, a third of all turning back was missed). The way is
+    /// that of the shared field to the roam point nearest the place.
+    /// </summary>
+    internal bool WayLeadsBack(Agent a, Vector2 position, Vector2 place)
+    {
+        Vector2 going = new(_entities[a.EntityIndex].Vx, _entities[a.EntityIndex].Vy);
+        if (going.LengthSquared() < WalkingMS * WalkingMS)
+            return false;
+        float far = Vector2.Distance(position, place);
+        MapPoint[] points = Ctx.RoamPoints;
+        if (far < Scaled(25f) || points.Length == 0 || !EnsureRoamFields())
+            return IsBehind(a, position, place);
+        int nearest = -1;
+        float best = 0.5f * far; // none by there: as the crow flies
+        best *= best;
+        for (int i = 0; i < points.Length; i++)
+        {
+            float d2 = Vector2.DistanceSquared(points[i].Position, place);
+            if (d2 < best)
+                (nearest, best) = (i, d2);
+        }
+        return nearest < 0 ? IsBehind(a, position, place) : LeadsBack(a, position, RoamFlow(a.Team)[nearest]);
     }
 
     /// <summary>What something new is still worth when it lies behind: turning back costs a walk twice, and doing it again at once looks lost.</summary>

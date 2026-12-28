@@ -200,6 +200,10 @@ internal sealed partial class ShooterModule
                         else if (m.Social.Squad == a.Social.Squad && d < bestSquad)
                             bestSquad = d;
                     }
+                    if (Ctx.ChainKnown) // people of its squad
+                        foreach (uint id in Ctx.Units.Keys)
+                            if (_entityIndex.TryGetValue(id, out int pi) && _agentOfEntity[pi] < 0 && (_entities[pi].Flags & EntityFlags.Alive) != 0 && SameSquad(a, id))
+                                bestSquad = MathF.Min(bestSquad, Vector2.Distance(at, PositionOf(pi)));
                     // Friends come back in by their friends (ShooterModule.Company.cs).
                     float reach = CompanyT.Enabled ? CompanyT.ReachM : Scaled(50f);
                     if (bestParty < reach)

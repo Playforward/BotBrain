@@ -18,7 +18,7 @@ internal sealed partial class ShooterModule
     /// <summary>The objective its friend plays, if that is one to play and nothing holds it to its own; -1 otherwise.</summary>
     private int CompanySite(Agent a)
     {
-        if (a.Mind.CompanyLead is not { } lead || !PlaysSite(lead) || a.Objectives.Role is not (Role.Defender or Role.Attacker) || OrderedSiteFor(a) >= 0
+        if (a.Mind.CompanyLead is not { } lead || !PlaysSite(lead) || a.Objectives.Role is not (Role.Defender or Role.Attacker) || OrderedSiteFor(a) >= 0 || LentTo(a) >= 0
             || StanceOf(lead.Objectives.Site, a.Team) is Stance.Done or Stance.Locked || a.Objectives.Interacting
             || lead.Objectives.Site == a.Objectives.NoRouteObjectiveSite && _now < a.Objectives.NoRouteObjectiveUntil)
             return -1;

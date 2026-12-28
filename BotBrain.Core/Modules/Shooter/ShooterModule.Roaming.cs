@@ -711,7 +711,11 @@ internal sealed partial class ShooterModule
     {
         if (a.Hunting.Reason == HuntReason.None)
             return 0;
-        if (_now >= a.Hunting.Until)
+        // Its time is up with the place in sight: it looks in, rather than turning round a few steps short (2026-12-28).
+        bool nearlyThere = _tuning.Navigation.KeepsItsWay && a.Goal == Goal.Hunt && a.Hunting.Reason != HuntReason.SideQuest && _now < a.Hunting.Until + 8
+            && a.Hunting.ArsUntil <= 0 && Vector2.DistanceSquared(PositionOf(a.EntityIndex), a.Hunting.Point) < Scaled(40f) * Scaled(40f)
+            && Nav.WalksToward(a, a.Hunting.Point - PositionOf(a.EntityIndex));
+        if (_now >= a.Hunting.Until && !nearlyThere)
         {
             a.Hunting.Reason = HuntReason.None;
             return 0;
@@ -720,7 +724,7 @@ internal sealed partial class ShooterModule
             return a.Goal == Goal.Hunt ? 1.1f : 0.95f; // ShooterModule.Company.cs
         if (a.Hunting.Reason == HuntReason.SideQuest)
             return a.Goal == Goal.Hunt ? 1.05f : 0.9f; // ShooterModule.SideQuests.cs
-        float left = (float)((a.Hunting.Until - _now) / Math.Max(1, a.Hunting.Until - a.Hunting.Started));
+        float left = (float)(Math.Max(0, a.Hunting.Until - _now) / Math.Max(1, a.Hunting.Until - a.Hunting.Started));
         // Avenging (SocialGroupSystem.cs) wants a little more than the
         // plain revenge does [guess]: the friend is gone and the killer is
         // owed. (MindSystem.Relations.cs): both wants now read the web —
@@ -858,7 +862,7 @@ internal sealed partial class ShooterModule
         }
 
         bool near = Vector2.DistanceSquared(position, leg) < HuntSearchRange * HuntSearchRange;
-        if ((!near || a.Way.Points.Count > 0) && Nav.OwnWaySteer(a, position, leg, legZ, breach: allowBreachable))
+        if ((!near || a.Way.Points.Count > 0) && Nav.OwnWaySteer(a, position, leg, legZ, breach: allowBreachable, shared: a.Nav.HuntFlow is not null && _tuning.Navigation.KeepsItsWay))
             return true; // its own way there (NavigationSystem.Routes.cs)
         bool ownComing = !near && Nav.RoutesOn && (a.Way.Job is not null || _now >= a.Way.RetryAt); // being worked out, or in the queue for it
         if (a.Nav.HuntFlow is null && !near && Nav.EnsureRoamFields())
@@ -876,7 +880,7 @@ internal sealed partial class ShooterModule
                 }
             }
             if (best >= 0)
-                a.Nav.HuntFlow = Nav.RoamFlow(a.Team)[best];
+                a.Nav.HuntFlow = Nav.RoamFlow(a.Team)[_tuning.Navigation.KeepsItsWay ? OnTheWayTo(a, feet, leg, best) : best];
         }
         bool atFlowEnd = a.Nav.HuntFlow is not null && Vector2.DistanceSquared(position, a.Nav.HuntFlow.Target) < 6f * 6f;
         bool wantSearch = near || a.Nav.HuntFlow is null || atFlowEnd;
@@ -920,6 +924,30 @@ internal sealed partial class ShooterModule
             return true; // waiting for a route search; keep the last steering point
         a.Nav.Steer = a.Nav.HuntFlow.SteerPoint(feet);
         return true;
+    }
+
+    /// <summary>
+    /// The roam point to walk by on the way to a leg: of those from which it is searched for, the one that makes the least of a way round.
+    /// The one nearest the leg may lie past it or off to the side, and with the leg in reach the searched route turned the
+    /// bot back the way it had come (a third of what turned walkers round at one job, 2026-12-28).
+    /// </summary>
+    private int OnTheWayTo(Agent a, Vector3 feet, Vector2 leg, int nearest)
+    {
+        const float inReach = 0.9f * HuntSearchRange;
+        FlowField[] fields = Nav.RoamFlow(a.Team);
+        int best = nearest;
+        // The rest counts for a little more than its length: it is as the crow flies.
+        float least = fields[nearest].DistanceFrom(feet) + 1.3f * Vector2.Distance(_roamPoints[nearest].Position, leg);
+        for (int i = 0; i < _roamPoints.Length; i++)
+        {
+            float rest = Vector2.Distance(_roamPoints[i].Position, leg);
+            if (rest > inReach)
+                continue;
+            float all = fields[i].DistanceFrom(feet) + 1.3f * rest;
+            if (all < least)
+                (best, least) = (i, all);
+        }
+        return best;
     }
 
     /// <summary>[guess] How long a failed leg is not searched again: 1 s, doubling with each failure in a row, at most 30 s.</summary>

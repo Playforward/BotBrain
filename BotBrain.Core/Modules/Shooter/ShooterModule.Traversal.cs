@@ -212,6 +212,15 @@ internal sealed partial class ShooterModule
             sumZ += _entities[o.EntityIndex].Z;
             mates++;
         }
+        if (Ctx.ChainKnown) // people of its squad
+            foreach (uint id in Ctx.Units.Keys)
+                if (_entityIndex.TryGetValue(id, out int i) && _agentOfEntity[i] < 0 && (_entities[i].Flags & (EntityFlags.Alive | EntityFlags.Parachuting)) == EntityFlags.Alive
+                    && SameSquad(a, id))
+                {
+                    sum += PositionOf(i);
+                    sumZ += _entities[i].Z;
+                    mates++;
+                }
         if (mates == 0)
             return null;
         z = sumZ / mates;

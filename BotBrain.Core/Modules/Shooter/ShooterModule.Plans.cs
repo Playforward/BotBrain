@@ -36,7 +36,7 @@ internal sealed partial class ShooterModule
             return ZoneCallsBack(a);
         if (!PlaysSite(a))
             return false;
-        if (OrderedSiteFor(a) >= 0 || Ctx.Pushing(a))
+        if (OrderedSiteFor(a) >= 0 || LentTo(a) >= 0 || Ctx.Pushing(a))
             return true;
         return StanceOf(a.Objectives.Site, a.Team) == Stance.Stop
             && (a.Mind.TeamFocus > 0.25f || Vector2.DistanceSquared(position, _sites[a.Objectives.Site].Stand) < Ctx.BySite(_sites[a.Objectives.Site], 60f) * Ctx.BySite(_sites[a.Objectives.Site], 60f));

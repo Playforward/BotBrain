@@ -61,22 +61,24 @@ internal sealed partial class NavigationSystem
     /// while it has none (close by, still being worked out, no way): the caller
     /// steers as it did before.
     /// </summary>
-    internal bool OwnWaySteer(Agent a, Vector2 position, Vector2 to, float toZ, float direct = 0f, bool hurried = false, bool breach = false)
+    /// <param name="shared">There is a shared way right to that place, which it walks until its own has come: its own is not worth turning round for.</param>
+    internal bool OwnWaySteer(Agent a, Vector2 position, Vector2 to, float toZ, float direct = 0f, bool hurried = false, bool breach = false, bool shared = false)
     {
         if (!RoutesOn)
             return false;
         TickPart was = Stats.Turn(TickPart.Navigation);
-        bool steers = SteerOwnWay(a, position, to, toZ, direct, hurried, breach) || WaitsForOwnWay(a, position);
+        bool steers = SteerOwnWay(a, position, to, toZ, direct, hurried, breach, shared) || !shared && WaitsForOwnWay(a, position);
         Stats.Turn(was);
         return steers;
     }
 
-    private bool SteerOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, bool breach)
+    private bool SteerOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, bool breach, bool shared)
     {
         float left = Vector2.Distance(position, to);
         if (a.Way.Points.Count > 0)
         {
-            if (Vector2.DistanceSquared(a.Way.To, to) > 6f * 6f || left < RouteT.HandOverM || a.Nav.StuckRun >= 2)
+            if (a.Nav.StuckRun >= 2 || (Vector2.DistanceSquared(a.Way.To, to) > 6f * 6f && !WayStillServes(a, position, to, toZ, left, direct, hurried, breach))
+                || left < RouteT.HandOverM && !(NavT.KeepsItsWay && WayLeft(a, position) > 1.5f * RouteT.HandOverM))
                 DropOwnWay(a, a.Nav.StuckRun >= 2 ? 10f : 0f);
             else if (FollowOwnWay(a, position))
             {
@@ -86,7 +88,7 @@ internal sealed partial class NavigationSystem
                     Stats.OwnWayNews++;
                     AskOwnWay(a, position, to, toZ, direct, false, breach);
                 }
-                CollectOwnWay(a, to);
+                CollectOwnWay(a, to, shared);
                 return true;
             }
             else
@@ -96,9 +98,66 @@ internal sealed partial class NavigationSystem
             }
         }
         if (a.Way.Job is not null)
-            return CollectOwnWay(a, to) && FollowOwnWay(a, position);
+            return CollectOwnWay(a, to, shared) && FollowOwnWay(a, position);
         if (left >= RouteT.FromM && _now >= a.Way.RetryAt)
             AskOwnWay(a, position, to, toZ, direct, hurried, breach); // sets off the usual way meanwhile
+        return false;
+    }
+
+    private NavigationTuning NavT => _tuning.Navigation;
+
+    /// <summary>How far it still is along its own way: near as the crow flies is not near when the way goes round.</summary>
+    private static float WayLeft(Agent a, Vector2 position)
+    {
+        float left = 0;
+        Vector2 from = position;
+        for (int i = Math.Max(1, a.Way.Index); i < a.Way.Points.Count; i++)
+        {
+            left += Vector2.Distance(from, Flat(a.Way.Points[i]));
+            from = Flat(a.Way.Points[i]);
+        }
+        return left;
+    }
+
+    /// <summary>
+    /// Where it is going has moved a little for how far off it is: it walks on along the way it has while a new one is
+    /// worked out. Dropping it turned it onto the shared way and, half a second on, back onto its own (2026-12-28).
+    /// </summary>
+    private bool WayStillServes(Agent a, Vector2 position, Vector2 to, float toZ, float left, float direct, bool hurried, bool breach)
+    {
+        if (!NavT.KeepsItsWay || left < RouteT.FromM || Vector2.Distance(a.Way.To, to) > 0.35f * left)
+            return false;
+        if (a.Way.Job is null)
+            AskOwnWay(a, position, to, toZ, direct, hurried, breach);
+        return a.Way.Job is not null;
+    }
+
+    /// <summary>
+    /// Whether a way that has just come would turn it round, when it is walking already: it set off by the shared way half a
+    /// second ago. A player goes on the way they took; the commonest cause of all of pacing to and fro (2026-12-28).
+    /// </summary>
+    internal bool TurnsItRound(Agent a, Vector2 position)
+    {
+        if (!NavT.KeepsItsWay)
+            return false;
+        Vector2 going = new(_entities[a.EntityIndex].Vx, _entities[a.EntityIndex].Vy);
+        float speed = going.Length(), ahead = 0;
+        if (speed < WalkingMS)
+            return false;
+        Vector2 at = position;
+        for (int i = Math.Max(1, a.Way.Index); i < a.Way.Points.Count; i++)
+        {
+            // Where the way has it some steps on, whatever little hooks it makes at first.
+            Vector2 next = Flat(a.Way.Points[i]);
+            float leg = Vector2.Distance(at, next);
+            if (ahead + leg >= AtHandM)
+            {
+                Vector2 there = Vector2.Lerp(at, next, (AtHandM - ahead) / leg) - position;
+                return Vector2.Dot(there, going) < BackCos * there.Length() * speed;
+            }
+            ahead += leg;
+            at = next;
+        }
         return false;
     }
 
@@ -344,7 +403,7 @@ internal sealed partial class NavigationSystem
     }
 
     /// <summary>Takes up the way asked for once its tick has come; true when it now has one to the place it wants.</summary>
-    private bool CollectOwnWay(Agent a, Vector2 to)
+    private bool CollectOwnWay(Agent a, Vector2 to, bool shared)
     {
         if (a.Way.Job is not { } job || _tick < a.Way.JobTick)
             return false;
@@ -377,6 +436,12 @@ internal sealed partial class NavigationSystem
             if (d < close - 0.5f)
                 (close, a.Way.Index) = (d, k);
             walked += leg.Length();
+        }
+        if (shared && TurnsItRound(a, here))
+        {
+            Stats.OwnWaysBack++;
+            DropOwnWay(a, IndivRange(a, 8f, 16f));
+            return false;
         }
         a.Way.ThinkAt = _now + IndivRange(a, 4f, 9f);
         Stats.OwnWays++;

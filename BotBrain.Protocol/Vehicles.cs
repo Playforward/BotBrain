@@ -28,6 +28,12 @@ public sealed class VehicleSpec
     public List<float[]> Doors { get; set; } = [];
     /// <summary>How close to a door a body must stand to get in by it, metres.</summary>
     public float DoorReachM { get; set; } = 2;
+    /// <summary>
+    /// What whoever is aboard gets while they are, in any seat (2026-12-28, optional): <see cref="EffectKinds.Heal"/> and
+    /// <see cref="EffectKinds.Resupply"/>, the words the kit catalog uses. The body does the healing and refilling; the
+    /// brain only decides to get in for it. Null or empty: nothing.
+    /// </summary>
+    public List<string>? OccupantEffects { get; set; }
     public List<SeatSpec> Seats { get; set; } = [];
     public List<GunSpec> Guns { get; set; } = [];
     /// <summary>How it drives, for a vehicle with a <c>drive</c> seat (2026-11-30); null when the body gives no numbers (the brain then uses its own defaults).</summary>

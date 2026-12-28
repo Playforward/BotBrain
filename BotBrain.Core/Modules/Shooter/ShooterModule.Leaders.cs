@@ -67,7 +67,8 @@ internal sealed partial class ShooterModule
     private bool _unitsDirty;
     private int _orderAbility = -1, _platoonOrderAbility = -1, _commandOrderAbility = -1;
     private float _strikeShared;
-    private readonly Dictionary<byte, double> _teamStrikeReadyAt = [];
+    /// <summary>When the next strike or sweep may come, by who shares the wait (<see cref="StrikeUnit"/>).</summary>
+    private readonly Dictionary<(byte Team, int Platoon), double> _strikeReadyAt = [];
     private readonly List<CommandRecord> _leadCommands = [];
 
     internal struct PendingStrike
@@ -147,6 +148,32 @@ internal sealed partial class ShooterModule
         };
         Ctx.ChainKnown = true;
         _unitsDirty = true;
+    }
+
+    /// <summary>
+    /// Whether a player is in this one's squad, a person as well as a bot
+    /// (2026-12-28; only bots were asked before, so no medic counted a downed
+    /// person as its own squad's): by the units the game tells of, else, in a
+    /// game that tells of none, by the brain's own squads, which hold only bots.
+    /// </summary>
+    internal bool SameSquad(Agent a, uint entityId)
+    {
+        if (!_entityIndex.TryGetValue(entityId, out int i) || _entities[i].Team != a.Team)
+            return false;
+        if (_agentOfEntity[i] >= 0)
+            return _agents[_agentOfEntity[i]].Social.Squad == a.Social.Squad;
+        return UnitsOf(a, entityId, out UnitInfo mine, out UnitInfo theirs) && mine.Squad >= 0 && mine.Squad == theirs.Squad;
+    }
+
+    /// <summary>The same for the platoon; false in a game without them.</summary>
+    internal bool SamePlatoon(Agent a, uint entityId) =>
+        _entityIndex.TryGetValue(entityId, out int i) && _entities[i].Team == a.Team
+        && UnitsOf(a, entityId, out UnitInfo mine, out UnitInfo theirs) && mine.Platoon >= 0 && mine.Platoon == theirs.Platoon;
+
+    private bool UnitsOf(Agent a, uint entityId, out UnitInfo mine, out UnitInfo theirs)
+    {
+        theirs = default;
+        return Ctx.Units.TryGetValue(a.EntityId, out mine) && Ctx.Units.TryGetValue(entityId, out theirs);
     }
 
     /// <summary>The team of a player the brain has seen, or 255.</summary>
@@ -945,14 +972,55 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>
+    /// Whose wait after a strike a leader shares: its platoon's; the whole
+    /// side's (-1) in a game without platoons. Until 2026-12-28 always the
+    /// side's: eight platoons took turns, and three strikes in four came 20 to
+    /// 22 s after the last.
+    /// </summary>
+    private int StrikeUnit(Agent a)
+    {
+        if (Ctx.Units.TryGetValue(a.EntityId, out UnitInfo u) && u.Platoon >= 0)
+            return u.Platoon;
+        return (uint)a.Social.Squad < (uint)_squads.Count ? _squads[a.Social.Squad].Platoon : -1;
+    }
+
+    /// <summary>Until when this leader's side of the shared wait runs. A commander's is its own (-1) and that of the platoon it stands in, as a game may count either.</summary>
+    private double StrikeSharedUntil(Agent a)
+    {
+        double until = _strikeReadyAt.GetValueOrDefault((a.Team, StrikeUnit(a)));
+        return a.Social.Rank >= Ranks.Commander ? Math.Max(until, _strikeReadyAt.GetValueOrDefault((a.Team, -1))) : until;
+    }
+
+    private void StrikeSharedFrom(Agent a)
+    {
+        if (_strikeShared <= 0)
+            return;
+        _strikeReadyAt[(a.Team, StrikeUnit(a))] = _now + _strikeShared;
+        if (a.Social.Rank >= Ranks.Commander)
+            _strikeReadyAt[(a.Team, -1)] = _now + _strikeShared;
+    }
+
+    /// <summary>
+    /// When a leader waiting on the shared cooldown looks again: some time after
+    /// it is over, each its own, and now and then a good while after. Looking
+    /// every few seconds all through the wait, the first to look called one the
+    /// moment it ended [guess at the times].
+    /// </summary>
+    private double StrikeLookAgain(Agent a, double shared) =>
+        shared + 1.5 + IndivRange(a, 0f, 1f) * IndivRange(a, 4f, 26f) * (1.3f - 0.6f * a.Mind.Initiative);
+
+    /// <summary>
     /// What a leader of any rank has that shows the enemy for a while (a drone, a sensor or a satellite sweep):
     /// point-targeted reveal abilities scanned over contested objectives or known enemy clusters.
     /// </summary>
     private void ScanThink(Agent a)
     {
         a.Social.ScanThinkAt = _now + a.SimRng.Range(4f, 8f);
-        if (_teamStrikeReadyAt.TryGetValue(a.Team, out double shared) && _now < shared)
+        if (StrikeSharedUntil(a) is var shared && _now < shared)
+        {
+            a.Social.ScanThinkAt = StrikeLookAgain(a, shared);
             return;
+        }
         int ability = ReadyAbility(a, "reveal", "point");
         if (ability < 0)
             return;
@@ -989,8 +1057,7 @@ internal sealed partial class ShooterModule
             return;
         float z = Nav.MapSnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
         a.Social.AbilityReadyAt[ability] = _now + MathF.Max(spec.CooldownS, 10f);
-        if (_strikeShared > 0)
-            _teamStrikeReadyAt[a.Team] = _now + _strikeShared;
+        StrikeSharedFrom(a);
         QueueAbility(a, ability, 0, new Vector3(bestAt, z), float.NaN);
     }
 
@@ -1029,8 +1096,11 @@ internal sealed partial class ShooterModule
     {
         NoteStrikeRefused(a);
         a.Social.StrikeThinkAt = _now + a.SimRng.Range(3f, 6f);
-        if (_teamStrikeReadyAt.TryGetValue(a.Team, out double shared) && _now < shared)
+        if (StrikeSharedUntil(a) is var shared && _now < shared)
+        {
+            a.Social.StrikeThinkAt = StrikeLookAgain(a, shared);
             return;
+        }
         int ability = ReadyAbility(a, "strike");
         if (ability < 0 || a.SimRng.NextFloat() >= 0.3f + 0.6f * a.Mind.Initiative)
             return;
@@ -1091,8 +1161,7 @@ internal sealed partial class ShooterModule
             Stats.StructureStrikes++;
         Vector2 aim = bestAt + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (2f + 6f * (1f - sense));
         a.Social.AbilityReadyAt[ability] = _now + spec.CooldownS;
-        if (_strikeShared > 0)
-            _teamStrikeReadyAt[a.Team] = _now + _strikeShared;
+        StrikeSharedFrom(a);
         QueueAbility(a, ability, 0, new Vector3(aim, z), float.NaN);
         _pendingStrikes.Add(new PendingStrike { LandAt = _now + spec.DelayS, Point = aim, Z = z, Radius = radius, Team = a.Team, Sense = sense });
         (a.Social.StrikeAsked, a.Social.StrikeAskedAt, a.Social.StrikeAskedPoint) = (ability, _now, aim);

@@ -128,7 +128,7 @@ internal sealed partial class ShooterModule
     /// </summary>
     private bool HoldsStructure(Agent a)
     {
-        if (_repairs.Length == 0)
+        if (_repairs.Length == 0 || LentTo(a) >= 0)
             return false;
         if (a.Objectives.HoldDuty == 0)
             a.Objectives.HoldDuty = DutyOf(a.Mind);
@@ -222,6 +222,8 @@ internal sealed partial class ShooterModule
                 / (1f + holders) / (1f + Vector2.Distance(from, r.Stand) / Scaled(200f)) * a.SimRng.Range(0.8f, 1.2f);
             if (i == a.Objectives.HoldSite)
                 score *= 1.5f; // keeps what it holds unless something is clearly better
+            else if (_tuning.Navigation.KeepsItsWay && Nav.WayLeadsBack(a, from, r.Stand))
+                score *= 0.3f; // walked past it already
             if (score > bestScore)
             {
                 bestScore = score;
@@ -249,6 +251,7 @@ internal sealed partial class ShooterModule
         ref RepairSiteState r = ref _repairs[a.Objectives.HoldSite];
         Vector2 enemy = NearestEnemySpawn(a.Team, r.Position);
         float toward = MathF.Atan2(enemy.Y - r.Stand.Y, enemy.X - r.Stand.X);
+        KeepPostOnTheWay(a, position); // ShooterModule.Circling.cs
         if (!a.Objectives.HasPost || _now >= a.Objectives.PostUntil)
         {
             a.Objectives.HasPost = false;

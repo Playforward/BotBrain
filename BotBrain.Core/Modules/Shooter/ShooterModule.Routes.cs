@@ -38,8 +38,8 @@ internal sealed partial class ShooterModule
         bool hurried = StanceOf(a.Objectives.Site, a.Team) == Stance.Stop || Ctx.Pushing(a);
         float direct = Nav.SiteFlow(a.Objectives.Site, a.Team).DistanceFrom(new Vector3(position, z));
         return float.IsFinite(direct) && (a.Objectives.HasWayIn
-            ? Nav.OwnWaySteer(a, position, Flat(a.Objectives.WayIn), a.Objectives.WayIn.Z, direct, hurried)
-            : Nav.OwnWaySteer(a, position, s.Stand, s.StandZ, direct, hurried));
+            ? Nav.OwnWaySteer(a, position, Flat(a.Objectives.WayIn), a.Objectives.WayIn.Z, direct, hurried, shared: true)
+            : Nav.OwnWaySteer(a, position, s.Stand, s.StandZ, direct, hurried, shared: true));
     }
 
     /// <summary>

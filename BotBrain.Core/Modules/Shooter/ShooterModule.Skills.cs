@@ -1613,6 +1613,7 @@ internal sealed partial class ShooterModule
             a.Nav.StuckReference = position;
             a.Nav.StuckCheckAt = _now + 1;
         }
+        Vehicles.MindHulls(a, position, direction); // VehicleRacingModule.Clearing.cs
         if (VehicleRacingModule.AroundHulls(a, position, _now, ref direction))
             return;
         if (_now < a.Nav.SidestepUntil)

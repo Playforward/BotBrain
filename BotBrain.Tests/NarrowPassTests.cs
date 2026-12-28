@@ -183,4 +183,36 @@ public sealed class NarrowPassTests
         });
         Assert.True(passed < 40, $"by it after {passed:F0} s, {world.Stats.WaysRoundHulls} ways round looked for");
     }
+
+    /// <summary>
+    /// A parked hull across the way, straight or at a slant: it is seen coming and walked round, and nobody is first held up
+    /// against it (nine in ten of the reference game's stuck bots stood at one, 2026-12-28).
+    /// </summary>
+    [Theory]
+    [InlineData(90)]
+    [InlineData(45)]
+    [InlineData(20)]
+    public void A_parked_hull_ahead_is_walked_round_before_it_stops_anybody(float yaw)
+    {
+        (int stuck, int by) = Walkers(yaw, minds: true);
+        (int stuckBefore, _) = Walkers(yaw, minds: false);
+        TestContext.Current.SendDiagnosticMessage($"yaw {yaw}: stuck {stuckBefore} -> {stuck}, {by} of 6 by");
+        Assert.Equal(6, by);
+        Assert.True(stuck <= 1 && stuck <= stuckBefore, $"stuck {stuckBefore} times -> {stuck}");
+    }
+
+    private static (int Stuck, int By) Walkers(float yaw, bool minds)
+    {
+        int stuck = 0, by = 0;
+        for (ulong seed = 1; seed <= 6; seed++)
+        {
+            (Simulation sim, World world) = Start(Placed(1, 30, yaw), true, [(18, 47 + seed)], seed);
+            world.Tuning.Navigation.MindsHulls = minds;
+            bool passed = false;
+            Play(sim, world, 25, _ => passed |= sim.Players[0].Position.X > 40);
+            stuck += (int)world.Stats.StuckEvents;
+            by += passed ? 1 : 0;
+        }
+        return (stuck, by);
+    }
 }

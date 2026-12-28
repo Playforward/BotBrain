@@ -57,6 +57,7 @@ internal sealed partial class VehicleRacingModule
         _driveMode = Ctx.Controls.Contract(ControlMode.Drive) is not null;
         foreach (VehicleSpec spec in manifest.Vehicles)
         {
+            ReadRefills(spec); // VehicleRacingModule.Refill.cs
             VehicleClass c = new(spec);
             foreach (SeatSpec seat in spec.Seats)
             {
@@ -171,6 +172,7 @@ internal sealed partial class VehicleRacingModule
         a.Objectives.Interacting = false;
         a.NeedsDecision = true;
         a.Vehicle.BailAt = double.NaN;
+        NoteBoarded(a, to, vehicle); // VehicleRacingModule.Refill.cs
         Ctx.EndCamp(a);
         if (to == ControlMode.Turret)
         {
@@ -605,6 +607,12 @@ internal sealed partial class VehicleRacingModule
         }
         if (best is null || a.SimRng.NextFloat() >= bestWant)
             return false;
+        return StartMount(a, best, bestSeat, position);
+    }
+
+    /// <summary>Sets out for a seat (-1: any passenger's); false when there is nowhere to get in from.</summary>
+    private bool StartMount(Agent a, VehicleState best, int bestSeat, Vector2 position)
+    {
         Vector3 place = VehicleAt(best);
         Vector2 stand;
         float standZ;
@@ -641,6 +649,7 @@ internal sealed partial class VehicleRacingModule
             Stats.WheelAsksOnFoot++;
         }
         SetGoal(a, Goal.Mount);
+        a.Vehicle.MountToRefill = false;
         a.Vehicle.MountVehicle = best.Id;
         a.Vehicle.MountSeat = bestSeat;
         a.Vehicle.MountStand = stand;
@@ -661,8 +670,10 @@ internal sealed partial class VehicleRacingModule
         if (!Ctx.VehicleOf.TryGetValue(a.Vehicle.MountVehicle, out int k))
             return false;
         VehicleState v = _vehicleList[k];
-        if (!Ctx.VehicleAlive(v) || _now - a.Vehicle.MountSince >= (CarrySiteOf(v) >= 0 ? CarryCallWalkS : 30))
+        if (!Ctx.VehicleAlive(v) || _now - a.Vehicle.MountSince >= (a.Vehicle.MountToRefill ? RefillWalkS : CarrySiteOf(v) >= 0 ? CarryCallWalkS : 30))
             return false;
+        if (a.Vehicle.MountToRefill && !StillWorthFilling(a, v))
+            return false; // seen to on the way, or it has driven off
         if (a.Vehicle.MountSeat < 0)
             return FreeRide(v); // any passenger seat
         if (v.GunOut)
@@ -679,6 +690,7 @@ internal sealed partial class VehicleRacingModule
         }
         a.Vehicle.MountVehicle = 0;
         a.Vehicle.MountSeat = -1;
+        a.Vehicle.MountToRefill = false;
         if (a.Goal == Goal.Mount)
             SetGoal(a, Goal.None);
         a.Nav.HasSteer = false;
@@ -719,7 +731,7 @@ internal sealed partial class VehicleRacingModule
             a.Vehicle.MountBestDist = d;
             a.Vehicle.MountBestAt = _now;
         }
-        else if (d > reach && _now - a.Vehicle.MountBestAt >= FlowT.MountStallTimeoutS)
+        else if (d > reach && _now - a.Vehicle.MountBestAt >= FlowT.MountStallTimeoutS * (a.Vehicle.MountToRefill ? 2.5f : 1f)) // a longer walk goes round more
         {
             Stats.MountStalls++;
             EndMount(a, ban: true);
@@ -800,6 +812,11 @@ internal sealed partial class VehicleRacingModule
             if (underWay)
             {
                 a.Vehicle.RideMovingAt = _now;
+                return;
+            }
+            if (Filling(a, v)) // VehicleRacingModule.Refill.cs
+            {
+                a.Trace.Why = "patching up aboard";
                 return;
             }
             if (_now - a.Vehicle.SeatAskedAt < 1.5)
@@ -915,7 +932,7 @@ internal sealed partial class VehicleRacingModule
             quiet = (GunT.IdleS + 45 * a.Mind.Camper * a.Mind.Camper + 10 * a.Mind.GunLove) * (1.2f - 0.7f * a.Mind.Restless) * a.Mind.Own("gun_quiet", 0.7f, 1.2f, a.Spawn.Lives);
         if (parked) // VehicleRacingModule.Wedged.cs
             quiet = ParkedQuiet(a, v);
-        if (_now - a.Vehicle.GunBusyAt > quiet)
+        if (_now - a.Vehicle.GunBusyAt > quiet && !Filling(a, v))
         {
             if (parked && _now - a.Vehicle.SeatAskedAt >= 1.5)
                 _ = Wedged(v) ? Stats.LeftWedged++ : Stats.LeftParked++;

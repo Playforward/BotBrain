@@ -450,6 +450,19 @@ internal sealed partial class ShooterModule
     /// <summary>How long without a hit before a veteran in cover heals there, seconds [guess].</summary>
     private const float TuckedQuietS = 0.8f;
 
+    /// <summary>Somebody can see to its wounds without its going anywhere: itself, or a teammate close by with a kit that is ready.</summary>
+    internal bool CanBeHealedHere(Agent a, Vector2 position)
+    {
+        if (a.Gear is { } own && (Ready(own, GearEffect.Heal, GearUse.Self) >= 0 || Ready(own, GearEffect.Heal, GearUse.Ally) >= 0))
+            return true;
+        int count = Ctx.QueryNear(position, _tuning.Gear.HealerNearM);
+        for (int i = 0; i < count; i++)
+            if (_agentOfEntity[Ctx.Near[i]] is int k and >= 0 && _agents[k] is { Alive: true, Gear: { } gear } other && other != a && other.Team == a.Team
+                && Ready(gear, GearEffect.Heal, GearUse.Ally) >= 0)
+                return true;
+        return false;
+    }
+
     /// <summary>The first carried item with these effects and this use that has uses left and is ready; -1 for none.</summary>
     private int Ready(GearState g, GearEffect effect, GearUse use)
     {
@@ -547,7 +560,7 @@ internal sealed partial class ShooterModule
             float maxAssistRange = calloutBypass ? MathF.Max(_tuning.Gear.DownedKnownM, CalloutT.HealReviveRangeM) : 0f;
             if (downed && canRevive)
             {
-                bool squadmate = _agentOfEntity[i] >= 0 && _agents[_agentOfEntity[i]].Social.Squad == a.Social.Squad;
+                bool squadmate = SameSquad(a, e.Id);
                 if (d > MathF.Max(squadmate ? _tuning.Gear.SquadDownedKnownM : _tuning.Gear.DownedKnownM, maxAssistRange))
                     continue;
                 urgency = 1f;
@@ -682,7 +695,7 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>Gunfire from the other side near a place lately, as heard: the shooting that downed someone may still be going on.</summary>
-    private bool Dangerous(Agent a, Vector2 at)
+    internal bool Dangerous(Agent a, Vector2 at)
     {
         if (_now - a.Combat.LastAttackedAt < DangerS || a.Combat.Suppression > 2)
             return true;

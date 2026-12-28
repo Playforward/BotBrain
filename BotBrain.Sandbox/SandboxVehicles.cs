@@ -204,13 +204,14 @@ internal sealed partial class SandboxVehicles
     /// <summary>A step on foot kept out of the hulls: along them where it can, else none at all. One already inside may walk out.</summary>
     public Vector2 KeepOut(Vector2 from, Vector2 to)
     {
-        if (!SolidOnFoot || !InHull(to) || InHull(from))
+        if (!SolidOnFoot || !InHull(to, out Vector2 f) || InHull(from, out _))
             return to;
-        Vector2 alongX = new(to.X, from.Y), alongY = new(from.X, to.Y);
-        return !InHull(alongX) ? alongX : !InHull(alongY) ? alongY : from;
+        Vector2 step = to - from, r = new(f.Y, -f.X);
+        Vector2 alongSide = from + f * Vector2.Dot(step, f), alongEnd = from + r * Vector2.Dot(step, r);
+        return !InHull(alongSide, out _) ? alongSide : !InHull(alongEnd, out _) ? alongEnd : from;
     }
 
-    private bool InHull(Vector2 p)
+    private bool InHull(Vector2 p, out Vector2 forward)
     {
         foreach (SimVehicle v in All)
         {
@@ -218,8 +219,12 @@ internal sealed partial class SandboxVehicles
                 continue;
             Vector2 d = p - new Vector2(m.Position.X, m.Position.Y), f = m.Forward, r = new(f.Y, -f.X);
             if (MathF.Abs(Vector2.Dot(d, f)) < m.Spec.HalfLength + GridMap.AgentRadius && MathF.Abs(Vector2.Dot(d, r)) < m.Spec.HalfWidth + GridMap.AgentRadius)
+            {
+                forward = f;
                 return true;
+            }
         }
+        forward = default;
         return false;
     }
 

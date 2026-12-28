@@ -538,7 +538,7 @@ the squad's point; each bot picks its own when it arrives
   - *Push cue* (`ShooterModule.Pushes.cs`): a friendly blast within `CueAreaM` 18 m of an objective its side is taking; attackers of it within `CueHearM` 80 m answer with 0.45 + 0.35 × Rush + 0.15 × Boldness + 0.3 × (Aggression − 0.55) (0.1–0.95), pushing for 3–7 s: no hang-back hold, no staying in cover, objective × 1.6, hunt × 0.4, camp × 0.3, chase × 0.5.
   - *Flocking* (same file): on an enemy claim against one of its side's objectives, at most max(2, side / 8) bots go; each eligible one (not fighting or busy, no post unless Discipline ≤ −0.5, 12–160 m away) with 0.28 − 0.14 × Discipline + 0.12 × Boldness + 0.25 × (Aggression − 0.55) + 0.15 if idle − 0.25 × distance / 160 (0.02–0.7). Objective players switch site for 45 s (× 0.7–1.3); others hunt there (`HuntReason.Flock`, want 0.85 + 0.3 × Rush).
   - *Spawn push* (same file): "winning" = over the last `WinWindowS` 120 s at least `WinLeastKills` 8 kills on a side and `WinRatio` 1.6 × its kills back. Every 8–16 s a bot owing no objective and not camping or helping draws 0.1 + 0.2 × Boldness + 0.5 × (Aggression − 0.55) + 0.15 × Rush (0–0.55); the hunt (`HuntReason.SpawnPress`, want 0.6 + 0.4 × Rush, 45–90 s) goes to `SpawnEdgeM` 28 m + the spawn's radius short of the enemy spawn nearest it, 12 m either side.
-  - *Resupply* (`ShooterModule.Supply.cs`): need = 1 − reserve / the most it carried this life (1 on the sidearm). Goes at need ≥ 0.85 − 0.35 × Savvy; score (0.5 + 0.9 × need) × (1 − (d / 180)^1.5) × (0.7 + 0.5 × Savvy); a point near shooting is skipped by veterans, sometimes taken by rookies. Stands within 0.7 × `area_m` until refilled or 12 s.
+  - *Resupply* (`ShooterModule.Supply.cs`): need = 1 − reserve / the most it carried on foot this life (1 on the sidearm; a mounted gun's endless rounds do not count, 2026-12-28). Goes at need ≥ 0.85 − 0.35 × Savvy; score (0.5 + 0.9 × need) × (1 − (d / 180)^1.5) × (0.7 + 0.5 × Savvy); a point near shooting is skipped by veterans, sometimes taken by rookies. Stops within 0.7 × `area_m` and stands until refilled or 12 s; once there, a nudge inside `area_m` does not begin the wait again (2026-12-28). `area_m` must be no more than the smallest point's real reach, or bots stop short and wait for nothing.
     Out of rounds in a fight (2026-12-15): no rounds in the magazine or reserve, and no sidearm (no `swap_weapon` action, already on it, or it was seen dry this life, judged 1.5 s after a swap), only once it carried rounds this life: an enemy in sight no longer holds it (`DryBreakOff`, first in Decide's visible-enemy preemption). After (1 − Savvy) × 2.5 s × a persona hash it goes for a resupply point (no think wait; a point near shooting counts half, never skipped), or with none known takes cover from the enemy with no peeks (8 s between tries). At knife reach (< 4 m, a game with `melee`) it knifes instead. Counters `DryToSupply`, `DryToCover` on the habits line [guess, all].
   - *Spawn choice* (`ShooterModule.SpawnChoice.cs`): the offered spawn weighs 3, others 1; a death within 15 s of spawning counts against spawns within 30 m for 240 s; two or more such deaths multiply the weight by 0.08^(deaths − 1) unless the persona is stubborn (hash < 0.2 + 0.1 × Grudge − 0.08 × Discipline, 0.05–0.45).
   - *Passive gear* (`ShooterModule.Gear.Passive.cs`): a sweep every 2 s; `reveal` shows enemies moving faster than 1.2 m/s or firing within the item's `reach_m` (default 40 m) as a team contact, 3 m off; `jam` hides its side within its reach.
@@ -1398,6 +1398,22 @@ spread-out attack left it with one or two people.
 (few lost, almost none not found), stuck recoveries, and that attackers still
 win some matches.
 
+## A quiet objective lends its defenders (`ShooterModule.Lending.cs`, 2026-12-28)
+
+Once a second, for a side that defends more than one objective: where enemies known to the side outnumber those at an
+objective, a quiet one lends its spare defenders. `lend_garrison` (3) always stay, at most `lend_share` (0.67) of the rest go,
+from within `lend_reach_m`; the keenest and nearest first, friends with their friend. They go back when it is over. Nobody goes
+against a person's order. Off: `objectives.lend_defenders`. Tests: `LendingTests`.
+
+## Strikes and people in the squad (2026-12-28)
+
+- **Each platoon has its own wait** between strikes (`_strikeReadyAt`), and after it each leader takes its own time to look for a
+  target again (`StrikeLookAgain`): one wait for the whole side made strikes come by the clock.
+- **People count as squadmates:** `SameSquad` and `SamePlatoon` take any entity, not only bots. A person who is down is noticed after
+  the time a bot takes to call, and rescued like one (`NoticeDownedPeople`). Ask these two, never compare agents' squads, or
+  people are left out. Tests: `SquadmateTests`, `LeaderTests`.
+- **A gate is worked by touch** only where the place to stand is inside the gate itself (`InsideBarrier`).
+
 ## Fixed guns that guard nothing
 
 Where every objective starts out nobody's, a side's fixed guns by its spawn guard nothing. A bot used to man them, mend
@@ -1431,6 +1447,10 @@ A stuck recovery (`CheckStuck`) is the last resort: a second lost, then a step t
   once does not. The clock starts afresh after standing still (`StuckGapS`): a skill that stands on purpose just does not call it.
 - **On a shelf** below or above its own way a walker is not on it (`FollowOwnWay`), and it steps off a ledge in line with it.
 - **Nearly there and crowded,** it stops where it is (`ApplyBodySpace`).
+- **A parked vehicle ahead** (`MindHulls`, `VehicleRacingModule.Clearing.cs`, `navigation.minds_hulls`, 2026-12-28): the map knows
+  of no hulls, so routes lead through them. A walker sees one within 3.2 m across its way and goes round it. Before, it was
+  held up against it for a second first: nine in ten stuck bots of the reference game's full matches stood at one. A body
+  has to let people slide along a hull's side, whichever way it is parked.
 
 A skill that asks `RouteTo` must walk to `a.Steer`, not straight at the place. Tests: `RoutesTests` (corners, walls, a
 field of blocks), `IndividualityTests.A_first_step_after_standing_still_is_no_stuck`.
@@ -1454,6 +1474,18 @@ field of blocks), `IndividualityTests.A_first_step_after_standing_still_is_no_st
   (`LastStepsHighM`) is always on.
 - **An objective with no way in from far out** takes points near it instead, and only those that lead in (`BearingWays`).
 
+- **Keeping one's way** (`navigation.keeps_its_way`, 2026-12-28, **off by default**). What the auditor calls circling is nearly always one turn
+  round while walking: something else to do lies behind. So: a job just begun is kept for `job_keep_s`, one just left is not gone
+  back to for `job_left_s` (`KeepsAtIt`; what cannot wait does not: `CannotWait`); what the way leads back to is worth
+  `turn_round_worth` of itself (`WayLeadsBack` goes by the route, not by where the thing lies); its own way coming late does
+  not turn it round when it has a shared one; a post's time runs from getting there; a far walk goes by a roam point on the
+  way, not past the place (`OnTheWayTo`). In the sandbox a fifth less turning round, in full
+  matches with real bodies nothing (0.68 -> 0.64 and 0.70 -> 0.74 a bot-minute, four pairs): do not turn it on without new pairs.
+- **People turn round too:** by one rule for both (what is seen left out), 1.2 times a minute of moving against the bots' 2.0, over
+  eight live recordings and 44 minutes of one person moving. None at all is not the aim.
+- **Compare loops only between matches played at the same load.** With the machine busy the brain drops frames and bots turn
+  round less: the same brain had 0.49 at 1,700 dropped frames and 0.71 at 140.
+
 `tools/audit-population.py` counts both: `stranded_bot_share`, `circling_per_bot_min`, with names and times. Tests:
 `StrandedTests`, `CirclingTests`.
 
@@ -1472,6 +1504,25 @@ In a live match two crews sat in vehicles jammed in a corner for 28 and 23 minut
 The match report says how many left for that (`guns … quiet: n from a parked vehicle, n from a wedged one`);
 `tools/audit-population.py` counts what is left (`idle_vehicle_seat_share`: 60 s and more without a shot in a vehicle that stayed
 within 3 m, no person aboard). A mounted gun is a post and is not counted. Tests: `ParkedVehicleTests`.
+
+## Into a vehicle to be healed or refilled (`gear.refill_aboard`, 2026-12-28)
+
+A body may say that a kind of vehicle heals or refills whoever is aboard (`occupant_effects`). `VehicleRacingModule.Refill.cs`; every
+number is a [guess]:
+
+- **Healing** is one of the goals weighed in `Decide` (`HealWant`): below `refill_below` 0.55 + 0.1 × (`Savvy` − `Nerve`) of its health,
+  with no healing kit of its own ready and no teammate with one within `healer_near_m` 15 m. Worth (0.5 + 1.5 × what it lacks) × (0.75 + 0.5 × `Savvy`) ×
+  (1 − (d / `refill_walk_m` 55 m)^1.5). One near shooting is left alone, unless it is within `duck_in_m`: inside is out of the fire.
+- **Ammunition** goes with the resupply points (`SupplyScore`): the same need, worth and distance, whichever is the better.
+- **With an enemy in sight** (`DuckIn`) only below `duck_in_below` 0.35, within `duck_in_m` 15 m, not toward the enemy, not with them
+  within 8 m, and only some do: 0.45 + 0.5 × `Savvy` − 0.3 × `Aggression`, asked every 4 s.
+- **Which vehicle:** its own side's, standing still, not about to be destroyed, with a passenger's seat that nobody else is on the way to.
+  The way in is everybody's (`StartMount`: the nearest door that joins the map), and it turns back when it is healed on the way or the vehicle leaves.
+- **How long** (`Filling`): until `refilled_at` 0.95 of its health and a full reserve, `refill_most_s` 12 s at the most; then out as any
+  rider, by the door it picks. Neither the rider's beat nor the parked gunner's rule has it out before. Whoever is aboard for something
+  else fills up first too when below 0.8 of its health or lacking over 0.35 of its ammunition.
+
+The match report's `guns` line says how many set out, got in and left full. Tests: `RefillAboardTests`.
 
 ## A rocket minds its friends (`gear.rockets_mind_friends`, 2026-12-27)
 

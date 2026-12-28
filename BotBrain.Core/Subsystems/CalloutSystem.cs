@@ -218,16 +218,21 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
 
     // ---- Inbound Event Handling ----
 
-    internal void OnCalloutEvent(ref EventRecord e)
+    internal void OnCalloutEvent(ref EventRecord e) => TakeCallout(ref e, silent: false);
+
+    /// <param name="silent">Nobody called: a downed person, seen to need a hand as a downed bot that calls does (<see cref="NoticeDownedPeople"/>).</param>
+    private void TakeCallout(ref EventRecord e, bool silent)
     {
         CalloutKind kind = (CalloutKind)e.C;
         if (kind < CalloutKind.SpotEnemy || kind > CalloutKind.Thanks)
             return;
-        Stats.CalloutsReceived++;
+        if (!silent)
+            Stats.CalloutsReceived++;
 
         byte team = CallerTeamOf(e.A, out int callerIdx, out int callerSquad, out bool callerHuman, out Vector3 callerPos);
         if (team == NoTeam)
             return;
+        callerHuman &= !silent; // the extra a person's own call gets is for calling
 
         byte scope = float.IsFinite(e.Value) ? (byte)Math.Clamp((int)e.Value, 0, 2) : (byte)0;
         Vector3 point = new(e.X, e.Y, e.Z);
@@ -296,7 +301,7 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
         {
             ref CalloutEntry cur = ref _calloutLedger[i];
             if (cur.Id != 0 && !cur.Expired && !cur.Answered && cur.Team == team && cur.Kind == kind && cur.CallerEntity == e.A
-                && cur.TargetEntity == e.B)
+                && (cur.TargetEntity == e.B || kind == CalloutKind.NeedRevive)) // whoever calls for a revive is who needs it
             {
                 slotIdx = i;
                 break;
@@ -343,6 +348,8 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
         if (isNew || entry.ResponderCount == 0)
             AssignCalloutResponders(ref entry);
 
+        if (silent)
+            return;
         Span<uint> resp = stackalloc uint[MaxStoredResponders];
         int respLen = CopyResponders(in entry, resp);
         Ctx.RecordCallout("in", kind, e.A, callerIdx >= 0 && _agentOfEntity[callerIdx] >= 0 ? _agents[_agentOfEntity[callerIdx]].Slot : -1,
@@ -762,6 +769,8 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
             }
         }
 
+        NoticeDownedPeople();
+
         for (int i = 0; i < _agents.Count; i++)
         {
             Agent a = _agents[i];
@@ -809,6 +818,46 @@ internal sealed partial class CalloutSystem(BrainParts parts) : BrainPart(parts)
                 continue;
             a.Callout.NextThinkAt = _now + 0.25;
             EvaluateOutboundCallouts(a, ref body);
+        }
+    }
+
+    /// <summary>When each downed person's need is noticed; infinite once it has been.</summary>
+    private readonly Dictionary<uint, double> _peopleDown = [];
+
+    /// <summary>
+    /// A downed bot calls for a medic by itself after a moment, and medics are
+    /// asked to go; a person who has no key for it, or is busy looking at the
+    /// screen, was left to whoever happened by. In a game with that call, a
+    /// downed person is noticed after the same moment and medics are asked in
+    /// the same way. A call of their own still counts for more
+    /// (<see cref="CalloutTuning.HumanPriority"/>).
+    /// </summary>
+    private void NoticeDownedPeople()
+    {
+        if (!SupportsCallout(CalloutKind.NeedRevive))
+            return;
+        for (int i = 0; i < Ctx.EntityCount; i++)
+        {
+            if (Ctx.EntitySeenTick[i] != _tick || _agentOfEntity[i] >= 0)
+                continue;
+            ref EntityRecord e = ref _entities[i];
+            if (e.Kind != EntityKind.Player || (e.Flags & EntityFlags.Human) == 0)
+                continue;
+            if ((e.Flags & EntityFlags.Downed) == 0)
+            {
+                if (_peopleDown.Count > 0)
+                    _peopleDown.Remove(e.Id);
+                continue;
+            }
+            if (!_peopleDown.TryGetValue(e.Id, out double due))
+                _peopleDown[e.Id] = _now + CalloutT.NeedReviveDelayMinS
+                    + (CalloutT.NeedReviveDelayMaxS - CalloutT.NeedReviveDelayMinS) * PersonaHash.Unit(Ctx.Options.Seed ^ (e.Id + ((ulong)_tick << 32)) * 0x9E3779B97F4A7C15UL, "person_down");
+            else if (_now >= due)
+            {
+                _peopleDown[e.Id] = double.PositiveInfinity;
+                EventRecord call = new() { Kind = EventKind.Callout, A = e.Id, B = e.Id, C = (uint)CalloutKind.NeedRevive, X = e.X, Y = e.Y, Z = e.Z };
+                TakeCallout(ref call, silent: true);
+            }
         }
     }
 

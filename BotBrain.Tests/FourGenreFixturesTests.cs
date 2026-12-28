@@ -131,7 +131,7 @@ public sealed class FourGenreFixturesTests
                     Guns = [new GunSpec { Items = [2], YawDeg = [-90, 90], PitchDeg = [-27, 41], ShotsToOverheat = 80, CoolS = 2, OverheatS = 5 }],
                 },
                 new VehicleSpec { Id = 2, Class = "air", Fly = new FlySpec { TopSpeedMs = 40, SideSpeedMs = 12, ClimbMs = 9, AccelMs2 = 7, TurnDegS = 70, PitchDeg = 20, LengthM = 12, WidthM = 11, HeightM = 4 } },
-                new VehicleSpec { Id = 3, Class = "bunker", Moves = false },
+                new VehicleSpec { Id = 3, Class = "bunker", Moves = false, OccupantEffects = [EffectKinds.Heal, EffectKinds.Resupply] },
             ],
         };
         GoalsMessage goals = new()

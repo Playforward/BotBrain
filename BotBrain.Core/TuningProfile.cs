@@ -296,6 +296,12 @@ public sealed class ObjectiveTuning
     /// <summary>[guess] A gate is in the way only if the walk round it is this much longer than through it, metres. 0: whenever it stands on the straight line, more or less.</summary>
     [ScalesWith(Ruler.Map)]
     public float GateDetourM { get; set; } = 20f;
+    /// <summary>A quiet objective lends spare defenders to one that is being lost (ShooterModule.Lending.cs). Off plays as before 2026-12-28.</summary>
+    public bool LendDefenders { get; set; } = true;
+    /// <summary>[guess] How many stay behind; the most of the rest that is away at once; and how far they go, metres on foot.</summary>
+    public int LendGarrison { get; set; } = 3;
+    public float LendShare { get; set; } = 0.67f;
+    public float LendReachM { get; set; } = 250f;
 }
 
 public sealed class GearTuning
@@ -338,6 +344,24 @@ public sealed class GearTuning
     public float HealKitPull { get; set; } = 1.7f;
     /// <summary>Behind cover and not hit for a moment, anyone this savvy heals there with the fight still on [guess; was veterans only, 0.45].</summary>
     public float TuckedSavvy { get; set; } = 0.15f;
+    /// <summary>
+    /// Getting into a vehicle of its side that heals or refills whoever is aboard (2026-12-28), when hurt or short of
+    /// ammunition [guess at every number]. Off: only by chance, for its gun or a ride.
+    /// </summary>
+    public bool RefillAboard { get; set; } = true;
+    /// <summary>The share of health a middling player goes below for it, how far it walks to be healed, and how far to duck in with an enemy in sight, below which health.</summary>
+    public float RefillBelow { get; set; } = 0.55f;
+    [ScalesWith(Ruler.Map)]
+    public float RefillWalkM { get; set; } = 55f;
+    [ScalesWith(Ruler.Map)]
+    public float DuckInM { get; set; } = 15f;
+    public float DuckInBelow { get; set; } = 0.35f;
+    /// <summary>A teammate with a healing kit this near will see to it: it does not walk off to be healed.</summary>
+    [ScalesWith(Ruler.Map)]
+    public float HealerNearM { get; set; } = 15f;
+    /// <summary>It stays until its health is up to this share and its ammunition is full, or for so long at the most, seconds.</summary>
+    public float RefilledAt { get; set; } = 0.95f;
+    public float RefillMostS { get; set; } = 12f;
 }
 
 /// <summary>
@@ -834,6 +858,19 @@ public sealed class NavigationTuning
     public float StrandedRedeployS { get; set; } = 15f;
     /// <summary>How far such a place may be, metres.</summary>
     public float StrandedReachM { get; set; } = 25f;
+    /// <summary>
+    /// Whoever is walking is not turned round for nothing (2026-12-28): not by its own way coming half a second late, nor by
+    /// going back to the job it has just left or leaving the one it has just begun, unless that is urgent. Off: a fifth less
+    /// turning round in the sandbox, nothing in full matches with real bodies (0.68 -> 0.64 and 0.70 -> 0.74 a minute).
+    /// </summary>
+    public bool KeepsItsWay { get; set; }
+    /// <summary>Somebody walking sees a parked hull ahead and goes round it, and is not first held up against it (VehicleRacingModule.Clearing.cs, 2026-12-28).</summary>
+    public bool MindsHulls { get; set; } = true;
+    /// <summary>[guess] How long a job just begun is kept, and how long one just left is left alone, seconds; each player's own, 0.7 to 1.4 of it.</summary>
+    public float JobKeepS { get; set; } = 10f;
+    public float JobLeftS { get; set; } = 20f;
+    /// <summary>[guess] What a thing to do is worth, of its full worth, when the way to it leads back the way it is coming from.</summary>
+    public float TurnRoundWorth { get; set; } = 0.35f;
     /// <summary>Not pacing to and fro and not going round in circles (NavigationSystem.Circling.cs); off by default: over eight paired matches it made no fewer loops (2026-12-27).</summary>
     public bool StopCircling { get; set; }
     /// <summary>After going round in a loop it keeps to what it is on this long, and leaves that way in alone this long. Seconds.</summary>

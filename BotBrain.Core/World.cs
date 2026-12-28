@@ -317,6 +317,7 @@ public sealed partial class World : BrainPart
             Stats.Turn(TickPart.Modules);
             Shooter.UpdateSquads();
             Shooter.UpdateContacts();
+            Shooter.UpdateLending(); // spare defenders to where they are short (ShooterModule.Lending.cs)
             Shooter.UpdateFlow();
             Shooter.UpdateSmokePushCues();
             Shooter.ConsiderWavePush();
@@ -537,7 +538,8 @@ public sealed partial class World : BrainPart
             agent.Alive = alive;
             if (alive)
             {
-                ShooterModule.NoteFullReserve(agent); // what a full reserve is, for resupply (ShooterModule.Supply.cs)
+                if (mode == ControlMode.FootShooter) // at a mounted gun the rounds are the gun's, without end
+                    ShooterModule.NoteFullReserve(agent); // what a full reserve is, for resupply (ShooterModule.Supply.cs)
                 Shooter.NoteDry(agent, mode); // no rounds at all, for the dry break-off (ShooterModule.Supply.cs)
             }
         }

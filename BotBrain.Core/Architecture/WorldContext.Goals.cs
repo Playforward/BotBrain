@@ -48,6 +48,14 @@ internal sealed partial class WorldContext
                 break;
         }
 
+        // Its objective and guarding there are one job; a fight, or taking cover, comes in between and is none.
+        Goal left = leaving == Goal.Guard ? Goal.Objective : leaving, job = next == Goal.Guard ? Goal.Objective : next;
+        if (left != job)
+        {
+            if (left is not (Goal.Engage or Goal.Cover or Goal.None))
+                (a.Nav.LeftJob, a.Nav.LeftJobAt) = (left, Now);
+            a.Nav.JobSince = Now;
+        }
         a.Goal = next;
 
         switch (next)

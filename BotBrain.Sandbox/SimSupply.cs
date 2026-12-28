@@ -77,6 +77,25 @@ internal sealed partial class Simulation
         }
     }
 
+    private float _aboardClock;
+
+    /// <summary>Once a second: whoever is aboard a vehicle that heals or refills (its manifest's <c>occupant_effects</c>) gets a tenth, as in the reference game.</summary>
+    private void RunAboard()
+    {
+        if (Vehicles is null || (_aboardClock += Dt) < 1f)
+            return;
+        _aboardClock -= 1f;
+        foreach (SimPlayer p in Players)
+        {
+            if (!p.Alive || p.Downed || p.Vehicle is not { Alive: true } v || v.Spec.OccupantEffects is not { } effects)
+                continue;
+            if (effects.Contains(EffectKinds.Heal))
+                p.Health = MathF.Min(100, p.Health + 10);
+            if (effects.Contains(EffectKinds.Resupply) && FullReserve(p) is int full && p.Reserve < full)
+                p.Reserve = Math.Min(full, p.Reserve + Math.Max(1, (int)(full * SupplyShare)));
+        }
+    }
+
     /// <summary>Once a second: everyone standing in one of their team's points takes a tenth of a full reserve.</summary>
     private void RunSupplies()
     {

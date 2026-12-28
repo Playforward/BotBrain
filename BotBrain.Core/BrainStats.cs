@@ -99,10 +99,12 @@ public sealed class BrainStats
     public long ParachuteLandings, LadderClimbs, LadderBails, LadderGiveUps, LadderWaitTicks, Vaults, VaultHesitations, SwimTicks, SwimShoreEscapes;
     public double ParachuteSteeredM;
     /// <summary>ShooterModule.Pushes.cs: pushes in on a teammate's grenade or smoke, bots drawn to a contested objective of their own, enemy-spawn pushes; ShooterModule.Gear.Passive.cs: enemies revealed by sensors.</summary>
-    public long PushCues, PushOrdnance, PushSmoke, PushKill, PushWave, Flocks, SpawnPushes, SensorReveals;
+    public long PushCues, PushOrdnance, PushSmoke, PushKill, PushWave, Flocks, Lent, OwnWaysBack, JobsKept, SpawnPushes, SensorReveals;
     /// <summary>Attack commitment: stuck plant/defuse under distant fire, bailed to fight, and assault-advance ticks.</summary>
     public long InteractStuck, InteractBailed, AssaultAdvanceTicks;
     /// <summary>ShooterModule.Supply.cs: walks to a resupply point, arrivals; ShooterModule.SpawnChoice.cs: spawn choices answered, of them away from the spawn the body offered first.</summary>
+    /// <summary>Walks to a vehicle to be healed or refilled in it, those of them with an enemy in sight, how many got in for it, and stays that ended full (VehicleRacingModule.Refill.cs).</summary>
+    public long RefillTrips, DuckedIn, RefillsBoarded, RefillsFull;
     public long SupplyTrips, SupplyArrivals, SpawnChoices, SpawnMoves;
     /// <summary>ShooterModule.Supply.cs: out of rounds with no sidearm left and an enemy in sight, broke off for a resupply point, or for cover when none was known.</summary>
     public long DryToSupply, DryToCover;
@@ -358,6 +360,8 @@ public sealed class BrainStats
                 + $"; {RouteStarved} waits for the tick's budget, {RouteHeldBack} held back after failing, {RouteNoWalk} objective searches skipped (no walk on its field)");
         if (StrandedEscapes + StrandedDrops + StrandedRedeploys > 0)
             s.AppendLine($"  stranded   {StrandedEscapes} made for the nearest way down, {StrandedRedeploys} times gave up and came back in, {StrandedDrops} dropped what they had no way to");
+        if (OwnWaysBack + JobsKept > 0)
+            s.AppendLine($"  its way    {OwnWaysBack} own ways left because they led back, {JobsKept} times kept at what it was on");
         if (CirclingRecoveries.Sum() + WaysInPassed > 0)
             s.AppendLine($"  circling   {CirclingRecoveries.Sum()} second loops running broken ("
                 + string.Join(", ", CirclingRecoveries.Select((c, i) => c == 0 ? null : $"{c} {(Goal)i}").Where(x => x is not null))
@@ -401,7 +405,8 @@ public sealed class BrainStats
                 + $"{GunSeconds:F0} s at guns ({GunFightSeconds:F0} s fighting, {GunFireSeconds:F0} s wanting to fire), {RideSeconds:F0} s riding (agent-seconds); {GunKills} kills from guns, {GunOverheats} overheats; left: "
                 + string.Join(", ", GunLeaves.Select((c, i) => c == 0 ? null : $"{c} {(GunLeave)i}".ToLowerInvariant()).Where(x => x is not null))
                 + (LeftParked + LeftWedged > 0 ? $" (quiet: {LeftParked} from a parked vehicle, {LeftWedged} from a wedged one)" : "")
-                + (VehiclesWedged > 0 ? $"; {VehiclesWedged} vehicles found wedged" : ""));
+                + (VehiclesWedged > 0 ? $"; {VehiclesWedged} vehicles found wedged" : "")
+                + (RefillTrips > 0 ? $"; {RefillTrips} walks to be healed or refilled aboard ({DuckedIn} with an enemy in sight), {RefillsBoarded} got in, {RefillsFull} stays ended full" : ""));
         if (DriverSeats + WheelAsksRiding + WheelAsksOnFoot > 0)
             s.AppendLine($"  driving    {WheelAsksRiding} asks for the wheel from a seat and {WheelAsksOnFoot} from on foot, {DriverSeats} at the wheel; {DrivesPlanned} drives planned ({CarryDrives} to bring a vehicle in), "
                 + $"{DrivesParked} parked where meant (on average {(DrivesParked > 0 ? ParkDistanceSum / DrivesParked : 0):F0} m short of the objective), {DrivesGivenUp} given up; "
@@ -413,8 +418,8 @@ public sealed class BrainStats
             s.AppendLine($"  leaders    {Orders} squad orders set ({BotOrders} by bot leaders, {StructureMarks} marking a structure), followers heeded {OrdersHeeded} and ignored {OrdersIgnored}; "
                 + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called, {StrikesLanded} landed: "
                 + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
-        if (FinishesStarted + ChuteTargets + PushCues + Flocks + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
-            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes ({PushOrdnance} ordnance, {PushSmoke} smoke, {PushKill} kill, {PushWave} wave, {PushTogethers} of them so that nobody goes alone), {Flocks} drawn to a contested objective, {SpawnPushes} enemy-spawn pushes; "
+        if (FinishesStarted + ChuteTargets + PushCues + Flocks + Lent + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
+            s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes ({PushOrdnance} ordnance, {PushSmoke} smoke, {PushKill} kill, {PushWave} wave, {PushTogethers} of them so that nobody goes alone), {Flocks} drawn to a contested objective, {Lent} lent by a quiet one, {SpawnPushes} enemy-spawn pushes; "
                 + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived; out of rounds in a fight: {DryToSupply} broke off for one, {DryToCover} for cover); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
         if (InteractStuck + InteractBailed + AssaultAdvanceTicks > 0)
             s.AppendLine($"  commit     {InteractStuck} stick-interact holds, {InteractBailed} bailed to fight, {AssaultAdvanceTicks} assault-advance ticks");

@@ -100,6 +100,80 @@ public sealed class CirclingTests
         Assert.Equal(noticed, settled);
     }
 
+    /// <summary>Somebody walking east at 4 m/s from (40, 50), and the shooter's rules put to it.</summary>
+    private static (World World, Agent Walker, Vector2 At) Walking(bool keeps, ulong seed = 7)
+    {
+        TuningProfile tuning = new();
+        tuning.Navigation.KeepsItsWay = keeps;
+        World world = Attackers(1, tuning, seed);
+        Play(world, 2, (_, t) => new Vector2(32 + 4 * t, 50));
+        return (world, world.Agents[0], new Vector2(40, 50));
+    }
+
+    /// <summary>
+    /// The first cause of pacing to and fro (2026-12-28): another job a little better a few seconds after one was begun, and
+    /// the old one again after that. Both are let be for a while; what cannot wait is not.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 3, "Hunt", "Repair")]    // just begun: kept
+    [InlineData(true, 60, "Hunt", "Hunt")]     // long enough at it: the better one
+    [InlineData(true, 3, "Assist", "Assist")]  // a friend down does not wait
+    [InlineData(false, 3, "Hunt", "Hunt")]     // switched off
+    public void A_job_just_begun_is_not_left_for_one_a_little_better(bool keeps, double since, string better, string chosen)
+    {
+        (World world, Agent a, Vector2 at) = Walking(keeps);
+        world.Ctx.SetGoal(a, Goal.Repair);
+        a.Nav.JobSince = world.Now - since;
+        (a.Nav.LeftJob, a.Hunting.Reason) = (Goal.None, HuntReason.None);
+        GoalCandidate[] jobs = [new() { Goal = Goal.Repair, Score = 0.5f, IntPayload = -1 }, new() { Goal = Enum.Parse<Goal>(better), Score = 0.6f, IntPayload = -1 }];
+        Assert.Equal(chosen, jobs[world.Shooter.KeepsAtIt(a, at, jobs, 1, -1)].Goal.ToString());
+    }
+
+    [Fact]
+    public void Nobody_goes_straight_back_to_the_job_they_just_left()
+    {
+        (World world, Agent a, Vector2 at) = Walking(keeps: true);
+        world.Ctx.SetGoal(a, Goal.Repair);
+        a.Nav.JobSince = world.Now - 60;
+        (a.Nav.LeftJob, a.Nav.LeftJobAt, a.Hunting.Reason) = (Goal.Hunt, world.Now - 5, HuntReason.None);
+        GoalCandidate[] jobs = [new() { Goal = Goal.Repair, Score = 0.5f, IntPayload = -1 }, new() { Goal = Goal.Hunt, Score = 0.6f, IntPayload = -1 }];
+        Assert.Equal(0, world.Shooter.KeepsAtIt(a, at, jobs, 1, -1));
+        a.Nav.LeftJobAt = world.Now - 60;
+        Assert.Equal(1, world.Shooter.KeepsAtIt(a, at, jobs, 1, -1));
+    }
+
+    /// <summary>A way of its own, worked out while it walked, that leads back the way it came is not worth turning round for; one that leads on is.</summary>
+    [Theory]
+    [InlineData(true, -30, 0, true)]
+    [InlineData(true, 30, 0, false)]
+    [InlineData(true, 0, 30, false)] // off to the side is no turning back
+    [InlineData(false, -30, 0, false)]
+    public void Its_own_way_come_late_does_not_turn_a_walker_round(bool keeps, float dx, float dy, bool refused)
+    {
+        (World world, Agent a, Vector2 at) = Walking(keeps);
+        a.Way.Points.Clear();
+        a.Way.Points.AddRange([new Vector3(at, 0), new Vector3(at + new Vector2(dx, dy), 0)]);
+        a.Way.Index = 1;
+        Assert.Equal(refused, world.Nav.TurnsItRound(a, at));
+    }
+
+    /// <summary>A post drawn 40 m off runs out of time on the way to it: it is still gone to, and only then another is drawn.</summary>
+    [Theory]
+    [InlineData(true, 40, true)]
+    [InlineData(true, 1, false)]   // there: its time is up
+    [InlineData(true, -40, false)] // not walking to it
+    [InlineData(false, 40, false)]
+    public void A_post_does_not_run_out_on_the_way_there(bool keeps, float east, bool kept)
+    {
+        (World world, Agent a, Vector2 at) = Walking(keeps);
+        a.Objectives.HasPost = true;
+        a.Objectives.PostPoint = a.Nav.Steer = at + new Vector2(east, 0);
+        a.Objectives.PostUntil = world.Now - 0.1;
+        a.Nav.StuckRun = 0;
+        world.Shooter.KeepPostOnTheWay(a, at);
+        Assert.Equal(kept, a.Objectives.PostUntil > world.Now + 2);
+    }
+
     /// <summary>What a grenade at the objective makes of six attackers waiting 30 m from it, over many crowds: how often fewer than two go in.</summary>
     private static (int Alone, int Drafted) AfterABlast(int item, int together)
     {

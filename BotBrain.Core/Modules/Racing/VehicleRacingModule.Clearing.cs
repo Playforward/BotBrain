@@ -288,11 +288,12 @@ internal sealed partial class VehicleRacingModule
     /// A player on foot who gets nowhere with a hull beside it (the map knows of no hulls, so its route leads through them):
     /// the way round, which it then walks (<see cref="AroundHulls"/>); or, with no way by, the hull is in the way and it takes the wheel.
     /// </summary>
-    internal void HeldUpByHull(Agent a, Vector2 position, Vector2 direction)
+    /// <param name="ahead">For one still walking: the hull across its way. It looks for the way round, and nobody has to move the hull yet.</param>
+    internal void HeldUpByHull(Agent a, Vector2 position, Vector2 direction, VehicleState? ahead = null)
     {
         if (!DriveT.ClearTheWay || _vehicleList.Count == 0 || direction == default || _now < a.Nav.HullLookAt)
             return;
-        VehicleState? hull = HullAt(position + direction * RoundStepM, out _, 1f) ?? HullAt(position, out _, 1f);
+        VehicleState? hull = ahead ?? HullAt(position + direction * RoundStepM, out _, 1f) ?? HullAt(position, out _, 1f);
         if (hull is null)
             return;
         a.Nav.HullLookAt = _now + 2;
@@ -340,6 +341,11 @@ internal sealed partial class VehicleRacingModule
                 _roundNext.Enqueue(next, Vector2.Distance(p, toward));
             }
         }
+        if (ahead is not null)
+        {
+            a.Nav.HullLookAt = _now + 0.5; // once it is really held up, that look comes soon
+            return;
+        }
         if (walls.Count == 0)
             return; // it is the level that holds it
         // No way by, or shut in altogether between hulls and walls: the hull has to go, and the player may see to that itself.
@@ -367,6 +373,29 @@ internal sealed partial class VehicleRacingModule
     }
 
     /// <summary>The way it walks while it goes round a hull; false when it is not going round one.</summary>
+    /// <summary>
+    /// A hull a few steps ahead, across its way: round it from here, as anyone walks round a parked vehicle, and not first up
+    /// against it for the second it takes to count as stuck (2026-12-28: nine in ten of the stuck stood at one).
+    /// </summary>
+    internal void MindHulls(Agent a, Vector2 position, Vector2 direction)
+    {
+        if (!_tuning.Navigation.MindsHulls || !DriveT.ClearTheWay || _vehicleList.Count == 0 || direction == default || _now < a.Nav.HullMindAt
+            || _now < a.Nav.HullWayUntil || _now < a.Nav.HullLookAt)
+            return;
+        a.Nav.HullMindAt = _now + 0.15;
+        // Not past where it is going: what it wants may be at the hull itself, a seat or a repair.
+        float far = MathF.Min(HullAheadM, Vector2.Distance(position, a.Nav.Steer) - RoundStepM);
+        for (float ahead = RoundStepM; ahead <= far; ahead += RoundStepM)
+            if (HullAt(position + direction * ahead, out _) is { } hull)
+            {
+                HeldUpByHull(a, position, direction, hull);
+                return;
+            }
+    }
+
+    /// <summary>[guess] How far ahead somebody walking minds a hull, metres.</summary>
+    private const float HullAheadM = 3.2f;
+
     internal static bool AroundHulls(Agent a, Vector2 position, double now, ref Vector2 direction)
     {
         ref NavState n = ref a.Nav;

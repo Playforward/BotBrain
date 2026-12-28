@@ -86,11 +86,11 @@ internal sealed partial class ShooterModule
         if (!double.IsNaN(a.Supply.DryAt) && _now - a.Supply.DryAt < hesitate)
             return false;
         float supply = SupplyScore(a, position, out uint point, desperate: true);
-        if (supply > 0 && point != 0)
+        bool going = a.Goal == Goal.Resupply || a.Goal == Goal.Mount && a.Vehicle.MountToRefill;
+        if (supply > 0 && point != 0 && StartSupply(a, point))
         {
-            if (a.Goal != Goal.Resupply)
+            if (!going)
                 Stats.DryToSupply++;
-            StartSupply(a, point);
             a.Trace.Why = "out of rounds, enemy in sight, going for ammunition";
             return true;
         }
@@ -113,7 +113,7 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>How short of ammunition it is, 0 (full) to 1 (nothing left for the primary).</summary>
-    private static float AmmoNeed(Agent a)
+    internal static float AmmoNeed(Agent a)
     {
         if (a.Supply.ReserveFull <= 0)
             return 0f;
@@ -135,7 +135,7 @@ internal sealed partial class ShooterModule
             return 0;
         a.Supply.NextThinkAt = _now + HabitRange(a, 1.5f, 3f);
         Dictionary<int, float> items = SupplyItems();
-        if (items.Count == 0)
+        if (items.Count == 0 && !Vehicles.AnyResupply)
             return 0;
         float need = AmmoNeed(a);
         // Veterans top up at about half; rookies wait until nearly dry (or the sidearm) [guess].
@@ -169,12 +169,18 @@ internal sealed partial class ShooterModule
                 point = e.Id;
             }
         }
+        // A vehicle of its side that refills whoever is aboard does as well (VehicleRacingModule.Refill.cs).
+        float aboard = Vehicles.RefillWant(a, position, (0.5f + 0.9f * need) * (0.7f + 0.5f * savvy), EffectKinds.Resupply, SupplyWalkM, desperate, out uint vehicle);
+        if (aboard > best)
+            (best, point) = (aboard, vehicle);
         return best;
     }
 
-    /// <summary>Starts the walk to a resupply point (Decide's winner).</summary>
-    private void StartSupply(Agent a, uint point)
+    /// <summary>Starts the walk to a resupply point, or to a vehicle that refills (Decide's winner); false when there is no getting in there.</summary>
+    private bool StartSupply(Agent a, uint point)
     {
+        if (Ctx.VehicleOf.ContainsKey(point))
+            return Vehicles.StartRefill(a, point);
         if (a.Goal != Goal.Resupply || a.Supply.Entity != point)
         {
             a.Nav.Path.Clear();
@@ -185,6 +191,7 @@ internal sealed partial class ShooterModule
         }
         a.Supply.Entity = point;
         SetGoal(a, Goal.Resupply);
+        return true;
     }
 
     /// <summary>The steering for the walk there (ShooterModule.Skills.cs Travel).</summary>
@@ -211,7 +218,9 @@ internal sealed partial class ShooterModule
         ref EntityRecord e = ref _entities[i];
         float area = SupplyItems().GetValueOrDefault(e.HeldItem, DefaultSupplyAreaM);
         float d = Vector2.Distance(position, new Vector2(e.X, e.Y));
-        if (d > area * 0.7f)
+        // Once there, it is there until it is out of the reach: a friend's nudge at a small point
+        // must not send it off to arrive again, and its wait with it (2026-12-28: 61 s at one).
+        if (d > (double.IsNaN(a.Supply.AtSince) ? area * 0.7f : area))
         {
             a.Supply.AtSince = double.NaN;
             Travel(a, ref me, position);

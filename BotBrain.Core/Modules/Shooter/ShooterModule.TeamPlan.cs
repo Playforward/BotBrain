@@ -167,7 +167,7 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>Its side has asked something new of it, and nothing in hand comes first.</summary>
-    private bool PlanIsNews(Agent a) => Planned(a, out TeamAssignment t) && t.IssuedAt != a.Objectives.PlanSeenAt && !a.Objectives.Interacting && _now >= a.Objectives.FlockUntil;
+    private bool PlanIsNews(Agent a) => Planned(a, out TeamAssignment t) && t.IssuedAt != a.Objectives.PlanSeenAt && !a.Objectives.Interacting && _now >= a.Objectives.FlockUntil && LentTo(a) < 0;
 
     /// <summary>It thinks about where to go anyway, so it looks at what its side wants too.</summary>
     private void NoticePlan(Agent a)

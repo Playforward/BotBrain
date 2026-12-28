@@ -741,7 +741,8 @@ internal sealed partial class ShooterModule
             return;
         }
         float d = Vector2.Distance(position, r.Position);
-        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f && !Nav.TouchesBarrier(r.Id, Feet(a)))
+        // Mending works at any point one touches; a charge goes on from within the game's reach (2026-12-28). Touching counts only where the place to stand is inside the thing itself.
+        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f && (!Nav.InsideBarrier(r.Id, r.Stand, r.StandZ) || !Nav.TouchesBarrier(r.Id, Feet(a))))
         {
             a.Objectives.ChargeWorkSince = double.NaN;
             // A gap in the ticks is time spent on something else (a fight): counted afresh.

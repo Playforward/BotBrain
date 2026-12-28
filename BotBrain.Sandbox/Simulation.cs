@@ -568,6 +568,7 @@ internal sealed partial class Simulation
             }
         }
         RunSupplies(); // resupply points (SimSupply.cs)
+        RunAboard();
         FollowStructures();
         if (Vehicles is not null)
         {

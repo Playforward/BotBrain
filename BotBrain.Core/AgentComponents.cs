@@ -190,7 +190,7 @@ internal struct NavState
     /// <summary>The way round a hull it was held up by (VehicleRacingModule.Clearing.cs), how far along it is, until when it keeps to it, and when it next looks for one.</summary>
     public readonly List<Vector3> HullWay = [];
     public int HullWayAt;
-    public double HullWayUntil, HullLookAt;
+    public double HullWayUntil, HullLookAt, HullMindAt;
     public Vector2 Steer;
     public bool HasSteer;
     public double SteerRefreshAt;
@@ -282,6 +282,9 @@ internal struct NavState
     public LoopTrail Loop;
     public int LoopCount, LoopNext;
     public double LoopAt, TurnedBackAt, WentRoundAt, SettledUntil;
+    /// <summary>Since when it has been on the job it is on, and the last one it left and when (ShooterModule.Circling.cs).</summary>
+    public double JobSince, LeftJobAt;
+    public Goal LeftJob;
     /// <summary>How far its glances have carried its eyes round one way, radians, and when that was last reckoned (ShooterModule.Flow.cs).</summary>
     public float GlanceTurn;
     public double GlanceTurnAt;
@@ -291,7 +294,7 @@ internal struct NavState
     public void ResetForSpawn()
     {
         HullWay.Clear();
-        HullWayUntil = HullLookAt = 0;
+        HullWayUntil = HullLookAt = HullMindAt = 0;
         Path.Clear();
         HasSteer = false;
         HasHoldPoint = false;
@@ -318,6 +321,7 @@ internal struct NavState
         StrandedTries = 0;
         LoopCount = LoopNext = 0;
         LoopAt = SettledUntil = GlanceTurnAt = 0;
+        JobSince = LeftJobAt = double.NegativeInfinity;
         TurnedBackAt = WentRoundAt = double.NegativeInfinity;
         GlanceTurn = 0;
     }
@@ -391,6 +395,9 @@ internal struct ObjectiveState
     /// <summary>Drawn to one of its side's objectives under attack (ShooterModule.Pushes.cs): which (index into the sites, -1 none) and until when.</summary>
     public int FlockSite = -1;
     public double FlockUntil;
+    /// <summary>Lent by a quiet objective to one short of men (ShooterModule.Lending.cs): to which (-1: not), from which, when it sets off, and until when once it has (0: not yet).</summary>
+    public int LentSite = -1, LentFrom = -1;
+    public double LentAt, LentUntil;
     /// <summary>When it next weighs pushing up to the enemy's spawn (ShooterModule.Pushes.cs).</summary>
     public double NextPressThinkAt;
     public int NoRouteObjectiveSite = -1;
@@ -443,6 +450,13 @@ internal struct AgentVehicleState
     public uint MountVehicle;
     public int MountSeat = -1;
     public double MountSince;
+    /// <summary>
+    /// Getting in to be healed or refilled (VehicleRacingModule.Refill.cs): that is what this walk is for, and what it sits
+    /// there for; since when it has been filling up (NaN: it is not); and when it thinks of it, or of ducking in, again.
+    /// </summary>
+    public bool MountToRefill, SeatedToRefill;
+    public double FillingSince = double.NaN;
+    public double NextRefillThinkAt, NextDuckInAt;
     public uint SeatVehicleId;
     public Vector2 MountStand;
     public float MountStandZ;
@@ -1313,8 +1327,8 @@ internal struct DecisionTrace
     /// <summary>The last decision, for the live inspector: when, which rule settled it, and the options' scores when weighed.</summary>
     public double DecidedAt;
     public string Why = "";
-    public readonly Goal[] ScoreGoals = new Goal[9];
-    public readonly float[] Scores = new float[9];
+    public readonly Goal[] ScoreGoals = new Goal[10];
+    public readonly float[] Scores = new float[10];
     public byte ScoreCount;
     public GazeSource LastGazeSource;
     public MoveSource LastMoveSource;

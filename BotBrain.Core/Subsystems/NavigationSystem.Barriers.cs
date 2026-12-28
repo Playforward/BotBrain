@@ -25,6 +25,10 @@ internal sealed partial class NavigationSystem
         _barrierVolumes.TryGetValue(objectiveId, out BlockedVolume v)
         && (v.ContainsPoint(feet, RepairTouchM) || v.ContainsPoint(feet + new Vector3(0, 0, 1f), RepairTouchM));
 
+    /// <summary>Whether a place is inside this structure's own barrier: nobody stands there while it is shut.</summary>
+    internal bool InsideBarrier(int objectiveId, Vector2 place, float z) =>
+        _barrierVolumes.TryGetValue(objectiveId, out BlockedVolume v) && (v.ContainsPoint(new Vector3(place, z), 0) || v.ContainsPoint(new Vector3(place, z + 1f), 0));
+
     internal void InitBarriers(List<BarrierSpec>? barriers)
     {
         _sight = _map.Mesh is { } mesh ? SightLines.Of(mesh) : null;

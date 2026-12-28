@@ -163,6 +163,38 @@ public sealed class HabitsTests
         Assert.True(world.Stats.SupplyTrips > 0);
     }
 
+    /// <summary>Until 2026-12-28 a mounted gun's endless rounds were taken for its own full reserve, and it thought itself nearly empty for the rest of its life.</summary>
+    [Fact]
+    public void A_bot_that_was_at_a_mounted_gun_does_not_go_for_ammunition_with_a_full_gun()
+    {
+        (World world, Agent bot, GridMap map) = Open(p => p.Savvy > 0.5f, SupplySpec());
+        Vector2 me = new(30, 64), crate = new(60, 70);
+        Run(world, 0, 60, _ => [Me(map, me), Supply(map, crate)], _ => Armed(150), () => false);
+        Run(world, 60, 60, _ => [Me(map, me), Supply(map, crate)],
+            _ => new() { Slot = 0, Entity = 1, ControlMode = ControlMode.Turret, AmmoInMag = ushort.MaxValue, AmmoReserve = ushort.MaxValue }, () => false);
+        Assert.Equal(150, bot.Supply.ReserveFull);
+        bool went = Run(world, 120, 300, _ => [Me(map, me), Supply(map, crate)], _ => Armed(150), () => bot.Goal == Goal.Resupply);
+        Assert.False(went, "a bot with a full reserve went for ammunition after its time at a gun");
+    }
+
+    /// <summary>Until 2026-12-28 a nudge past the stopping distance (0.7 of the reach) began its wait again: 61 s at one point.</summary>
+    [Fact]
+    public void A_bot_nudged_at_a_resupply_point_goes_on_with_its_wait_and_one_out_of_reach_comes_back()
+    {
+        (World world, Agent bot, GridMap map) = Open(p => p.Savvy > 0.5f, SupplySpec());
+        Vector2 far = new(30, 64), crate = new(60, 70);
+        Run(world, 0, 60, _ => [Me(map, far), Supply(map, crate)], _ => Armed(150), () => false);
+        Assert.True(Run(world, 60, 300, _ => [Me(map, far), Supply(map, crate)], _ => Armed(5), () => bot.Goal == Goal.Resupply), "it never set out");
+        bool At(int from, int ticks, float metres, Func<bool> until) =>
+            Run(world, from, ticks, _ => [Me(map, crate - new Vector2(metres, 0)), Supply(map, crate)], _ => Armed(5), until);
+        Assert.True(At(360, 30, 3f, () => !double.IsNaN(bot.Supply.AtSince)), "it never arrived");
+        double since = bot.Supply.AtSince;
+        Assert.False(At(390, 30, 5f, () => bot.Supply.AtSince != since), "a nudge inside the reach (6 m) began its wait again");
+        Assert.Equal(1, world.Stats.SupplyArrivals);
+        Assert.True(At(420, 30, 7f, () => double.IsNaN(bot.Supply.AtSince)), "out of the reach it still thought it was there");
+        Assert.Equal(Goal.Resupply, bot.Goal);
+    }
+
     [Fact]
     public void A_bot_with_no_rounds_at_all_and_an_enemy_in_sight_walks_to_a_resupply_point()
     {

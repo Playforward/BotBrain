@@ -108,7 +108,7 @@ public sealed class ParkedVehicleTests
         SandboxVehicles.SimVehicle hull = sim.Vehicles.All[0];
         for (int i = 0; i < 8; i++)
             SandboxVehicles.Put(sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(26, 128)), hull, 7 - i);
-        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 3 });
+        World world = new(1, sim.BuildManifest(), sim.Map, new BrainOptions { ForceFullFidelity = true, Seed = 3, WaitForDriveRoutes = true });
         foreach (SeatInfo seat in sim.BuildSeats().Slots)
             world.AddAgent(seat.Slot, seat.Team);
         world.SetGoals(new GoalsMessage { Goals = [new InteractTargetGoal { Id = 0, X = 230, Y = 128, Z = 0, Radius = 2.5f, OwnerTeam = 1, Progress = 1, Requires = [] }] });

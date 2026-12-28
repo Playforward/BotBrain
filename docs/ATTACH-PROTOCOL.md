@@ -590,6 +590,12 @@ seat declares.
     walks to the nearest door whose floor joins the map, and leaves by the
     door toward its objective, away from a believed attacker as far as its
     nerve is low, and otherwise by a door each bot likes at each vehicle.
+  - **What it gives whoever is aboard (2026-12-28, optional):**
+    `occupant_effects`, a list of the kit catalog's own words: `heal`,
+    `resupply`. It is for the class: every vehicle of it does this, in every
+    seat, while it is not destroyed. The body does the healing and refilling
+    and reports it as health and rounds; the brain only decides to get in for
+    it (`gear.refill_aboard`). Absent or empty: nothing, as before.
 - **A vehicle is an entity** of kind `vehicle`: `appearance` is the class id,
   plus its team, health and facing, and Alive while not destroyed.
 - **Whoever is aboard,** person or bot, carries `parent` (the vehicle), `seat`
