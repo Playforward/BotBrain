@@ -82,7 +82,7 @@ public sealed class AttackCommitmentTests
     }
 
     [Fact]
-    public void Stick_the_plant_under_distant_fire_and_bail_when_enemy_closes_or_hurts()
+    public void A_plant_begun_is_finished_whoever_comes_and_then_it_fights()
     {
         GridMap map = OpenMap();
         ulong seed = SeedFor(p => p.Cast != CastKind.StatPadder && p.Boldness > -0.3f);
@@ -145,21 +145,102 @@ public sealed class AttackCommitmentTests
         Assert.True(planter.Intent.Interact);
         Assert.True(world.Stats.InteractStuck > 0, "expected InteractStuck to record sticking under distant fire");
 
-        // Enemy closes to 8 m -> planter bails immediately and fights back.
-        bool bailedToEngage = false;
-        for (int i = 0; i < 60; i++, tick++)
+        // The enemy closes to 8 m and hits it: it goes on, for as long as the work takes.
+        EventBatch hit = new() { Count = 1 };
+        for (int i = 0; i < 90; i++, tick++)
         {
-            FillFrame(closeEnemyPos);
+            FillFrame(closeEnemyPos, planterHp: (byte)(254 - i));
+            if (i % 20 == 10)
+            {
+                hit.Events[0] = new EventRecord { Kind = EventKind.Damage, A = 1, B = 3, Value = 7, X = 1, Y = 0 };
+                world.OnEvents(hit);
+            }
             Step(world, obs, act, 1, ref tick);
             tick--;
-            if (planter.Goal == Goal.Engage)
-            {
-                bailedToEngage = true;
-                break;
-            }
+            Assert.True(planter.Goal == Goal.Objective && planter.Intent.Interact, $"let go after {i} ticks for an enemy at 8 m (goal {planter.Goal})");
         }
-        Assert.True(bailedToEngage, $"planter did not bail when enemy closed to 8 m (goal {planter.Goal})");
-        Assert.True(world.Stats.InteractBailed > 0);
+        Assert.Equal(0, world.Stats.InteractBailed);
+
+        // Done: at them, at once.
+        EventBatch done = new() { Count = 1 };
+        done.Events[0] = new EventRecord { Kind = EventKind.Objective, A = 0, B = 0, Value = 1f };
+        world.OnEvents(done);
+        int ticks = 0;
+        for (; ticks < 30 && planter.Goal != Goal.Engage; ticks++, tick++)
+        {
+            FillFrame(closeEnemyPos, planterHp: 160);
+            Step(world, obs, act, 1, ref tick);
+            tick--;
+        }
+        Assert.True(ticks <= 3, $"{ticks} ticks from done to fighting (goal {planter.Goal})");
+        Assert.Equal(0, world.Stats.Faults);
+    }
+
+    /// <summary>
+    /// The same for a charge on a structure, set on the other side's or pulled off its own: an enemy at 8 m does not take it
+    /// off one it has begun, and the moment the charge is set or pulled it fights. On the way there it still fights.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)] // switched off: it lets go, as before 2026-12-29
+    public void A_charge_begun_is_finished_whoever_comes_and_then_it_fights(bool defuse, bool finish)
+    {
+        GridMap map = OpenMap();
+        TuningProfile tuning = new();
+        tuning.Commit.FinishWork = finish;
+        World world = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = SeedFor(p => p.Boldness > -0.3f), Tuning = tuning });
+        int home = defuse ? 0 : 1;
+        world.SetGoals(new GoalsMessage
+        {
+            Goals =
+            [
+                new InteractTargetGoal { Id = 0, X = 140, Y = 140, Z = 0, Radius = 3f, OwnerTeam = 1, Progress = 1f },
+                new InteractTargetGoal { Id = 7, Tool = "repair", X = 80, Y = 80, Z = 0, Radius = 3f, OwnerTeam = home, Progress = 1f },
+            ],
+        });
+        if (defuse)
+            world.Shooter.OnRepairEvent(7, 1, 1f); // the other side set one
+        world.AddAgent(0, 0);
+        Agent worker = world.Agents[0];
+        ObserveFrame obs = new();
+        ActFrame act = new();
+        int tick = 0;
+
+        void Play(int ticks, bool enemy)
+        {
+            obs.EntityCount = enemy ? 2 : 1;
+            obs.AgentCount = 1;
+            obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = 80, Y = 80, Z = 0, Health = 254 };
+            obs.Entities[1] = new EntityRecord { Id = 3, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive, X = 88, Y = 80, Z = 0, Health = 254 };
+            obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
+            Step(world, obs, act, ticks, ref tick);
+        }
+
+        Play(3, enemy: false);
+        world.Ctx.SetGoal(worker, Goal.Charge);
+        (worker.Objectives.ChargeSite, worker.Objectives.ChargeDefuse) = (0, defuse);
+        Play(6, enemy: false);
+        Assert.False(double.IsNaN(worker.Objectives.ChargeWorkSince), $"not at work (goal {worker.Goal})");
+        for (int i = 0; i < 90; i++)
+        {
+            Play(1, enemy: true);
+            if (!finish)
+                continue;
+            Assert.True(worker.Goal == Goal.Charge && worker.Intent.Interact, $"let go after {i} ticks for an enemy at 8 m (goal {worker.Goal})");
+        }
+        if (!finish)
+        {
+            Assert.Equal(Goal.Engage, worker.Goal);
+            return;
+        }
+        Assert.True(world.Stats.InteractStuck > 0);
+        world.Shooter.OnRepairEvent(7, 0, 1f); // set, or pulled
+        int took = 0;
+        for (; took < 30 && worker.Goal != Goal.Engage; took++)
+            Play(1, enemy: true);
+        Assert.True(took <= 3, $"{took} ticks from done to fighting (goal {worker.Goal})");
+        Assert.Equal(0, world.Stats.Faults);
     }
 
     [Fact]
@@ -425,7 +506,7 @@ public sealed class AttackCommitmentTests
         Assert.Equal(0.0, camper.Objectives.PushCueUntil);
         Assert.False(world.Shooter.AssaultAdvancing(camper, new Vector2(65, 80)));
 
-        // StatPadder without covering mates bails from StickInteract when an enemy is spotted.
+        // One who plays for the numbers, with nobody to cover it, finishes the work too (2026-12-29; it let go before), and fights then.
         World statWorld = new(1, CommitManifest(map), map, new BrainOptions { ForceFullFidelity = true, Seed = statSeed });
         statWorld.SetGoals(SingleSite(80, 80, owner: 1));
         statWorld.AddAgent(0, 0);
@@ -452,7 +533,6 @@ public sealed class AttackCommitmentTests
         }
         Assert.True(statPadder.Objectives.Interacting);
 
-        bool statBailed = false;
         for (int t = 0; t < 150; t++)
         {
             sObs.EntityCount = 2;
@@ -461,13 +541,13 @@ public sealed class AttackCommitmentTests
             sObs.Entities[1] = new EntityRecord { Id = 2, Kind = EntityKind.Player, Team = 1, Flags = EntityFlags.Alive, X = 115, Y = 80, Z = 0, Vx = -3f, Health = 254 };
             sObs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 150 };
             Step(statWorld, sObs, sAct, 1, ref sTick);
-            if (statPadder.Goal == Goal.Engage)
-            {
-                statBailed = true;
-                break;
-            }
+            Assert.True(statPadder.Goal == Goal.Objective, $"let go after {t} ticks (goal {statPadder.Goal})");
         }
-        Assert.True(statBailed, "uncovered StatPadder did not bail when spotted");
-        Assert.Equal(0, statWorld.Stats.InteractStuck);
+        Assert.True(statWorld.Stats.InteractStuck > 0);
+        EventBatch taken = new() { Count = 1 };
+        taken.Events[0] = new EventRecord { Kind = EventKind.Objective, A = 0, B = 0, Value = 1f };
+        statWorld.OnEvents(taken);
+        Step(statWorld, sObs, sAct, 3, ref sTick);
+        Assert.Equal(Goal.Engage, statPadder.Goal);
     }
 }

@@ -74,6 +74,16 @@ internal sealed class SandboxLeaders
 
     public SandboxLeaders(ulong seed) => _rng = new Rng(seed ^ 0x1EAD0001UL);
 
+    /// <summary>Gives a player its place, and tells the brain (tests; a match appoints: <see cref="Appoint"/>).</summary>
+    public void Seat(Simulation sim, SimPlayer p, int squad, int platoon, int rank)
+    {
+        _places[p.Id] = new Place { Squad = squad, Platoon = platoon, Rank = rank };
+        sim.Queue(new EventRecord { Kind = EventKind.Unit, A = p.Id, B = (uint)squad, C = (uint)rank, Value = platoon });
+    }
+
+    /// <summary>Every leader's own abilities are ready again; the wait a platoon shares goes on (tests).</summary>
+    public void Reload() => _readyAt.Clear();
+
     public IReadOnlyDictionary<uint, Place> Places => _places;
 
     public void SetLeadership(int slot, float? leadership)
@@ -209,7 +219,7 @@ internal sealed class SandboxLeaders
             case EffectKinds.Damage:
             {
                 (int, int) unit = (p.Team, place.Platoon);
-                if (now < _platoonReadyAt.GetValueOrDefault(unit) || !float.IsFinite(c.X) || sim.Interacts?.Demolition?.StrikesOff(p.Team) == true)
+                if (now < _platoonReadyAt.GetValueOrDefault(unit) || !float.IsFinite(c.X) || sim.Interacts?.Demolition?.StrikeRefused(p.Team, new Vector2(c.X, c.Y)) == true)
                 {
                     StrikesRefused++;
                     return;

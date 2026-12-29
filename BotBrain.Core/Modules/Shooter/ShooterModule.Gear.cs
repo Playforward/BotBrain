@@ -388,7 +388,7 @@ internal sealed partial class ShooterModule
 
     private void SelfHeal(Agent a, GearState g, ref EntityRecord me)
     {
-        if (me.Health == 255 || a.Objectives.Interacting)
+        if (me.Health == 255 || HandsFull(a))
             return;
         float health = me.Health / 254f;
         // A kit for healing others heals its carrier too (a medkit does in some games), when there is no self-only one.
@@ -922,6 +922,7 @@ internal sealed partial class ShooterModule
             });
         }
         _repairs = [.. list];
+        _strikeRefusals.Clear();
         Nav.FirstLine.Clear();
     }
 
@@ -933,6 +934,7 @@ internal sealed partial class ShooterModule
             if (r.Id != id)
                 continue;
             bool wasArmed = Armed(r);
+            NoteStrikesReopen(r, owner, integrity);
             if (r.Integrity >= 1 && integrity < 1)
                 r.BrokeAt = _now;
             if (integrity < 1)
@@ -1025,7 +1027,8 @@ internal sealed partial class ShooterModule
             return false;
         ref RepairSiteState r = ref _repairs[a.Objectives.RepairSite];
         Vector3 place = WorkPlace(a, r);
-        if (RouteTo(a, position, Flat(place), place.Z, allowBreachable: true))
+        // A repair is worked from wherever one touches the thing: its own barrier may be run into, no other.
+        if (RouteTo(a, position, Flat(place), place.Z, toWorkOn: r.Id))
             return true;
         NoteRepairNoRoute(a, a.Objectives.RepairSite); // no way there: leave it a while
         return false;
@@ -1067,6 +1070,37 @@ internal sealed partial class ShooterModule
         a.Work.RepairNoRouteStrikes[slot] = (byte)strikes;
         a.Work.RepairNoRouteUntil[slot] = _now + MathF.Min(RepairNoRouteMaxS, RepairNoRouteFirstS * MathF.Pow(RepairNoRouteGrowth, strikes - 1));
         Stats.RepairNoRoutes++;
+    }
+
+    /// <summary>
+    /// Stuck on the way to a structure or a vehicle to mend, or to a charge: the way is looked for again from where it
+    /// stands; three times running and the job is left alone a while. Live 2026-12-28, three stood 40 s against a gate one of them had just mended.
+    /// </summary>
+    private void WorkTripStuck(Agent a)
+    {
+        a.Nav.Path.Clear();
+        a.Nav.HuntFlow = null;
+        if (a.Nav.StuckRun < 3)
+            return;
+        if (a.Goal == Goal.Repair)
+        {
+            a.Work.RepairStandFor = 0;
+            if (a.Objectives.RepairSite >= 0)
+                NoteRepairNoRoute(a, a.Objectives.RepairSite);
+            a.Objectives.RepairSite = -1;
+            SetGoal(a, Goal.None);
+            a.NeedsDecision = true;
+        }
+        else if (double.IsNaN(a.Objectives.ChargeWorkSince))
+        {
+            (a.Work.NoRouteSite, a.Work.NoRouteUntil) = (a.Objectives.ChargeSite, _now + 20);
+            Stats.ChargesUnreached++;
+            EndCharge(a);
+        }
+        else
+            return;
+        a.Nav.StuckRun = 0;
+        Stats.WorkTripsGivenUp++;
     }
 
     /// <summary>

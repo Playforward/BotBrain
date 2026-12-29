@@ -39,6 +39,7 @@ internal sealed partial class WorldContext
                 break;
             case Goal.Charge:
                 a.Objectives.ChargeWorkSince = double.NaN;
+                a.Combat.StickThreatUntil = 0;
                 break;
             case Goal.Assist:
                 a.Work.AssistAtSince = double.NaN;

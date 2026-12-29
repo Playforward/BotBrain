@@ -1006,7 +1006,62 @@ internal sealed partial class ShooterModule
     }
 
     /// <summary>
-    /// While actively planting/defusing on a Take/Stop site, stick the work against
+    /// Whether it has its hands on something that is not done yet: interact held on an objective to take or
+    /// stop, or on a structure's charge, from where the game counts it.
+    /// </summary>
+    internal bool AtWork(Agent a, Vector2 position)
+    {
+        if (a.Goal == Goal.Objective)
+        {
+            if (!a.Objectives.Interacting || !PlaysSite(a) || StanceOf(a.Objectives.Site, a.Team) is not (Stance.Take or Stance.Stop))
+                return false;
+            ref Site s = ref _sites[a.Objectives.Site];
+            float reach = s.Radius + 0.5f;
+            return Vector2.DistanceSquared(position, s.Position) <= reach * reach;
+        }
+        if (a.Goal != Goal.Charge || double.IsNaN(a.Objectives.ChargeWorkSince) || (uint)a.Objectives.ChargeSite >= (uint)_repairs.Length)
+            return false;
+        ref RepairSiteState r = ref _repairs[a.Objectives.ChargeSite];
+        return !ChargeDone(a, r) && InChargeReach(a, r, position);
+    }
+
+    /// <summary>
+    /// Its hands are on the work and stay there, so nothing else is taken up: no cover, no grenade, no kit. The
+    /// same as working an objective always was, and since 2026-12-29 for a charge too.
+    /// </summary>
+    internal bool HandsFull(Agent a) => a.Objectives.Interacting
+        || CommitT.FinishWork && a.Goal == Goal.Charge && !double.IsNaN(a.Objectives.ChargeWorkSince);
+
+    /// <summary>Whether being shot at leaves it at what its hands are on.</summary>
+    internal bool FinishesWhatItDoes(Agent a) => CommitT.FinishWork && HandsFull(a);
+
+    /// <summary>
+    /// A job begun is finished: an enemy turning up, or shooting, is told to the side and looked at, and
+    /// fought the moment the work is done (which asks for a new decision). Letting go gave away the seconds
+    /// already spent (live 2026-12-28: 105 begun on the main objectives, 42 done). It ends without that when the
+    /// game does not take the work (<see cref="GiveUpWorkSeconds"/>, <see cref="ChargeGiveUpS"/>).
+    /// </summary>
+    private bool FinishesWork(Agent a, Vector2 position)
+    {
+        if (!CommitT.FinishWork || !AtWork(a, position))
+            return false;
+        int near = -1;
+        for (int t = 0; t < MaxTracks; t++)
+            if (a.Perception.Tracks[t].State == TrackState.Visible && (near < 0 || a.Perception.Tracks[t].Distance < a.Perception.Tracks[near].Distance))
+                near = t;
+        a.Trace.Why = near < 0 ? "finishing the work" : "finishing the work with an enemy in sight";
+        if (near < 0)
+            return true;
+        ref Track enemy = ref a.Perception.Tracks[near];
+        AddContact(a.Team, enemy.Position, seen: true, z: enemy.Height, by: a);
+        a.Combat.StickThreatPoint = new Vector3(enemy.Position, enemy.Height + ChestHeight);
+        a.Combat.StickThreatUntil = _now + 1.5;
+        Stats.InteractStuck++;
+        return true;
+    }
+
+    /// <summary>
+    /// With <see cref="CommitTuning.FinishWork"/> off: while actively planting/defusing on a Take/Stop site, stick the work against
     /// distant/occluded/covered threats and only bail to fight when a close danger, fresh heavy hit,
     /// or exposed StatProtector demands it.
     /// </summary>
@@ -1122,8 +1177,9 @@ internal sealed partial class ShooterModule
         a.Nav.Flow = Nav.SiteFlow(a.Objectives.Site, a.Team);
         Stance stance = StanceOf(a.Objectives.Site, a.Team);
         float straight = Vector2.Distance(position, s.Stand);
+        bool was = a.Objectives.Interacting, finishing = CommitT.FinishWork && AtWork(a, position);
         // First things first: the line they hold in front of it (NavigationSystem.Routes.cs).
-        if (HoldsBorder(a, ref me, position) || (s.Carry != 0 ? GoesWithCarried(a, ref me, position) : AtFirstLine(a, ref me, position)))
+        if (!finishing && (HoldsBorder(a, ref me, position) || (s.Carry != 0 ? GoesWithCarried(a, ref me, position) : AtFirstLine(a, ref me, position))))
             return;
         bool work = s.Carry == 0 && stance is Stance.Take or Stance.Stop && s.Reachable && _now >= a.Objectives.InteractCooldownUntil;
         // A teammate already working stands this bot down (the body takes one
@@ -1159,12 +1215,12 @@ internal sealed partial class ShooterModule
             // way in, at a spot with a sight line to the objective when the
             // ground offers one, picking at defenders with the engage it
             // already has. Everything else pushes as before.
-            if (stance == Stance.Take && GoRound(a, ref me, ref s, position)) // its friends' flanker (ShooterModule.FriendRoles.cs)
+            if (!finishing && stance == Stance.Take && GoRound(a, ref me, ref s, position)) // its friends' flanker (ShooterModule.FriendRoles.cs)
             {
                 a.Objectives.Interacting = false;
                 return;
             }
-            if (stance == Stance.Take && (a.Social.PlaysPart == PartyRole.Overwatch || (CompanyAtSite(a) is { } friend ? friend.Objectives.BackHold : a.Mind.MannerNow == AttackManner.HangBack || a.Mind.IsSulky)) && !Ctx.Pushing(a)
+            if (!finishing && stance == Stance.Take && (a.Social.PlaysPart == PartyRole.Overwatch || (CompanyAtSite(a) is { } friend ? friend.Objectives.BackHold : a.Mind.MannerNow == AttackManner.HangBack || a.Mind.IsSulky)) && !Ctx.Pushing(a)
                 && HoldBack(a, ref me, ref s, position, me.Z))
             {
                 a.Objectives.Interacting = false;
@@ -1212,6 +1268,7 @@ internal sealed partial class ShooterModule
                 // Single-bot refusal sets only a personal cooldown; require RefuseDistinctWorkers
                 // distinct bots within RefuseWindowS before locking out the entire team.
                 a.Objectives.Interacting = false;
+                a.NeedsDecision |= CommitT.FinishWork;
                 a.Objectives.InteractCooldownUntil = _now + a.SimRng.Range(4f, 8f);
                 s.Worker = -1;
                 int key = a.Team * _sites.Length + a.Objectives.Site;
@@ -1261,6 +1318,7 @@ internal sealed partial class ShooterModule
             return;
         }
         a.Objectives.Interacting = false;
+        a.NeedsDecision |= was && CommitT.FinishWork; // done, or nothing left to do here: whoever was in sight meanwhile is next
         if (work && someoneElse && straight <= CommitT.CoverPlanterRangeM && !IsOverwatchOnly(a))
         {
             int coverCount = 0;

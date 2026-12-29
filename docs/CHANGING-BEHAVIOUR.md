@@ -963,6 +963,7 @@ No wire change. Gives bots a team-level picture of where enemies are coming from
 
 No wire change. Fixes objective-play stalls where attackers stopped short of consoles under distant fire, dropped plants/defuses on sight of distant enemies, ignored smoke/flash/room-clear cues, or locked out an entire team after one bot wedged:
 
+- **A job begun is finished** (`commit.finish_work`, on; `FinishesWork`, `AtWork`, 2026-12-29). A bot with interact held at an objective to take or stop, or on a structure's charge, goes on until it is done, whoever turns up or shoots. It tells its side of the enemy, looks at them, and decides again the tick the work ends, so it fights at once. No cover, grenade, kit or half-shut line takes it off (`HandsFull`); only the game not taking the work does, after 12 s. On the way there nothing has changed. The bail rules below count only with it off.
 - **Stick plant/defuse & refusal isolation (`ShooterModule.Decision.cs`, `ShooterModule.Objectives.cs`):** `StickInteract` keeps a worker holding `Interact` on `Stance.Take`/`Stop` against distant/occluded enemies or when teammates cover within `StickCoverRadiusM` (`12 m`), while keeping crouch/prone alert posture and glancing toward `StickThreatPoint`. Workers bail immediately to `Goal.Engage` when an enemy closes inside `StickBailRangeM` (`12 m`, persona-scaled `9–18 m`), deals fresh damage (`<= 1.2 s`) dropping health below `StickBailHealth` (`0.55`), fires in clear LOF without cover teammates, or when an uncovered `StatPadder`/`StatProtector` spots an enemy. Single-bot `GiveUpWorkSeconds` sets only a personal `InteractCooldownUntil`; `_refused` team-wide lockout requires `RefuseDistinctWorkers` (`2`) distinct workers within `RefuseWindowS` (`60 s`).
 - **Broadened push cues & coordinated wave entry (`ShooterModule.Pushes.cs`, `ShooterModule.Gear.Throw.cs`, `PerceptionSystem.Looking.cs`, `ShooterModule.Suppression.cs`):** Four triggers set distance-scaled `PushCueUntil` (`Clamp(dist / 3.5 + 3, 6, 14) s`): friendly ordnance (`blast`/`blind`/`gas`), friendly `smoke` clouds/throws (`SmokeSurgeRadiusM = 25 m`, `SmokeSurgeBehindM = 10 m`), teammate kills within `KillCueSiteRadiusM` (`20 m`) of a `Take` site (`KillCueHearM = 45 m`), and 1 Hz `ConsiderWavePush` when `>= 3` attackers are staged `12–60 m` outside an empty `Take` site for `WaveStallS` (`6 s`, `25 s` wave cooldown via `_lastWavePushAt`). Throwers follow their own throws (`0.75 + 0.20 * Boldness`). Active pushes suppress `ConsiderGun`, `VeteranBreakOff` / pinning unless health `< 0.30`, and sprint down to `4 m`. `IsOverwatchOnly` excludes `Camper`, `StatPadder`, `BacklineDuelist`, `StatProtector`, and `Marksman` kits.
 - **Going in together behind a grenade** (`CommitTuning.PushTogether`, `PushTogetherSmoke`; **off by default**, 2026-12-27): when fewer than so many of those waiting within `PushTogetherM` 45 m would follow a blast or a cloud, the most willing go with them. Built, measured and left off: over eight paired matches no more thrown blasts were followed up (better in three, worse in five), and the attackers worked 20-60% less at their objectives. Why is not known.
@@ -975,6 +976,7 @@ Sandbox verification (a sabotage level, 600 s, seed 1, `63+1`, live kits, Before
 
 | Field | Default | Meaning |
 |---|---|---|
+| `FinishWork` | `true` | Work begun is finished before a fight; off: the `Stick*` numbers below decide, and a charge is let go at once. |
 | `StickBailRangeM` / `StickBailRangeBoldDeltaM` | `12` / `1.5` | Base enemy bail distance while interacting and boldness reduction per unit. |
 | `StickBailRangeMinM` / `StickBailRangeMaxM` | `9` / `18` | Clamp bounds for dynamic stick-interact bail distance, metres. |
 | `StickRecentHitWindowS` / `StickBailHealth` / `StickCoverRadiusM` | `1.2` / `0.55` / `12` | Recent-damage window, health bail threshold, and covering-teammate radius. |
@@ -1409,6 +1411,14 @@ against a person's order. Off: `objectives.lend_defenders`. Tests: `LendingTests
 
 - **Each platoon has its own wait** between strikes (`_strikeReadyAt`), and after it each leader takes its own time to look for a
   target again (`StrikeLookAgain`): one wait for the whole side made strikes come by the clock.
+- **A strike asked for is only asked for** (2026-12-29, `AskForStrike`). A game announces every strike it takes with a `strike` event;
+  until then nobody runs from it, nothing is counted as landing, and those who share the wait hold back 3 s at most.
+  `OnStrikeEvent` starts the waits and warns people. A body that never sends the event has its strikes taken for refused.
+- **Refused** (`NoteStrikeRefused`): no event in 1.5 s. The leader has its strike back in 8 s, nobody else waits, and the whole
+  side leaves the ground within `Scaled(140)` of the place alone for that kind of strike, 150 s. Two refusals more than
+  `Scaled(100)` apart and the kind is out everywhere. What fires it may be down for one platoon only, so a platoon the game has
+  taken one from since goes on.
+- **What opens it again** (`NoteStrikesReopen`): a structure of the other side going down, or one of its own mended. Not gates.
 - **People count as squadmates:** `SameSquad` and `SamePlatoon` take any entity, not only bots. A person who is down is noticed after
   the time a bot takes to call, and rescued like one (`NoticeDownedPeople`). Ask these two, never compare agents' squads, or
   people are left out. Tests: `SquadmateTests`, `LeaderTests`.
@@ -1451,8 +1461,12 @@ A stuck recovery (`CheckStuck`) is the last resort: a second lost, then a step t
   of no hulls, so routes lead through them. A walker sees one within 3.2 m across its way and goes round it. Before, it was
   held up against it for a second first: nine in ten stuck bots of the reference game's full matches stood at one. A body
   has to let people slide along a hull's side, whichever way it is parked.
+- **To work on a structure** (`RouteTo`'s `toWorkOn`, `MapFindPathToWork`, 2026-12-29): open floor first. A shut barrier marks whole the
+  floor polygons it touches, many metres round, so the place to work is often on marked floor; that is walked only when the way goes
+  through no shut barrier but the structure's own. Never search with `allowBreachable` alone: it leads through every gate.
+- **A trip to mend or to charge** is given up after three stucks running (`WorkTripStuck`) and left alone a while.
 
-A skill that asks `RouteTo` must walk to `a.Steer`, not straight at the place. Tests: `RoutesTests` (corners, walls, a
+A skill that asks `RouteTo` must walk to `a.Steer`, not straight at the place. Tests: `NavBarriersTests` (work and gates), `RoutesTests` (corners, walls, a
 field of blocks), `IndividualityTests.A_first_step_after_standing_still_is_no_stuck`.
 
 ## Left standing, and going round (`NavigationTuning`, 2026-12-27)
@@ -1571,8 +1585,7 @@ On a range (`SteadyTests`, where only feet and sight differ), 25 m: aimed and st
 - **Healing** (`gear.heal_sooner`, `heal_wait`, `tucked_savvy`): from more health left, after a shorter wait, and in cover
   without being a veteran. `gear.heal_kit_pull` is how much more a kit that heals is picked at a spawn; that matters most,
   because a bot with no kit cannot heal at all.
-- **Refused strikes** (`ShooterModule.Leaders.cs`, `NoteStrikeRefused`). In a game that sends strike events, a strike with no event
-  after 1.5 s was refused: the leader's cooldown is given back and that ground is left alone for a minute.
+- **Strikes a game refuses:** see "Strikes and people in the squad".
 
 ## Each side's own ground (`NavigationSystem.PlayAreas.cs`)
 

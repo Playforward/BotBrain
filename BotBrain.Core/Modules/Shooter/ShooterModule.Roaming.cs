@@ -851,7 +851,7 @@ internal sealed partial class ShooterModule
     /// way there. The caller clears <c>a.Path</c> and <c>a.HuntFlow</c> when
     /// the place changes.
     /// </summary>
-    internal bool RouteTo(Agent a, Vector2 position, Vector2 leg, float legZ, bool allowBreachable = false)
+    internal bool RouteTo(Agent a, Vector2 position, Vector2 leg, float legZ, int? toWorkOn = null)
     {
         Vector3 feet = Feet(a);
         if (a.Nav.Path.Count > 0 && a.Nav.PathGoal == leg)
@@ -862,7 +862,7 @@ internal sealed partial class ShooterModule
         }
 
         bool near = Vector2.DistanceSquared(position, leg) < HuntSearchRange * HuntSearchRange;
-        if ((!near || a.Way.Points.Count > 0) && Nav.OwnWaySteer(a, position, leg, legZ, breach: allowBreachable, shared: a.Nav.HuntFlow is not null && _tuning.Navigation.KeepsItsWay))
+        if ((!near || a.Way.Points.Count > 0) && Nav.OwnWaySteer(a, position, leg, legZ, breach: toWorkOn, shared: a.Nav.HuntFlow is not null && _tuning.Navigation.KeepsItsWay))
             return true; // its own way there (NavigationSystem.Routes.cs)
         bool ownComing = !near && Nav.RoutesOn && (a.Way.Job is not null || _now >= a.Way.RetryAt); // being worked out, or in the queue for it
         if (a.Nav.HuntFlow is null && !near && Nav.EnsureRoamFields())
@@ -904,7 +904,8 @@ internal sealed partial class ShooterModule
             int goal = (int)a.Goal, team = Math.Min((int)a.Team, BrainStats.RouteTeams - 1);
             Stats.RouteAsks[goal]++;
             Stats.RouteAsksTeam[team]++;
-            if (Nav.MapFindPath(feet, new Vector3(leg, legZ), a.Nav.Path, Ctx.Options.MaxPathNodes, allowBreachable, team: a.Team))
+            if (toWorkOn is int own ? Nav.MapFindPathToWork(feet, new Vector3(leg, legZ), a.Nav.Path, Ctx.Options.MaxPathNodes, own, a.Team)
+                : Nav.MapFindPath(feet, new Vector3(leg, legZ), a.Nav.Path, Ctx.Options.MaxPathNodes, team: a.Team))
             {
                 a.Nav.RouteFailStreak = 0;
                 a.Nav.PathIndex = 0;

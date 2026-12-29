@@ -714,7 +714,8 @@ internal sealed partial class ShooterModule
             return false;
         ref RepairSiteState r = ref _repairs[a.Objectives.ChargeSite];
         Vector3 place = WorkPlace(a, r);
-        if (RouteTo(a, position, Flat(place), place.Z, allowBreachable: true))
+        // Its own barrier may be run into when it is worked by touch (InChargeReach); never another one on the way.
+        if (RouteTo(a, position, Flat(place), place.Z, toWorkOn: Nav.InsideBarrier(r.Id, r.Stand, r.StandZ) ? r.Id : -1))
             return true;
         a.Work.NoRouteSite = a.Objectives.ChargeSite;
         a.Work.NoRouteUntil = _now + 10;
@@ -734,15 +735,13 @@ internal sealed partial class ShooterModule
             return;
         }
         ref RepairSiteState r = ref _repairs[a.Objectives.ChargeSite];
-        bool done = a.Objectives.ChargeDefuse ? !Armed(r) || r.Integrity < 1f : r.Owner == a.Team || r.Integrity < 1f;
-        if (done)
+        if (ChargeDone(a, r))
         {
             EndCharge(a);
             return;
         }
         float d = Vector2.Distance(position, r.Position);
-        // Mending works at any point one touches; a charge goes on from within the game's reach (2026-12-28). Touching counts only where the place to stand is inside the thing itself.
-        if (d > r.Radius * 0.9f && Vector2.Distance(position, r.Stand) > 1f && (!Nav.InsideBarrier(r.Id, r.Stand, r.StandZ) || !Nav.TouchesBarrier(r.Id, Feet(a))))
+        if (!InChargeReach(a, r, position))
         {
             a.Objectives.ChargeWorkSince = double.NaN;
             // A gap in the ticks is time spent on something else (a fight): counted afresh.
@@ -784,7 +783,7 @@ internal sealed partial class ShooterModule
         a.Intent.Sprint = false;
         a.Intent.Fire = false;
         a.Intent.HasLook = true;
-        a.Intent.LookPoint = new Vector3(r.Position, r.Height + 0.8f);
+        a.Intent.LookPoint = _now < a.Combat.StickThreatUntil ? a.Combat.StickThreatPoint : new Vector3(r.Position, r.Height + 0.8f);
         a.Intent.Interact = true;
         if (Ctx.BitCrouch != 0)
             a.Intent.Crouch = true;
@@ -792,6 +791,15 @@ internal sealed partial class ShooterModule
         a.Nav.StuckCheckAt = _now + 1;
         Stats.ChargeTicks++;
     }
+
+    /// <summary>The charge it is on is set, or pulled, or the structure is down.</summary>
+    private static bool ChargeDone(Agent a, in RepairSiteState r) =>
+        r.Integrity < 1f || (a.Objectives.ChargeDefuse ? !Armed(r) : r.Owner == a.Team);
+
+    /// <summary>Near enough to work a charge. Mending works at any point one touches; a charge goes on from within the game's reach (2026-12-28). Touching counts only where the place to stand is inside the thing itself.</summary>
+    private bool InChargeReach(Agent a, in RepairSiteState r, Vector2 position) =>
+        Vector2.Distance(position, r.Position) <= r.Radius * 0.9f || Vector2.Distance(position, r.Stand) <= 1f
+        || Nav.InsideBarrier(r.Id, r.Stand, r.StandZ) && Nav.TouchesBarrier(r.Id, Feet(a));
 
     private void EndCharge(Agent a)
     {
@@ -875,7 +883,7 @@ internal sealed partial class ShooterModule
     /// <summary>[guess] Seconds into the match before a leader's strike may go onto a structure (a mortar battery).</summary>
     private float StructureStrikeAfterS => Ctx.ByMatch(240f);
 
-    private (Vector2 At, float Score)? StructureStrikeTarget(Agent a, float sense)
+    private (Vector2 At, float Score)? StructureStrikeTarget(Agent a, float sense, int ability)
     {
         // Not every strike: a structure is one target among the fight's, and
         // the first run (every ready strike on it) kept one side's
@@ -895,7 +903,7 @@ internal sealed partial class ShooterModule
                 continue;
             // 20 m: what a strike's blast may reach, as big in any game.
             if (FriendsNear(a.Team, r.Position, 20f) > 0 && sense >= CarelessStriker
-                || _now < a.Social.StrikeShutUntil && Vector2.DistanceSquared(r.Position, a.Social.StrikeShutPoint) < StrikeShutM * StrikeShutM)
+                || StrikeShut(a.Team, ability, r.Position)) // the game would not have one there a while ago (ShooterModule.Leaders.cs)
                 continue;
             // A good striker picks what is worth most (2026-12-03): the AA before a roadblock.
             float score = (1.2f + 1.8f * sense + 0.4f * a.SimRng.NextFloat()) * (1f + sense * (ValueWeight(r.Value) - 1f));

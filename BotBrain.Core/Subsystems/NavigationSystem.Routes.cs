@@ -62,7 +62,7 @@ internal sealed partial class NavigationSystem
     /// steers as it did before.
     /// </summary>
     /// <param name="shared">There is a shared way right to that place, which it walks until its own has come: its own is not worth turning round for.</param>
-    internal bool OwnWaySteer(Agent a, Vector2 position, Vector2 to, float toZ, float direct = 0f, bool hurried = false, bool breach = false, bool shared = false)
+    internal bool OwnWaySteer(Agent a, Vector2 position, Vector2 to, float toZ, float direct = 0f, bool hurried = false, int? breach = null, bool shared = false)
     {
         if (!RoutesOn)
             return false;
@@ -72,7 +72,7 @@ internal sealed partial class NavigationSystem
         return steers;
     }
 
-    private bool SteerOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, bool breach, bool shared)
+    private bool SteerOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, int? breach, bool shared)
     {
         float left = Vector2.Distance(position, to);
         if (a.Way.Points.Count > 0)
@@ -123,7 +123,7 @@ internal sealed partial class NavigationSystem
     /// Where it is going has moved a little for how far off it is: it walks on along the way it has while a new one is
     /// worked out. Dropping it turned it onto the shared way and, half a second on, back onto its own (2026-12-28).
     /// </summary>
-    private bool WayStillServes(Agent a, Vector2 position, Vector2 to, float toZ, float left, float direct, bool hurried, bool breach)
+    private bool WayStillServes(Agent a, Vector2 position, Vector2 to, float toZ, float left, float direct, bool hurried, int? breach)
     {
         if (!NavT.KeepsItsWay || left < RouteT.FromM || Vector2.Distance(a.Way.To, to) > 0.35f * left)
             return false;
@@ -244,7 +244,7 @@ internal sealed partial class NavigationSystem
         }
     }
 
-    private void AskOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, bool breach)
+    private void AskOwnWay(Agent a, Vector2 position, Vector2 to, float toZ, float direct, bool hurried, int? breach)
     {
         while (_ownWaysDue.Count > 0 && _ownWaysDue.Peek() <= _tick)
             _ownWaysDue.Dequeue();
@@ -309,13 +309,18 @@ internal sealed partial class NavigationSystem
         }, ct);
     }
 
+    /// <summary>A way on open floor; else, for work on a structure, over the floor a shut barrier marks, as <see cref="MapFindPathToWork"/>.</summary>
+    private static bool FindWay(NavMap nav, Vector3 from, Vector3 to, List<Vector3> corners, CancellationToken ct, NavOverlaySnapshot? overlay, int? breach, Func<Vector2, float> taste) =>
+        nav.FindPath(from, to, corners, ct, overlay, taste: taste)
+        || breach is int own && nav.FindPath(from, to, corners, ct, overlay, allowBreachable: true, taste: taste) && !ThroughAnotherBarrier(overlay, from, corners, own);
+
     /// <summary>On a worker thread: the way by this taste, a tamer one if that is too long, bent.</summary>
-    private static List<Vector3>? SearchOwnWay(GridMap map, NavOverlaySnapshot? overlay, Vector3 feet, Vector3 end, bool breach, WayTaste taste,
+    private static List<Vector3>? SearchOwnWay(GridMap map, NavOverlaySnapshot? overlay, Vector3 feet, Vector3 end, int? breach, WayTaste taste,
         float longest, float swing, float wave, float phase, CancellationToken ct)
     {
         List<Vector3> corners = [];
         NavMap nav = map.Nav!;
-        if (!nav.FindPath(feet, end, corners, ct, overlay, breach, taste: taste.Cost(map, 1f)))
+        if (!FindWay(nav, feet, end, corners, ct, overlay, breach, taste.Cost(map, 1f)))
         {
             // A structure's own place can be floor that joins nothing (inside it): beside it does, on this side first.
             // Asking about floor that joins nothing costs no search.
@@ -326,7 +331,7 @@ internal sealed partial class NavigationSystem
                 float turn = yaw + (k % 8 + 1) / 2 * (k % 2 == 0 ? 1 : -1) * MathF.PI / 4;
                 Vector3 want = end + new Vector3(MathF.Cos(turn), MathF.Sin(turn), 0) * (4f + 4f * (k / 8));
                 if (map.SnapToFloor(want, out Vector3 floor, overlay) && Vector3.DistanceSquared(floor, want) < 4f * 4f
-                    && nav.FindPath(feet, floor, corners, ct, overlay, breach, taste: taste.Cost(map, 1f)))
+                    && FindWay(nav, feet, floor, corners, ct, overlay, breach, taste.Cost(map, 1f)))
                     beside = floor;
             }
             if (beside == default)
@@ -341,7 +346,7 @@ internal sealed partial class NavigationSystem
             at = c;
         }
         // Too long a way round: a tamer one.
-        if (length > longest && !nav.FindPath(feet, end, corners, ct, overlay, breach, taste: taste.Cost(map, 0.35f)))
+        if (length > longest && !FindWay(nav, feet, end, corners, ct, overlay, breach, taste.Cost(map, 0.35f)))
             return null;
         KeepOffCorners(map, overlay, corners, feet);
         List<Vector3> way = BendWay(map, overlay, corners, feet, swing, wave, phase);

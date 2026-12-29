@@ -38,6 +38,8 @@ public sealed class BrainStats
     public long PushTogethers;
     /// <summary>Repair trips given up for no way to the site (ShooterModule.Gear.cs NoteRepairNoRoute, 2026-12-21).</summary>
     public long RepairNoRoutes;
+    /// <summary>Trips to a structure or vehicle to mend or to a charge left after getting stuck three times running.</summary>
+    public long WorkTripsGivenUp;
     /// <summary>Hunts started, by reason (index = HuntReason), and how many of them went round the side.</summary>
     public readonly long[] Hunts = new long[10];
     /// <summary>Stops of a party's lead for a friend behind it (ShooterModule.Company.cs).</summary>
@@ -167,7 +169,7 @@ public sealed class BrainStats
     public long Orders, BotOrders, OrdersHeeded, OrdersIgnored, PlatoonThinks, CommanderOrders, Tags;
     /// <summary>Squad orders by bot leaders that marked a structure to repair or destroy (ShooterModule.Structures.cs).</summary>
     public long StructureMarks;
-    public long Strikes, StrikesLanded, StrikeEnemies, StrikeFriends, StrikesEmpty, StrikesOnOwn, StrikesOnObjectives, StrikeEscapeTicks;
+    public long Strikes, StrikesRefused, StrikesLanded, StrikeEnemies, StrikeFriends, StrikesEmpty, StrikesOnOwn, StrikesOnObjectives, StrikeEscapeTicks;
 
     /// <summary>Frag aims (2026-11-26): at a seen clump or a covered enemy (and of those, in an objective's area), at our own objective's area, at an objective the bot was taking.</summary>
 
@@ -379,7 +381,7 @@ public sealed class BrainStats
             s.AppendLine($"  friends    at a fight {FriendParts[0]} went in, {FriendParts[1]} round ({FriendWraps} ways round), {FriendParts[2]} covered, {FriendParts[3]} stayed by; {FriendsGoneOff} went off on their own");
         if (VehicleRepairsStarted + RocketsAtVehicles + ChargesStarted + DefusesStarted + StructureStrikes > 0 || GunVehicleSeconds > 0)
             s.AppendLine($"  armour     {RocketsAtVehicles} rockets at vehicles; guns on vehicles {GunVehicleSeconds:F0} s ({GunVehicleFireSeconds:F0} s firing); "
-                + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress, {RepairNoRoutes} repair trips with no way there); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for ({ChargesUnreached} left standing short of it), {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
+                + $"{VehicleRepairsStarted} vehicle repairs set off ({VehicleRepairTicks} updates at work, {RepairsStalled} given up with no progress, {RepairNoRoutes} repair trips with no way there, {WorkTripsGivenUp} trips to work given up stuck); {HoldPicks} structures taken to hold ({GuardTicks} updates holding); {ChargesStarted} charges set off for ({ChargesUnreached} left standing short of it), {DefusesStarted} pulls, {ChargeTicks} updates at a charge; {StructureStrikes} strikes on structures");
         s.AppendLine($"  K3         {BreakOffs} veteran break-offs, {PreAims} pre-aim looks, {Mistakes} rookie mistakes");
         s.AppendLine($"  under fire {NearMisses} near misses, {Misses} misses; pinned down {CoverTaken + CoverNone} times, {CoverTaken} took cover, {CoverNone} had none in reach, {CoverAnswered} shot back instead; {CoverExposed} cover spots left as exposed");
         if (CloseChecks > 0)
@@ -416,13 +418,13 @@ public sealed class BrainStats
                     .Select((n, i) => $"{n} {100.0 * DriveLimits[i] / Math.Max(1, DriveLimits.Sum()):F0}%")));
         if (Orders + Strikes + Tags > 0)
             s.AppendLine($"  leaders    {Orders} squad orders set ({BotOrders} by bot leaders, {StructureMarks} marking a structure), followers heeded {OrdersHeeded} and ignored {OrdersIgnored}; "
-                + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called, {StrikesLanded} landed: "
+                + $"{PlatoonThinks} platoon and {CommanderOrders} commander orders; {Tags} tags; {Strikes} strikes called ({StrikesRefused} refused), {StrikesLanded} landed: "
                 + $"{StrikeEnemies} enemies and {StrikeFriends} own men under them, {StrikesEmpty} on nobody, {StrikesOnOwn} with own men under, {StrikesOnObjectives} on an objective; {StrikeEscapeTicks} updates getting clear");
         if (FinishesStarted + ChuteTargets + PushCues + Flocks + Lent + SpawnPushes + SensorReveals + SupplyTrips + SpawnChoices + TrailMines > 0)
             s.AppendLine($"  habits     {FinishesStarted} downed enemies finished off (set about), {ChuteTargets} parachutists shot at; {PushCues} pushes ({PushOrdnance} ordnance, {PushSmoke} smoke, {PushKill} kill, {PushWave} wave, {PushTogethers} of them so that nobody goes alone), {Flocks} drawn to a contested objective, {Lent} lent by a quiet one, {SpawnPushes} enemy-spawn pushes; "
                 + $"{SensorReveals} sensor reveals; {SupplyTrips} resupply walks ({SupplyArrivals} arrived; out of rounds in a fight: {DryToSupply} broke off for one, {DryToCover} for cover); {SpawnChoices} spawn choices ({SpawnMoves} away from the first offered); {TrailMines} mines on vehicle routes");
         if (InteractStuck + InteractBailed + AssaultAdvanceTicks > 0)
-            s.AppendLine($"  commit     {InteractStuck} stick-interact holds, {InteractBailed} bailed to fight, {AssaultAdvanceTicks} assault-advance ticks");
+            s.AppendLine($"  commit     {InteractStuck} times stayed at work with an enemy in sight, {InteractBailed} let go to fight, {AssaultAdvanceTicks} assault-advance ticks");
         if (Sessions.Sum() > 0)
             s.AppendLine($"  people     tonight {string.Join(", ", Sessions.Select((c, i) => c == 0 ? null : $"{c} {(SessionCondition)i}").Where(x => x is not null))}; "
                 + $"agendas {string.Join(", ", Agendas.Select((c, i) => c == 0 ? null : $"{c} {(MatchAgenda)i}").Where(x => x is not null))}; "

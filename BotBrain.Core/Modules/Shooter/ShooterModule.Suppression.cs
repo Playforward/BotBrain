@@ -158,7 +158,7 @@ internal sealed partial class ShooterModule
         bool sees = seen >= 0 && a.Perception.Tracks[seen].State == TrackState.Visible;
         // Someone working an objective keeps their head down on it: a near miss does not take them off it
         // (a hit still does, as before).
-        if (!sees && !a.Objectives.Interacting)
+        if (!sees && !HandsFull(a))
         {
             // Most people look at a marker that close; a wider one is missed or ignored more often [guess].
             if (a.SimRng.NextFloat() < (near ? 0.95f : 0.6f))
@@ -229,7 +229,7 @@ internal sealed partial class ShooterModule
         // with the shorter, open note.
         if (a.Combat.Suppression >= OpenMistakeSuppression && !a.Combat.HasCover)
             Mind.RememberOpenMistake(a);
-        if (a.Combat.HasCover || a.Objectives.Interacting)
+        if (a.Combat.HasCover || HandsFull(a))
             return;
         byte health = _entities[a.EntityIndex].Health;
         if (Ctx.Pushing(a) && (health == 255 || health >= CommitT.PushBreakOffHealth * 254f))

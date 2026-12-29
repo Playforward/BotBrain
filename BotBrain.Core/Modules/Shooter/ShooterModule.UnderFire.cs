@@ -22,7 +22,7 @@ internal sealed partial class ShooterModule
     /// </summary>
     private void HitFromAfar(Agent a, uint shooter, Vector3 from, bool sees)
     {
-        if (!SeeT.UnderFire || sees || a.Vehicle.Mode != ControlMode.FootShooter || a.Combat.HasCover || a.Objectives.Interacting || _now < a.Combat.CoverSearchAt
+        if (!SeeT.UnderFire || sees || a.Vehicle.Mode != ControlMode.FootShooter || a.Combat.HasCover || HandsFull(a) || _now < a.Combat.CoverSearchAt
             || Vector2.Distance(PositionOf(a.EntityIndex), Flat(from)) < Ctx.ByHeldGun(_entities[a.EntityIndex], a.Mind.HoldFireRange))
             return;
         if (a.Mind.OwnUnit("out_of_line", (int)(_now * 2)) < 0.95f - 0.35f * a.Mind.Aggression)

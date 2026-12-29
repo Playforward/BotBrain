@@ -269,6 +269,10 @@ internal sealed partial class ShooterModule
         a.Bias = DecisionEngine.ComputeBias(a, _tuning, a.SocialBias.HoldMult);
         Mind.ApplyIndividualityBias(a, ref a.Bias); // tonight, this match's agenda, a late collapse (MindSystem.Agendas.cs)
 
+        // Hands on the work: that is finished first, then the fight (ShooterModule.Objectives.cs).
+        if (FinishesWork(a, position))
+            return;
+
         // Emergency preemption 1: pinned down in cover.
         if (a.Combat.HasCover && StayInCover(a) && !Ctx.Pushing(a) && !(a.Combat.CoverPeeking && SeesAnyone(a)))
         {

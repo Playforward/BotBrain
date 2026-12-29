@@ -1605,6 +1605,8 @@ internal sealed partial class ShooterModule
                         Stats.FunnelStands++;
                     }
                 }
+                else if (a.Goal is Goal.Repair or Goal.Charge)
+                    WorkTripStuck(a);
             }
             else
             {

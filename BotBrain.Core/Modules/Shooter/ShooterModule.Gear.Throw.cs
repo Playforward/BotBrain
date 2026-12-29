@@ -233,7 +233,7 @@ internal sealed partial class ShooterModule
     /// </summary>
     private bool PlanThrow(Agent a, GearState g, ref EntityRecord me, Vector2 position)
     {
-        if (_now < g.NextThrowAt || a.Objectives.Interacting || a.Intent.UseItem)
+        if (_now < g.NextThrowAt || HandsFull(a) || a.Intent.UseItem)
             return false;
         g.NextThrowAt = _now + ThrowLookMin + g.Rng.NextFloat() * (ThrowLookMax - ThrowLookMin);
         Vector3 feet = new(position, me.Z);
@@ -855,7 +855,7 @@ internal sealed partial class ShooterModule
     /// </summary>
     internal bool PlanRocket(Agent a, GearState g, ref EntityRecord me, Vector2 position)
     {
-        if (g.RocketItem >= 0 || _now < g.NextRocketAt || a.Objectives.Interacting || a.Intent.UseItem)
+        if (g.RocketItem >= 0 || _now < g.NextRocketAt || HandsFull(a) || a.Intent.UseItem)
             return false;
         g.NextRocketAt = _now + 0.8 + g.Rng.NextFloat() * 0.6;
         int k = -1;

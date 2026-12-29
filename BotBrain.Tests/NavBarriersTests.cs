@@ -764,6 +764,119 @@ public sealed class NavBarriersTests
     }
 
     /// <summary>
+    /// The way to a structure to work on goes round a barrier that is shut, or there is none; only the structure's own barrier may
+    /// be run into, and only for work done by touching it (live 2026-12-28: half of all stucks, against gates of their own).
+    /// </summary>
+    [Theory]
+    [InlineData(80, 16, 88, false, true)]  // something in the far hall, the other corridor open: round by it
+    [InlineData(80, 16, 88, true, false)]  // and shut as well: no way
+    [InlineData(45, 16, 77, true, true)]   // the shut gate itself
+    [InlineData(45, 16, -1, true, false)]  // but not when touching it is no use
+    [InlineData(41, 16, -1, true, true)]   // a place in front of the gate, on floor the gate has marked
+    public void The_way_to_work_goes_through_no_shut_barrier_but_its_own(float x, float y, int own, bool bypassShut, bool found)
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        World world = new(1, FootManifest(map, [DirectGate(initiallyBlocked: true), BypassGate(bypassShut, objectiveId: 89)]), map, new BrainOptions { Seed = 3 });
+        List<Vector3> path = [];
+        Assert.Equal(found, world.Nav.MapFindPathToWork(new Vector3(15, 16, 0), new Vector3(x, y, 0), path, 40000, own, 0));
+        if (x > 65 && found)
+            Assert.Contains(path, p => p.Y > 50);
+        world.Close();
+    }
+
+    /// <summary>A bot with a repair kit at x, held where it is, and something of its side's broken: at the far end of a hall behind a shut gate, or the shut thing itself.</summary>
+    private static World Mender(bool behindGate, bool bypassShut, Vector2 at, int ticks, bool setOff = false)
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        Manifest manifest = FootManifest(map, [DirectGate(initiallyBlocked: true), BypassGate(bypassShut, objectiveId: 89)]);
+        manifest.KitCatalog.Add(new ItemSheet { Id = 14, Class = "repair_tool", Use = "structure", Effects = ["repair"], CooldownS = 0.5f, ReachM = 2f }.ToKit());
+        World world = new(2, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 42 });
+        world.AddAgent(0, 0);
+        world.OnChoice(new ChoiceMessage { Slot = 0, Kind = "loadout", Options = [new ChoiceOption { Items = [1, 14] }], Current = 0 });
+        world.SetGoals(new GoalsMessage
+        {
+            Goals =
+            [
+                new CaptureZoneGoal { Id = 10, X = 15, Y = 60, Z = 0, Radius = 4, OwnerTeam = 1 },
+                behindGate ? new InteractTargetGoal { Id = 90, Tool = "repair", X = 75, Y = 16, Z = 0, Radius = 2.5f, OwnerTeam = 0, Progress = 0.2f, Value = 1f }
+                    : new InteractTargetGoal { Id = 77, Tool = "repair", X = 45, Y = 16, Z = 0, Radius = 2.5f, OwnerTeam = 0, Progress = 0.2f, Value = 1f },
+            ],
+        });
+        ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
+        ActFrame act = new();
+        for (int t = 0; t < ticks; t++)
+        {
+            obs.Tick = (uint)t;
+            obs.TimeMs = (uint)(t * 33);
+            obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = at.X, Y = at.Y, Z = 0, Health = 100 };
+            obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+            if (setOff && t == 5)
+            {
+                world.Ctx.SetGoal(world.Agents[0], Goal.Repair);
+                (world.Agents[0].Objectives.RepairSite, world.Agents[0].Nav.HasSteer) = (0, false);
+            }
+            world.Tick(obs, act);
+        }
+        world.Close();
+        Assert.Equal(0, world.Stats.Faults);
+        return world;
+    }
+
+    [Fact]
+    public void Nobody_sets_off_to_mend_what_is_behind_a_shut_gate()
+    {
+        World shut = Mender(behindGate: true, bypassShut: true, new Vector2(38, 16), 12, setOff: true);
+        Assert.True(shut.Stats.RepairNoRoutes > 0, $"goal {shut.Agents[0].Goal}");
+        Assert.NotEqual(Goal.Repair, shut.Agents[0].Goal);
+        World open = Mender(behindGate: true, bypassShut: false, new Vector2(38, 16), 12, setOff: true);
+        Assert.Equal(0, open.Stats.RepairNoRoutes);
+        Assert.Equal(Goal.Repair, open.Agents[0].Goal);
+        Assert.True(open.Agents[0].Nav.Steer.X < 38, $"steers for {open.Agents[0].Nav.Steer}"); // back out of the corridor, not at the gate
+    }
+
+    /// <summary>One that gets nowhere on its way to mend something leaves it after three times stuck, for a while.</summary>
+    [Fact]
+    public void A_mender_that_is_stuck_gives_the_trip_up()
+    {
+        World world = Mender(behindGate: false, bypassShut: true, new Vector2(30, 16), 30 * 9);
+        Assert.True(world.Stats.WorkTripsGivenUp >= 1, $"goal {world.Agents[0].Goal}, stuck {world.Stats.StuckEvents}");
+        Assert.True(world.Stats.RepairNoRoutes >= 1);
+        Assert.True(world.Stats.WorkTripsGivenUp <= 2, "went straight back to it");
+        Assert.Equal(0, world.Stats.RepairTicks);
+    }
+
+    /// <summary>The hops out of the spawn wait for the feet: none while it still stands there taking its beat.</summary>
+    [Fact]
+    public void Nobody_hops_on_the_spot_before_setting_off()
+    {
+        GridMap map = BuildTwoCorridorNavMap(out _);
+        Manifest manifest = FootManifest(map);
+        manifest.Controls[0].Actions.Add("jump");
+        World world = new(1, manifest, map, new BrainOptions { ForceFullFidelity = true, Seed = 5 });
+        world.AddAgent(0, 0);
+        Agent a = world.Agents[0];
+        ObserveFrame obs = new() { EntityCount = 1, AgentCount = 1 };
+        ActFrame act = new();
+        float x = 15;
+        for (int t = 0; t < 150; t++)
+        {
+            obs.Tick = (uint)t;
+            obs.TimeMs = (uint)(t * 33);
+            obs.Entities[0] = new EntityRecord { Id = 1, Kind = EntityKind.Player, Team = 0, Flags = EntityFlags.Alive, X = x, Y = 30, Z = 0, Health = 100 };
+            obs.Agents[0] = new AgentRecord { Slot = 0, Entity = 1, ControlMode = ControlMode.FootShooter, AmmoInMag = 30, AmmoReserve = 90 };
+            if (t == 5)
+                (a.Combat.SpawnHopsLeft, a.Combat.SpawnHopNextAt, a.Spawn.BeatUntil) = (2, 0, 2.5);
+            world.Tick(obs, act);
+            if (t is > 5 and < 74)
+                Assert.True(a.Combat.SpawnHopsLeft == 2 && !a.Intent.Jump, $"hopped at tick {t}");
+            else if (t >= 80)
+                x += 0.05f; // it walks
+        }
+        Assert.True(a.Combat.SpawnHopsLeft < 2, "never hopped once it was on its way");
+        world.Close();
+    }
+
+    /// <summary>
     /// A barrier marks whole the floor polygons it touches, and those reach far past it: a body walks up to the
     /// barrier's own box, not to the edge of the marked floor (bots stopped 11 m short of gates, live 2026-12-21).
     /// </summary>

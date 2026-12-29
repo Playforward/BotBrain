@@ -32,6 +32,8 @@ internal sealed class DemolitionSpec
     [JsonPropertyName("strike_m")] public float StrikeM { get; set; }
     /// <summary>While it is down its side's leaders cannot call strikes (the mortar batteries [data]).</summary>
     [JsonPropertyName("strikes_off_when_down")] public bool StrikesOffWhenDown { get; set; }
+    /// <summary>While it stands, the other side's strikes within this of it are refused (an anti-air battery); 0 none.</summary>
+    [JsonPropertyName("shields_m")] public float ShieldsM { get; set; }
     /// <summary>What it is worth to its side, 0-1 (GoalSpec.Value); absent: none sent.</summary>
     [JsonPropertyName("value")] public float? Value { get; set; }
     /// <summary>The squads whose area it is (GoalSpec.Squads); absent: everyone's.</summary>
@@ -97,6 +99,9 @@ internal sealed class SandboxDemolition
         s.Charges++;
     }
 
+    /// <summary>Makes a structure whole at once; the brain hears of it as of any other repair (tests).</summary>
+    public void Mend(int id) => _states.First(q => q.Spec.Id == id).Integrity = 1;
+
     private static int OwnerOf(State s) => s.ArmedBy >= 0 ? s.ArmedBy : s.Spec.Team;
 
     public IEnumerable<PlaceGoal> Infos() => _states.Select(s => new InteractTargetGoal
@@ -107,6 +112,10 @@ internal sealed class SandboxDemolition
 
     /// <summary>Whether a side's strikes are off: one of its structures that switches them off is down.</summary>
     public bool StrikesOff(int team) => _states.Any(s => s.Spec.Team == team && s.Spec.StrikesOffWhenDown && s.Integrity < 1f);
+
+    /// <summary>Whether a strike of a side at a place is refused: its strikes are off, or a structure of the other side shields the place.</summary>
+    public bool StrikeRefused(int team, Vector2 at) => StrikesOff(team)
+        || _states.Any(s => s.Spec.Team != team && s.Spec.ShieldsM > 0 && s.Integrity >= 1f && Vector2.Distance(at, new Vector2(s.Spec.X, s.Spec.Y)) <= s.Spec.ShieldsM);
 
     /// <summary>A strike landed: the other side's standing structures within its reach are destroyed.</summary>
     public void StrikeLanded(Vector3 at, float radius, int team, List<EventRecord> events)

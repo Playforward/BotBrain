@@ -959,6 +959,8 @@ public sealed class FlowTuning
 /// <summary>Attack commitment under fire: stick plant/defuse, broadened push cues, assault advance, and planter cover. All [guess].</summary>
 public sealed class CommitTuning
 {
+    /// <summary>A bot at work on an objective or a charge finishes it before it fights (2026-12-29); off: it lets go as the Stick* numbers below say, and a charge at once.</summary>
+    public bool FinishWork { get; set; } = true;
     // Stick interact under distant fire & refusal guard
     public float StickBailRangeM { get; set; } = 12f;
     public float StickBailRangeBoldDeltaM { get; set; } = 1.5f;

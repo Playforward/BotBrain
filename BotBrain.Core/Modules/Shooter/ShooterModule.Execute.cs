@@ -151,14 +151,6 @@ internal sealed partial class ShooterModule
         if (now < a.Combat.WingmanWaitUntil && !a.Social.LoneWolf && a.Goal is not (Goal.Engage or Goal.Cover) && !SeesAnyone(a))
             move.Submit(MovePriority.PauseBeat, MoveSource.WingmanWait, default, 0f, false, resetStuck: true);
 
-        if (Ctx.BitJump != 0 && a.Combat.SpawnHopsLeft > 0 && now >= a.Combat.SpawnHopNextAt
-            && a.Intent.Speed > 0.5f && a.Goal is not (Goal.Engage or Goal.Cover) && !a.Objectives.Interacting)
-        {
-            a.Combat.JumpUntil = now + 0.12;
-            a.Combat.SpawnHopsLeft--;
-            a.Combat.SpawnHopNextAt = now + a.SimRng.Range(0.95f, 1.35f);
-        }
-
         if (now < a.Combat.PostKillUntil && a.Goal is not (Goal.Engage or Goal.Cover))
         {
             move.Submit(MovePriority.PauseBeat, MoveSource.PostKill, default, 0f, false, resetStuck: true);
@@ -180,6 +172,15 @@ internal sealed partial class ShooterModule
 
         if (move.WinningSource == MoveSource.StrikeDodge)
             return;
+
+        // By what the feet do in the end: until 2026-12-29 a bot still taking its beat at the spawn hopped on the spot.
+        if (Ctx.BitJump != 0 && a.Combat.SpawnHopsLeft > 0 && now >= a.Combat.SpawnHopNextAt
+            && a.Intent.Speed > 0.5f && a.Goal is not (Goal.Engage or Goal.Cover) && !a.Objectives.Interacting)
+        {
+            a.Combat.JumpUntil = now + 0.12;
+            a.Combat.SpawnHopsLeft--;
+            a.Combat.SpawnHopNextAt = now + a.SimRng.Range(0.95f, 1.35f);
+        }
 
         Mind.ApplySocialGestureButtons(a);
         Mind.IndividualityButtons(a, ref me, position); // the panic's trigger, fidgets, the newbie's crowd lean

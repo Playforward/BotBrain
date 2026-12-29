@@ -621,10 +621,10 @@ internal struct SocialState
     public double TagThinkAt;
     public double ScanThinkAt;
     public double StrikeThinkAt;
-    /// <summary>The strike last asked for: which ability, when (0 once answered), where; and the ground a refused one shut, until when (ShooterModule.Leaders.cs).</summary>
+    /// <summary>The strike last asked for: which ability, when (0 once answered) and where (ShooterModule.Leaders.cs).</summary>
     public int StrikeAsked;
-    public double StrikeAskedAt, StrikeShutUntil;
-    public Vector2 StrikeAskedPoint, StrikeShutPoint;
+    public double StrikeAskedAt;
+    public Vector2 StrikeAskedPoint;
     public double StrategicThinkAt;
     public double[] AbilityReadyAt = [];
     public double OrderWeighedAt = double.NaN;

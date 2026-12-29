@@ -80,7 +80,7 @@ internal sealed partial class ShooterModule
         if (a.Camping.There || a.Objectives.BackHold)
             a.Camping.OverwatchHit = true;
         // Soft cover is NOT bullet cover: taking hits inside a bush breaks immediately for solid hard cover.
-        if (_map.Concealment is { Count: > 0 } cm && !a.Combat.HasCover && !a.Objectives.Interacting)
+        if (_map.Concealment is { Count: > 0 } cm && !a.Combat.HasCover && !HandsFull(a))
         {
             float z = _entities[victim].Z;
             bool inBush = cm.ConcealmentAt(new Vector3(position, z + ConcealT.CrouchChestHeight)) >= 0.25f

@@ -498,6 +498,7 @@ internal sealed partial class ShooterModule
         LandStrikes();
         foreach (Agent a in _agents)
         {
+            NoteStrikeRefused(a);
             if (a.Social.Rank < Ranks.SquadLeader || a.EntityIndex < 0)
                 continue;
             try
@@ -955,11 +956,11 @@ internal sealed partial class ShooterModule
     // ---- Strikes ----
 
     /// <summary>The index of an ability of this effect (and optional target) the leader has and can use now, or -1.</summary>
-    private int ReadyAbility(Agent a, string effect, string? target = null)
+    private int ReadyAbility(Agent a, string effect, string? target = null, int from = 0)
     {
         if (a.Social.AbilityReadyAt.Length != Ctx.Abilities.Length)
             a.Social.AbilityReadyAt = new double[Ctx.Abilities.Length];
-        for (int i = 0; i < Ctx.Abilities.Length; i++)
+        for (int i = from; i < Ctx.Abilities.Length; i++)
         {
             AbilitySpec s = Ctx.Abilities[i];
             if (s.Effect != effect || (target is not null && s.Target != target) || a.Social.Rank < s.Rank || _now < a.Social.AbilityReadyAt[i])
@@ -1021,6 +1022,8 @@ internal sealed partial class ShooterModule
             a.Social.ScanThinkAt = StrikeLookAgain(a, shared);
             return;
         }
+        if (_now < StrikeAskingUntil(a))
+            return;
         int ability = ReadyAbility(a, "reveal", "point");
         if (ability < 0)
             return;
@@ -1094,16 +1097,27 @@ internal sealed partial class ShooterModule
     /// </summary>
     private void StrikeThink(Agent a)
     {
-        NoteStrikeRefused(a);
         a.Social.StrikeThinkAt = _now + a.SimRng.Range(3f, 6f);
         if (StrikeSharedUntil(a) is var shared && _now < shared)
         {
             a.Social.StrikeThinkAt = StrikeLookAgain(a, shared);
             return;
         }
+        // One is asked for, by this leader or one that shares the wait: the answer first.
+        if (a.Social.StrikeAskedAt > 0 || _now < StrikeAskingUntil(a))
+            return;
         int ability = ReadyAbility(a, "strike");
         if (ability < 0 || a.SimRng.NextFloat() >= 0.3f + 0.6f * a.Mind.Initiative)
             return;
+        // Ground shut to one kind of strike may be open to another it has.
+        for (; ability >= 0; ability = ReadyAbility(a, "strike", from: ability + 1))
+            if (!StrikeAbilityOut(a, ability) && AskForStrike(a, ability))
+                return;
+    }
+
+    /// <summary>The best place for a strike of this kind, if any is worth it, asked for. Nobody is told and nothing is counted until the game takes it (<see cref="OnStrikeEvent"/>).</summary>
+    private bool AskForStrike(Agent a, int ability)
+    {
         AbilitySpec spec = Ctx.Abilities[ability];
         float sense = a.Mind.StrikeSense;
         float radius = MathF.Max(5f, spec.RadiusM);
@@ -1136,8 +1150,8 @@ internal sealed partial class ShooterModule
             int friends = FriendsNear(a.Team, c, radius + 8f);
             if (friends > 0 && (sense >= CarelessStriker || a.SimRng.NextFloat() < 0.5f))
                 continue;
-            if (_now < a.Social.StrikeShutUntil && Vector2.DistanceSquared(c, a.Social.StrikeShutPoint) < StrikeShutM * StrikeShutM)
-                continue; // the game would not have one there a moment ago
+            if (StrikeShut(a.Team, ability, c))
+                continue; // the game would not have one there a while ago
             float score = cluster + 0.3f * (1f - sense) * a.SimRng.NextFloat();
             if (score > best)
             {
@@ -1147,7 +1161,7 @@ internal sealed partial class ShooterModule
         }
         // The other side's standing structure: a strike can bring it down (ShooterModule.Armour.cs).
         bool onStructure = false;
-        if (StructureStrikeTarget(a, sense) is { } structure && structure.Score > best)
+        if (StructureStrikeTarget(a, sense, ability) is { } structure && structure.Score > best)
         {
             best = structure.Score;
             bestAt = structure.At;
@@ -1155,58 +1169,137 @@ internal sealed partial class ShooterModule
         }
         float need = 1f + 1.6f * sense;
         if (best < need)
-            return;
+            return false;
         float z = Nav.MapSnapToFloor(new Vector3(bestAt, Feet(a).Z), out Vector3 floor) ? floor.Z : Feet(a).Z;
         if (onStructure)
             Stats.StructureStrikes++;
         Vector2 aim = bestAt + new Vector2(a.SimRng.Gaussian(), a.SimRng.Gaussian()) * (2f + 6f * (1f - sense));
-        a.Social.AbilityReadyAt[ability] = _now + spec.CooldownS;
-        StrikeSharedFrom(a);
+        a.Social.AbilityReadyAt[ability] = _now + StrikeAskingS;
+        AskingFrom(a, _now + StrikeAskingS);
         QueueAbility(a, ability, 0, new Vector3(aim, z), float.NaN);
-        _pendingStrikes.Add(new PendingStrike { LandAt = _now + spec.DelayS, Point = aim, Z = z, Radius = radius, Team = a.Team, Sense = sense });
         (a.Social.StrikeAsked, a.Social.StrikeAskedAt, a.Social.StrikeAskedPoint) = (ability, _now, aim);
         Stats.Strikes++;
-        Ctx.RecordStrike(a, spec, aim, z, radius);
-        // Its own side knows where it is coming down.
-        WarnOfStrike(a.Team, aim, radius, _now + spec.DelayS + spec.DurationS, own: true);
+        return true;
     }
 
-    /// <summary>[guess] How far round a place a refused strike shuts to its caller, and for how long, s.</summary>
-    private const float StrikeShutS = 60f;
-    private float StrikeShutM => Scaled(90f);
-    private bool _strikeEventsCome;
+    // ---- What the game says to a strike ----
 
     /// <summary>
-    /// A strike asked for that no event followed, in a game that tells of the ones it takes: refused (an
-    /// anti-air battery over that ground, its own battery down). Nothing was fired, so nothing is
-    /// reloading: the leader may try elsewhere, as a person who gets the "unavailable" buzz does.
+    /// How long after asking no <c>strike</c> event means no, seconds; and how long those who share the
+    /// wait hold back meanwhile (over once it is answered: the answers are looked at once a second).
+    /// </summary>
+    private const float StrikeAnswerS = 1.5f, StrikeAskingS = 3f;
+    /// <summary>[guess] How long a refusal is remembered; how far round the place it shuts the ground; how far apart two must be to say the kind of strike itself is out; and how many a side keeps.</summary>
+    private const float StrikeShutS = 150f;
+    private float StrikeShutM => Scaled(140f);
+    private float StrikeOutM => Scaled(100f);
+    private const int MaxStrikeRefusals = 16;
+
+    /// <summary>Strikes the game would not have: a side's leaders share it, as people do who see the same map.</summary>
+    private readonly List<(byte Team, int Ability, Vector2 Point, double At)> _strikeRefusals = [];
+    /// <summary>Until when somebody who shares a wait has asked and has no answer yet.</summary>
+    private readonly Dictionary<(byte Team, int Platoon), double> _strikeAsking = [];
+    /// <summary>When the game last took a strike of this kind from leaders who share a wait.</summary>
+    private readonly Dictionary<(byte Team, int Platoon, int Ability), double> _strikeTook = [];
+
+    private double StrikeAskingUntil(Agent a)
+    {
+        double until = _strikeAsking.GetValueOrDefault((a.Team, StrikeUnit(a)));
+        return a.Social.Rank >= Ranks.Commander ? Math.Max(until, _strikeAsking.GetValueOrDefault((a.Team, -1))) : until;
+    }
+
+    private void AskingFrom(Agent a, double until)
+    {
+        if (_strikeShared <= 0)
+            return;
+        _strikeAsking[(a.Team, StrikeUnit(a))] = until;
+        if (a.Social.Rank >= Ranks.Commander)
+            _strikeAsking[(a.Team, -1)] = until;
+    }
+
+    /// <summary>Whether the game lately would not have this kind of strike near here from this side.</summary>
+    private bool StrikeShut(byte team, int ability, Vector2 at)
+    {
+        foreach ((byte t, int k, Vector2 p, double since) in _strikeRefusals)
+            if (t == team && k == ability && _now - since < StrikeShutS && Vector2.DistanceSquared(p, at) < StrikeShutM * StrikeShutM)
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether this kind of strike is out for the whole side (what fires it is down): refused at two places
+    /// well apart. Not for leaders the game has taken one from since.
+    /// </summary>
+    private bool StrikeAbilityOut(Agent a, int ability)
+    {
+        double took = _strikeTook.GetValueOrDefault((a.Team, StrikeUnit(a), ability), double.NegativeInfinity);
+        for (int i = 0; i < _strikeRefusals.Count; i++)
+        {
+            (byte t, int k, Vector2 p, double at) = _strikeRefusals[i];
+            if (t != a.Team || k != ability || at <= took || _now - at >= StrikeShutS)
+                continue;
+            for (int j = i + 1; j < _strikeRefusals.Count; j++)
+            {
+                (byte t2, int k2, Vector2 p2, double at2) = _strikeRefusals[j];
+                if (t2 == t && k2 == k && at2 > took && _now - at2 < StrikeShutS && Vector2.DistanceSquared(p, p2) > StrikeOutM * StrikeOutM)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A strike asked for that no event followed. A game announces every strike it takes (ATTACH-PROTOCOL
+    /// 6.5), so this one it refused: something shields that ground, or what fires it is down. Nothing was
+    /// fired, so nothing is reloading and nobody waits: the leader may try elsewhere, as a person who gets
+    /// the "unavailable" buzz does, and the side knows.
     /// </summary>
     private void NoteStrikeRefused(Agent a)
     {
-        if (a.Social.StrikeAskedAt <= 0 || _now - a.Social.StrikeAskedAt < 1.5)
+        if (a.Social.StrikeAskedAt <= 0 || _now - a.Social.StrikeAskedAt < StrikeAnswerS)
             return;
-        if (_strikeEventsCome && (uint)a.Social.StrikeAsked < (uint)a.Social.AbilityReadyAt.Length)
-        {
-            a.Social.AbilityReadyAt[a.Social.StrikeAsked] = _now + 8;
-            a.Social.StrikeShutPoint = a.Social.StrikeAskedPoint;
-            a.Social.StrikeShutUntil = _now + StrikeShutS;
-        }
         a.Social.StrikeAskedAt = 0;
+        AskingFrom(a, 0);
+        if ((uint)a.Social.StrikeAsked >= (uint)a.Social.AbilityReadyAt.Length)
+            return;
+        Stats.StrikesRefused++;
+        a.Social.AbilityReadyAt[a.Social.StrikeAsked] = _now + 8;
+        _strikeRefusals.RemoveAll(r => _now - r.At >= StrikeShutS);
+        if (_strikeRefusals.Count(r => r.Team == a.Team) >= MaxStrikeRefusals)
+            _strikeRefusals.RemoveAt(_strikeRefusals.FindIndex(r => r.Team == a.Team));
+        _strikeRefusals.Add((a.Team, a.Social.StrikeAsked, a.Social.StrikeAskedPoint, _now));
     }
 
-    /// <summary>A strike event from the body: the caller's side knows, and an enemy who can see it coming may run.</summary>
+    /// <summary>
+    /// A structure changes: one of the other side's going down may have been what kept strikes off, one of its
+    /// own mended may be what fires them. What was refused before is tried again. Gates and the like shield
+    /// nothing from above [guess].
+    /// </summary>
+    private void NoteStrikesReopen(in RepairSiteState r, int owner, float integrity)
+    {
+        if (_strikeRefusals.Count == 0 || r.Integrity >= 1f == integrity >= 1f || Nav.IsBarrierObjective(r.Id))
+            return;
+        bool down = integrity < 1f;
+        int side = down && r.Home != NoTeam ? r.Home : owner; // while a charge runs on it, its owner is who set it
+        if (side == NoTeam)
+            return;
+        _strikeRefusals.RemoveAll(x => down ? Ctx.HostileTo(x.Team, (byte)side) : x.Team == side);
+    }
+
+    /// <summary>A strike the game took: its caller's wait and that of those who share it begin, its side knows where it comes down, and an enemy who can see it coming may run.</summary>
     internal void OnStrikeEvent(ref EventRecord e)
     {
         byte team = TeamOfEntity(e.A);
-        _strikeEventsCome = true;
-        foreach (Agent caller in _agents)
-            if (caller.EntityId == e.A)
-                caller.Social.StrikeAskedAt = 0; // taken
         float radius = MathF.Max(5f, e.Value);
         AbilitySpec? spec = null;
-        foreach (AbilitySpec s in Ctx.Abilities)
-            if (s.Id == (int)e.C)
-                spec = s;
+        int ability = -1;
+        for (int i = 0; i < Ctx.Abilities.Length; i++)
+            if (Ctx.Abilities[i].Id == (int)e.C)
+                (spec, ability) = (Ctx.Abilities[i], i);
+        if (spec is not null)
+            foreach (Agent caller in _agents)
+                if (caller.EntityId == e.A)
+                    StrikeTaken(caller, ability, spec, new Vector3(e.X, e.Y, e.Z), radius);
         double until = _now + (spec?.DelayS ?? 5f) + (spec?.DurationS ?? 3f);
         Vector2 at = new(e.X, e.Y);
         if (team != NoTeam)
@@ -1214,6 +1307,20 @@ internal sealed partial class ShooterModule
         foreach (byte other in Ctx.TeamIds)
             if (other != team)
                 WarnOfStrike(other, at, radius, until, own: false);
+    }
+
+    private void StrikeTaken(Agent a, int ability, AbilitySpec spec, Vector3 at, float radius)
+    {
+        a.Social.StrikeAskedAt = 0;
+        AskingFrom(a, 0);
+        if (ability < a.Social.AbilityReadyAt.Length)
+            a.Social.AbilityReadyAt[ability] = _now + spec.CooldownS;
+        StrikeSharedFrom(a);
+        _strikeTook[(a.Team, StrikeUnit(a), ability)] = _now;
+        // The ground is open after all; and an answer that came late was no refusal.
+        Stats.StrikesRefused -= _strikeRefusals.RemoveAll(r => r.Team == a.Team && r.Ability == ability && _now - r.At < 5 && Vector2.DistanceSquared(r.Point, Flat(at)) < 1f);
+        _pendingStrikes.Add(new PendingStrike { LandAt = _now + spec.DelayS, Point = Flat(at), Z = at.Z, Radius = radius, Team = a.Team, Sense = a.Mind.StrikeSense });
+        Ctx.RecordStrike(a, spec, Flat(at), at.Z, radius);
     }
 
     /// <summary>Bots of a side in or near a coming strike get out of it: all of the caller's side, and on the other side those who see the warning, by Savvy [guess].</summary>

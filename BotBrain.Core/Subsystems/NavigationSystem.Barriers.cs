@@ -329,6 +329,45 @@ internal sealed partial class NavigationSystem
         return found;
     }
 
+    /// <summary>
+    /// A route to a structure to work on. A shut barrier marks whole the floor polygons it touches, and those reach many metres
+    /// past it: the place to work on a gate, or on something beside one, is often on marked floor. So when open floor does not
+    /// lead there, marked floor may, but not through a barrier that is shut: only the structure's own,
+    /// <paramref name="own"/>, may be run into (-1: not even that), and it is worked from where one touches it. Until 2026-12-29 any would
+    /// do, and half of all the times bots got stuck in a live match they stood against a gate of their own side.
+    /// </summary>
+    internal bool MapFindPathToWork(Vector3 from, Vector3 to, List<Vector3> path, int maxNodes, int own, int team)
+    {
+        if (MapFindPath(from, to, path, maxNodes, allowBreachable: false, team))
+            return true;
+        if (NavOverlay is not { ActiveVolumes.Count: > 0 })
+            return false;
+        if (MapFindPath(from, to, path, maxNodes, allowBreachable: true, team) && !ThroughAnotherBarrier(NavOverlay, from, path, own))
+            return true;
+        path.Clear();
+        return false;
+    }
+
+    /// <summary>Whether a route goes through a barrier that is shut now, other than the one of the objective <paramref name="own"/> (one it stands in already does not count).</summary>
+    internal static bool ThroughAnotherBarrier(NavOverlaySnapshot? overlay, Vector3 from, List<Vector3> path, int own)
+    {
+        if (overlay is null)
+            return false;
+        foreach (BlockedVolume v in overlay.ActiveVolumes)
+        {
+            if (v.IsCylinder || v.ObjectiveId == own || v.ContainsPoint(from))
+                continue;
+            Vector3 at = from;
+            foreach (Vector3 corner in path)
+            {
+                if (v.IntersectsSegment(at, corner))
+                    return true;
+                at = corner;
+            }
+        }
+        return false;
+    }
+
     public bool MapClearPath(Vector3 a, Vector3 b, int team = NoTeam) => _map.ClearPath(a, b, OverlayOf(team, a));
 
     /// <summary>As <see cref="GridMap.LineOfSight(Vector3, Vector3, NavOverlaySnapshot?)"/>, and the same answer: the level by <see cref="SightLines"/>, then the gates that are shut now.</summary>

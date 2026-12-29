@@ -331,7 +331,7 @@ public sealed class LeaderTests
         {
             if (t == 0)
                 for (int i = 0; i < leaders.Count; i++)
-                    s.Queue(Unit(leaders[i], i, Ranks.PlatoonLeader, platoons[i]));
+                    s.Leaders!.Seat(s, leaders[i], i, platoons[i], Ranks.PlatoonLeader);
             foreach (SimPlayer d in clump)
                 d.Health = 1000;
             for (int i = 0; i < leaders.Count; i++)
@@ -341,6 +341,7 @@ public sealed class LeaderTests
                     asked.Add((seen[i] = w.Agents[i].Social.StrikeAskedAt, i));
                 Array.Clear(w.Agents[i].Social.AbilityReadyAt);
             }
+            s.Leaders!.Reload();
         }, seed: seed, afterStep: s =>
         {
             foreach (SimPlayer d in clump)
@@ -350,6 +351,111 @@ public sealed class LeaderTests
         });
         world.Close();
         return asked;
+    }
+
+    /// <summary>
+    /// Two leaders of side 0 at one end of a field, each with a clump of enemies in plain view, and a man of theirs close to each
+    /// clump. <paramref name="structures"/> is what stands there, <paramref name="then"/> what happens to it, by the second.
+    /// </summary>
+    private static World Barrage(string structures, int seconds, Action<int, Simulation, World> then, out Simulation played, bool mates = true)
+    {
+        Simulation sim = Field();
+        string file = Path.Combine(Path.GetTempPath(), $"bb-strike-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(file, "{ \"objectives\": [], \"structures\": [ " + structures + " ] }");
+        sim.Interacts = new InteractObjectives(file);
+        File.Delete(file);
+        sim.Leaders = new SandboxLeaders(2);
+        float[] ys = [30, 130];
+        List<(SimPlayer Who, Vector2 At)> stay = [];
+        foreach (float y in ys)
+            stay.Add((sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(40, y), yaw: 0), new Vector2(40, y)));
+        if (mates)
+            foreach (float y in ys)
+                sim.AddPlayer(PlayerKind.Bot, 0, new Vector2(60, y), yaw: 0);
+        List<SimPlayer> clump = [];
+        foreach (float y in ys)
+            for (int i = 0; i < 5; i++)
+                clump.Add(sim.AddPlayer(PlayerKind.Dummy, 1, new Vector2(70 + 2 * (i % 3), y - 2 + 2 * (i / 3)), yaw: MathF.PI));
+        ulong seed = Enumerable.Range(1, 5000).Select(i => (ulong)i).First(w => Enumerable.Range(0, 2).All(slot =>
+            Persona.Generate(w * 1000003UL + (ulong)slot * 7919UL + 17) is { StrikeSense: < 0.4f, Initiative: >= 0.4f }));
+        World world = Run(sim, 30 * seconds, sim.BuildObjectives(), (t, s, w) =>
+        {
+            if (t == 0)
+                for (int i = 0; i < 2; i++)
+                    s.Leaders!.Seat(s, stay[i].Who, i, i, Ranks.PlatoonLeader);
+            foreach (SimPlayer d in clump)
+                d.Health = 1000;
+            foreach ((SimPlayer who, Vector2 at) in stay)
+                (who.Position, who.Health) = (at, 1000);
+            if (t % 30 == 0)
+                then(t / 30, s, w);
+        }, seed: seed, afterStep: s =>
+        {
+            foreach (SimPlayer d in clump)
+                d.FiredThisTick = true;
+        });
+        played = sim;
+        Assert.Equal(0, world.Stats.Faults);
+        return world;
+    }
+
+    private const string AntiAir = "{ \"id\": 5, \"name\": \"AA\", \"x\": 150, \"y\": 80, \"team\": 1, \"radius\": 2.5, \"fuse_s\": 1, \"repair_s\": 100000, \"min_repair_s\": 100000, \"shields_m\": 400 }";
+    private const string Battery = "{ \"id\": 6, \"name\": \"battery\", \"x\": 10, \"y\": 80, \"team\": 0, \"radius\": 2.5, \"fuse_s\": 1, \"repair_s\": 100000, \"min_repair_s\": 100000, \"strikes_off_when_down\": true }";
+
+    /// <summary>
+    /// A strike the game refuses never was: nobody runs from it, nothing lands, and the side's leaders leave that ground alone
+    /// (live 2026-12-28: 173 of 282 refused, each clearing the caller's own men out). Once what kept it off is down they call again.
+    /// </summary>
+    [Fact]
+    public void A_refused_strike_moves_nobody_and_the_side_waits_until_what_stops_it_is_down()
+    {
+        long asked = 0, refused = 0, landed = 0, escapes = 0;
+        World world = Barrage(AntiAir, 150, (second, s, w) =>
+        {
+            if (second < 70)
+                Assert.All(w.Agents.Where(a => a.Team == 0), a => Assert.Equal(0, a.Social.StrikeUntil));
+            if (second == 70)
+            {
+                (asked, refused, landed, escapes) = (w.Stats.Strikes, w.Stats.StrikesRefused, w.Stats.StrikesLanded, w.Stats.StrikeEscapeTicks);
+                s.Interacts!.Demolition!.Arm(5, 0, second);
+            }
+        }, out Simulation sim);
+        Assert.True(asked >= 2, $"only {asked} asked for");
+        Assert.Equal(asked, refused);
+        Assert.Equal(0, landed);
+        Assert.Equal(0, escapes);
+        // Three kinds of strike and two clumps: each is tried once, not over and over.
+        Assert.True(asked <= 6, $"{asked} asked for in 70 s of being refused");
+        Assert.True(sim.Leaders!.StrikesCalled >= 1, "none called once the way was open");
+        Assert.True(world.Stats.StrikesLanded >= 1 && world.Stats.StrikeEscapeTicks > 0, $"{world.Stats.StrikesLanded} landed, {world.Stats.StrikeEscapeTicks} updates of running from them");
+        world.Close();
+    }
+
+    /// <summary>
+    /// What fires them is down: refused in two places far apart, that kind of strike is out everywhere, for every leader of the
+    /// side, until one of its structures is mended.
+    /// </summary>
+    [Fact]
+    public void A_kind_of_strike_refused_in_two_places_is_out_until_a_structure_is_mended()
+    {
+        long whenDown = 0, late = 0;
+        World world = Barrage(Battery, 200, (second, s, w) =>
+        {
+            if (second == 0)
+                s.Interacts!.Demolition!.Arm(6, 1, -1);
+            if (second == 60)
+                whenDown = w.Stats.Strikes;
+            if (second == 130)
+            {
+                late = w.Stats.Strikes;
+                Assert.Equal(0, s.Leaders!.StrikesCalled);
+                s.Interacts!.Demolition!.Mend(6);
+            }
+        }, out Simulation sim, mates: false);
+        Assert.True(whenDown is >= 2 and <= 6, $"{whenDown} asked for in the first minute");
+        Assert.True(late <= 6, $"{late} asked for while the battery was down");
+        Assert.True(sim.Leaders!.StrikesCalled >= 1, "none called once it was mended");
+        world.Close();
     }
 
     [Theory]

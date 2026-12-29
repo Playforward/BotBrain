@@ -64,6 +64,8 @@ internal sealed partial class PerceptionSystem
             return false;
         if (a.Goal == Goal.Engage)
             return !SeesAnyone(a);
+        if (Shooter.FinishesWhatItDoes(a))
+            return false;
         return a.Intent.Interact && !SeesAnyone(a)
             && _entityIndex.TryGetValue(a.Combat.FiredOnBy, out int i) && Vector2.DistanceSquared(PositionOf(i), PositionOf(a.EntityIndex)) < Ctx.ByGun(a, 40f) * Ctx.ByGun(a, 40f)
             && PersonaHash.Unit(a.P.Seed ^ a.Combat.FiredOnBy, "looks_up", (int)(_now / 6)) < 0.85f - 0.5f * a.Char.Stubborn;
